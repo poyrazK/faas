@@ -26,7 +26,8 @@ round of changes, and calls into it continue on the next node.
 2. vmmd on the old node captures the running VM, as it does for a fork. The
    new node copies the capture. Each later round sends only the blocks that
    changed since the round before, until little is left or
-   `SandboxMoveRoundsMax` is reached. Each node moves one session at a time.
+   `SandboxMoveRoundsMax` is reached. A node moves `SandboxMovesPerNodeMax`
+   sessions at a time.
 3. schedd asks agentd to evacuate with `live_move`. agentd pauses the session
    as ever. The new node pulls what the pause capture changed, and only then
    does schedd report the pause, with the new node as its holder.
@@ -70,7 +71,8 @@ ports, event streams and file watches.
   send the rest again. Nothing is lost or repeated.
 - vmmd cuts resumable calls for a round and for the pause of a move, and makes
   new calls wait while a round is taken. A short call (a file read, an upload)
-  is waited for instead: it refuses the round, and delays the pause.
+  is waited for instead: a round waits up to 20 s for a moment without one, and
+  the pause is asked for again until there is one.
 - The guest keeps a broken call for `SandboxCallLostSec` of running time, the
   gateway tries for `SandboxCallReattachSec`. A caller that leaves still ends
   its call at once.

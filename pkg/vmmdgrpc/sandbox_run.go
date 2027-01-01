@@ -435,6 +435,31 @@ func (a *sandboxActivity) beginRound(ctx context.Context, wait time.Duration) (e
 	}, true
 }
 
+// sandboxRoundWait is how long a round waits for short calls to end. Tests
+// shorten it.
+var sandboxRoundWait = 20 * time.Second
+
+// awaitRound is beginRound for a guest whose short calls end by themselves:
+// it tries between them for up to wait, and stops nobody meanwhile.
+func (a *sandboxActivity) awaitRound(ctx context.Context, wait time.Duration) (end func(), ok bool) {
+	deadline := time.Now().Add(wait)
+	poll := time.NewTicker(sandboxCutPoll)
+	defer poll.Stop()
+	for {
+		if end, ok := a.beginRound(ctx, sandboxCutWait); ok {
+			return end, true
+		}
+		if a.leaving() || time.Now().After(deadline) {
+			return nil, false
+		}
+		select {
+		case <-poll.C:
+		case <-ctx.Done():
+			return nil, false
+		}
+	}
+}
+
 // lockBetweenRounds takes mu once no round is being taken, ctx ends or the
 // VM is gone.
 func (a *sandboxActivity) lockBetweenRounds(ctx context.Context) {

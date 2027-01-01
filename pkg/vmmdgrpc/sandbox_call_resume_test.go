@@ -23,6 +23,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 )
 
 // movingGuest is a session's guest: it keeps its calls through a move, and
@@ -207,6 +208,7 @@ func TestTunnelStaysOpenThroughALiveMove(t *testing.T) {
 }
 
 func TestCallThatCannotResumeHoldsOffAMove(t *testing.T) {
+	t.Cleanup(vmmdgrpc.SetSandboxRoundWait(50 * time.Millisecond))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a := newMoveNode(t, []byte("memory"), func() string { return "" })

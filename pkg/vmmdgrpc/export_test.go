@@ -95,3 +95,10 @@ type SandboxTraffic = sandboxTraffic
 func SendSandboxTraffic(t *SandboxTraffic, stream vmmdpb.Vmmd_RunSandboxServer, b agentproxy.TrafficBatch) error {
 	return t.send(stream, b)
 }
+
+// SetSandboxRoundWait shortens how long a move's round waits for short calls.
+func SetSandboxRoundWait(d time.Duration) (restore func()) {
+	old := sandboxRoundWait
+	sandboxRoundWait = d
+	return func() { sandboxRoundWait = old }
+}

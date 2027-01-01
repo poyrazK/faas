@@ -199,7 +199,7 @@ func (s *Server) captureMoveRound(ctx context.Context, mover sandboxMover, req *
 	if err := s.prepareGuest(ctx, req.GetInstance()); err != nil {
 		return out, err
 	}
-	endRound, ok := act.beginRound(ctx, sandboxCutWait)
+	endRound, ok := act.awaitRound(ctx, sandboxRoundWait)
 	if !ok {
 		return notNow("a call runs that cannot be resumed")
 	}
