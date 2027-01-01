@@ -51,6 +51,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/buildimagepins"
 	"github.com/onebox-faas/faas/pkg/apid/deploystaging"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
+	"github.com/onebox-faas/faas/pkg/apid/projectapps"
 	"github.com/onebox-faas/faas/pkg/apid/projectmigration"
 	"github.com/onebox-faas/faas/pkg/apid/projectselection"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
@@ -1857,6 +1858,9 @@ func (s *server) scanService(
 			"Gregale could not load your apps for this project scan.",
 			"Retry the scan in a moment; if it continues, contact support.", listErr)
 	}
+	// The organization a project this scan creates belongs to: the company's,
+	// or the personal one the account's own apps carry.
+	ownerOrgID := projectaccess.OrganizationID(r.Context())
 	if _, shared := projectaccess.From(r.Context()); shared {
 		acctApps = projectaccess.FilterScanApps(r.Context(), acctApps)
 	} else {
@@ -1876,6 +1880,9 @@ func (s *server) scanService(
 			}
 			if org.Personal {
 				personal = append(personal, app)
+				if app.AccountID == acct.ID {
+					ownerOrgID = org.ID
+				}
 			}
 		}
 		acctApps = personal
@@ -1917,9 +1924,12 @@ func (s *server) scanService(
 		return nil, state.Project{}, nil, nil, nil, nil, slugProblem
 	}
 	projectsetup.SetAppSlugs(result.Workloads, appSlugs)
-	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, projectaccess.OrganizationID(r.Context()), appSlugs)
+	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, ownerOrgID, appSlugs)
+	if adoptProblem == nil && req.Adopt && !req.Migration && projectID == "" {
+		adoptProblem = projectapps.UnmatchedAdoptionProblem(req.ProjectSlug, result.Workloads, acctApps, acct.ID, ownerOrgID, adoptions)
+	}
 	if adoptProblem == nil {
-		adoptProblem = s.checkProjectAdoptions(r, acct, projectID, req.ProjectSlug, req.RepoFullName, adoptions)
+		adoptProblem = s.checkProjectAdoptions(r, acct, state.Project{ID: projectID, AccountID: acct.ID, OrgID: ownerOrgID, Slug: req.ProjectSlug}, req.RepoFullName, adoptions)
 	}
 	if adoptProblem != nil {
 		return nil, state.Project{}, nil, nil, nil, nil, adoptProblem
@@ -2888,7 +2898,9 @@ func (s *server) scanService(
 	// Production branch / install_id / scan_source are kept from
 	// the original row — the request's values are applied only on
 	// the first insert; re-applies leave them alone. Customers
-	// change those via the dashboard, not by re-applying.
+	// change those via the dashboard, not by re-applying. A project
+	// created empty takes them from its first deploy
+	// (ADR-20261231200000).
 	//
 	// Race window: two concurrent applies with the same slug both
 	// miss ProjectBySlug, both call CreateProject, one wins and the
@@ -2902,7 +2914,11 @@ func (s *server) scanService(
 	case lookupErr == nil:
 		// Reuse existing row. Don't rollback if reconcile fails —
 		// the project pre-dated this apply.
-		project = existing
+		bound, prob := s.bindFirstDeployRepository(r.Context(), existing, project)
+		if prob != nil {
+			return resp, state.Project{}, nil, nil, nil, nil, prob
+		}
+		project = bound
 		projectCreated = false
 	case errors.Is(lookupErr, state.ErrNotFound):
 		created, projErr := s.store.CreateProject(r.Context(), project)
@@ -2916,11 +2932,7 @@ func (s *server) scanService(
 				} else if owner, ok := s.projectOwningRepo(r.Context(), project); ok {
 					// An account has one project per repository
 					// (projects_account_install_repo_uniq); the slug was free.
-					prob := api.NewProblem(http.StatusConflict,
-						api.CodeValidation, "Repository already has a project",
-						fmt.Sprintf("%s is already deployed as project %q; deploy to it with --project-slug %s, or delete that project first",
-							project.RepoFullName, owner.Slug, owner.Slug))
-					return resp, state.Project{}, nil, nil, nil, nil, prob
+					return resp, state.Project{}, nil, nil, nil, nil, repositoryHasProject(project.RepoFullName, owner.Slug)
 				} else {
 					prob := api.NewProblem(http.StatusConflict,
 						api.CodeValidation, "Project slug collision",

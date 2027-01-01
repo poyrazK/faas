@@ -111,7 +111,7 @@ func cmdFlagsInit(args []string) int {
 	if !*noCreate {
 		defaultLinkedProject(project)
 		if *project == "" {
-			PrintUsage(os.Stderr, "gregale flag init needs --project (or a linked checkout), or --no-create", "flags")
+			PrintUsage(os.Stderr, needsProjectUsage("flag init", "", ", or --no-create"), "flags")
 			return 1
 		}
 		client, err := authedClient()

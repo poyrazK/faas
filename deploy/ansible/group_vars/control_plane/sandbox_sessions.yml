@@ -198,9 +198,10 @@ faas_sandbox_job_templates: true
 faas_sandbox_job_pull_requests: true
 # ADR-20261223224611 amendment 12: triggers with allow_secrets give a saved job's
 # secrets to its runs on named push branches and schedules, never to pull
-# requests. FAAS_SANDBOX_JOB_TRIGGER_SECRETS on apid. Off until checked on
-# production; needs faas_sandbox_job_secrets.
-faas_sandbox_job_trigger_secrets: false
+# requests. FAAS_SANDBOX_JOB_TRIGGER_SECRETS on apid; needs
+# faas_sandbox_job_secrets. On by hand on bhs-1 since 2027-01-01 (owner OK),
+# checked the same day against a real repository. Runbook section 14.
+faas_sandbox_job_trigger_secrets: true
 # ADR-20261027090010 §9: githubd forwards pull_request deliveries to apid
 # (FAAS_GITHUBD_AUTOMATION_EVENTS). Pull request runs of sandbox jobs need it. It
 # also feeds agent automations and Postgres rehearsals, for accounts that have

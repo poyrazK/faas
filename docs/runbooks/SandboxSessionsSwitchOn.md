@@ -784,7 +784,8 @@ token.
 needs `faas_sandbox_job_secrets`. Turn it on once every apid runs a release that
 has it. With it off, no trigger can allow secrets, no definition with a workflow
 binding can be saved with them, and a run that needs them ends its Check as "The
-definition uses secrets".
+definition uses secrets". The `secrets` step of `TestSandboxJobTriggers` checks a push and
+a pipeline with it on.
 
 Off: set `faas_sandbox_job_pull_requests: false` and converge. Started runs still
 finish, and open Checks still get their result.

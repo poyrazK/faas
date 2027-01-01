@@ -349,6 +349,38 @@ type AgentContextSemanticSearch struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type AgentContextSuggestion struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	PackageID     pgtype.UUID
+	BaseVersion   int32
+	IntegrationID pgtype.UUID
+	Model         string
+	FixesMax      int32
+	TestSamples   int32
+	Failures      int32
+	Questions     int32
+	Evidence      []byte
+	Drafts        []byte
+	State         string
+	ErrorCode     string
+	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+type AgentContextSuggestionFix struct {
+	SuggestionID pgtype.UUID
+	N            int32
+	ProposalID   pgtype.UUID
+	Reason       string
+	RunKeys      []string
+	Topics       []string
+	EvaluationID pgtype.UUID
+	TestState    string
+	TestError    string
+}
+
 type AgentContextSuite struct {
 	ID                 pgtype.UUID
 	AccountID          pgtype.UUID
@@ -445,9 +477,10 @@ type AgentContextVersionFile struct {
 }
 
 type AgentRun struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	State     string
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	OutcomeMessage pgtype.Text
 }
 
 type AgentRunContext struct {
