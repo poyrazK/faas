@@ -8286,7 +8286,7 @@ var cliCommands = []cliCommand{
 					Flags:    []cliFlag{{Name: "person", Short: "EMAIL=NAME; customers read the name; repeatable, or none to close the inbox", Value: "PERSON", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent offer inbox set --person ana@example.com=Ana --person ben@example.com=Ben"}},
 				{Name: "chats", Short: "List the chats that wait for a person, or that one has", Flags: []cliFlag{{Name: "all", Short: "also list chats that nobody asked about", Bool: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
-				{Name: "chat-show", Short: "Read a chat", Positionals: []string{"<chat-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "chat-get", Short: "Read a chat", Positionals: []string{"<chat-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "chat-join", Short: "Take a chat over from the agent", Positionals: []string{"<chat-id>"},
 					Notes: []string{"The agent is quiet until you hand the chat back, and the customer pays nothing for your messages. The agent takes it back when a customer's message waits 30 minutes."},
 					Flags: []cliFlag{{Name: "name", Short: "your name as the customer reads it", Value: "NAME", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},

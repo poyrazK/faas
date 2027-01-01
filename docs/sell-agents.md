@@ -367,7 +367,7 @@ To answer from your own tools, use the `agent_chat.person_requested`
 
 ```sh
 gregale agent offer chat list
-gregale agent offer chat show <chat-id>
+gregale agent offer chat get <chat-id>
 gregale agent offer chat join <chat-id> --name Ana
 gregale agent offer chat answer <chat-id> --message "It ships today."
 gregale agent offer chat leave <chat-id>

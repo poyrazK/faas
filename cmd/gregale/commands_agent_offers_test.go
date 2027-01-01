@@ -179,7 +179,7 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"inbox-set", ""},
 		{"chats", "GET /v1/account/agent-chats?all=false"},
 		{"chats --all", "GET /v1/account/agent-chats?all=true"},
-		{"chat-show c1", "GET /v1/account/agent-chats/c1/messages?after=2"},
+		{"chat-get c1", "GET /v1/account/agent-chats/c1/messages?after=2"},
 		{"chat-join c1 --name Ana", `POST /v1/account/agent-chats/c1/join {"name":"Ana"}`},
 		{"chat-join c1", ""},
 		{"chat-answer c1 --message Hello", `POST /v1/account/agent-chats/c1/messages {"message":"Hello"}`},

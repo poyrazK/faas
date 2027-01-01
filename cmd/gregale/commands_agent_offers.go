@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|dispute list|dispute accept|dispute reject|key list|key delete|page get|page set|signup list|signup approve|signup hold|inbox get|inbox set|chat list|chat show|chat join|chat answer|chat leave|schedule list|schedule delete> [args]"
+	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|dispute list|dispute accept|dispute reject|key list|key delete|page get|page set|signup list|signup approve|signup hold|inbox get|inbox set|chat list|chat get|chat join|chat answer|chat leave|schedule list|schedule delete> [args]"
 	// agentOfferNone clears an optional limit.
 	agentOfferNone = "none"
 	// agentOfferSchemaMaxBytes stops a wrong file before it is sent; the API
@@ -72,7 +72,7 @@ var agentOfferVerbs = map[string]agentOfferVerb{
 	"inbox":           {run: agentOfferInbox, usage: "inbox get"},
 	"inbox-set":       {need: []string{"person"}, run: agentOfferInboxSet, usage: "inbox set --person EMAIL=NAME... (replaces the list; --person none closes the inbox)"},
 	"chats":           {optional: []string{"all"}, run: agentOfferChats, usage: "chat list [--all]"},
-	"chat-show":       {args: 1, run: agentOfferChatShow, usage: "chat show <chat-id>"},
+	"chat-get":        {args: 1, run: agentOfferChatGet, usage: "chat get <chat-id>"},
 	"chat-join":       {args: 1, need: []string{"name"}, run: agentOfferChatJoin, usage: "chat join <chat-id> --name NAME"},
 	"chat-answer":     {args: 1, need: []string{"message"}, run: agentOfferChatAnswer, usage: "chat answer <chat-id> --message TEXT"},
 	"chat-leave":      {args: 1, run: agentOfferChatLeave, usage: "chat leave <chat-id>"},

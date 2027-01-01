@@ -678,7 +678,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer inbox get", "agents offers inbox"}, // ADR-20270101104445
 	{"agent offer inbox set", "agents offers inbox-set"},
 	{"agent offer chat list", "agents offers chats"},
-	{"agent offer chat show", "agents offers chat-show"},
+	{"agent offer chat get", "agents offers chat-get"},
 	{"agent offer chat join", "agents offers chat-join"},
 	{"agent offer chat answer", "agents offers chat-answer"},
 	{"agent offer chat leave", "agents offers chat-leave"},

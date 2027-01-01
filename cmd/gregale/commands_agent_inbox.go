@@ -51,8 +51,8 @@ func agentOfferChats(ctx context.Context, c *Client, f *agentOfferFlags) (any, e
 	return c.ListAgentChats(ctx, f.all)
 }
 
-// agentOfferChatShow reads the whole chat.
-func agentOfferChatShow(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+// agentOfferChatGet reads the whole chat.
+func agentOfferChatGet(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
 	out := api.CustomerAgentMessageList{Items: []api.CustomerAgentMessage{}}
 	for after := int64(0); ; {
 		page, err := c.ListAgentChatMessages(ctx, f.arg, after)
