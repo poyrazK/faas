@@ -79,10 +79,32 @@ the reserved output while a Responses tool call is still being written. One
 token per stream event stays the minimum.
 
 On a random sample of about 30,000 billed Claude answers, partly the same ones
-the rates were chosen on, the estimate came to 0.97 to 1.04 times the billed output in total, per model and
-kind of answer. Against OpenAI's tokenizers it came to 0.99 to 1.02. A single
+the rates were chosen on, the estimate came to 0.97 to 1.04 times the billed
+output in total, per model and kind of answer. Against OpenAI's tokenizers it came to 0.99 to 1.02. A single
 answer can be a third off.
 
 Not measured: Haiku, Claude in other scripts, and streams that were really cut.
 In samples of other scripts, OpenAI's current tokenizer has more bytes a token
 than the 3 used; its older one (GPT-4) has up to a third fewer for some.
+
+## Amendment 2 (2027-01-01): a cut Claude call costs at most what its time allows
+
+Owner decision 2027-01-01. Real calls cut in production showed that decision 2
+applies to most Claude calls: Haiku 5.5 and Sonnet 5.6 think unless told not to,
+and Sonnet 5.6 refuses to be told. A Sonnet call cut after 3.6 seconds settled at
+its whole `max_tokens`; with a ceiling of 32,000 that is $0.32.
+
+When a Claude stream does not show everything billed, its output now settles at
+500 tokens (`api.OutboundAIClaudeMaxTokensPerSecond`) for each second since the
+request was sent, at least one second, or at the estimate of the text received if
+that is more. It stays at most the reserved output. The model is Claude when its
+name says so, on any format.
+
+Measured on real streams, 2027-01-01: Haiku 5.5 reached 373 tokens a second after
+its first event and 312 over the whole call, Sonnet 5.6 reached 218 and 198. In
+local logs, half of the Opus 5.6 answers over 4,000 tokens ran at 145 or less. The
+rate has to stay above the fastest model, or cutting calls would again cost less
+than it should; a faster Claude model needs a new measurement.
+
+Still at the reserved output: other models, whose speeds differ by more than ten
+times between providers; a body too large to read; and background calls.

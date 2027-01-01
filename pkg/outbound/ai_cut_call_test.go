@@ -32,6 +32,7 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 	chat := func(model string) string {
 		return `{"model":"` + model + `","choices":[{"index":0,"delta":{"content":"` + cutText + `"}}],"usage":null}`
 	}
+	const overTime = -1 // what the call's time allows, here its first second
 	for _, tc := range []struct {
 		name, provider, path, model, body, stream string
 		input, output                             int64 // input 0: the estimate from the request
@@ -41,9 +42,9 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 		{"Claude past its ceiling", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":300`,
 			start + repeatEvent(claude, 50), 125, 300},
 		{"Claude that thought", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
-			start + cutEvents(`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`) + repeatEvent(claude, 50), 125, 32000},
+			start + cutEvents(`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`) + repeatEvent(claude, 50), 125, overTime},
 		{"Claude before any text", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
-			start, 125, 32000},
+			start, 125, overTime},
 		{"gpt-4o", api.OutboundAIProviderOpenAI, "/v1/chat/completions", "gpt-4o", `"n":1`,
 			repeatEvent(chat("gpt-4o"), 50), 0, 300},
 		{"a background response", api.OutboundAIProviderOpenAI, "/v1/responses", "gpt-4o", `"background":true,"max_output_tokens":9000`,
@@ -90,6 +91,9 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 			var got AIUsageTotals
 			for deadline := time.Now().Add(10 * time.Second); got.Requests == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 				got, _ = backend.AIUsageRollup("integration-1", "app-1", tc.model)
+			}
+			if tc.output == overTime && got.OutputTokens >= api.OutboundAIClaudeMaxTokensPerSecond && got.OutputTokens < 16000 {
+				tc.output = got.OutputTokens
 			}
 			if got.Requests != 1 || got.UsageUnknownRequests != 1 || got.OutputTokens != tc.output || got.CostMillicents <= 0 {
 				t.Fatalf("settled at %+v, want %d output tokens and a cost", got, tc.output)
@@ -201,5 +205,65 @@ func TestCutAIUsageKeepsTheSearchFee(t *testing.T) {
 		reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 5000, WebSearches: 1}}}, o.Finish())
 	if !cut || usage.OutputTokens != 1 || usage.WebSearches != 1 {
 		t.Fatalf("settled at %+v, estimated %v; want one token and one search", usage, cut)
+	}
+}
+
+// What a Claude stream does not show is bounded by how long the call ran.
+func TestCutClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
+	start := `{"type":"message_start","message":{"model":"claude-opus-5-6","usage":{"input_tokens":7,"output_tokens":1}}}`
+	block := func(kind string) string {
+		return `{"type":"content_block_start","index":0,"content_block":{"type":"` + kind + `","name":"x"}}`
+	}
+	text := `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"` + strings.Repeat(cutText, 300) + `"}}`
+	const reserved = 32000
+	for _, tc := range []struct {
+		name     string
+		model    string
+		ran      time.Duration
+		outlives bool
+		events   []string
+		output   int64
+	}{
+		{"thought", "", 4 * time.Second, false, []string{start, block("thinking")}, 2000},
+		{"thought, then wrote more than the time allows", "", 2 * time.Second, false, []string{start, block("thinking"), text}, 3000},
+		{"writing a tool call", "", 4 * time.Second, false, []string{start, block("tool_use")}, 2000},
+		{"provider tool", "", 4 * time.Second, false, []string{start, block("server_tool_use")}, 2000},
+		{"nothing yet", "", 1500 * time.Millisecond, false, []string{start}, 750},
+		{"cut at once", "", 0, false, []string{start}, 500},
+		{"clock stepped back", "", -time.Hour, false, []string{start}, 500},
+		{"long call", "", time.Hour, false, []string{start, block("thinking")}, reserved},
+		{"body not read", "", 4 * time.Second, true, []string{start, block("thinking")}, reserved},
+		{"another model on this format", "kimi-k3", 4 * time.Second, false, []string{start, block("thinking")}, reserved},
+		{"shown in full", "", 4 * time.Second, false, []string{start, block("text"), strings.Replace(text, strings.Repeat(cutText, 300), cutText, 1)}, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+			o := newAIUsageObserverFormat(aiFormatAnthropic, "text/event-stream", func() time.Time { return now })
+			for _, event := range tc.events {
+				if tc.model != "" {
+					event = strings.ReplaceAll(event, "claude-opus-5-6", tc.model)
+				}
+				_, _ = o.Write([]byte(cutEvents(event)))
+			}
+			usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, outlivesCaller: tc.outlives, started: now.Add(-tc.ran),
+				reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: reserved}}}, o.Finish())
+			if !cut || usage.OutputTokens != tc.output || usage.InputTokens != 7 {
+				t.Fatalf("settled at %+v, estimated %v; want %d output tokens", usage, cut, tc.output)
+			}
+		})
+	}
+}
+
+// Converse reports nothing before its end: the input is the reservation's.
+func TestCutConverseClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	for model, want := range map[string]int64{"us.anthropic.claude-opus-5-6-v1:0": 2000, "amazon.nova-pro-v1:0": -1} {
+		o := newAIUsageObserverFormat(aiFormatBedrockConverse, awsEventStreamMediaType, func() time.Time { return now })
+		_, _ = o.Write(encodeAWSEventMessage(awsEventStreamStringHeader(":message-type", "event"), []byte(`{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"x"}}}`)))
+		usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, requestModel: model, started: now.Add(-4 * time.Second),
+			reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 32000}}}, o.Finish())
+		if cut != (want >= 0) || (cut && (usage.OutputTokens != want || usage.InputTokens != 40)) {
+			t.Fatalf("%s settled at %+v, estimated %v; want %d output tokens", model, usage, cut, want)
+		}
 	}
 }
