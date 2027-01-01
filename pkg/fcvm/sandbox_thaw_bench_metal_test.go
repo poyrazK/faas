@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -64,6 +65,15 @@ func TestMetalSandboxThawBench(t *testing.T) {
 		{name: "lz4", compressor: "lz4", cluster: "3"},
 		{name: "lz4 read back now", compressor: "lz4", cluster: "3", readBack: "now"},
 		{name: "lz4 keep 250", compressor: "lz4", cluster: "3", keepMB: 250},
+		{name: "zstd keep 250 read back now", compressor: "zstd", cluster: "3", keepMB: 250, readBack: "now"},
+		{name: "lz4 keep 250 read back now", compressor: "lz4", cluster: "3", keepMB: 250, readBack: "now"},
+		{name: "lz4 keep 400 read back now", compressor: "lz4", cluster: "3", keepMB: 400, readBack: "now"},
+	}
+	// Measure only the variants whose name matches.
+	warmUp := variants[1]
+	if only := os.Getenv("FAAS_TEST_SANDBOX_BENCH_ONLY"); only != "" {
+		re := regexp.MustCompile(only)
+		variants = slices.DeleteFunc(variants, func(v variant) bool { return !re.MatchString(v.name) })
 	}
 	type result struct{ charge, compressMS, resumeMS, totalMS, warmMS, tookMB int64 }
 	for _, browser := range []bool{true, false} {
@@ -156,7 +166,7 @@ func TestMetalSandboxThawBench(t *testing.T) {
 			r.warmMS = time.Since(started).Milliseconds()
 			return r
 		}
-		run(variants[1], true) // warm-up: squeeze the balloon once
+		run(warmUp, true) // warm-up: squeeze the balloon once
 		for i := range n {
 			for j := range variants {
 				v := variants[(i+j)%len(variants)]
