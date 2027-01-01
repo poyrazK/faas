@@ -21,11 +21,22 @@ if [[ $# -lt 1 ]]; then
 fi
 
 SRC_ROOT="$1"
-JINJA2="$SRC_ROOT/deploy/ansible/roles/nftables/templates/policy_nftables.conf.j2"
+# FAAS_EGRESS_TEMPLATE: the script's own test passes a broken copy.
+JINJA2="${FAAS_EGRESS_TEMPLATE:-$SRC_ROOT/deploy/ansible/roles/nftables/templates/policy_nftables.conf.j2}"
 if [[ ! -f "$JINJA2" ]]; then
   echo "egress-render: template not found at $JINJA2" >&2
   exit 2
 fi
+if ! python3 -c 'import jinja2' 2>/dev/null; then
+  echo "egress-render: python3 has no jinja2 (pip install jinja2); nothing was compared" >&2
+  exit 2
+fi
+
+# One build for every row. A renderer that fails must say why: its stderr
+# stays visible, and set -e stops the run.
+RENDER_DIR="$(mktemp -d)"
+trap 'rm -rf "$RENDER_DIR"' EXIT
+(cd "$SRC_ROOT" && go build -o "$RENDER_DIR/faas-nft-render" ./cmd/faas-nft-render)
 
 # render_go: dump the Go renderer's stdout for the given env.
 # `overlay` may be a comma-separated list (matches the env var
@@ -46,13 +57,14 @@ render_go() {
   fi
   if [[ -n "${11:-}" ]]; then render_flags+=(--public-entry-addrs "${11}"); fi
   if [[ -n "${12:-}" ]]; then render_flags+=(--peer-entry-addrs "${12}"); fi
+  local entry_http="${13:-${FAAS_PUBLIC_ENTRY_HTTP:-}}"
   local out
-  out=$(cd "$SRC_ROOT" && FAAS_PUBLIC_IFACE="$iface" FAAS_MASQUERADE_CIDR="$cidr" \
+  out=$(FAAS_PUBLIC_ENTRY_HTTP="$entry_http" FAAS_PUBLIC_IFACE="$iface" FAAS_MASQUERADE_CIDR="$cidr" \
         FAAS_OVERLAY_CIDRS="$overlay" FAAS_MASQUERADE_CIDR_V6="$v6" \
         FAAS_TENANT_EGRESS_IFACE="$tenant" \
         FAAS_SERVICE_TCP_BRIDGE_IP="$svc_bridge" FAAS_SERVICE_TCP_HTTPS="$svc_https" \
         FAAS_DATABASE_ROUTE_BRIDGE_IP="$db_bridge" \
-        go run ./cmd/faas-nft-render ${render_flags[@]+"${render_flags[@]}"} 2>/dev/null)
+        "$RENDER_DIR/faas-nft-render" ${render_flags[@]+"${render_flags[@]}"})
   # Normalize trailing newline so the per-row diff is whitespace-
   # insensitive (Go's pkg/netns.Render emits a final \n; the python
   # `print(..., end="")` does not).
@@ -78,6 +90,7 @@ render_jinja() {
   local cloudflare_origin="${10:-}"
   local entry_addrs="${11:-}"
   local peer_addrs="${12:-}"
+  local entry_http="${13:-}"
   python3 -c "
 from jinja2 import Template
 overlay = '$overlay'
@@ -102,10 +115,11 @@ print(Template(open('$JINJA2').read(), trim_blocks=True).render(
     faas_cloudflare_origin_only=cf,
     faas_cloudflare_ipv4_cidrs=cf_v4,
     faas_cloudflare_ipv6_cidrs=cf_v6,
+    faas_edge_http_redirect='$entry_http' != 'off',
     faas_public_entry_addrs=[a.strip() for a in entry.split(',')] if entry else [],
     faas_peer_entry_addrs=[a.strip() for a in peers.split(',')] if peers else [],
 ), end='')
-" 2>/dev/null | python3 -c "import sys; sys.stdout.write(sys.stdin.read().rstrip('\n') + '\n')"
+" | python3 -c "import sys; sys.stdout.write(sys.stdin.read().rstrip('\n') + '\n')"
 }
 
 # compare: print 'OK' or 'DIVERGE' for the named case.
@@ -196,7 +210,7 @@ main() {
   # row format: "label|iface|cidr|overlay|v6"
   # FAAS_EGRESS_ROW_SELECTOR lets the Makefile targets pick a
   # subset vs. the full matrix:
-  #   default  → full 5-row matrix (used by egress-render-matrix,
+  #   default  → full matrix (used by egress-render-matrix and egress-check,
   #              the canonical input space the Ansible host_vars
   #              can carry)
   #   default-local → the day-0 single-row smoke
@@ -244,11 +258,16 @@ main() {
         "public-entry-over-cloudflare|eth0|10.100.0.0/16||||||||1|203.0.113.10"
         # ADR-20261123100000: guests' 443 calls to the other compute edges'
         # entry addresses hairpin to this node's own; alone and beside the
-        # service/database NAT. (No IPv6-entry rows: the v6 backstop's /64
-        # keying is a separate template drift; pkg/netns covers a node with
-        # no IPv4 entry address.)
+        # service/database NAT, and with an IPv6 entry address, which takes
+        # no part in the hairpin.
         "peer-entry-hairpin|eth0|10.100.0.0/16|||||||||203.0.113.10|203.0.113.11"
         "peer-entry-hairpin-nat|ens5|10.101.0.0/16|203.0.113.0/24|||10.101.0.1|1|10.101.0.1|||198.51.100.7|198.51.100.8,198.51.100.9"
+        "peer-entry-hairpin-dual-stack|eth0|10.100.0.0/16|||||||||2001:db8::10,203.0.113.10|203.0.113.11"
+        # No IPv4 entry address, so only the v6 sets and no hairpin.
+        "public-entry-v6-only|eth0|10.100.0.0/16|||||||||2001:db8::10|203.0.113.11"
+        "public-entry-over-cloudflare-dual-stack|eth0|10.100.0.0/16||||||||1|203.0.113.10,2001:db8::10"
+        # ADR-20261127170000: without the redirect listener 80 stays closed.
+        "public-entry-no-http|eth0|10.100.0.0/16||||||||1|203.0.113.10,2001:db8::10||off"
       )
       ;;
     *)
@@ -257,10 +276,10 @@ main() {
       ;;
   esac
   for row in "${rows[@]}"; do
-    IFS='|' read -r label iface cidr overlay v6 tenant svc_bridge svc_https db_bridge public_forwarding cloudflare_origin entry_addrs peer_addrs <<< "$row"
+    IFS='|' read -r label iface cidr overlay v6 tenant svc_bridge svc_https db_bridge public_forwarding cloudflare_origin entry_addrs peer_addrs entry_http <<< "$row"
     local go_out jinja_out
-    go_out=$(render_go "$iface" "$cidr" "$overlay" "$v6" "$tenant" "$svc_bridge" "$svc_https" "$db_bridge" "$public_forwarding" "$cloudflare_origin" "$entry_addrs" "$peer_addrs")
-    jinja_out=$(render_jinja "$iface" "$cidr" "$overlay" "$v6" "$tenant" "$svc_bridge" "$svc_https" "$db_bridge" "$public_forwarding" "$cloudflare_origin" "$entry_addrs" "$peer_addrs")
+    go_out=$(render_go "$iface" "$cidr" "$overlay" "$v6" "$tenant" "$svc_bridge" "$svc_https" "$db_bridge" "$public_forwarding" "$cloudflare_origin" "$entry_addrs" "$peer_addrs" "$entry_http")
+    jinja_out=$(render_jinja "$iface" "$cidr" "$overlay" "$v6" "$tenant" "$svc_bridge" "$svc_https" "$db_bridge" "$public_forwarding" "$cloudflare_origin" "$entry_addrs" "$peer_addrs" "$entry_http")
     if ! compare "$label" "$go_out" "$jinja_out"; then
       status=1
     fi

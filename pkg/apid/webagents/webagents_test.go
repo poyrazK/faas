@@ -33,6 +33,10 @@ type memory struct {
 	versions []store.Version
 	pages    []store.Page
 	reads    int
+	tests    []api.WebAgentTest
+	run      *store.Run
+	// forgetful makes it fail to record what told the agent about a run.
+	forgetful bool
 }
 
 func (m *memory) Ensure(_ context.Context, _ string, hosted bool) error {
@@ -117,6 +121,8 @@ type platform struct {
 	policy       api.PutOutboundAIPolicyRequest
 	key          string
 	refuse       map[string]*api.Problem
+	invoked      api.InvokeRequest
+	invocation   api.Invocation
 }
 
 func newPlatform(t *testing.T) *platform {
@@ -168,6 +174,11 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(app)
+	case strings.HasSuffix(call, "/invoke/async"):
+		_ = json.NewDecoder(r.Body).Decode(&p.invoked)
+		reply(api.AsyncInvokeResponse{ID: "inv-1"})
+	case call == "GET /v1/invocations/inv-1":
+		reply(p.invocation)
 	case strings.Contains(call, "/secrets"):
 		p.secret(r, parts, reply)
 	default:
@@ -258,6 +269,13 @@ func newBench(t *testing.T) *bench {
 		b.opts = opts
 		return b.site, b.err
 	}
+	b.h.Offers = func(context.Context, string) ([]state.OutboundIntegrationOffer, error) {
+		var out []state.OutboundIntegrationOffer
+		for _, offer := range b.api.integrations {
+			out = append(out, state.OutboundIntegrationOffer{ID: offer.ID, Name: offer.Name, AIProvider: offer.AIProvider})
+		}
+		return out, nil
+	}
 	b.h.Audit = func(_ context.Context, action, _ string, fields map[string]any) {
 		if strings.Contains(fmt.Sprint(action, fields), providerKey) {
 			t.Error("the key is in the audit log")
@@ -292,8 +310,12 @@ func (b *bench) create(t *testing.T, plan api.Plan, body string) (int, api.WebAg
 type appRoute func(*webagents.Handler, http.ResponseWriter, *http.Request, state.Account, state.App)
 
 func (b *bench) call(serve appRoute, r *http.Request) *httptest.ResponseRecorder {
+	return b.callAs(api.PlanPro, serve, r)
+}
+
+func (b *bench) callAs(plan api.Plan, serve appRoute, r *http.Request) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	serve(b.h, w, r, state.Account{ID: "acct"}, state.App{ID: "id-acme-agent", Slug: "acme-agent"})
+	serve(b.h, w, r, state.Account{ID: "acct", Plan: plan}, state.App{ID: "id-acme-agent", Slug: "acme-agent"})
 	return w
 }
 
