@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/capgrant"
@@ -9802,6 +9803,23 @@ type EdgeRuleRedirectAction struct {
 	Template bool `json:"template,omitempty"`
 }
 
+// validEdgeRuleRedirectTarget keeps other schemes (javascript:, data:) out of
+// a Location header. A template may open with a request value, so only its
+// literal start is checked.
+func validEdgeRuleRedirectTarget(to string, template bool) bool {
+	if strings.TrimSpace(to) != to || strings.ContainsFunc(to, unicode.IsControl) {
+		return false
+	}
+	scheme, _, found := strings.Cut(to, ":")
+	if !found || strings.ContainsAny(scheme, "/?#") {
+		return true // a path or another relative reference
+	}
+	if template && strings.Contains(scheme, "$") {
+		return true
+	}
+	return strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
+}
+
 func (a *EdgeRuleRedirectAction) Validate() *Problem {
 	if a == nil {
 		return ErrValidation("redirect action is required")
@@ -9813,6 +9831,9 @@ func (a *EdgeRuleRedirectAction) Validate() *Problem {
 	}
 	if a.To == "" {
 		return ErrValidation("redirect action To is required")
+	}
+	if !validEdgeRuleRedirectTarget(a.To, a.Template) {
+		return ErrValidation("redirect action to must be an http or https URL, or a path that starts with /")
 	}
 	for name, value := range a.Headers {
 		if p := validateEdgeRuleHeaderField(name, value); p != nil {

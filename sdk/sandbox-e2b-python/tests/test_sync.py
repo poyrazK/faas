@@ -21,11 +21,11 @@ import tarfile
 import tempfile
 import time
 import unittest
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException, SyncSelected, kept_syncs, undo_sync
+from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SandboxException, SyncConflictException, SyncSelected, kept_syncs, undo_sync
 from gregale_sandbox_e2b import chunks as ch
 from gregale_sandbox_e2b import syncdirs as sd
 from gregale_sandbox_e2b import wsync as w
@@ -116,17 +116,28 @@ class VectorsTest(unittest.TestCase):
             for f in V["scan"]["files"]:
                 full = os.path.join(d, f["path"])
                 os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full, "w") as fh:
+                with open(full, "w", newline="") as fh:
                     fh.write(f["content"])
                 os.chmod(full, 0o755 if f.get("exec") else 0o644)
             for link in V["scan"]["links"]:
                 os.symlink(link["target"], os.path.join(d, link["path"]))
             m = w.local_matcher(d)
             got, _ = w.scan(d, m)
-            self.assertEqual([e.to_json() for e in got], [e.to_json() for e in entries(V["scan"]["entries"])])
+            want = entries(V["scan"]["entries"])
+            if not w.KEEPS_EXEC:
+                for e in got + want:
+                    e.mode = 0
+            self.assertEqual([e.to_json() for e in got], [e.to_json() for e in want])
             self.assertEqual(m.patterns, V["scan"]["patterns"])
         finally:
             shutil.rmtree(d)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows stores link targets with backslashes")
+    def test_a_link_reads_with_slashes(self) -> None:
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.symlink("..\\target", os.path.join(d, "up"))
+        self.assertEqual([e.hash for e in w.scan(d, w.Matcher())[0]], [w.hash_link("../target")])
 
     def test_local_matcher(self) -> None:
         """A directory in a Git repository skips what Git skips there."""
@@ -223,9 +234,9 @@ class VectorsTest(unittest.TestCase):
     def test_chunks(self) -> None:
         v = V["chunks"]
         data = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(v["seeds"])) + bytes(v["zeros"])
-        with tempfile.NamedTemporaryFile() as f:
+        with tempfile.NamedTemporaryFile(delete_on_close=False) as f:
             f.write(data)
-            f.flush()
+            f.close()
             refs, whole = ch.chunk_file(f.name)
         self.assertEqual(whole, v["sha256"])
         self.assertEqual([(r.hash, r.size) for r in refs], [(c["Hash"], c["Size"]) for c in v["chunks"]])
@@ -255,11 +266,13 @@ class VectorsTest(unittest.TestCase):
             for p, (c, mode) in files.items():
                 full = os.path.join(d, p)
                 os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full, "w") as fh:
+                with open(full, "w", newline="") as fh:
                     fh.write(c)
                 os.chmod(full, mode)
             os.symlink("a.txt", os.path.join(d, "link"))
             idx = w.new_index(w.scan(d, w.Matcher())[0])
+            for p, (_, mode) in files.items():
+                idx[p].mode = mode  # Windows has none
             old = "f:" + "1" * 64
             ops = [
                 w.Op("put", "a.txt", old, idx["a.txt"]),
@@ -304,6 +317,8 @@ class VectorsTest(unittest.TestCase):
     def test_line_break_names_are_skipped(self) -> None:
         for p in ("a\nb", "a\rb", "dir/x\n"):
             self.assertFalse(w.valid_path(p), repr(p))
+        if os.name == "nt":
+            return  # no such names there
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         for name, body in (("ok", "1"), ("a\nb", "2")):
@@ -414,6 +429,8 @@ class VectorsTest(unittest.TestCase):
             ops.append(w.StreamOp(kind="put", path=name, type="file", mode=mode, size=len(data), hash=hashlib.sha256(data).hexdigest(), data=data))
         res = w.apply_pull(d, ops, {o.path: w.stream_op_version(o) for o in ops}, {o.path: w.ABSENT for o in ops}, {})
         self.assertTrue(res.applied, res)
+        if not w.KEEPS_EXEC:
+            return
         modes = [stat.S_IMODE(os.stat(os.path.join(d, n)).st_mode) for n in ("open.txt", "run.sh", "locked.txt")]
         self.assertEqual(modes, [0o644, 0o755, 0o644])
 
@@ -532,8 +549,19 @@ class FakeSandbox:
         self.state = "ready"
         #: The open files:watch streams.
         self.watches: List["_Events"] = []
+        #: The executable files, where the system running the tests has no such bit.
+        self.execs: Set[str] = set()
         #: Calls to refuse with a 503, by path; one is used up per call.
         self.fail: List[str] = []
+
+    def _scan(self, d: str, matcher: w.Matcher, dirs: Optional[w.Dirs] = None) -> Tuple[List[w.Entry], int]:
+        got, total = w.scan(d, matcher, dirs=dirs)
+        for e in got:
+            w.recall_exec(e, self._rel(d, e.path) in self.execs)
+        return got, total
+
+    def _rel(self, d: str, p: str) -> str:
+        return os.path.relpath(os.path.join(d, p), self.workspace).replace(os.sep, "/")
 
     def _index(self, full: str) -> None:
         if not os.path.isfile(full):
@@ -572,7 +600,7 @@ class FakeSandbox:
             if not os.path.isdir(os.path.join(self.workspace, req["path"])):
                 return _json(404, {"status": 404, "code": "sandbox_entry_not_found", "detail": "no such directory"})
             dirs: w.Dirs = {}
-            got, total = w.scan(os.path.join(self.workspace, req["path"]), w.Matcher(req["ignore"]), dirs=dirs)
+            got, total = self._scan(os.path.join(self.workspace, req["path"]), w.Matcher(req["ignore"]), dirs)
             lines = [json.dumps(e.to_json()) for e in got]
             end: Dict[str, Any] = {"entries": len(got), "bytes": total}
             if req.get("dirs") and self.dirs == "synced":
@@ -583,7 +611,7 @@ class FakeSandbox:
         d = os.path.join(self.workspace, parse_qs(u.query).get("path", ["."])[0])
         if sub == "/files:fetch":
             want = [p for p in (body or b"").decode().split("\n") if p]
-            idx = w.new_index(w.scan(d, w.Matcher())[0])
+            idx = w.new_index(self._scan(d, w.Matcher())[0])
             ops = [w.Op("put", p, w.ABSENT, idx[p]) for p in want]
             for op in ops:
                 if "chunked=true" in u.query and op.entry and op.entry.size >= ch.CHUNK_THRESHOLD:
@@ -623,6 +651,8 @@ class FakeSandbox:
                 return _json(409, {"status": 409, "code": "sandbox_sync_conflict", "detail": "changed", "sync_conflicts": [c.to_json() for c in applied.conflicts]})
             deleted = w.apply_deletes(d, [w.Op("delete", o.path, o.base or w.ABSENT) for o in ops if o.kind == "delete"])
             sd.apply_dirs(d, remove, make)
+            self.execs -= {self._rel(d, o.path) for o in ops}
+            self.execs |= {self._rel(d, o.path) for o in puts if o.type == "file" and (o.mode or 0) & 0o111}
             return _json(200, {"written": applied.written, "deleted": deleted.deleted, "bytes": applied.bytes})
         return _json(404, {"code": "not_found"})
 
@@ -630,7 +660,7 @@ class FakeSandbox:
 def put(root: str, rel: str, content: str) -> None:
     full = os.path.join(root, rel)
     os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "w") as f:
+    with open(full, "w", newline="") as f:
         f.write(content)
 
 
@@ -766,6 +796,130 @@ class SandboxSyncTest(unittest.TestCase):
 
         r = sb.sync(self.local, state_dir=self.state)
         self.assertEqual((r.applied, r.left_out, read(self.local, "c"), read(self.remote, "d")), (True, [], "changed since", "mine"))
+
+    def test_a_system_without_an_executable_bit_keeps_the_sandboxs(self) -> None:
+        fake = FakeSandbox(self.remote)
+        sb = Sandbox.connect(ID, **fake.opts())
+        with mock.patch.object(w, "KEEPS_EXEC", False):
+            put(self.remote, "run.sh", "one")
+            put(self.remote, "same.sh", "same")
+            put(self.remote, "mine.sh", "theirs")
+            put(self.local, "same.sh", "same")
+            put(self.local, "mine.sh", "mine")
+            fake.execs = {"run.sh", "same.sh", "mine.sh"}
+
+            def step(planned: List[str], execs: str = "mine.sh run.sh same.sh", **opts: Any) -> Any:
+                r = sb.sync(self.local, state_dir=self.state, **opts)
+                self.assertEqual((r.applied, r.conflicts, [f"{o.side} {o.op} {o.path}" for o in r.planned]), (True, [], planned))
+                self.assertEqual(" ".join(sorted(fake.execs)), execs)
+                return r
+
+            # mine.sh differs on the first sync, and the sandbox's is replaced.
+            step(["pull put run.sh", "push put mine.sh"], on_conflict="local")
+            step([])
+            put(self.local, "run.sh", "two")
+            step(["push put run.sh"])
+            put(self.remote, "run.sh", "three")
+            step(["pull put run.sh"])
+            # Renamed here.
+            os.rename(os.path.join(self.local, "run.sh"), os.path.join(self.local, "tool.sh"))
+            step(["push delete run.sh", "push put tool.sh"], "mine.sh same.sh tool.sh")
+            # Deleted there, and brought back here.
+            os.remove(os.path.join(self.remote, "tool.sh"))
+            fake.execs.discard("tool.sh")
+            r = step(["pull delete tool.sh"], "mine.sh same.sh")
+            self.assertTrue(undo_sync(self.local, from_id=r.kept_as, state_dir=self.state).applied)
+            step(["push put tool.sh"], "mine.sh same.sh tool.sh")
+            step([], "mine.sh same.sh tool.sh")
+
+    def test_pulls_links_to_directories(self) -> None:
+        put(self.remote, "v1/f", "one")
+        w.make_link("v1", os.path.join(self.remote, "now"), True)
+        w.make_link("now", os.path.join(self.remote, "also"), True)
+        self.assertTrue(self.sync().applied)
+        self.assertEqual([read(self.local, p) for p in ("now/f", "also/f")], ["one", "one"])
+        put(self.remote, "deep/v2/f", "two")
+        os.remove(os.path.join(self.remote, "now"))
+        w.make_link("deep/v2", os.path.join(self.remote, "now"), True)
+        r = self.sync()
+        self.assertEqual((r.applied, [o.path for o in r.planned]), (True, ["deep/v2/f", "now"]))
+        self.assertEqual(read(self.local, "also/f"), "two")
+        self.assertTrue(undo_sync(self.local, from_id=r.kept_as, state_dir=self.state).applied)
+        self.assertEqual(read(self.local, "now/f"), "one")
+        self.assertEqual([o.path for o in self.sync().planned], ["now"])
+        self.assertEqual(read(self.remote, "also/f"), "one")
+
+    def test_an_account_that_may_not_make_links_gets_the_files(self) -> None:
+        put(self.local, "was", "file")
+        self.assertTrue(self.sync().applied)
+        os.remove(os.path.join(self.remote, "was"))
+        put(self.remote, "f", "one")
+        for name in ("was", "link"):
+            w.make_link("f", os.path.join(self.remote, name), False)
+        left = [w.Skipped(p, w.SKIPPED_LINK) for p in ("link", "was")]
+        with mock.patch.object(w, "can_link", return_value=False):
+            r = self.sync()
+            self.assertEqual((r.applied, r.skipped, [f"{o.side} {o.op} {o.path}" for o in r.planned]), (True, left, ["pull put f"]))
+            r = self.sync()
+            self.assertEqual((r.applied, r.skipped, r.planned, r.in_sync), (True, left, [], 1))
+        self.assertEqual((read(self.local, "was"), os.path.lexists(os.path.join(self.local, "link"))), ("file", False))
+        r = self.sync()
+        self.assertEqual((r.applied, r.skipped, [o.path for o in r.planned]), (True, [], ["link", "was"]))
+        self.assertEqual([read(self.local, p) for p in ("link", "was")], ["one", "one"])
+
+        # A link such an account deletes is kept as its target.
+        os.remove(os.path.join(self.remote, "link"))
+        with mock.patch.object(w, "make_link", side_effect=PermissionError):
+            r = self.sync()
+        self.assertEqual((r.applied, os.path.lexists(os.path.join(self.local, "link"))), (True, False))
+        self.assertTrue(undo_sync(self.local, from_id=r.kept_as, state_dir=self.state).applied)
+        self.assertEqual(w.read_link(os.path.join(self.local, "link")), "f")
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs a user whose permissions count")
+    def test_leaves_out_what_it_cannot_read_and_names_it(self) -> None:
+        locked = ["locked [1] ", "shut"]
+
+        def modes(file: int, folder: int) -> None:
+            os.chmod(os.path.join(self.local, locked[0]), file)
+            os.chmod(os.path.join(self.local, locked[1]), folder)
+
+        for p in (locked[0], "shut/a", "b"):
+            put(self.local, p, "one")
+        self.assertEqual(self.sync().skipped, [])
+        modes(0, 0)
+        self.addCleanup(lambda: os.path.exists(os.path.join(self.local, "shut")) and modes(0o644, 0o755))
+        put(self.local, "b", "two")
+        r = self.sync()
+        self.assertEqual((r.applied, r.skipped), (True, [w.Skipped(p, w.SKIPPED_UNREADABLE) for p in locked]))
+        self.assertEqual([(o.side, o.op, o.path) for o in r.planned], [("push", "put", "b")])
+        self.assertEqual([read(self.remote, p) for p in (locked[0], "shut/a", "b")], ["one", "one", "two"])
+
+        # What the sandbox changed meanwhile comes here once they can be read.
+        put(self.remote, locked[0], "theirs")
+        os.remove(os.path.join(self.remote, "shut/a"))
+        r = self.sync()
+        self.assertEqual((r.applied, r.planned, r.in_sync), (True, [], 1))
+        with self.assertRaisesRegex(SandboxException, "shut/a cannot be read here"):
+            self.sync(only=[SyncSelected("shut/a", "x")])
+        modes(0o644, 0o755)
+        r = self.sync()
+        self.assertEqual((r.applied, r.skipped, r.conflicts), (True, [], []))
+        self.assertEqual([(o.side, o.op, o.path) for o in r.planned], [("pull", "put", locked[0]), ("pull", "delete", "shut/a"), ("pull", "mkdir", "shut")])
+        self.assertEqual(read(self.local, locked[0]), "theirs")
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs a user whose permissions count")
+    def test_sends_nothing_past_an_ignore_file_it_cannot_read(self) -> None:
+        put(self.local, "svc/.gitignore", ".env\n")
+        put(self.local, "svc/.env", "secret")
+        os.chmod(os.path.join(self.local, "svc/.gitignore"), 0)
+        with self.assertRaisesRegex(PermissionError, r"svc/\.gitignore"):
+            self.sync()
+        self.assertEqual(os.listdir(self.remote), [])
+
+    def test_names_unreadable_paths_that_are_too_many(self) -> None:
+        skipped = [w.Skipped(f"m/{i}", w.SKIPPED_UNREADABLE) for i in range(w.MAX_PATTERNS + 1)]
+        with self.assertRaisesRegex(ValueError, "4097 files or directories cannot be read, such as m/0, "):
+            w.Unreadable(skipped).exclude(w.Matcher())
 
     def test_two_way_sync_conflicts_and_keep_both(self) -> None:
         put(self.local, "src/a.py", "a1")
@@ -1029,7 +1183,8 @@ class SandboxSyncTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.local, "dir/a.txt")))
         u = undo_sync(self.local, path="dir/a.txt", state_dir=self.state)
         self.assertEqual((u.applied, u.restored), (True, 1))
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.local, "dir/a.txt")).st_mode), 0o600)
+        if w.KEEPS_EXEC:
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.local, "dir/a.txt")).st_mode), 0o600)
         undo_sync(self.local, from_id=r.kept_as, force=True, state_dir=self.state)
         self.assertEqual(read(self.local, "dir/b.txt"), "dir/b.txt")
         with self.assertRaisesRegex(ValueError, "no sync"):

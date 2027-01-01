@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,12 +35,14 @@ func browserRecipePage(look string) string {
 //     saved over the recipe
 //   - a batch answers for each of its inputs; a cancelled one ends its runs
 //   - a schedule runs the recipe when due, with no model call
+//   - a recipe that signs in keeps the login's name only: it is refused without
+//     one of that name, and types the value its own run was given
 func TestSandboxBrowserRecipes(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
 	j := &browserRecipesJourney{browserRunsJourney: browserRunsJourney{desktopRunsJourney: desktopRunsJourney{
 		sandboxJourney: sandboxJourney{tg: tg, label: tg.slug("sbxbrr"), top: t}, marker: "e2e-marker-" + randomHex(t, 12)},
-		value: "unused-" + randomHex(t, 12)}, name: tg.slug("price")}
+		value: "E2e-" + tg.slug("pw") + "-&<9"}, name: tg.slug("price")}
 	s := newStory(t)
 	if !s.step("connect_model", j.connectBrowserModel) {
 		return
@@ -56,6 +59,7 @@ func TestSandboxBrowserRecipes(t *testing.T) {
 		s.check("cancel_a_batch", j.cancelBatch)
 		s.check("schedule", j.schedule)
 	}
+	s.check("recipe_signs_in", j.signInAgain)
 	s.check("remove_the_recipe", j.remove)
 }
 
@@ -128,15 +132,19 @@ type browserRecipeView struct {
 	Revision  int             `json:"revision"`
 	StepCount int             `json:"step_count"`
 	StartURL  string          `json:"start_url"`
+	Creds     []string        `json:"credentials"`
 	Goal      string          `json:"goal"`
 	Steps     json.RawMessage `json:"steps"`
 }
 
 func (j *browserRecipesJourney) saveRun(t *testing.T, run browserRunView, inputs map[string]string, extra ...string) browserRecipeView {
 	t.Helper()
-	args := []string{"sandbox", "browser", "recipes", "create", j.name, run.SandboxID, run.ID,
-		"--input", "item=" + inputs["item"], "--input", "quantity=" + inputs["quantity"]}
-	res := j.tg.run(t, time.Minute, append(args, extra...)...)
+	return j.saveAs(t, j.name, run, append([]string{"--input", "item=" + inputs["item"], "--input", "quantity=" + inputs["quantity"]}, extra...)...)
+}
+
+func (j *browserRecipesJourney) saveAs(t *testing.T, name string, run browserRunView, flags ...string) browserRecipeView {
+	t.Helper()
+	res := j.tg.run(t, time.Minute, append([]string{"sandbox", "browser", "recipes", "create", name, run.SandboxID, run.ID}, flags...)...)
 	if strings.Contains(res.problem(), "browser_recipe_unavailable") {
 		t.Skipf("not offered here: %s", res.problem())
 	}
@@ -293,6 +301,46 @@ func (j *browserRecipesJourney) schedule(t *testing.T) {
 	done := j.read(t, browserRunView{desktopRunView: desktopRunView{ID: b.Items[0].RunID}, SandboxID: b.Items[0].SandboxID})
 	if done.Usage.Calls != 0 || done.Recipe == nil || done.Recipe.State != "completed" || done.Recipe.Revision != 2 {
 		t.Errorf("the scheduled run took %d model calls, recipe %+v; want none and every step run", done.Usage.Calls, done.Recipe)
+	}
+}
+
+// signInAgain saves a run that typed a login, and repeats it with another
+// value under the same name: the page proves which one was typed.
+func (j *browserRecipesJourney) signInAgain(t *testing.T) {
+	body := j.body(browserRunSignInModel, browserRunPageURL)
+	body["credentials"], body["request_rules"] = signInLogin(j.value), signInRules()
+	run := j.run(t, body)
+	j.answered(t, run, signedInText(j.value))
+
+	name := j.tg.slug("login")
+	recipe := j.saveAs(t, name, run)
+	j.top.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/browser-recipes/"+name, nil, j.key) })
+	if recipe.StepCount != 2 || !slices.Equal(recipe.Creds, []string{"e2e-login"}) {
+		t.Fatalf("saved recipe: %d steps, credentials %q, want 2 steps that name e2e-login", recipe.StepCount, recipe.Creds)
+	}
+	var stored json.RawMessage
+	j.call(t, http.MethodGet, "/v1/browser-recipes/"+name, nil, &stored)
+	if !strings.Contains(string(stored), "type_secret") || carriesAny(stored, j.value) {
+		t.Fatalf("the stored recipe has no type_secret step or carries the login's value: %s", j.tg.redact(tail(string(stored), 500)))
+	}
+
+	again := map[string]any{"recipe": name, "request_rules": signInRules(), "labels": map[string]string{"e2ej": j.label}}
+	res := j.tg.apiCall(http.MethodPost, "/v1/browser-runs", again, j.key)
+	if res.err == nil && res.status/100 == 2 {
+		j.closeLater(browserRunFrom(t, res.body))
+	}
+	if problemCode(res.body) != "validation_failed" || !strings.Contains(string(res.body), "e2e-login") {
+		t.Errorf("a repeat without the login answered %s, want a refusal that names e2e-login", j.tg.redact(res.String()))
+	}
+
+	other := "Other-" + randomHex(t, 9)
+	j.tg.addSensitive(other)
+	again["credentials"] = signInLogin(other)
+	j.others = append(j.others, other) // read fails a run that carries either
+	run = j.run(t, again)
+	j.answered(t, run, signedInText(other))
+	if run.Usage.Calls != 1 || run.Recipe == nil || run.Recipe.State != "completed" {
+		t.Errorf("the repeat took %d model calls, recipe %+v; want 1 call and every step run", run.Usage.Calls, run.Recipe)
 	}
 }
 

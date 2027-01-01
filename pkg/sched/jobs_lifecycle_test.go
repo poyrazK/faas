@@ -244,7 +244,7 @@ func seedGitOpsBoundScheduledJobRun(t *testing.T, store *state.MemStore) (state.
 	}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	image := "registry.example/daily-report@" + digest
-	job, err := store.JobCreate(ctx, account.ID, "daily-report", "batch", image, nil, 256, 60, 1, 0, json.RawMessage(`{}`))
+	job, err := store.JobCreate(ctx, account.ID, "daily-report", "batch", image, []string{"/app/report"}, 256, 60, 1, 0, json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +279,7 @@ func seedGitOpsBoundScheduledJobRun(t *testing.T, store *state.MemStore) (state.
 		AccountID: account.ID, AppID: app.ID, EnvironmentID: environment.ID, JobID: job.ID,
 		Source:   &api.EnvironmentWorkloadSource{Kind: "image", Image: image},
 		Schedule: &api.EnvironmentJobSchedule{Cron: cron, Timezone: timezone},
+		Runtime:  map[string]json.RawMessage{"entrypoint": json.RawMessage(`["/app/report"]`)},
 		ServiceBindings: map[string]state.EnvironmentScopedServiceBinding{
 			"database": {Workload: "database", EnvKey: "DATABASE_URL", TargetAppID: uuid.NewString()},
 		},

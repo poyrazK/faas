@@ -241,7 +241,7 @@ func sameExplainer(have, want agentstore.VersionSpec) bool {
 		have.NoModelWaitPause == want.NoModelWaitPause &&
 		reflect.DeepEqual(have.Fanout, want.Fanout) &&
 		// Any of these would keep what an explanation read after its run.
-		!have.RecordContent && !have.KeepWorkspace && have.Memory == nil && len(have.ResultSchema) == 0
+		!have.RecordContent && !have.KeepWorkspace && have.Memory == nil && have.Scoring == nil && len(have.ResultSchema) == 0
 }
 
 func explanationAdmission(acct state.Account, issue IssueToExplain, source bool) (agentstore.Admission, error) {

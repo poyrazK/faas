@@ -267,6 +267,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261230143000: named network policies for web sessions.
+	{"sandbox network policy", "sandbox-network-policy"},
 	// ADR-20261226073706: connectors to the account's own network.
 	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
@@ -704,6 +706,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent trace stats", "agents trace stats"},
 	{"agent trace settings", "agents trace settings"},
 	{"agent export", "agents export"},
+	{"agent scoring get", "agents scoring get"}, // ADR-20261222121500 amendment 8
 	{"agent rollout get", "agents rollout get"},
 	{"agent rollout promote", "agents rollout promote"},
 	{"agent rollout rollback", "agents rollout rollback"},
@@ -1029,8 +1032,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai model list", "ai models"},
 	{"ai credit get", "ai credit"},
 	{"ai credit buy", "ai credit"},
-	{"ai integration list", "ai integrations"},
-	{"ai integration delete", "ai integrations"},
+	{"ai integration", "ai integrations"},
 	{"ai request-policy get", "ai request-policy"},
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},

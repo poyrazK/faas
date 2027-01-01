@@ -294,6 +294,27 @@ addresses are not affected. Failed orders: `journalctl -u faas-edgednsd | grep
 "sandbox preview"`; the customer sees the same reason in the domain's
 `certificate_error`.
 
+#### Named network policies
+
+`faas_sandbox_network_policies` renders apid's `FAAS_SANDBOX_NETWORK_POLICIES`
+(ADR-20261230143000): `gregale sandbox network policy` and `network.policy` on
+web sessions. Turn it on only once every apid runs a release that has it, and
+with `faas_sandbox_egress_policy` and `faas_sandbox_network_update` on. The
+nodes need nothing.
+
+Verify with `TestSandboxNetworkPolicy` (`scripts/e2e-journeys.sh --tier full
+--run '^TestSandboxNetworkPolicy$'`). Sessions that have not taken an edited
+policy yet, which should be none within seconds:
+
+```
+SELECT s.id, s.state, s.network_policy_revision, p.revision FROM sandbox_sessions s
+  JOIN sandbox_network_policies p ON p.id = s.network_policy_id
+ WHERE s.state NOT IN ('closed', 'expired', 'failed') AND s.network_policy_revision < p.revision;
+```
+
+Turning the switch off stops new use and the sweep. Sessions keep their policy
+and rules, and can still change their own rules and credentials within it.
+
 #### IP allowlists on ports
 
 `faas_sandbox_preview_allowlist` renders apid's
