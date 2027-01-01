@@ -99,7 +99,7 @@ func (h *Handler) PutNetworkPolicy(w http.ResponseWriter, r *http.Request, acct 
 	}
 	if h.Audit != nil {
 		h.Audit(r.Context(), "sandbox.network_policy.updated", acct.ID, map[string]any{"name": p.Name, "revision": out.Revision,
-			"allow": len(p.Allow), "deny": len(p.Deny), "report": p.Report, "sandboxes": out.Active, "by": sessionCreator(r, acct)})
+			"allow": len(p.Allow), "deny": len(p.Deny), "report": p.Report, "upload_limit_mb": p.UploadLimitMB, "sandboxes": out.Active, "by": sessionCreator(r, acct)})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, networkPolicyView(out))
 }
@@ -123,10 +123,14 @@ func (h *Handler) newNetworkPolicy(ctx context.Context, acct state.Account, name
 	default:
 		return p, api.ErrValidation("enforcement must be enforce or report")
 	}
-	if len(body.Allow)+len(body.Deny) == 0 {
-		return p, api.ErrValidation("give the policy a rule in allow or deny")
+	if len(body.Allow)+len(body.Deny) == 0 && body.UploadLimitMB == 0 {
+		return p, api.ErrValidation("give the policy a rule in allow or deny, or an upload_limit_mb")
 	}
-	var prob *api.Problem
+	prob := h.validUploadLimit("upload_limit_mb", body.UploadLimitMB)
+	if prob != nil {
+		return p, prob
+	}
+	p.UploadLimitMB = body.UploadLimitMB
 	if p.Allow, prob = validRules("allow", body.Allow, false, h.EgressIPv6); prob != nil {
 		return p, prob
 	}
@@ -218,7 +222,7 @@ func (h *Handler) writeNetworkPolicyError(w http.ResponseWriter, acct state.Acco
 
 func networkPolicyView(p agentstore.NetworkPolicyInfo) api.SandboxNetworkPolicy {
 	out := api.SandboxNetworkPolicy{Name: p.Name, Allow: append([]string{}, p.Allow...), Deny: append([]string{}, p.Deny...),
-		Enforcement: api.SandboxEnforcementEnforce, Revision: p.Revision,
+		Enforcement: api.SandboxEnforcementEnforce, Revision: p.Revision, UploadLimitMB: p.UploadLimitMB,
 		Sandboxes: api.SandboxNetworkPolicyUse{Active: p.Active, Pending: p.Pending}, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 	if p.Report {
 		out.Enforcement = api.SandboxEnforcementReport
@@ -389,7 +393,7 @@ func (h *Handler) startRules(ctx context.Context, accountID, sourceID string, cr
 	}
 	e := effectiveEgress(account, p, src.OwnEgress, creds, cur.EgressProxied)
 	return &agentstore.SandboxPolicyRules{Policy: p, EgressAllow: e.allow, EgressDeny: e.deny,
-		EgressReportAllow: e.reportAllow, EgressReportDeny: e.reportDeny}, nil
+		EgressReportAllow: e.reportAllow, EgressReportDeny: e.reportDeny, UploadLimitMB: uploadLimitInForce(&p, src.OwnEgress)}, nil
 }
 
 func unionRules(a, b []string) []string {
@@ -483,13 +487,14 @@ func (h *Handler) applyNetworkPolicy(ctx context.Context, store NetworkPolicySto
 		return err
 	}
 	e := effectiveEgress(account, p, sb.OwnEgress, sb.Credentials, cur.EgressProxied)
+	upload := uploadLimitInForce(&p, sb.OwnEgress)
 	if slices.Equal(e.allow, sb.EgressAllow) && slices.Equal(e.deny, sb.EgressDeny) &&
-		slices.Equal(e.reportAllow, sb.EgressReportAllow) && slices.Equal(e.reportDeny, sb.EgressReportDeny) {
+		slices.Equal(e.reportAllow, sb.EgressReportAllow) && slices.Equal(e.reportDeny, sb.EgressReportDeny) && upload == sb.UploadLimitMB {
 		err = store.MarkSandboxNetworkPolicy(ctx, s.AccountID, s.ID, cur.Revision, p)
 		return ignoreNetworkRace(err)
 	}
 	change := agentstore.SandboxNetworkChange{ExpectedRevision: cur.Revision, EgressAllow: e.allow, EgressDeny: e.deny,
-		EgressReportAllow: e.reportAllow, EgressReportDeny: e.reportDeny, NetworkPolicy: &p, OwnEgress: sb.OwnEgress}
+		EgressReportAllow: e.reportAllow, EgressReportDeny: e.reportDeny, NetworkPolicy: &p, OwnEgress: sb.OwnEgress, UploadLimitMB: upload}
 	rev, _, err := store.UpdateSandboxNetwork(ctx, s.AccountID, s.ID, change)
 	if err != nil {
 		return ignoreNetworkRace(err)

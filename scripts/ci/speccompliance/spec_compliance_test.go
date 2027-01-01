@@ -781,6 +781,8 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-network-alerts": true, // ADR-20270101090000, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"PUT /v1/sandbox-network-alerts": true,
 	"GET /v1/sandbox-network-policies":                                    true, // ADR-20261230143000, dark behind FAAS_SANDBOX_NETWORK_POLICIES
 	"GET /v1/sandbox-network-policies/{name}":                             true,
 	"PUT /v1/sandbox-network-policies/{name}":                             true,

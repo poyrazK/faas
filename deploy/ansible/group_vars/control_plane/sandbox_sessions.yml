@@ -29,6 +29,10 @@ faas_sandbox_network_policies: false
 # and its refusals (agentd and apid). On only after agentproxyd, vmmd, schedd
 # and agentd run the release that carries it.
 faas_sandbox_traffic_log: false
+# ADR-20270101090000 §6: limits on what web-mode sessions send to the internet
+# (agentd and apid). On only after vmmd, schedd and agentd run the release that
+# carries them.
+faas_sandbox_upload_limit: false
 # ADR-20261213134629 §7: IPv6 ranges in those rules. bhs-2/bhs-3 give VMs
 # IPv6 egress (manifest egress.tenant_ipv6, #8902; verified on prod first).
 faas_sandbox_egress_ipv6: true

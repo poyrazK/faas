@@ -387,6 +387,10 @@ type Handler struct {
 	// TrafficLog is FAAS_SANDBOX_TRAFFIC_LOG: sessions' traffic logs can be
 	// read (ADR-20261228185458), on once agentd keeps them.
 	TrafficLog bool
+	// UploadLimit is FAAS_SANDBOX_UPLOAD_LIMIT: limits on what web-mode
+	// sessions send to the internet (ADR-20270101090000 §6), on once every
+	// vmmd, schedd and agentd enforce them.
+	UploadLimit bool
 	// EgressUDPRules is FAAS_SANDBOX_EGRESS_UDP_RULES: allow rules that open
 	// one UDP port of one address (ADR-20261226104500), once every vmmd
 	// renders them.
@@ -1095,6 +1099,10 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
 	network := networkView(sb.NetworkMode, sb.EgressAllow, sb.EgressDeny, sb.EgressReportAllow, sb.EgressReportDeny)
 	network.Policy = sb.NetworkPolicy
+	network.UploadLimitMB = sb.UploadLimitMB
+	if sb.NetworkMode == api.SandboxNetworkWeb && (h.UploadLimit || sb.UploadLimitMB > 0) {
+		network.Upload = &api.SandboxUpload{SentBytes: sb.UploadSentBytes, LimitReachedAt: sb.UploadLimitReachedAt}
+	}
 	network.EgressProxy, network.StaticEgress = sb.EgressProxy, sb.StaticEgress
 	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: network, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,

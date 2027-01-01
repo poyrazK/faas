@@ -52,8 +52,8 @@ func (h *Handler) UpdateNetwork(w http.ResponseWriter, r *http.Request, acct sta
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if body.Network == nil && body.Credentials == nil {
-		api.WriteProblem(w, api.ErrValidation("give network, credentials or both"))
+	if body.Network == nil && body.Credentials == nil && body.UploadLimitMB == nil {
+		api.WriteProblem(w, api.ErrValidation("give network, credentials or upload_limit_mb"))
 		return
 	}
 	// The revision is read before the session row the change is built from:
@@ -110,6 +110,7 @@ func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store Netwo
 	}
 	out := api.UpdateSandboxNetworkResponse{SandboxID: sb.ID, Revision: rev, Applied: applied,
 		Network: networkView(sb.NetworkMode, a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny), Credentials: sb.Credentials}
+	out.Network.UploadLimitMB = change.UploadLimitMB
 	if a.NetworkPolicy != nil {
 		out.Network.Policy = a.NetworkPolicy.Name
 	}
@@ -191,6 +192,9 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		if n.EgressProxy != "" {
 			return agentstore.SandboxNetworkChange{}, a, api.ErrValidation("network.egress_proxy cannot change on a running session; start a new one")
 		}
+		if n.UploadLimitMB != 0 || n.Upload != nil {
+			return agentstore.SandboxNetworkChange{}, a, api.ErrValidation("give upload_limit_mb beside network, so changing it keeps the session's rules")
+		}
 		a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny = nil, nil, nil, nil
 		if n.Policy == "" && sb.NetworkPolicy != "" {
 			// An omitted policy is kept, so a change of the session's own
@@ -207,11 +211,21 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		}
 	}
 	if body.Network == nil && sb.NetworkPolicy != "" {
-		if prob := h.keepPolicy(ctx, acct, sb, cur, &a); prob != nil {
+		if prob := h.keepPolicy(ctx, acct, sb, cur, body.Credentials == nil, &a); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
 	}
-	change := agentstore.SandboxNetworkChange{}
+	a.OwnEgress.UploadLimitMB = sb.OwnEgress.UploadLimitMB
+	if mb := body.UploadLimitMB; mb != nil {
+		if sb.NetworkMode != api.SandboxNetworkWeb {
+			return agentstore.SandboxNetworkChange{}, a, api.ErrValidation("upload_limit_mb applies to network.mode web only")
+		}
+		if prob := h.validUploadLimit("upload_limit_mb", *mb); prob != nil {
+			return agentstore.SandboxNetworkChange{}, a, prob
+		}
+		a.OwnEgress.UploadLimitMB = *mb
+	}
+	change := agentstore.SandboxNetworkChange{UploadLimitMB: uploadLimitInForce(a.NetworkPolicy, a.OwnEgress)}
 	switch {
 	case body.Credentials != nil && hasTypedCredential(sb.Credentials, *body.Credentials):
 		// The sealed blob carries a session's typed credentials beside its
@@ -271,9 +285,10 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 }
 
 // keepPolicy computes a session's rules from its named policy again for a
-// change of its credentials alone, without the hosts of the old ones.
+// change that gives no rules. Without keepCreds, a change of the credentials,
+// the hosts of the old ones are left out.
 func (h *Handler) keepPolicy(ctx context.Context, acct state.Account, sb agentstore.Sandbox, cur agentstore.SandboxNetworkState,
-	a *agentstore.SandboxAdmission) *api.Problem {
+	keepCreds bool, a *agentstore.SandboxAdmission) *api.Problem {
 	p, prob := h.namedPolicy(ctx, acct, sb.NetworkPolicy, sb.NetworkPolicy)
 	if prob != nil {
 		return prob
@@ -282,7 +297,11 @@ func (h *Handler) keepPolicy(ctx context.Context, acct state.Account, sb agentst
 	if prob != nil {
 		return prob
 	}
-	e := effectiveEgress(account, *p, sb.OwnEgress, nil, cur.EgressProxied)
+	var creds []api.SandboxCredentialView
+	if keepCreds {
+		creds = sb.Credentials
+	}
+	e := effectiveEgress(account, *p, sb.OwnEgress, creds, cur.EgressProxied)
 	a.NetworkPolicy, a.OwnEgress = p, sb.OwnEgress
 	a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny = e.allow, e.deny, e.reportAllow, e.reportDeny
 	return nil
@@ -366,7 +385,7 @@ func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev i
 	}
 	fields := map[string]any{"sandbox_id": sb.ID, "revision": rev, "allow": len(c.EgressAllow), "deny": len(c.EgressDeny),
 		"report_allow": len(c.EgressReportAllow), "report_deny": len(c.EgressReportDeny),
-		"credentials_replaced": c.ReplaceCredentials, "by": by}
+		"credentials_replaced": c.ReplaceCredentials, "upload_limit_mb": c.UploadLimitMB, "by": by}
 	if c.NetworkPolicy != nil {
 		fields["network_policy"], fields["network_policy_revision"] = c.NetworkPolicy.Name, c.NetworkPolicy.Revision
 	}

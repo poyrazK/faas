@@ -798,6 +798,21 @@ type SandboxNetwork struct {
 	// SandboxStaticEgressDedicated (the account's own). The session then runs
 	// only on the nodes holding that address. Empty leaves from any node.
 	StaticEgress string `json:"static_egress,omitempty"`
+	// UploadLimitMB is the most a web-mode session may send to the internet,
+	// in MiB (ADR-20270101090000 §1); past it the session runs on without
+	// internet access. In an answer it is the limit in force, the lower of
+	// the session's own and its named policy's.
+	UploadLimitMB int `json:"upload_limit_mb,omitempty"`
+	// Upload is what the session has sent, in an answer only.
+	Upload *SandboxUpload `json:"upload,omitempty"`
+}
+
+// SandboxUpload is what a session has sent to the internet over its life, as
+// its node last reported (ADR-20270101090000 §3), and since when its limit
+// refuses more.
+type SandboxUpload struct {
+	SentBytes      int64      `json:"sent_bytes"`
+	LimitReachedAt *time.Time `json:"limit_reached_at,omitempty"`
 }
 
 // How a session's own egress rules apply (ADR-20261228185458 §6).
