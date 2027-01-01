@@ -96,7 +96,7 @@ func TestRestoreOverSetup(t *testing.T) {
 	if err := os.Symlink("store", filepath.Join(dirs.Repo, "node_modules/linked")); err != nil {
 		t.Fatal(err)
 	}
-	if err := agentrunproto.ExtractWorkspace(bytes.NewReader(archive.Bytes()), dirs, os.Getuid(), extractLimits(archive.Bytes()), time.Now().Add(time.Minute)); err != nil {
+	if err := agentrunproto.ExtractWorkspace(bytes.NewReader(archive.Bytes()), dirs, keepOwner, extractLimits(archive.Bytes()), time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	wantFiles(t, dirs.Repo, map[string]string{"main.go": "changed", "node_modules/a/index.js": "a", "node_modules/linked/mine": "mine",
