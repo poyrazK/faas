@@ -6,6 +6,7 @@ import type { AcceptVisualCheckRequest } from '../models/AcceptVisualCheckReques
 import type { ActivateManagedPostgresMigrationRequest } from '../models/ActivateManagedPostgresMigrationRequest.js';
 import type { ActiveProductionRollout } from '../models/ActiveProductionRollout.js';
 import type { AdvanceCanaryRequest } from '../models/AdvanceCanaryRequest.js';
+import type { APIChanges } from '../models/APIChanges.js';
 import type { APISandboxApprovalCheck } from '../models/APISandboxApprovalCheck.js';
 import type { APISandboxApprovalChecksResponse } from '../models/APISandboxApprovalChecksResponse.js';
 import type { APISandboxComparisonReport } from '../models/APISandboxComparisonReport.js';
@@ -5725,6 +5726,39 @@ export class DeploymentsService {
       errors: {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the API changes of a release that break clients, and who calls them.
+   * Compares the OpenAPI document in the source of a deploy with the one of the release that was serving, or of production for a pull request preview. Each breaking change lists the customers that called it in the retained request telemetry. The status is not_checked for other deployments.
+   * @returns APIChanges The breaking changes.
+   * @throws ApiError
+   */
+  public static getApiChanges({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<APIChanges> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/api-changes',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable

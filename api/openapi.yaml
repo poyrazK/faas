@@ -47155,6 +47155,24 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/deployments/{id}/api-changes:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getApiChanges
+      summary: List the API changes of a release that break clients, and who calls them.
+      description: "Compares the OpenAPI document in the source of a deploy with the one of the release that was serving, or of production for a pull request preview. Each breaking change lists the customers that called it in the retained request telemetry. The status is not_checked for other deployments."
+      responses:
+        '200':
+          description: The breaking changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/APIChanges' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/deployments/{id}/migration-check:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -132197,6 +132215,10 @@ components:
           description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
           type: string
           enum: [warn, block]
+        api_change_check:
+          description: "Preview. What a deploy does about API changes that break clients: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -137629,6 +137651,10 @@ components:
           description: "Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."
           type: [string, "null"]
           enum: [warn, block, null]
+        api_change_check:
+          description: "Preview. warn shows them and deploys; block refuses the deploy. Omit for no change."
+          type: [string, "null"]
+          enum: [warn, block, null]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -138825,6 +138851,10 @@ components:
           default: false
         migration_check:
           description: "Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or lock its tables, block refuses them."
+          type: string
+          enum: [warn, block]
+        api_change_check:
+          description: "Preview. The API change check of new deploys: warn reports API changes that break clients, block refuses them."
           type: string
           enum: [warn, block]
         release_policy:
@@ -140839,6 +140869,9 @@ components:
         accept_migration_risks:
           type: boolean
           description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
+        accept_api_changes:
+          type: boolean
+          description: "Preview. Deploy although the app's api_change_check is block and the source brings API changes that break clients."
         override_freeze:
           type: string
           minLength: 1
@@ -158743,6 +158776,9 @@ components:
         accept_migration_risks:
           type: boolean
           description: "Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block."
+        accept_api_changes:
+          type: boolean
+          description: "Preview. Accept this ref's API changes that break clients when the app's api_change_check is block."
         override_freeze:
           type: string
           minLength: 1
@@ -167454,6 +167490,56 @@ components:
         tag: { type: string }
         pr_number: { type: integer, minimum: 0 }
         commit: { type: string }
+    APICaller:
+      description: "One customer that called a changed route."
+      type: object
+      required: [name, requests, last_called_at]
+      properties:
+        consumer_id: { type: string, format: uuid }
+        platform_tenant_id: { type: string, format: uuid }
+        name: { type: string }
+        requests: { type: integer, format: int64, minimum: 0 }
+        last_called_at: { type: string, format: date-time }
+    APIRouteCallers:
+      description: "Who called a changed route in the retained request telemetry."
+      type: object
+      required: [requests, anonymous_requests, customers]
+      properties:
+        requests: { type: integer, format: int64, minimum: 0 }
+        anonymous_requests: { type: integer, format: int64, minimum: 0, description: "Requests without a customer's key." }
+        last_called_at: { type: string, format: date-time }
+        customers: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/APICaller' } }
+        truncated: { type: boolean, description: "More customers called than are listed." }
+    APIChange:
+      description: "One change that breaks clients written for the release before."
+      type: object
+      required: [kind, summary]
+      properties:
+        kind: { type: string, description: "What changed, such as operation_removed or property_required." }
+        method: { type: string }
+        path: { type: string }
+        response_status: { type: string }
+        location: { type: string, description: "The place in the request or response." }
+        summary: { type: string }
+        callers: { $ref: '#/components/schemas/APIRouteCallers' }
+    APIChanges:
+      description: "How the API of a deploy differs from the release that was serving."
+      type: object
+      required: [deployment_id, status, changes, total, unclassified]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        status: { type: string, enum: [clear, breaking, incomplete, first_release, no_baseline, no_document, unavailable, not_checked] }
+        policy: { type: string, enum: [warn, block], description: "The app's api_change_check when it was deployed." }
+        baseline_deployment_id: { type: string, format: uuid, description: "The release it was compared with." }
+        document: { type: string, description: "The OpenAPI file, relative to the source." }
+        changes: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/APIChange' } }
+        total: { type: integer, minimum: 0, description: "Every breaking change, also those not listed." }
+        unclassified: { type: integer, minimum: 0, description: "Differences the check could not judge." }
+        accepted: { type: boolean, description: "The deploy was told to go on with its changes." }
+        note: { type: string, description: "Why there is nothing to show." }
+        callers_status: { type: string, enum: [known, not_on_plan, unavailable] }
+        callers_since: { type: string, format: date-time, description: "Calls are counted from this time." }
+        checked_at: { type: string, format: date-time }
     MigrationRisk:
       description: "One statement of a new SQL migration that can break or slow the serving release."
       type: object

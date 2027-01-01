@@ -199,7 +199,7 @@ func appPath(r *http.Request) string { return "/v1/apps/" + url.PathEscape(r.Pat
 // back in another shape, and app_protocol and the warm snapshot thresholds
 // read back empty when unset, which PATCH cannot write.
 var undoableAppSettings = []string{
-	"autoscale_target_cpu_pct", "autoscale_target_rps", "consumer_auth_mode",
+	"api_change_check", "autoscale_target_cpu_pct", "autoscale_target_rps", "consumer_auth_mode",
 	"cors_default_enabled", "cors_default_origins", "cpu_millicores", "declared_routes",
 	"egress_allowlist", "egress_ports", "eviction_priority", "function_concurrency",
 	"idle_timeout_s", "maintenance_mode", "max_concurrency", "migration_check", "min_instances",

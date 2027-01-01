@@ -351,6 +351,10 @@ type AppManifest struct {
 	// break the serving release: "warn" (default) or "block"
 	// (ADR-20261227090000).
 	MigrationCheck string `json:"migration_check,omitempty"`
+	// APIChangeCheck is what a deploy does about API changes that
+	// break clients: "warn" (default) or "block"
+	// (ADR-20270101120000).
+	APIChangeCheck string `json:"api_change_check,omitempty"`
 	// ReleasePolicy selects how a production release with a serving
 	// predecessor rolls out when the deploy names no rollout policy
 	// (ADR-1446). Empty or "safe" is the adaptive health-gated canary with
@@ -953,6 +957,9 @@ func (m AppManifest) ValidatePlan(plan Plan) error {
 	}
 	if !ValidMigrationCheckPolicy(m.MigrationCheck) {
 		return fmt.Errorf("app manifest: migration_check must be %q or %q", MigrationCheckPolicyWarn, MigrationCheckPolicyBlock)
+	}
+	if !ValidAPIChangePolicy(m.APIChangeCheck) {
+		return fmt.Errorf("app manifest: api_change_check must be %q or %q", APIChangePolicyWarn, APIChangePolicyBlock)
 	}
 	if !ValidReleasePolicy(m.ReleasePolicy) {
 		return fmt.Errorf("app manifest: release_policy must be %q, %q or %q", ReleasePolicySafe, ReleasePolicyFast, ReleasePolicyImmediate)

@@ -503,6 +503,7 @@ touch them. The tables below map each earlier name.
 | `gregale deploy resume` | `gregale release resume` |
 | `gregale deploy retry` | `gregale release attempt retry` |
 | `gregale deploy status` | `gregale release attempt get` |
+| `gregale deployment api-changes` | `gregale release api-changes` |
 | `gregale deployment diagnose` | `gregale release diagnose` |
 | `gregale deployment diff` | `gregale release diff` |
 | `gregale deployment event-check` | `gregale release event check` |

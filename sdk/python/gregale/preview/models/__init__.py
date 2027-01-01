@@ -335,6 +335,12 @@ from .analytics_settings import AnalyticsSettings
 from .anonymous_session_request import AnonymousSessionRequest
 from .anonymous_session_response import AnonymousSessionResponse
 from .answer_agent_input_body import AnswerAgentInputBody
+from .api_caller import APICaller
+from .api_change import APIChange
+from .api_changes import APIChanges
+from .api_changes_callers_status import APIChangesCallersStatus
+from .api_changes_policy import APIChangesPolicy
+from .api_changes_status import APIChangesStatus
 from .api_consumer_billing_invoice_progress import APIConsumerBillingInvoiceProgress
 from .api_consumer_billing_invoice_progress_payment_status import APIConsumerBillingInvoiceProgressPaymentStatus
 from .api_consumer_billing_policy_response import APIConsumerBillingPolicyResponse
@@ -402,6 +408,7 @@ from .api_key_response_role import APIKeyResponseRole
 from .api_key_response_scopes_item import APIKeyResponseScopesItem
 from .api_key_response_status import APIKeyResponseStatus
 from .api_monetization_funnel_response import APIMonetizationFunnelResponse
+from .api_route_callers import APIRouteCallers
 from .api_sandbox_approval_check import APISandboxApprovalCheck
 from .api_sandbox_approval_check_stale_reason import APISandboxApprovalCheckStaleReason
 from .api_sandbox_approval_check_verdict import APISandboxApprovalCheckVerdict
@@ -569,6 +576,7 @@ from .app_log_drain_response import AppLogDrainResponse
 from .app_log_drain_response_auth_header_masked import AppLogDrainResponseAuthHeaderMasked
 from .app_log_drain_response_kind import AppLogDrainResponseKind
 from .app_manifest import AppManifest
+from .app_manifest_api_change_check import AppManifestApiChangeCheck
 from .app_manifest_crawler_policy import AppManifestCrawlerPolicy
 from .app_manifest_env import AppManifestEnv
 from .app_manifest_env_secrets import AppManifestEnvSecrets
@@ -646,6 +654,7 @@ from .app_resource_inventory_response import AppResourceInventoryResponse
 from .app_resource_inventory_response_kind import AppResourceInventoryResponseKind
 from .app_resource_inventory_response_schema_version import AppResourceInventoryResponseSchemaVersion
 from .app_response import AppResponse
+from .app_response_api_change_check import AppResponseApiChangeCheck
 from .app_response_app_protocol import AppResponseAppProtocol
 from .app_response_consumer_auth_mode import AppResponseConsumerAuthMode
 from .app_response_cpu_millicores import AppResponseCpuMillicores
@@ -9178,6 +9187,9 @@ from .update_api_consumer_plan_limits_request_route_limits import UpdateAPIConsu
 from .update_app_log_drain_request import UpdateAppLogDrainRequest
 from .update_app_log_drain_request_kind import UpdateAppLogDrainRequestKind
 from .update_app_request import UpdateAppRequest
+from .update_app_request_api_change_check_type_1 import UpdateAppRequestApiChangeCheckType1
+from .update_app_request_api_change_check_type_2_type_1 import UpdateAppRequestApiChangeCheckType2Type1
+from .update_app_request_api_change_check_type_3_type_1 import UpdateAppRequestApiChangeCheckType3Type1
 from .update_app_request_app_protocol import UpdateAppRequestAppProtocol
 from .update_app_request_consumer_auth_mode_type_1 import UpdateAppRequestConsumerAuthModeType1
 from .update_app_request_consumer_auth_mode_type_2_type_1 import UpdateAppRequestConsumerAuthModeType2Type1
@@ -9957,6 +9969,12 @@ __all__ = (
     "AnonymousSessionRequest",
     "AnonymousSessionResponse",
     "AnswerAgentInputBody",
+    "APICaller",
+    "APIChange",
+    "APIChanges",
+    "APIChangesCallersStatus",
+    "APIChangesPolicy",
+    "APIChangesStatus",
     "APIConsumerBillingInvoiceProgress",
     "APIConsumerBillingInvoiceProgressPaymentStatus",
     "APIConsumerBillingPolicyResponse",
@@ -10024,6 +10042,7 @@ __all__ = (
     "APIKeyResponseScopesItem",
     "APIKeyResponseStatus",
     "APIMonetizationFunnelResponse",
+    "APIRouteCallers",
     "APISandboxApprovalCheck",
     "APISandboxApprovalChecksResponse",
     "APISandboxApprovalChecksResponseAvailability",
@@ -10286,6 +10305,7 @@ __all__ = (
     "ApplyResponse",
     "ApplyResponseAppsItem",
     "AppManifest",
+    "AppManifestApiChangeCheck",
     "AppManifestCrawlerPolicy",
     "AppManifestEnv",
     "AppManifestEnvSecrets",
@@ -10363,6 +10383,7 @@ __all__ = (
     "AppResourceInventoryResponseKind",
     "AppResourceInventoryResponseSchemaVersion",
     "AppResponse",
+    "AppResponseApiChangeCheck",
     "AppResponseAppProtocol",
     "AppResponseConsumerAuthMode",
     "AppResponseCpuMillicores",
@@ -18374,6 +18395,9 @@ __all__ = (
     "UpdateAppLogDrainRequest",
     "UpdateAppLogDrainRequestKind",
     "UpdateAppRequest",
+    "UpdateAppRequestApiChangeCheckType1",
+    "UpdateAppRequestApiChangeCheckType2Type1",
+    "UpdateAppRequestApiChangeCheckType3Type1",
     "UpdateAppRequestAppProtocol",
     "UpdateAppRequestConsumerAuthModeType1",
     "UpdateAppRequestConsumerAuthModeType2Type1",

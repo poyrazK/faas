@@ -1219,6 +1219,9 @@ const (
 	// CodeMigrationRisks means the app blocks risky SQL migrations and the
 	// source brings one (ADR-20261227090000).
 	CodeMigrationRisks = "migration_risks_found"
+	// CodeAPIChanges means the app blocks API changes that break clients and
+	// the source's OpenAPI document brings one (ADR-20270101120000).
+	CodeAPIChanges = "api_changes_found"
 	// CodeReleaseNotesCommitsUnavailable means a summary was asked for a release
 	// with no earlier release, or whose commits could not be read.
 	CodeReleaseNotesCommitsUnavailable = "release_notes_commits_unavailable"
@@ -3568,6 +3571,22 @@ func ErrPlanLimitBuildMinutes(l Limits, usedMinutes int) *Problem {
 		fmt.Sprintf("%s plan includes %d build minutes a month; this month's builds used %d. Builds resume on the 1st (UTC) or after an upgrade; deploying a prebuilt image still works.", l.Plan, l.BuildMinutesPerMonth, usedMinutes)).
 		WithLimit(int64(l.BuildMinutesPerMonth), int64(usedMinutes)).
 		WithDocs(docsBase + "/plans#builds")
+}
+
+// ErrAPIChanges refuses a deploy whose app blocks breaking API changes.
+func ErrAPIChanges(changes []APIChange, total int) *Problem {
+	const shown = 5
+	var detail strings.Builder
+	fmt.Fprintf(&detail, "The OpenAPI document breaks clients of the release that is serving (%d change(s) found), and this app blocks that:", total)
+	for _, change := range changes[:min(len(changes), shown)] {
+		fmt.Fprintf(&detail, " %s;", change.Summary)
+	}
+	if total > shown {
+		fmt.Fprintf(&detail, " and %d more;", total-shown)
+	}
+	return NewProblem(http.StatusUnprocessableEntity, CodeAPIChanges, "Breaking API changes", strings.TrimSuffix(detail.String(), ";")+".").
+		WithHint("Keep the old operation or field beside the new one until clients have moved, or deploy with --accept-api-changes (accept_api_changes in the API).").
+		WithDocs(docsBase + "/api-change-check")
 }
 
 // ErrMigrationRisks refuses a deploy whose app blocks risky migrations.

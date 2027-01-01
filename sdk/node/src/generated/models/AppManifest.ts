@@ -171,6 +171,10 @@ export type AppManifest = {
    */
   migration_check?: 'warn' | 'block';
   /**
+   * Preview. The API change check of new deploys: warn reports API changes that break clients, block refuses them.
+   */
+  api_change_check?: 'warn' | 'block';
+  /**
    * Effective default rollout for production releases.
    */
   release_policy?: 'safe' | 'fast' | 'immediate';

@@ -31,6 +31,7 @@ type contractTestStore interface {
 	state.VisualCheckStore
 	state.ReleaseNotesDeliveryStore
 	state.MigrationCheckStore
+	state.APIChangeStore
 	state.OldTabReleaseStore
 	state.ReleaseReportStore
 	state.RollbackOutcomeStore

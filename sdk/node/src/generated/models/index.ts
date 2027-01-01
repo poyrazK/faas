@@ -57,6 +57,9 @@ export type { AITaskRolloutReview } from './AITaskRolloutReview.js';
 export type { AITaskStudy } from './AITaskStudy.js';
 export type { AITaskStudyID } from './AITaskStudyID.js';
 export type { AITaskStudyList } from './AITaskStudyList.js';
+export type { APICaller } from './APICaller.js';
+export type { APIChange } from './APIChange.js';
+export type { APIChanges } from './APIChanges.js';
 export type { APIConsumerBillingInvoiceProgress } from './APIConsumerBillingInvoiceProgress.js';
 export type { APIConsumerBillingPolicyResponse } from './APIConsumerBillingPolicyResponse.js';
 export type { APIConsumerBillingProgressResponse } from './APIConsumerBillingProgressResponse.js';
@@ -106,6 +109,7 @@ export type { APIConsumerUsageWaiverResponse } from './APIConsumerUsageWaiverRes
 export type { APIKeyExportResponse } from './APIKeyExportResponse.js';
 export type { APIKeyResponse } from './APIKeyResponse.js';
 export type { APIMonetizationFunnelResponse } from './APIMonetizationFunnelResponse.js';
+export type { APIRouteCallers } from './APIRouteCallers.js';
 export type { APISandboxApprovalCheck } from './APISandboxApprovalCheck.js';
 export type { APISandboxApprovalChecksResponse } from './APISandboxApprovalChecksResponse.js';
 export type { APISandboxComparisonBaseline } from './APISandboxComparisonBaseline.js';

@@ -2357,6 +2357,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "visual_check.go"),            // ADR-20261229210000
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes_delivery.go"),  // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "migration_check.go"),         // ADR-20261227090000
+		filepath.Join(root, "pkg/apid/apidserver", "api_changes.go"),             // ADR-20270101120000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -3167,6 +3168,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "visual_check.go"),
 		filepath.Join(root, "pkg", "api", "release_notes_delivery.go"),
 		filepath.Join(root, "pkg", "api", "migration_check.go"),
+		filepath.Join(root, "pkg", "api", "api_changes.go"),
 		filepath.Join(root, "pkg", "api", "release_report.go"),
 		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_activations.go"),

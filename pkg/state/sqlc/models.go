@@ -4250,6 +4250,13 @@ type App struct {
 	PreviewCloseRevision              int64
 }
 
+type AppApiDocument struct {
+	AppID     pgtype.UUID
+	Sha256    []byte
+	Body      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type AppApiRoute struct {
 	AccountID     pgtype.UUID
 	AppID         pgtype.UUID
@@ -8061,6 +8068,19 @@ type DeploymentAlias struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+}
+
+type DeploymentApiChange struct {
+	DeploymentID   pgtype.UUID
+	AppID          pgtype.UUID
+	BaselineID     pgtype.UUID
+	Status         string
+	Policy         string
+	Accepted       bool
+	DocumentSha256 []byte
+	DocumentPath   string
+	Findings       []byte
+	CreatedAt      pgtype.Timestamptz
 }
 
 type DeploymentArtifactScan struct {

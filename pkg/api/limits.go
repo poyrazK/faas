@@ -16141,6 +16141,16 @@ const (
 	MigrationCheckMaxTotalBytes = 2 << 20
 	MigrationCheckMaxListed     = 50
 	MigrationCheckTimeoutSecs   = 20
+	// API change check (ADR-20270101120000): the OpenAPI document it reads, how
+	// long it may delay a deploy, the paths and customers it lists, the
+	// telemetry rows one answer reads, and how far back callers are counted
+	// (less when the plan keeps less).
+	APIChangeMaxDocumentBytes = 2 << 20
+	APIChangeTimeoutSecs      = 20
+	APIChangeMaxListed        = 50
+	APIChangeMaxCallers       = 20
+	APIChangeMaxCallRows      = 5000
+	APIChangeCallerDays       = 14
 	// Release report (ADR-20261225200000): the days one report covers, the
 	// releases it reads over twice that time, and the query's time limit.
 	ReleaseReportDaysDefault      = 30

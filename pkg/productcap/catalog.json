@@ -645,6 +645,30 @@
       "parent": "alerts"
     },
     {
+      "id": "api-change-check",
+      "name": "API change check",
+      "category": "delivery",
+      "description": "Show the API changes of a deploy that break clients and which customers called them lately, or refuse the deploy.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/api-change-check",
+      "acceptance_test": "pkg/apid/apidserver/api_changes_test.go::TestAPIChangesAPI",
+      "routes": [
+        "/v1/deployments/{}/api-changes"
+      ],
+      "cli": [
+        "deployment api-changes"
+      ],
+      "settings": [
+        "app.api_change_check"
+      ]
+    },
+    {
       "id": "api-consumers",
       "name": "API consumers",
       "category": "account",

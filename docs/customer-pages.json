@@ -124,6 +124,7 @@
     {"path": "release-command-failures", "source": "docs/release-command-failures.md"},
     {"path": "releases-diff", "source": "docs/releases-diff.md"},
     {"path": "migration-check", "source": "docs/migration-check.md"},
+    {"path": "api-change-check", "source": "docs/api-change-check.md"},
     {"path": "release-notes", "source": "docs/release-notes.md"},
     {"path": "release-report", "source": "docs/release-report.md"},
     {"path": "visual-checks", "source": "docs/visual-checks.md"},

@@ -65,6 +65,10 @@ export type SourceTarballDeployRequest = {
    */
   accept_migration_risks?: boolean;
   /**
+   * Preview. Deploy although the app's api_change_check is block and the source brings API changes that break clients.
+   */
+  accept_api_changes?: boolean;
+  /**
    * Release this source tarball to production while a deploy freeze is active; the reason is audited.
    */
   override_freeze?: string;

@@ -1258,6 +1258,9 @@ type UpdateAppRequest struct {
 	// MigrationCheck is what a deploy does about risky new SQL migrations:
 	// "warn" or "block".
 	MigrationCheck *string `json:"migration_check,omitempty"`
+	// APIChangeCheck is what a deploy does about changes that break its API clients:
+	// "warn" or "block".
+	APIChangeCheck *string `json:"api_change_check,omitempty"`
 	// ReleasePolicy (ADR-1446) replaces the app's default rollout for
 	// production releases: "safe" or "immediate".
 	ReleasePolicy *string `json:"release_policy,omitempty"`
@@ -2429,6 +2432,7 @@ type AppResponse struct {
 	RevisionPinTTLSeconds        int    `json:"revision_pin_ttl_seconds"`
 	OldTabProtection             bool   `json:"old_tab_protection"`
 	MigrationCheck               string `json:"migration_check"`
+	APIChangeCheck               string `json:"api_change_check"`
 	// ReleasePolicy is the effective default rollout for production
 	// releases (ADR-1446): "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy"`
@@ -8198,7 +8202,10 @@ type SourceRefDeployRequest struct {
 	MCPTaskMigrationOverride bool              `json:"mcp_task_migration_override,omitempty"`
 	// AcceptMigrationRisks deploys although the app blocks risky migrations
 	// (ADR-20261227090000).
-	AcceptMigrationRisks   bool                   `json:"accept_migration_risks,omitempty"`
+	AcceptMigrationRisks bool `json:"accept_migration_risks,omitempty"`
+	// AcceptAPIChanges deploys although the app blocks breaking API changes
+	// (ADR-20270101120000).
+	AcceptAPIChanges       bool                   `json:"accept_api_changes,omitempty"`
 	RollbackOn5xx          *bool                  `json:"rollback_on_5xx,omitempty"`
 	DisableStartupCPUBoost *bool                  `json:"disable_startup_cpu_boost,omitempty"`
 	Healthcheck            *DeploymentHealthcheck `json:"healthcheck,omitempty"`
@@ -8224,6 +8231,8 @@ type SourceTarballDeployRequest struct {
 	MCPTaskMigrationOverride bool   `json:"mcp_task_migration_override,omitempty"`
 	// AcceptMigrationRisks is SourceRefDeployRequest.AcceptMigrationRisks.
 	AcceptMigrationRisks bool `json:"accept_migration_risks,omitempty"`
+	// AcceptAPIChanges is SourceRefDeployRequest.AcceptAPIChanges.
+	AcceptAPIChanges bool `json:"accept_api_changes,omitempty"`
 	// Annotation fields (issue #977 / ADR-116). All four are
 	// optional; the CLI's zero-config path auto-captures
 	// DeployedBy from `git config user.name` when in a repo (see

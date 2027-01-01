@@ -224,7 +224,7 @@ const (
 // silently drop valid inputs like `--ram 0` or `--idle -1`.
 func cmdApp(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> [--env SLUG] [--visibility public|internal] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--spare-instances N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--function-concurrency N] [--revision-pin-ttl DURATION] [--old-tab-protection[=true|false]] [--migration-check warn|block] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--concurrency] [--require-authn] [--no-require-authn] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode optional|required] [--platform-tenant-required|--no-platform-tenant-required] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--release-policy safe|fast|immediate] [--release-probe-paths PATH,PATH] [--pre-auth off|observe|enforce] [--pre-auth-rps N] [--pre-auth-burst N] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--public-auth open|bearer|basic|ip_allowlist|internal_only] [--ip-allowlist CIDR (repeatable)] [--basic-user USER --basic-pass PASS] [--app-protocol http1|http2|grpc]", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> [--env SLUG] [--visibility public|internal] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--spare-instances N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--function-concurrency N] [--revision-pin-ttl DURATION] [--old-tab-protection[=true|false]] [--migration-check warn|block] [--api-change-check warn|block] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--concurrency] [--require-authn] [--no-require-authn] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode optional|required] [--platform-tenant-required|--no-platform-tenant-required] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--release-policy safe|fast|immediate] [--release-probe-paths PATH,PATH] [--pre-auth off|observe|enforce] [--pre-auth-rps N] [--pre-auth-burst N] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--public-auth open|bearer|basic|ip_allowlist|internal_only] [--ip-allowlist CIDR (repeatable)] [--basic-user USER --basic-pass PASS] [--app-protocol http1|http2|grpc]", "apps")
 		return 1
 	}
 	slug := args[0]
@@ -252,6 +252,7 @@ func cmdApp(args []string) int {
 	idle := fs.Int("idle", 0, "update idle timeout (seconds)")
 	revisionPinTTL := fs.Duration("revision-pin-ttl", 0, "revision pin lifetime (0 disables; whole seconds, maximum 168h)")
 	migrationCheck := fs.String("migration-check", "", "preview: what a deploy does about SQL migrations that break the serving release: warn or block")
+	apiChangeCheck := fs.String("api-change-check", "", "preview: what a deploy does about API changes that break clients: warn or block")
 	oldTabProtection := fs.Bool("old-tab-protection", false, "preview: browser tabs opened before a deploy keep loading their release's files for 24h, or --revision-pin-ttl")
 	requestTimeout := fs.Int("request-timeout", 0, "per-app request timeout in seconds (0 = plan default, max 30)")
 	functionConcurrency := fs.Int("function-concurrency", 0, "requests one Node/Python function worker serves at once (0 = one; applies from the next deploy)")
@@ -481,6 +482,12 @@ func cmdApp(args []string) int {
 			return printErr("Invalid --migration-check", fmt.Errorf("must be warn or block; got %q", *migrationCheck))
 		}
 		req.MigrationCheck = migrationCheck
+	}
+	if explicit["api-change-check"] {
+		if *apiChangeCheck == "" || !api.ValidAPIChangePolicy(*apiChangeCheck) {
+			return printErr("Invalid --api-change-check", fmt.Errorf("must be warn or block; got %q", *apiChangeCheck))
+		}
+		req.APIChangeCheck = apiChangeCheck
 	}
 	if explicit["old-tab-protection"] {
 		req.OldTabProtection = oldTabProtection
@@ -2535,6 +2542,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	var queueCanaryBindings stringListFlag
 	fs.Var(&queueCanaryBindings, "queue-canary-binding", "declare safe handler-completion support for a manifest push HTTP binding (repeatable; this deployment only)")
 	acceptMigrationRisks := fs.Bool("accept-migration-risks", false, "preview: deploy although the app blocks risky SQL migrations")
+	acceptAPIChanges := fs.Bool("accept-api-changes", false, "preview: deploy although the app blocks API changes that break clients")
 	mcpTaskMigrationOverride := fs.Bool("mcp-task-migration-override", false, "allow this deployment to replace incompatible MCP task workers once")
 	overrideFreeze := fs.String("override-freeze", "", "release to production during a deploy freeze; the reason is audited (ADR-20261019071733)")
 	releaseAtFlag := fs.String("at", "", "build now and start the production rollout at this time; freezes are checked then")
@@ -2943,6 +2951,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	if *acceptMigrationRisks && (*diff || *simplePlan || *githubSnippet || *image != "") {
 		return printErr("Invalid flags", errors.New("--accept-migration-risks needs a source deploy of one app; it cannot be used with preview, --plan, --github, or --image"))
+	}
+	if *acceptAPIChanges && (*diff || *simplePlan || *githubSnippet || *image != "") {
+		return printErr("Invalid flags", errors.New("--accept-api-changes needs a source deploy of one app; it cannot be used with preview, --plan, --github, or --image"))
 	}
 	// Resolve one environment for preview and deployment. The single-app
 	// diff engine cannot compare named environments, so refuse that target
@@ -3486,7 +3497,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			DeployedBy: resolveDeployedBy(*deployedBy), PRNumber: *prNumber,
 			TrafficPercent: *trafficPercent, CanaryPreset: *canaryPreset,
 			CanaryStages: *canaryStages, CanaryAudience: audienceFlags.who, CanaryAudienceFor: audienceFlags.duration, Environment: *environment, RollbackOn5xx: rollbackOn5xxPtr, DisableStartupCPUBoost: disableStartupCPUBoostPtr, Healthcheck: healthcheck, NoTriggers: *noTriggers, RequireAuthn: requireAuthnPtr, PlatformTenantRequired: platformTenantRequiredPtr, PublicAuth: publicAuthPtr,
-			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks, OverrideFreeze: *overrideFreeze,
+			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks, AcceptAPIChanges: *acceptAPIChanges, OverrideFreeze: *overrideFreeze,
 			ReleaseAt: releaseAt, ReleaseNotify: releaseNotify,
 		}
 		refKey, keyErr := deployIdempotencyKey(*idempotencyKey, refIntent)
@@ -3519,7 +3530,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			PRNumber:                 *prNumber,
 			TrafficPercent:           optTrafficPercent(*trafficPercent),
 			Canary:                   canarySpec,
-			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks,
+			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks, AcceptAPIChanges: *acceptAPIChanges,
 			RollbackOn5xx:          rollbackOn5xxPtr,
 			DisableStartupCPUBoost: disableStartupCPUBoostPtr, Healthcheck: healthcheck,
 			OverrideFreeze: *overrideFreeze, ReleaseAt: releaseAt, ReleaseNotify: releaseNotify,
@@ -4467,7 +4478,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		DeployedBy: resolveDeployedBy(*deployedBy), PRNumber: *prNumber,
 		TrafficPercent: *trafficPercent, CanaryPreset: *canaryPreset,
 		CanaryStages: *canaryStages, CanaryAudience: audienceFlags.who, CanaryAudienceFor: audienceFlags.duration, Environment: *environment, RollbackOn5xx: rollbackOn5xxPtr, DisableStartupCPUBoost: disableStartupCPUBoostPtr,
-		MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks, Healthcheck: healthcheck, ReadinessProbe: readiness, NoTriggers: *noTriggers,
+		MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks, AcceptAPIChanges: *acceptAPIChanges, Healthcheck: healthcheck, ReadinessProbe: readiness, NoTriggers: *noTriggers,
 		ProjectSlug: *projectSlug, DeployOnly: *deployOnly, DeployExclude: *deployExclude, OverrideFreeze: *overrideFreeze,
 		ReleaseAt: releaseAt, ReleaseNotify: releaseNotify, LocalImages: *localImages,
 	}
@@ -5226,7 +5237,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			DisableStartupCPUBoost: disableStartupCPUBoostPtr, Healthcheck: healthcheck,
 			NoTriggers:               *noTriggers,
 			Companions:               sidecarDefs,
-			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks,
+			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks, AcceptAPIChanges: *acceptAPIChanges,
 			OverrideEnv:    execution.overrideEnv,
 			LivenessProbe:  execution.livenessProbe,
 			ReadinessProbe: readiness,
@@ -5329,6 +5340,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		if developerSync == nil {
 			warnMigrationRisks(ctx, client, dep.ID)
+			warnAPIChanges(ctx, client, dep.ID)
 		}
 		if execution.untilDevPatched != nil && dep.DevPatch != nil && dep.DevPatch.BuildDeferredUntil != nil {
 			if code, handled := execution.untilDevPatched(ctx, dep); handled {

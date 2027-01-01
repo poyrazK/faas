@@ -2390,6 +2390,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/apps/{slug}/release-notes-delivery":                         "SetReleaseNotesDelivery",
 	"DELETE /v1/apps/{slug}/release-notes-delivery":                      "DeleteReleaseNotesDelivery",
 	"GET /v1/deployments/{id}/migration-check":                           "GetMigrationCheck",
+	"GET /v1/deployments/{id}/api-changes":                               "GetAPIChanges",
 	"GET /v1/deployments/{id}/release-notes":                             "GetReleaseNotes",
 	"GET /v1/apps/{slug}/visual-check":                                   "GetVisualCheckSettings",
 	"PUT /v1/apps/{slug}/visual-check":                                   "SetVisualCheckSettings",
