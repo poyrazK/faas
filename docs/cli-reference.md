@@ -4075,6 +4075,20 @@ Show a project and its workloads
 
 `gregale project get <slug>`
 
+### project create
+
+Create an empty project without deploying
+
+`gregale project create <slug>`
+
+Examples:
+
+```sh
+gregale project create my-site
+```
+
+A first deploy creates its project too; create one ahead of it to count a website&#39;s visitors or to set the project up first.
+
 ### project update
 
 Update repository or production branch
@@ -22028,6 +22042,52 @@ Delete an export destination; nothing more is sent to it
 | `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
 | `--env <slug>` | named environment (default production) (also --environment) |  |
 
+### insight setup
+
+Set up visitor analytics on a website and print the page snippet
+
+`gregale insight setup [--project <slug>] [--env <slug>] --origin <ORIGIN>... [--event <NAME>]... [--property <KEY>]... [--key-name <NAME>] [--wait <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug, created when it does not exist (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--origin <ORIGIN>` | page origin such as https://shop.example (repeatable, 1 to 10) | required |
+| `--event <NAME>` | another event name your pages will send (repeatable) |  |
+| `--property <KEY>` | another property key your events will carry (repeatable) |  |
+| `--key-name <NAME>` | name of the browser key (default website) |  |
+| `--wait <DURATION>` | wait this long for the first event (default 10m in a terminal, else 0) |  |
+
+Examples:
+
+```sh
+gregale insight setup --project my-site --origin https://shop.example
+gregale insight setup --project my-site --origin https://shop.example --event signup --property plan
+```
+
+Creates the project when it does not exist, registers page_viewed and your event names, creates a browser key and prints a script for your pages. In a terminal it then waits for the first event. Running it again changes nothing that is already set up.
+
+### insight suggest
+
+Suggest a first funnel and retention report from your events
+
+`gregale insight suggest [--project <slug>] [--env <slug>] [--save]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--save` | save both as starter-funnel and starter-retention |  |
+
+Examples:
+
+```sh
+gregale insight suggest --project my-site
+gregale insight suggest --project my-site --save
+```
+
+Reads the events of the last 7 days and orders the funnel from the most to the least common one. Request events are left out.
+
 ### insight cohorts
 
 Save customer cohorts that flag rules can target
@@ -25386,10 +25446,11 @@ If it stops halfway, run the same command again.
 
 Bring an agent&#39;s files up to the newest starter and keep your changes
 
-`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+`gregale agent update [--app <NAME>] [--path <DIR>] [--dry-run] [--replace-changed]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--app <NAME>` | an agent that Gregale deployed itself |  |
 | `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
 | `--dry-run` | show what would change and change nothing |  |
 | `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
@@ -25402,6 +25463,8 @@ gregale agent update --path ./support
 ```
 
 Works on files only. Deploy the agent afterwards.
+
+An agent that Gregale deployed itself, made from a website&#39;s address, has no files here. Name it with --app, and Gregale deploys the newest starter to it.
 
 agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
 

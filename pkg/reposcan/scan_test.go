@@ -52,7 +52,7 @@ func TestScan_RootFloorUsesFrameworkProfile(t *testing.T) {
 				"go.mod":  &fstest.MapFile{Data: []byte("module example.com/app\n\ngo 1.24\n")},
 				"main.go": &fstest.MapFile{Data: []byte("package main\n")},
 			},
-			wantClass: ClassHTTP, wantCmd: "go run .", wantShell: true,
+			wantClass: ClassHTTP, // the build's ./out starts, not the local `go run .`
 		},
 		{
 			name: "function-shaped node source",

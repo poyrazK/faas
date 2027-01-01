@@ -132,6 +132,65 @@ func (q *Queries) AnswerNeeds(ctx context.Context, db DBTX, arg AnswerNeedsParam
 	return result.RowsAffected(), nil
 }
 
+const answerPackageNeeds = `-- name: AnswerPackageNeeds :execrows
+UPDATE agent_context_needs n
+SET status = 'answered', answer_package = $1, answer_version = $2,
+    answer_path = $3, answered_at = now()
+FROM agent_context_resolutions res
+WHERE res.id = n.resolution_id AND res.root_package_id = $4
+  AND n.account_id = $5 AND n.topic_key = $6 AND n.status = 'open'
+`
+
+type AnswerPackageNeedsParams struct {
+	AnswerPackage string
+	AnswerVersion int32
+	AnswerPath    string
+	PackageID     pgtype.UUID
+	AccountID     pgtype.UUID
+	TopicKey      string
+}
+
+// AnswerNeeds for the needs of one package's runs, any version.
+func (q *Queries) AnswerPackageNeeds(ctx context.Context, db DBTX, arg AnswerPackageNeedsParams) (int64, error) {
+	result, err := db.Exec(ctx, answerPackageNeeds,
+		arg.AnswerPackage,
+		arg.AnswerVersion,
+		arg.AnswerPath,
+		arg.PackageID,
+		arg.AccountID,
+		arg.TopicKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const answeredSuggestions = `-- name: AnsweredSuggestions :many
+SELECT id FROM agent_context_suggestions WHERE state = 'answered' ORDER BY created_at LIMIT $1
+`
+
+// Requests whose fixes are in, for apid to turn into proposals.
+func (q *Queries) AnsweredSuggestions(ctx context.Context, db DBTX, lim int32) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, answeredSuggestions, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const baseRuns = `-- name: BaseRuns :many
 SELECT r.run_key, count(*) OVER ()::int AS total
 FROM agent_context_runs r
@@ -264,6 +323,59 @@ WHERE suite_id = $1 AND state = 'queued'
 func (q *Queries) CancelQueuedSuiteTrials(ctx context.Context, db DBTX, suiteID pgtype.UUID) error {
 	_, err := db.Exec(ctx, cancelQueuedSuiteTrials, suiteID)
 	return err
+}
+
+const capturedTurns = `-- name: CapturedTurns :one
+SELECT count(*)::bigint AS turns,
+  ceil(coalesce(avg(c.input_tokens) FILTER (WHERE c.by_input <= $1::bigint), 0))::bigint AS input_tokens,
+  ceil(coalesce(avg(c.output_tokens) FILTER (WHERE c.by_output <= $1), 0))::bigint AS output_tokens,
+  ceil(coalesce(avg(c.cost_millicents) FILTER (WHERE c.by_cost <= $1), 0))::bigint AS cost_millicents
+FROM (
+  SELECT t.input_tokens, t.output_tokens, t.cost_millicents,
+    row_number() OVER (ORDER BY t.input_tokens DESC) AS by_input,
+    row_number() OVER (ORDER BY t.output_tokens DESC) AS by_output,
+    row_number() OVER (ORDER BY t.cost_millicents DESC) AS by_cost
+  FROM agent_context_resolutions res
+  JOIN agent_context_runs r ON r.resolution_id = res.id
+  JOIN agent_context_turns t ON t.run_id = r.id
+  WHERE res.account_id = $2 AND res.root_package_id = $3 AND res.root_version = $4
+    AND t.content_kept AND t.created_at >= $5::timestamptz) c
+`
+
+type CapturedTurnsParams struct {
+	Largest   int64
+	AccountID pgtype.UUID
+	PackageID pgtype.UUID
+	Version   int32
+	Since     pgtype.Timestamptz
+}
+
+type CapturedTurnsRow struct {
+	Turns          int64
+	InputTokens    int64
+	OutputTokens   int64
+	CostMillicents int64
+}
+
+// How many calls of a root version a test can replay, and what one uses: the
+// mean of the largest calls, as many as a test replays, so a test of any of
+// them uses no more.
+func (q *Queries) CapturedTurns(ctx context.Context, db DBTX, arg CapturedTurnsParams) (CapturedTurnsRow, error) {
+	row := db.QueryRow(ctx, capturedTurns,
+		arg.Largest,
+		arg.AccountID,
+		arg.PackageID,
+		arg.Version,
+		arg.Since,
+	)
+	var i CapturedTurnsRow
+	err := row.Scan(
+		&i.Turns,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CostMillicents,
+	)
+	return i, err
 }
 
 const checkWithInputs = `-- name: CheckWithInputs :one
@@ -855,6 +967,22 @@ type CountRunNeedsParams struct {
 
 func (q *Queries) CountRunNeeds(ctx context.Context, db DBTX, arg CountRunNeedsParams) (int32, error) {
 	row := db.QueryRow(ctx, countRunNeeds, arg.AccountID, arg.RunKey)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSuggestionsSince = `-- name: CountSuggestionsSince :one
+SELECT count(*)::int FROM agent_context_suggestions WHERE account_id = $1 AND created_at >= $2::timestamptz
+`
+
+type CountSuggestionsSinceParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+}
+
+func (q *Queries) CountSuggestionsSince(ctx context.Context, db DBTX, arg CountSuggestionsSinceParams) (int32, error) {
+	row := db.QueryRow(ctx, countSuggestionsSince, arg.AccountID, arg.Since)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -1595,6 +1723,15 @@ func (q *Queries) FinishImageBuild(ctx context.Context, db DBTX, arg FinishImage
 	return result.RowsAffected(), nil
 }
 
+const finishSuggestion = `-- name: FinishSuggestion :exec
+UPDATE agent_context_suggestions SET state = 'done', evidence = '{}', drafts = '[]', finished_at = now() WHERE id = $1
+`
+
+func (q *Queries) FinishSuggestion(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, finishSuggestion, id)
+	return err
+}
+
 const finishSuite = `-- name: FinishSuite :execrows
 UPDATE agent_context_suites SET state = $1, pass = $2, error_code = $3, finished_at = now()
  WHERE id = $4 AND state IN ('pending', 'running')
@@ -2030,6 +2167,40 @@ func (q *Queries) GetSemanticSearch(ctx context.Context, db DBTX, packageID pgty
 		&i.Model,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSuggestion = `-- name: GetSuggestion :one
+SELECT id, account_id, package_id, base_version, integration_id, model, fixes_max, test_samples, failures, questions, evidence, drafts, state, error_code, claimed_until, created_at, finished_at FROM agent_context_suggestions WHERE id = $1 AND package_id = $2
+`
+
+type GetSuggestionParams struct {
+	ID        pgtype.UUID
+	PackageID pgtype.UUID
+}
+
+func (q *Queries) GetSuggestion(ctx context.Context, db DBTX, arg GetSuggestionParams) (AgentContextSuggestion, error) {
+	row := db.QueryRow(ctx, getSuggestion, arg.ID, arg.PackageID)
+	var i AgentContextSuggestion
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.IntegrationID,
+		&i.Model,
+		&i.FixesMax,
+		&i.TestSamples,
+		&i.Failures,
+		&i.Questions,
+		&i.Evidence,
+		&i.Drafts,
+		&i.State,
+		&i.ErrorCode,
+		&i.ClaimedUntil,
+		&i.CreatedAt,
+		&i.FinishedAt,
 	)
 	return i, err
 }
@@ -2840,6 +3011,89 @@ func (q *Queries) InsertProposal(ctx context.Context, db DBTX, arg InsertProposa
 		&i.PullRequestUrl,
 	)
 	return i, err
+}
+
+const insertSuggestion = `-- name: InsertSuggestion :one
+INSERT INTO agent_context_suggestions (account_id, package_id, base_version, integration_id, model, fixes_max, test_samples, failures, questions, evidence)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, account_id, package_id, base_version, integration_id, model, fixes_max, test_samples, failures, questions, evidence, drafts, state, error_code, claimed_until, created_at, finished_at
+`
+
+type InsertSuggestionParams struct {
+	AccountID     pgtype.UUID
+	PackageID     pgtype.UUID
+	BaseVersion   int32
+	IntegrationID pgtype.UUID
+	Model         string
+	FixesMax      int32
+	TestSamples   int32
+	Failures      int32
+	Questions     int32
+	Evidence      []byte
+}
+
+func (q *Queries) InsertSuggestion(ctx context.Context, db DBTX, arg InsertSuggestionParams) (AgentContextSuggestion, error) {
+	row := db.QueryRow(ctx, insertSuggestion,
+		arg.AccountID,
+		arg.PackageID,
+		arg.BaseVersion,
+		arg.IntegrationID,
+		arg.Model,
+		arg.FixesMax,
+		arg.TestSamples,
+		arg.Failures,
+		arg.Questions,
+		arg.Evidence,
+	)
+	var i AgentContextSuggestion
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.IntegrationID,
+		&i.Model,
+		&i.FixesMax,
+		&i.TestSamples,
+		&i.Failures,
+		&i.Questions,
+		&i.Evidence,
+		&i.Drafts,
+		&i.State,
+		&i.ErrorCode,
+		&i.ClaimedUntil,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const insertSuggestionFix = `-- name: InsertSuggestionFix :exec
+INSERT INTO agent_context_suggestion_fixes (suggestion_id, n, proposal_id, reason, run_keys, topics, test_state)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertSuggestionFixParams struct {
+	SuggestionID pgtype.UUID
+	N            int32
+	ProposalID   pgtype.UUID
+	Reason       string
+	RunKeys      []string
+	Topics       []string
+	TestState    string
+}
+
+func (q *Queries) InsertSuggestionFix(ctx context.Context, db DBTX, arg InsertSuggestionFixParams) error {
+	_, err := db.Exec(ctx, insertSuggestionFix,
+		arg.SuggestionID,
+		arg.N,
+		arg.ProposalID,
+		arg.Reason,
+		arg.RunKeys,
+		arg.Topics,
+		arg.TestState,
+	)
+	return err
 }
 
 const insertSuite = `-- name: InsertSuite :one
@@ -3824,6 +4078,52 @@ func (q *Queries) LockAccount(ctx context.Context, db DBTX, accountKey string) e
 	return err
 }
 
+const lockAnsweredSuggestion = `-- name: LockAnsweredSuggestion :one
+SELECT id, account_id, package_id, base_version, integration_id, model, fixes_max, test_samples, failures, questions, evidence, drafts, state, error_code, claimed_until, created_at, finished_at FROM agent_context_suggestions WHERE id = $1 AND state = 'answered' FOR UPDATE SKIP LOCKED
+`
+
+func (q *Queries) LockAnsweredSuggestion(ctx context.Context, db DBTX, id pgtype.UUID) (AgentContextSuggestion, error) {
+	row := db.QueryRow(ctx, lockAnsweredSuggestion, id)
+	var i AgentContextSuggestion
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.IntegrationID,
+		&i.Model,
+		&i.FixesMax,
+		&i.TestSamples,
+		&i.Failures,
+		&i.Questions,
+		&i.Evidence,
+		&i.Drafts,
+		&i.State,
+		&i.ErrorCode,
+		&i.ClaimedUntil,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const moveFix = `-- name: MoveFix :exec
+UPDATE agent_context_suggestion_fixes f SET proposal_id = $1, evaluation_id = NULL, test_error = '',
+  test_state = CASE WHEN s.test_samples > 0 THEN 'waiting' ELSE 'skipped' END
+FROM agent_context_suggestions s WHERE s.id = f.suggestion_id AND f.proposal_id = $2
+`
+
+type MoveFixParams struct {
+	ProposalID    pgtype.UUID
+	OldProposalID pgtype.UUID
+}
+
+// A redrafted fix is a new proposal with a test of its own.
+func (q *Queries) MoveFix(ctx context.Context, db DBTX, arg MoveFixParams) error {
+	_, err := db.Exec(ctx, moveFix, arg.ProposalID, arg.OldProposalID)
+	return err
+}
+
 const needGroups = `-- name: NeedGroups :many
 SELECT topic_key, status,
   (array_agg(topic ORDER BY created_at DESC))[1]::text AS topic,
@@ -3993,6 +4293,17 @@ func (q *Queries) OpenBuild(ctx context.Context, db DBTX, contextID pgtype.UUID)
 		&i.FinishedAt,
 	)
 	return i, err
+}
+
+const openSuggestion = `-- name: OpenSuggestion :one
+SELECT EXISTS (SELECT 1 FROM agent_context_suggestions WHERE package_id = $1 AND state IN ('pending', 'answered'))::boolean
+`
+
+func (q *Queries) OpenSuggestion(ctx context.Context, db DBTX, packageID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, openSuggestion, packageID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const orphanContextImages = `-- name: OrphanContextImages :many
@@ -4172,6 +4483,27 @@ type PinRunContextParams struct {
 func (q *Queries) PinRunContext(ctx context.Context, db DBTX, arg PinRunContextParams) error {
 	_, err := db.Exec(ctx, pinRunContext, arg.VersionID, arg.RunID)
 	return err
+}
+
+const proposalFix = `-- name: ProposalFix :one
+SELECT suggestion_id, n, proposal_id, reason, run_keys, topics, evaluation_id, test_state, test_error FROM agent_context_suggestion_fixes WHERE proposal_id = $1
+`
+
+func (q *Queries) ProposalFix(ctx context.Context, db DBTX, proposalID pgtype.UUID) (AgentContextSuggestionFix, error) {
+	row := db.QueryRow(ctx, proposalFix, proposalID)
+	var i AgentContextSuggestionFix
+	err := row.Scan(
+		&i.SuggestionID,
+		&i.N,
+		&i.ProposalID,
+		&i.Reason,
+		&i.RunKeys,
+		&i.Topics,
+		&i.EvaluationID,
+		&i.TestState,
+		&i.TestError,
+	)
+	return i, err
 }
 
 const proposalVersion = `-- name: ProposalVersion :one
@@ -5183,6 +5515,31 @@ func (q *Queries) SemanticSearchByName(ctx context.Context, db DBTX, arg Semanti
 	return i, err
 }
 
+const setFixTest = `-- name: SetFixTest :execrows
+UPDATE agent_context_suggestion_fixes SET test_state = $1, evaluation_id = $2, test_error = $3
+WHERE proposal_id = $4 AND test_state = 'waiting'
+`
+
+type SetFixTestParams struct {
+	TestState    string
+	EvaluationID pgtype.UUID
+	TestError    string
+	ProposalID   pgtype.UUID
+}
+
+func (q *Queries) SetFixTest(ctx context.Context, db DBTX, arg SetFixTestParams) (int64, error) {
+	result, err := db.Exec(ctx, setFixTest,
+		arg.TestState,
+		arg.EvaluationID,
+		arg.TestError,
+		arg.ProposalID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setGitChecks = `-- name: SetGitChecks :execrows
 
 UPDATE agent_context_git_sources SET checks = $1, updated_at = now() WHERE account_id = $2 AND name = $3
@@ -5303,6 +5660,150 @@ func (q *Queries) StoredBytes(ctx context.Context, db DBTX, accountID pgtype.UUI
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const suggestionFailures = `-- name: SuggestionFailures :many
+
+SELECT f.run_key, f.reason::text AS reason, count(*) OVER ()::bigint AS total, (count(*) FILTER (WHERE f.reason <> '') OVER ())::bigint AS explained
+FROM (
+  SELECT r.run_key, r.last_at, left(CASE WHEN a.id IS NOT NULL AND o.note LIKE 'agent run %' THEN coalesce(a.outcome_message, '') ELSE o.note END, 500) AS reason
+  FROM agent_context_resolutions res
+  JOIN agent_context_runs r ON r.resolution_id = res.id
+  JOIN agent_context_run_outcomes o ON o.run_id = r.id AND o.result = 'failure'
+  LEFT JOIN agent_runs a ON a.account_id = r.account_id
+    AND a.id = CASE WHEN r.run_key ~ '^agent-run:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN substr(r.run_key, 11)::uuid END
+  WHERE res.account_id = $1 AND res.root_package_id = $2 AND res.root_version = $3) f
+ORDER BY (f.reason <> '') DESC, f.last_at DESC, f.run_key LIMIT $4
+`
+
+type SuggestionFailuresParams struct {
+	AccountID pgtype.UUID
+	PackageID pgtype.UUID
+	Version   int32
+	Lim       int32
+}
+
+type SuggestionFailuresRow struct {
+	RunKey    string
+	Reason    string
+	Total     int64
+	Explained int64
+}
+
+// ADR-20261218233807 amendment 15: suggested fixes.
+// The failed runs of one root version, those with a reason first, newest
+// first. An agent run's outcome is recorded without its message, so that is
+// read from the run.
+func (q *Queries) SuggestionFailures(ctx context.Context, db DBTX, arg SuggestionFailuresParams) ([]SuggestionFailuresRow, error) {
+	rows, err := db.Query(ctx, suggestionFailures,
+		arg.AccountID,
+		arg.PackageID,
+		arg.Version,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SuggestionFailuresRow{}
+	for rows.Next() {
+		var i SuggestionFailuresRow
+		if err := rows.Scan(
+			&i.RunKey,
+			&i.Reason,
+			&i.Total,
+			&i.Explained,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const suggestionFixes = `-- name: SuggestionFixes :many
+SELECT suggestion_id, n, proposal_id, reason, run_keys, topics, evaluation_id, test_state, test_error FROM agent_context_suggestion_fixes WHERE suggestion_id = $1 ORDER BY n
+`
+
+func (q *Queries) SuggestionFixes(ctx context.Context, db DBTX, suggestionID pgtype.UUID) ([]AgentContextSuggestionFix, error) {
+	rows, err := db.Query(ctx, suggestionFixes, suggestionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextSuggestionFix{}
+	for rows.Next() {
+		var i AgentContextSuggestionFix
+		if err := rows.Scan(
+			&i.SuggestionID,
+			&i.N,
+			&i.ProposalID,
+			&i.Reason,
+			&i.RunKeys,
+			&i.Topics,
+			&i.EvaluationID,
+			&i.TestState,
+			&i.TestError,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const suggestionNeeds = `-- name: SuggestionNeeds :many
+SELECT n.topic_key, max(n.topic)::text AS topic,
+  (array_agg(n.question ORDER BY n.created_at DESC))[1:3]::text[] AS questions,
+  (array_agg(DISTINCT n.run_key))[1:20]::text[] AS run_keys
+FROM agent_context_needs n JOIN agent_context_resolutions res ON res.id = n.resolution_id
+WHERE n.account_id = $1 AND n.status = 'open' AND res.root_package_id = $2
+GROUP BY n.topic_key ORDER BY count(*) DESC, n.topic_key LIMIT $3
+`
+
+type SuggestionNeedsParams struct {
+	AccountID pgtype.UUID
+	PackageID pgtype.UUID
+	Lim       int32
+}
+
+type SuggestionNeedsRow struct {
+	TopicKey  string
+	Topic     string
+	Questions []string
+	RunKeys   []string
+}
+
+// The open needs of a package's runs, any version, by topic.
+func (q *Queries) SuggestionNeeds(ctx context.Context, db DBTX, arg SuggestionNeedsParams) ([]SuggestionNeedsRow, error) {
+	rows, err := db.Query(ctx, suggestionNeeds, arg.AccountID, arg.PackageID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SuggestionNeedsRow{}
+	for rows.Next() {
+		var i SuggestionNeedsRow
+		if err := rows.Scan(
+			&i.TopicKey,
+			&i.Topic,
+			&i.Questions,
+			&i.RunKeys,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const suiteByID = `-- name: SuiteByID :one
@@ -5627,6 +6128,24 @@ func (q *Queries) SweepRuns(ctx context.Context, db DBTX, arg SweepRunsParams) (
 	return result.RowsAffected(), nil
 }
 
+const sweepSuggestions = `-- name: SweepSuggestions :execrows
+DELETE FROM agent_context_suggestions WHERE id IN (
+  SELECT s.id FROM agent_context_suggestions s WHERE s.finished_at < $1::timestamptz ORDER BY s.finished_at LIMIT $2 FOR UPDATE SKIP LOCKED)
+`
+
+type SweepSuggestionsParams struct {
+	Cutoff pgtype.Timestamptz
+	Batch  int32
+}
+
+func (q *Queries) SweepSuggestions(ctx context.Context, db DBTX, arg SweepSuggestionsParams) (int64, error) {
+	result, err := db.Exec(ctx, sweepSuggestions, arg.Cutoff, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sweepSuites = `-- name: SweepSuites :execrows
 DELETE FROM agent_context_suites WHERE id IN (
   SELECT s.id FROM agent_context_suites s
@@ -5669,6 +6188,67 @@ func (q *Queries) TouchRun(ctx context.Context, db DBTX, arg TouchRunParams) (To
 	var i TouchRunRow
 	err := row.Scan(&i.ID, &i.ResolutionID)
 	return i, err
+}
+
+const untestedFixes = `-- name: UntestedFixes :many
+SELECT f.suggestion_id, f.n, s.account_id, s.integration_id, s.model, s.test_samples, s.base_version, pkg.name AS package_name,
+  p.id AS proposal_id, coalesce(p.version, 0)::int AS version, p.base_version AS proposal_base,
+  coalesce(pkg.live_version, 0)::int AS live_version
+FROM agent_context_suggestion_fixes f
+JOIN agent_context_suggestions s ON s.id = f.suggestion_id
+JOIN agent_context_proposals p ON p.id = f.proposal_id AND p.status = 'ready'
+JOIN agent_context_packages pkg ON pkg.id = p.package_id
+WHERE f.test_state = 'waiting'
+ORDER BY s.created_at, f.n LIMIT $1
+`
+
+type UntestedFixesRow struct {
+	SuggestionID  pgtype.UUID
+	N             int32
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	TestSamples   int32
+	BaseVersion   int32
+	PackageName   string
+	ProposalID    pgtype.UUID
+	Version       int32
+	ProposalBase  int32
+	LiveVersion   int32
+}
+
+// Fixes whose proposal is drafted and whose test has not started.
+func (q *Queries) UntestedFixes(ctx context.Context, db DBTX, lim int32) ([]UntestedFixesRow, error) {
+	rows, err := db.Query(ctx, untestedFixes, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UntestedFixesRow{}
+	for rows.Next() {
+		var i UntestedFixesRow
+		if err := rows.Scan(
+			&i.SuggestionID,
+			&i.N,
+			&i.AccountID,
+			&i.IntegrationID,
+			&i.Model,
+			&i.TestSamples,
+			&i.BaseVersion,
+			&i.PackageName,
+			&i.ProposalID,
+			&i.Version,
+			&i.ProposalBase,
+			&i.LiveVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const unusedCheckPackages = `-- name: UnusedCheckPackages :many
