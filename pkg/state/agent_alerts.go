@@ -49,6 +49,20 @@ type SpendingAgentRun struct {
 	Millicents                int64
 }
 
+// AgentRunScores is the average score of the runs scored in a window, and the
+// lowest of them.
+type AgentRunScores struct {
+	Runs    int
+	Average float64
+	Lowest  []ScoredAgentRun
+}
+
+// ScoredAgentRun is one run of AgentRunScores. Value averages its scores.
+type ScoredAgentRun struct {
+	RunID, AgentName string
+	Value            float64
+}
+
 // AgentScheduleFilter selects agent schedules in (agent, schedule) order.
 type AgentScheduleFilter struct {
 	// AppID and AgentName are optional.
@@ -180,6 +194,10 @@ type AgentAlertStore interface {
 	// AgentRunSpend adds up the model spend of the runs that spent in the
 	// window, and returns up to limit of the dearest.
 	AgentRunSpend(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) (AgentRunSpend, error)
+	// AgentRunScoreAverage averages the runs scored in the window, dev and
+	// test runs apart, and returns up to limit of the lowest. A non-empty
+	// scoreName reads only that score (ADR-20261222121500 amendment 8).
+	AgentRunScoreAverage(ctx context.Context, accountID, appID, agentName, scoreName string, since, until time.Time, limit int) (AgentRunScores, error)
 	// AlertAgentTarget reports whether a rule of the app may watch the agent,
 	// and whether an app declares it: only then can it have a schedule. It
 	// returns ErrNotFound for an agent the rule may not watch.
@@ -329,6 +347,23 @@ func (s *PgStore) AgentRunSpend(ctx context.Context, accountID, appID, agentName
 	return out, nil
 }
 
+// AgentRunScoreAverage runs the sqlc AgentRunScoreAverage query.
+func (s *PgStore) AgentRunScoreAverage(ctx context.Context, accountID, appID, agentName, scoreName string, since, until time.Time, limit int) (AgentRunScores, error) {
+	rows, err := sqlc.New().AgentRunScoreAverage(ctx, s.pool, sqlc.AgentRunScoreAverageParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), AgentName: optionalAgentName(agentName), ScoreName: optionalAgentName(scoreName),
+		Since: pgTimestamptzUTC(since), Until: pgTimestamptzUTC(until), RowLimit: int32(limit),
+	})
+	if err != nil {
+		return AgentRunScores{}, fmt.Errorf("state: average agent run scores: %w", err)
+	}
+	var out AgentRunScores
+	for _, r := range rows {
+		out.Runs, out.Average = int(r.Runs), r.Average
+		out.Lowest = append(out.Lowest, ScoredAgentRun{RunID: pgUUIDString(r.ID), AgentName: r.AgentName, Value: r.Value})
+	}
+	return out, nil
+}
+
 // AlertAgentTarget runs the sqlc AlertAgentTarget query.
 func (s *PgStore) AlertAgentTarget(ctx context.Context, accountID, appID, agentName string) (bool, error) {
 	declared, err := sqlc.New().AlertAgentTarget(ctx, s.pool, sqlc.AlertAgentTargetParams{
@@ -443,7 +478,7 @@ func (s *PgStore) FinishAgentScheduleNotice(ctx context.Context, health AgentSch
 // PruneRetiredAgentScheduleCursors runs the sqlc query of the same name.
 func (s *PgStore) PruneRetiredAgentScheduleCursors(ctx context.Context, idleBefore time.Time) (int64, error) {
 	n, err := sqlc.New().PruneRetiredAgentScheduleCursors(ctx, s.pool, sqlc.PruneRetiredAgentScheduleCursorsParams{
-		AgentPrefix: api.AgentTriggerWorkflowPrefix, IdleBefore: pgTimestamptzUTC(idleBefore)})
+		GeneratedPrefixes: api.GeneratedWorkflowPrefixes(), IdleBefore: pgTimestamptzUTC(idleBefore)})
 	if err != nil {
 		return 0, fmt.Errorf("state: prune retired agent schedules: %w", err)
 	}
@@ -453,7 +488,7 @@ func (s *PgStore) PruneRetiredAgentScheduleCursors(ctx context.Context, idleBefo
 // HoldBlockedAgentScheduleCursors runs the sqlc query of the same name.
 func (s *PgStore) HoldBlockedAgentScheduleCursors(ctx context.Context, now time.Time) (int64, error) {
 	n, err := sqlc.New().HoldBlockedAgentScheduleCursors(ctx, s.pool, sqlc.HoldBlockedAgentScheduleCursorsParams{
-		AgentPrefix: api.AgentTriggerWorkflowPrefix, Now: pgTimestamptzUTC(now)})
+		GeneratedPrefixes: api.GeneratedWorkflowPrefixes(), Now: pgTimestamptzUTC(now)})
 	if err != nil {
 		return 0, fmt.Errorf("state: hold blocked agent schedules: %w", err)
 	}

@@ -68,10 +68,17 @@ const (
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
 	AgentMemory = "agent_memory"
+	// AgentAutoScoring lets a model grade a sample of an agent's runs
+	// (ADR-20261222121500 amendment 8). Off until outboundd grades them.
+	AgentAutoScoring = "agent_auto_scoring"
 	// AgentRunCheckpoints lets agent versions keep a checkpoint before each
 	// model call and runs go back to one (ADR-20261224211500). Off until every
 	// agentd, schedd, vmmd and agent guest runs a release that takes them.
 	AgentRunCheckpoints = "agent_run_checkpoints"
+	// AgentEnvironments lets a harness preset run in the agent's own image
+	// (ADR-20261231150500). Off until every agentd, schedd, vmmd and agent
+	// guest runs a release that supports it.
+	AgentEnvironments = "agent_environments"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
@@ -412,6 +419,15 @@ var catalog = []Spec{
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
+		Key:   AgentAutoScoring,
+		Label: "Automatic agent scoring",
+		Description: "Let agent versions have a model of the account's own grade a sample of their runs, and compare the grades in gradual rollouts. " +
+			"Accounts need agent_run_scores too. Turn it on only after outboundd has FAAS_OUTBOUND_AGENT_SCORING=1: otherwise nothing is graded.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261222121500",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
 		Key:   AgentRunCheckpoints,
 		Label: "Rewind agent runs",
 		Description: "Let agent versions keep a checkpoint before each model call, and runs go back to one. Turn it on only after every agentd, schedd, " +
@@ -419,6 +435,15 @@ var catalog = []Spec{
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224211500",
 		Parent:    AgentRunWorkspaces,
+	},
+	{
+		Key:   AgentEnvironments,
+		Label: "Agent environments",
+		Description: "Let an agent use a harness preset in an image built from its own Dockerfile. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with agent environments: otherwise these runs fail.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261231150500",
+		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
 		Key:   AgentConversationTurns,

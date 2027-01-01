@@ -15,6 +15,10 @@ const FlagEventsMaxBodyBytes = 64 << 10
 const (
 	FlagEventMaxAge  = 24 * time.Hour
 	FlagEventMaxSkew = 5 * time.Minute
+	// AnalyticsClockTolerance is how far a batch's sent_at may be from the
+	// API's clock before the events' times are corrected by the difference:
+	// less than that can be the time the request took.
+	AnalyticsClockTolerance = time.Minute
 	// FlagEventMaxAbsValue bounds an event value (an integer, such as cents).
 	FlagEventMaxAbsValue int64 = 1_000_000_000_000
 )
@@ -475,7 +479,9 @@ type FlagEventsResponse struct {
 	// experiment (ADR 20261119173702 §1).
 	Exposures int               `json:"exposures,omitempty"`
 	Dropped   FlagEventsDropped `json:"dropped"`
-	Month     FlagEventsMonth   `json:"month"`
+	// Month is left out for a browser key: anyone on the page can read the
+	// answer, and the usage is the whole account's.
+	Month FlagEventsMonth `json:"month,omitzero"`
 	// Identities is set when the batch carried identities.
 	Identities *AnalyticsIdentitiesResult `json:"identities,omitempty"`
 	// Profiles is set when the batch changed profiles, through profiles or

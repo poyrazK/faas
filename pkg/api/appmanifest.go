@@ -347,6 +347,10 @@ type AppManifest struct {
 	// OldTabProtection serves browser tabs opened before a deploy from the
 	// release they loaded, for the pin window (ADR-20261225160000).
 	OldTabProtection bool `json:"old_tab_protection,omitempty"`
+	// MigrationCheck is what a deploy does about new SQL migrations that can
+	// break the serving release: "warn" (default) or "block"
+	// (ADR-20261227090000).
+	MigrationCheck string `json:"migration_check,omitempty"`
 	// ReleasePolicy selects how a production release with a serving
 	// predecessor rolls out when the deploy names no rollout policy
 	// (ADR-1446). Empty or "safe" is the adaptive health-gated canary with
@@ -946,6 +950,9 @@ func (m AppManifest) ValidatePlan(plan Plan) error {
 	}
 	if m.OldTabProtection && m.RevisionPinTTLSeconds == 0 {
 		return fmt.Errorf("app manifest: old_tab_protection needs revision_pin_ttl_seconds above 0")
+	}
+	if !ValidMigrationCheckPolicy(m.MigrationCheck) {
+		return fmt.Errorf("app manifest: migration_check must be %q or %q", MigrationCheckPolicyWarn, MigrationCheckPolicyBlock)
 	}
 	if !ValidReleasePolicy(m.ReleasePolicy) {
 		return fmt.Errorf("app manifest: release_policy must be %q, %q or %q", ReleasePolicySafe, ReleasePolicyFast, ReleasePolicyImmediate)

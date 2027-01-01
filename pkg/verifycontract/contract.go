@@ -307,7 +307,7 @@ func (c Contract) Validate() error {
 		var err error
 		switch {
 		case check.HTTP != nil:
-			err = check.HTTP.validate()
+			err = check.HTTP.Validate()
 		case check.MCP != nil:
 			err = check.MCP.validate()
 		case check.SQL != nil:
@@ -346,7 +346,8 @@ func validatePath(path string) error {
 	return nil
 }
 
-func (h HTTPCheck) validate() error {
+// Validate checks the request and what its response must hold.
+func (h HTTPCheck) Validate() error {
 	switch h.EffectiveMethod() {
 	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
@@ -521,6 +522,10 @@ func normalizeYAMLValues(c Contract) Contract {
 	}
 	return c
 }
+
+// JSONCompatible turns a YAML-decoded value, whose maps can have any keys, into
+// one that encoding/json accepts.
+func JSONCompatible(v any) any { return jsonCompatible(v) }
 
 func jsonCompatible(v any) any {
 	switch t := v.(type) {

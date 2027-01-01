@@ -82,6 +82,8 @@ func TestAgentsSection(t *testing.T) {
 		{"too many triggers", oneAgent("    triggers: [{ webhook: a }, { webhook: b }, { webhook: c }, { webhook: d }, { webhook: e }, { webhook: f }]\n"), api.PlanScale, "limit of 5 per agent"},
 		{"over the plan's workflows", oneAgent("    triggers: [{ webhook: a }, { webhook: b }, { webhook: c }, { webhook: d }]\n"), api.PlanHobby, "limit of 3 per app"},
 		{"fan-out", oneAgent("    models: { openai: main, anthropic: second }\n    fanout:\n      variants: [codex, claude-code]\n      test: npm test\n      budget_usd: \"2\"\n      checks: [{ pointer: /ok, equals: true }]\n      pick: judge\n      judge: { instructions: Prefer small patches }\n"), api.PlanPro, ""},
+		{"fan-out retry", oneAgent("    fanout: { count: 2, pick: escalate, retry: fresh }\n"), api.PlanPro, ""},
+		{"fan-out retry side by side", oneAgent("    fanout: { count: 2, retry: fresh }\n"), api.PlanPro, "needs pick: escalate"},
 		{"fan-out over the plan", oneAgent("    fanout: { count: 4 }\n"), api.PlanPro, "limit of 3"},
 		{"fan-out without a size", oneAgent("    fanout: { test: npm test }\n"), api.PlanPro, "set count"},
 		{"fan-out variant without its model", oneAgent("    models: { openai: main }\n    fanout: { variants: [codex, claude-code] }\n"), api.PlanPro, "claude-code needs a model integration"},
@@ -92,6 +94,11 @@ func TestAgentsSection(t *testing.T) {
 		{"rollout of everything", oneAgent("    rollout: { share: 100, runs: 10 }\n"), api.PlanPro, "rollout.share"},
 		{"rollout with too few runs", oneAgent("    rollout: { share: 20, runs: 4 }\n"), api.PlanPro, "rollout.runs"},
 		{"rollout without spend growth", oneAgent("    rollout: { share: 20, runs: 10, max_spend_increase: 0 }\n"), api.PlanPro, "max_spend_increase"},
+		{"scoring", oneAgent("    models: { openai: main }\n    scoring: { model: m, monthly_budget_usd: \"5\", criteria: [{ name: accuracy, rubric: \"Right?\" }] }\n    rollout: { share: 20, runs: 10, max_score_drop: 10 }\n"), api.PlanPro, ""},
+		{"scoring without a budget", oneAgent("    scoring: { model: m, criteria: [{ name: accuracy, rubric: \"Right?\" }] }\n"), api.PlanPro, "monthly_budget_usd is required"},
+		{"scoring without criteria", oneAgent("    scoring: { model: m, monthly_budget_usd: \"5\" }\n"), api.PlanPro, "criteria"},
+		{"score drop without scoring", oneAgent("    rollout: { share: 20, runs: 10, max_score_drop: 10 }\n"), api.PlanPro, "needs scoring"},
+		{"score drop of nothing", oneAgent("    rollout: { share: 20, runs: 10, max_score_drop: 0 }\n"), api.PlanPro, "from 1 to 100"},
 		{"record and keep", oneAgent("    record_content: true\n    keep_workspace: true\n    taint_mode: deny\n"), api.PlanPro, ""},
 		{"checkpoints", oneAgent("    keep_workspace: true\n    checkpoints: true\n"), api.PlanPro, ""},
 		{"checkpoints alone", oneAgent("    checkpoints: true\n"), api.PlanPro, "needs keep_workspace"},
@@ -180,11 +187,14 @@ func TestAgentBuild(t *testing.T) {
 		return "agents:\n  - name: triage\n    harness: " + harness + "\n    prompt: agents/triage.md\n"
 	}
 	for name, tc := range map[string]struct{ yaml, want string }{
-		"build":              {agent("{ build: ./agents/triage, run: [node, agent.mjs] }"), ""},
-		"build and preset":   {agent("{ build: agents/triage, preset: codex, run: [node] }"), "not both"},
-		"build without run":  {agent("{ build: agents/triage }"), "harness.run is required"},
-		"outside the source": {agent("{ build: ../triage, run: [node] }"), "inside the project"},
-		"neither":            {agent("{ run: [node] }"), "harness.preset or harness.build"},
+		"build": {agent("{ build: ./agents/triage, run: [node, agent.mjs] }"), ""},
+		// ADR-20261231150500 §2: the preset runs in the image.
+		"build and preset":         {agent("{ build: agents/triage, preset: codex }"), ""},
+		"outside, with a preset":   {agent("{ build: ../triage, preset: codex }"), "inside the project"},
+		"build and unknown preset": {agent("{ build: agents/triage, preset: aider }"), "is not one of"},
+		"build without run":        {agent("{ build: agents/triage }"), "harness.run is required"},
+		"outside the source":       {agent("{ build: ../triage, run: [node] }"), "inside the project"},
+		"neither":                  {agent("{ run: [node] }"), "harness.preset or harness.build"},
 	} {
 		m, err := gregalemanifest.ParseBytes([]byte(tc.yaml))
 		if err == nil {

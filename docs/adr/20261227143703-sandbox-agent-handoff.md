@@ -352,4 +352,21 @@ without an origin, arrived as plain files and its commits could not come back
 6. **Rejected:** sending a Git credential to the sandbox. The agent there would
    hold access to the repository, and perhaps to others.
 
-Not covered: a directory inside a repository, and `--git=false`.
+Not covered: a directory inside a repository (until amendment 5), and
+`--git=false`.
+
+## Amendment 5 (2026-12-31): a folder inside a repository
+
+Claude Code is often started in a folder of a larger repository. Its files
+arrived there without history, and commits could not come back.
+
+1. **The whole repository goes**, and Claude Code opens in the same folder of it
+   in the sandbox. The record keeps the way from one to the other (`inside`), so
+   the conversation stays with the folder and files and commits go to the top.
+2. **The confirmation says so**, and names `--git=false`, which sends the folder
+   alone as before.
+3. **When only the folder goes:** the repository tracks nothing in it, ignores
+   it, or has the home directory as its top. Sending everything around it is
+   then not what the user means.
+4. `session sync` and `sandbox dev` still sync only the directory they are
+   given.

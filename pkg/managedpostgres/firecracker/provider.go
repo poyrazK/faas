@@ -41,6 +41,8 @@ type Scheduler interface {
 	DatabaseAdmin(ctx context.Context, in *scheddpb.DatabaseAdminRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseAdminResponse, error)
 	DeleteDatabase(ctx context.Context, in *scheddpb.DatabaseRef, opts ...grpc.CallOption) (*scheddpb.DeleteDatabaseResponse, error)
 	SetDatabaseAlwaysOn(ctx context.Context, in *scheddpb.SetDatabaseAlwaysOnRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
+	// WakeDatabase starts a database with its app (compute_start.go).
+	WakeDatabase(ctx context.Context, in *scheddpb.DatabaseRef, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
 	// ParkDatabase suspends a database; only the scale-to-zero prober uses it.
 	ParkDatabase(ctx context.Context, in *scheddpb.DatabaseRef, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
 	RestoreDatabase(ctx context.Context, in *scheddpb.RestoreDatabaseRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
@@ -56,6 +58,10 @@ type Scheduler interface {
 	// the delete grace period's hold (compute_cap.go).
 	HoldDatabase(ctx context.Context, in *scheddpb.HoldDatabaseRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
 	SetDatabaseComputeQuota(ctx context.Context, in *scheddpb.SetDatabaseComputeQuotaRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
+	// SetDatabaseIdleTimeout and DatabaseComputeRuns carry the suspend
+	// timeout and the compute activity (suspend_timeout.go, idle_tail.go).
+	SetDatabaseIdleTimeout(ctx context.Context, in *scheddpb.SetDatabaseIdleTimeoutRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error)
+	DatabaseComputeRuns(ctx context.Context, in *scheddpb.DatabaseUsageRequest, opts ...grpc.CallOption) (*scheddpb.DatabaseComputeRunsResponse, error)
 }
 
 // Verifiers publishes role verifiers to pgproxyd; *dbcreds.VerifierStore

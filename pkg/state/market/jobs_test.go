@@ -38,7 +38,7 @@ func TestJobsSettleFromTheirFinalState(t *testing.T) {
 			if err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
-			if owner, err := s.JobCall(ctx, job); err != nil || owner != call {
+			if owner, err := s.JobCall(ctx, job); err != nil || owner.ID != call {
 				t.Fatalf("attached to %s, %v", owner, err)
 			}
 			if _, err := s.JobCall(ctx, uuid.NewString()); !errors.Is(err, marketstore.ErrNotFound) {
@@ -48,7 +48,7 @@ func TestJobsSettleFromTheirFinalState(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.meters != nil {
-				if err := s.ReportJob(ctx, job, tc.meters); err != nil {
+				if err := s.ReportJob(ctx, job, tc.meters, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -85,17 +85,20 @@ func TestSweepSettlesUnreadJobsAndRepeatsKeepTheFirstCall(t *testing.T) {
 	tm := shop(t, s, perCall(1000), 5000, 5000)
 	first, second, job := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	for _, call := range []string{first, second} {
-		if err := s.Reserve(ctx, call, tm, "", now, time.Minute); err != nil {
+		if err := s.Reserve(ctx, call, tm, "read", now, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		if owner, err := s.JobCall(ctx, job); err != nil || owner != first {
+		if owner, err := s.JobCall(ctx, job); err != nil || owner != (marketstore.ServedCall{ID: first, Tool: "read"}) {
 			t.Fatalf("attached to %s, %v", owner, err)
 		}
 	}
 	if _, err := s.Settle(ctx, second, marketstore.Result{Outcome: market.Platform}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReportJob(ctx, job, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO invocations (id,state) VALUES ($1,'completed')`, job); err != nil {
@@ -129,7 +132,7 @@ func TestARetryTakesTheJobOfACallThatNeverStoredIt(t *testing.T) {
 		if want == "" {
 			want = call
 		}
-		if owner, err := s.JobCall(ctx, job); err != nil || owner != want {
+		if owner, err := s.JobCall(ctx, job); err != nil || owner.ID != want {
 			t.Fatalf("the job serves %s, want %s (%v)", owner, want, err)
 		}
 		return call

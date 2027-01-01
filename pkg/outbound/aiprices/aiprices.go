@@ -149,7 +149,41 @@ func (c *Catalog) Models(provider string) []Entry {
 }
 
 // bedrockRegionPrefixes are cross-region inference profile prefixes.
-var bedrockRegionPrefixes = []string{"us.", "eu.", "apac.", "global.", "jp.", "au.", "ca.", "us-gov."}
+// AWS charges 10% more than the global price for a model kept in one
+// geography and 20% more in GovCloud. A profile with a row of its own has its
+// own price; one without costs the base model's price with that fee, so a cap
+// never under-counts it.
+var bedrockRegionPrefixes = []string{"us.", "eu.", "apac.", "global.", "jp.", "au.", "ca.", "in.", "us-gov."}
+
+// bedrockRegionPercent is what a cross-region profile costs, as a percentage
+// of the global price.
+func bedrockRegionPercent(prefix string) int64 {
+	switch prefix {
+	case "global.":
+		return 100
+	case "us-gov.":
+		return 120
+	}
+	return 110
+}
+
+// scaled is p with its token prices at percent of their value, rounded up; 0
+// and 100 change nothing. Fees per image, minute, second and tool use have no
+// regional price.
+func (p Price) scaled(percent int64) Price {
+	if percent == 0 || percent == 100 {
+		return p
+	}
+	scale := func(v int64) int64 { return (v*percent + 99) / 100 }
+	p.Input, p.CachedInput, p.CacheWrite, p.Output = scale(p.Input), scale(p.CachedInput), scale(p.CacheWrite), scale(p.Output)
+	for _, field := range []**int64{&p.InputImage, &p.OutputImage, &p.InputAudio, &p.CachedInputAudio, &p.OutputAudio} {
+		if *field != nil {
+			v := scale(**field)
+			*field = &v
+		}
+	}
+	return p
+}
 
 // Lookup finds the catalog entry for a provider-reported or path model. It
 // tries the exact name, then the name without a "models/" path prefix, a
@@ -162,7 +196,7 @@ func (c *Catalog) Lookup(provider, model string) (Entry, bool) {
 	if len(prices) == 0 || model == "" {
 		return Entry{}, false
 	}
-	candidates := []string{model}
+	candidates, percent := []string{model}, map[string]int64{}
 	trimmed := strings.TrimPrefix(model, "models/")
 	if strings.HasPrefix(trimmed, "arn:") {
 		trimmed = trimmed[strings.LastIndexByte(trimmed, '/')+1:]
@@ -174,12 +208,13 @@ func (c *Catalog) Lookup(provider, model string) (Entry, bool) {
 		for _, prefix := range bedrockRegionPrefixes {
 			if rest, ok := strings.CutPrefix(trimmed, prefix); ok {
 				candidates = append(candidates, rest)
+				percent[rest] = bedrockRegionPercent(prefix)
 			}
 		}
 	}
 	for _, candidate := range candidates {
 		if price, ok := prices[candidate]; ok {
-			return Entry{Model: candidate, Price: price}, true
+			return Entry{Model: candidate, Price: price.scaled(percent[candidate])}, true
 		}
 	}
 	for _, candidate := range candidates {
@@ -188,7 +223,7 @@ func (c *Catalog) Lookup(provider, model string) (Entry, bool) {
 				continue
 			}
 			if price, ok := prices[candidate[:i]]; ok {
-				return Entry{Model: candidate[:i], Price: price}, true
+				return Entry{Model: candidate[:i], Price: price.scaled(percent[candidate])}, true
 			}
 		}
 	}

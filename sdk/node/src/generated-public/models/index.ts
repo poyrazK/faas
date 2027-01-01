@@ -782,6 +782,7 @@ export type { EdgeRuleWAFAction } from './EdgeRuleWAFAction.js';
 export type { EdgeWAFEmergencyAppResponse } from './EdgeWAFEmergencyAppResponse.js';
 export type { EdgeWAFEmergencyAppRule } from './EdgeWAFEmergencyAppRule.js';
 export type { EdgeWAFExclusionsRequest } from './EdgeWAFExclusionsRequest.js';
+export type { EdgeWAFFieldExclusion } from './EdgeWAFFieldExclusion.js';
 export type { EdgeWAFPromotion } from './EdgeWAFPromotion.js';
 export type { EdgeWAFReviewGroup } from './EdgeWAFReviewGroup.js';
 export type { EdgeWAFReviewResponse } from './EdgeWAFReviewResponse.js';
@@ -2479,6 +2480,9 @@ export type { ReleaseGitHubProductionSmoke } from './ReleaseGitHubProductionSmok
 export type { ReleaseGitHubProductionSmokeAttempt } from './ReleaseGitHubProductionSmokeAttempt.js';
 export type { ReleaseGitHubWorkflowDelivery } from './ReleaseGitHubWorkflowDelivery.js';
 export type { ReleaseNextAction } from './ReleaseNextAction.js';
+export type { ReleaseNotesCommit } from './ReleaseNotesCommit.js';
+export type { ReleaseNotesPullRequest } from './ReleaseNotesPullRequest.js';
+export type { ReleaseNotesReadyWebhookPayload } from './ReleaseNotesReadyWebhookPayload.js';
 export type { ReleaseOutcomeCheck } from './ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './ReleasePerformanceCaptureSource.js';
 export type { ReleasePerformanceCaptureStatus } from './ReleasePerformanceCaptureStatus.js';

@@ -28,8 +28,8 @@ func TestReviewPath(t *testing.T) {
 		"/":                                           "/",
 		"/decade":                                     "/decade",
 	} {
-		if got := reviewPath(in); got != want {
-			t.Errorf("reviewPath(%q) = %q, want %q", in, got, want)
+		if got := api.EdgeWAFReviewPath(in); got != want {
+			t.Errorf("EdgeWAFReviewPath(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

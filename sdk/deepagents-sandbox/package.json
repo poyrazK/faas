@@ -23,7 +23,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test:build": "tsc -p tsconfig.test.json",
-    "test": "npm run test:build && node --test --test-concurrency=1 'dist-test/test/**/*.test.js'"
+    "test": "npm run test:build && node --test --test-concurrency=1 \"dist-test/test/**/*.test.js\""
   },
   "dependencies": {
     "@gregale/sandbox-e2b": "file:../sandbox-e2b"

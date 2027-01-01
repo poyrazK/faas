@@ -83,7 +83,7 @@ func (h *Handler) StartSuiteSession(ctx context.Context, accountID, ref string, 
 	if err != nil {
 		return "", fmt.Errorf("%w: load account: %w", ErrSuiteSessionRetry, err)
 	}
-	if !h.capabilityOn(acct, checkpointsCapability) {
+	if !h.capabilityOn(nil, acct, checkpointsCapability) {
 		return "", errors.New("sandbox checkpoints are not available to this account")
 	}
 	k, err := store.SandboxCheckpoint(ctx, acct.ID, ref)
@@ -100,6 +100,9 @@ func (h *Handler) StartSuiteSession(ctx context.Context, accountID, ref string, 
 		Labels: map[string]string{SuiteTrialLabel: trialKey}}, 0, lifetimeSec)
 	if prob != nil {
 		return "", startProblemErr(prob)
+	}
+	if a.Rules, err = h.startRules(ctx, acct.ID, k.SourceID, true); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrSuiteSessionRetry, err)
 	}
 	sessions, err := store.StartSandboxCheckpoint(ctx, a)
 	if err != nil {

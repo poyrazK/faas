@@ -6206,6 +6206,11 @@ type AppRequestAnalyticsOptions struct {
 	GroupBy string
 	Status  string
 	Compare string
+	// Country (US) or ConsumerID (an API consumer's UUID) keeps only that
+	// country's or consumer's requests; neither goes with the other, with
+	// GroupBy or with the route, method and status filters.
+	Country    string
+	ConsumerID string
 }
 
 // GetAppRequestAnalyticsOpts returns the bounded historical request analytics
@@ -6229,6 +6234,12 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 	if opts.Compare != "" {
 		q.Set("compare", opts.Compare)
 	}
+	if opts.Country != "" {
+		q.Set("country", opts.Country)
+	}
+	if opts.ConsumerID != "" {
+		q.Set("consumer_id", opts.ConsumerID)
+	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
@@ -6250,6 +6261,11 @@ type AppRequestAnalyticsTimeseriesOptions struct {
 	// Bucket is 1h (the default) or 5m; the server answers 5m only for an
 	// ungrouped window of at most six recent hours, else 1h.
 	Bucket string
+	// Country (US) or ConsumerID (an API consumer's UUID) keeps only that
+	// country's or consumer's requests; neither goes with the other, with
+	// GroupBy or with the route, method and status filters.
+	Country    string
+	ConsumerID string
 }
 
 // GetAppRequestAnalyticsTimeseries returns the zero-filled request
@@ -6279,6 +6295,12 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.Bucket != "" {
 		q.Set("bucket", opts.Bucket)
+	}
+	if opts.Country != "" {
+		q.Set("country", opts.Country)
+	}
+	if opts.ConsumerID != "" {
+		q.Set("consumer_id", opts.ConsumerID)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()

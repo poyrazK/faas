@@ -4,7 +4,8 @@
 # production only; off, the preset stays refused.
 #
 # The pins are the linux/amd64 images images.yml built, scanned and promoted
-# to :latest from main 352b9b23e0 (2026-12-14). Pin the linux/amd64 child
+# to :latest: Ubuntu from main 352b9b23e0 (2026-12-14), code interpreter from
+# main 6995372cbd (2026-12-27, patched Wolfi base). Pin the linux/amd64 child
 # manifest, not the index, as release.yml does for agent-base. A node pulls
 # the image on a session's first start (code interpreter 192 MiB, Ubuntu
 # 349 MiB compressed). A release manifest that carries
@@ -19,10 +20,16 @@
 
 # ADR-20261027090013 step 14: preset code-interpreter, Jupyter kernels behind
 # run_code (E2B Code Interpreter).
+# The account flag sandbox_code_interpreter decides who gets it, from the release
+# with that flag on: an older apid opens the preset to every account, so do not
+# turn this on before then.
 faas_sandbox_code_interpreter: false
-faas_sandbox_code_interpreter_image: "ghcr.io/poyrazk/sandbox-code-interpreter@sha256:6abafc7d037b84453386a50147f00c073f1ef4635ab492fcc7e82f306a729748"
+faas_sandbox_code_interpreter_image: "ghcr.io/poyrazk/sandbox-code-interpreter@sha256:d6ab6473d720e66ad0f9c5970325fe3bebfb02e6d7c03d89cbb9908411fa2b8a"
 
 # ADR-20261128180407: preset ubuntu, the glibc sandbox computer.
+# The account flag sandbox_ubuntu decides who gets it, from the release with
+# that flag on: an older apid opens the preset to every account, so do not turn
+# this on before then.
 faas_sandbox_ubuntu: false
 faas_sandbox_ubuntu_image: "ghcr.io/poyrazk/sandbox-ubuntu@sha256:0b1894e4f6a99fea3f5108a1a5939072dc00298cc253eed09603cb5fb3f4b90a"
 
@@ -85,6 +92,12 @@ faas_sandbox_desktop_run_steps: true
 # agent-run node's vmmd runs a release with the step: an older one refuses
 # the whole action (docs/runbooks/SandboxSessionsSwitchOn.md §7).
 faas_sandbox_desktop_run_wait_steps: true
+# ADR-20261215080439 amendment 11: the wait right before a group's screenshot
+# ends once the screen has stopped changing
+# (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS). Off until a run with it has
+# been measured on production; older schedd, vmmd and desktop images wait the
+# whole time (docs/runbooks/SandboxSessionsSwitchOn.md §7).
+faas_sandbox_desktop_run_quiet_waits: false
 # ADR-20261215080439 amendment 8: a one-call desktop run keeps the files it
 # saved in /workspace/outputs for 7 days after its desktop is gone
 # (FAAS_SANDBOX_DESKTOP_RUN_FILES). Renders on only while runs are served.

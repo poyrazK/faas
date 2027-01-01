@@ -26,11 +26,12 @@ type sandboxJobImport struct {
 // (ADR-20261223224611). It sends nothing: the person reviews the file and the
 // notes, and then saves the job with the printed commands.
 func cmdSandboxJobImport(args []string) int {
-	const usage = "usage: gregale sandbox job definition import <name> --file WORKFLOW [--job ID] [--repo OWNER/REPO] [--out PATH]"
+	const usage = "usage: gregale sandbox job definition import <name> --file WORKFLOW [--job ID] [--repo OWNER/REPO] [--secrets PROJECT/ENVIRONMENT] [--out PATH]"
 	flags := newFlagSet("sandbox job definition import", flag.ContinueOnError)
 	file := flags.String("file", "", "GitHub Actions workflow file")
 	job := flags.String("job", "", "job to convert (default the only one)")
 	repo := flags.String("repo", "", "GitHub repository for the printed trigger command")
+	secrets := flags.String("secrets", "", "keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT")
 	out := flags.String("out", "sandbox-job.json", "new job file to write")
 	name, code, ok := parseSavedJobArgs(flags, args, usage)
 	if !ok {
@@ -55,7 +56,7 @@ func cmdSandboxJobImport(args []string) int {
 	if err != nil {
 		return printErr("Could not read the workflow", err)
 	}
-	result, err := actionsimport.Convert(raw, *job)
+	result, err := actionsimport.Convert(raw, *job, *secrets)
 	if err != nil {
 		return printErr("Could not import the workflow", err)
 	}
@@ -94,7 +95,11 @@ func sandboxJobImportCommands(name, repo, out string, result actionsimport.Resul
 		repo = "OWNER/REPO"
 	}
 	job := []string{"gregale", "sandbox", "job"}
-	commands := []string{shellArgs(slices.Concat(job, []string{"definition", "set", name, "--file", out}))}
+	var commands []string
+	for _, secret := range result.Spec.Secrets {
+		commands = append(commands, shellArgs(slices.Concat(job, []string{"secret", "set", secret.Reference, "--from-stdin"})))
+	}
+	commands = append(commands, shellArgs(slices.Concat(job, []string{"definition", "set", name, "--file", out})))
 	if !result.NeedsTrigger {
 		commands = append(commands, shellArgs(slices.Concat(job, []string{"definition", "run", name, "--repo", repo})))
 	}
@@ -116,6 +121,9 @@ func sandboxJobTriggerFlags(t api.SandboxJobTrigger) []string {
 	repeat("--push", t.PushBranches)
 	if t.SkipPullRequests {
 		flags = append(flags, "--no-pull-requests")
+	}
+	if t.AllowSecrets {
+		flags = append(flags, "--allow-secrets")
 	}
 	if t.MergeResult {
 		flags = append(flags, "--merge-result")
@@ -153,8 +161,16 @@ func printSandboxJobImport(r sandboxJobImport) {
 			_, _ = fmt.Fprintf(osStdout, "- %s\n", note)
 		}
 	}
+	commands := r.Commands
+	if n := len(r.Spec.Secrets); n > 0 {
+		_, _ = fmt.Fprintln(osStdout, "\nFirst store the secrets. Each command reads the value from stdin:")
+		for _, command := range commands[:n] {
+			_, _ = fmt.Fprintf(osStdout, "  %s\n", command)
+		}
+		commands = commands[n:]
+	}
 	_, _ = fmt.Fprintln(osStdout, "\nThen save the job and set what starts it:")
-	for _, command := range r.Commands {
+	for _, command := range commands {
 		_, _ = fmt.Fprintf(osStdout, "  %s\n", command)
 	}
 }

@@ -35,6 +35,9 @@ type detachedFill struct {
 	// spool is the temp file the fill writes, once it has one: its state
 	// shows whether the fill still moves.
 	spool atomic.Pointer[string]
+	// abandoned reports that the caller running a shared download gave up
+	// (cache_shared_fetch.go); set before done closes.
+	abandoned bool
 }
 
 type fillKey struct{}
@@ -64,6 +67,37 @@ func (f *detachedFill) state() spoolState {
 		return spoolState{path: *path}
 	}
 	return spoolState{path: *path, size: fi.Size(), allocated: cacheDiskUsage(fi), modified: fi.ModTime().UnixNano()}
+}
+
+type fillOutcome int
+
+const (
+	fillDone fillOutcome = iota
+	fillCallerGone
+	fillStuck
+)
+
+// wait blocks until the fill ended, ctx did, or the fill wrote nothing for
+// stall.
+func (f *detachedFill) wait(ctx context.Context, stall time.Duration) fillOutcome {
+	tick := time.NewTicker(max(stall/10, time.Millisecond))
+	defer tick.Stop()
+	last, moved := f.state(), time.Now()
+	for {
+		select {
+		case <-f.done:
+			return fillDone
+		case <-ctx.Done():
+			return fillCallerGone
+		case <-tick.C:
+			if now := f.state(); now != last {
+				last, moved = now, time.Now()
+			}
+			if time.Since(moved) >= stall {
+				return fillStuck
+			}
+		}
+	}
 }
 
 // detachedFillKey reports whether a cache miss of key is filled in the

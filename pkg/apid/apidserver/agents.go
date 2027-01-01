@@ -287,9 +287,14 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 			return s.platformFlagFor(platformflags.AgentRunFanout, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 		})
 	}
+	h.ScoringEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentAutoScoring, acct) && s.platformFlagEnabled(platformflags.AgentRunScores, acct)
+	}
 	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
 	// ADR-20261224211500: likewise their checkpoints, and going back to one.
 	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
+	// ADR-20261231150500: presets run in the agents' own images.
+	h.EnvironmentsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentEnvironments, acct) }
 	h.CheckOffer = func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
 		return s.agentOffers.DeployedOffer(ctx, acct, agent, deployed)
 	}

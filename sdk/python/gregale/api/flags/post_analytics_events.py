@@ -87,8 +87,8 @@ def sync_detailed(
     unknown customers are dropped. With a browser key an event that carries a subject may name no
     customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting
     gregale. are reserved and counted invalid. A server key sent with an Origin header is refused.
-    Accepted events count against the monthly event quota; browser events never feed experiments. Each
-    key sends at most 20 batches a second.
+    Accepted events count against the monthly event quota; browser events never feed experiments or
+    cohorts. Each key sends at most 20 batches a second.
 
     Args:
         body (IngestEventsRequest): A batch of events sent with an ingest key.
@@ -124,8 +124,8 @@ def sync(
     unknown customers are dropped. With a browser key an event that carries a subject may name no
     customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting
     gregale. are reserved and counted invalid. A server key sent with an Origin header is refused.
-    Accepted events count against the monthly event quota; browser events never feed experiments. Each
-    key sends at most 20 batches a second.
+    Accepted events count against the monthly event quota; browser events never feed experiments or
+    cohorts. Each key sends at most 20 batches a second.
 
     Args:
         body (IngestEventsRequest): A batch of events sent with an ingest key.
@@ -156,8 +156,8 @@ async def asyncio_detailed(
     unknown customers are dropped. With a browser key an event that carries a subject may name no
     customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting
     gregale. are reserved and counted invalid. A server key sent with an Origin header is refused.
-    Accepted events count against the monthly event quota; browser events never feed experiments. Each
-    key sends at most 20 batches a second.
+    Accepted events count against the monthly event quota; browser events never feed experiments or
+    cohorts. Each key sends at most 20 batches a second.
 
     Args:
         body (IngestEventsRequest): A batch of events sent with an ingest key.
@@ -191,8 +191,8 @@ async def asyncio(
     unknown customers are dropped. With a browser key an event that carries a subject may name no
     customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting
     gregale. are reserved and counted invalid. A server key sent with an Origin header is refused.
-    Accepted events count against the monthly event quota; browser events never feed experiments. Each
-    key sends at most 20 batches a second.
+    Accepted events count against the monthly event quota; browser events never feed experiments or
+    cohorts. Each key sends at most 20 batches a second.
 
     Args:
         body (IngestEventsRequest): A batch of events sent with an ingest key.

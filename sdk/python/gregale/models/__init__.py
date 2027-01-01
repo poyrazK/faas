@@ -413,6 +413,7 @@ from .app_manifest_execution_mode_type_2_type_1 import AppManifestExecutionModeT
 from .app_manifest_execution_mode_type_3_type_1 import AppManifestExecutionModeType3Type1
 from .app_manifest_healthcheck import AppManifestHealthcheck
 from .app_manifest_issue_capture import AppManifestIssueCapture
+from .app_manifest_migration_check import AppManifestMigrationCheck
 from .app_manifest_pause import AppManifestPause
 from .app_manifest_release_policy import AppManifestReleasePolicy
 from .app_manifest_restart_policy_type_1 import AppManifestRestartPolicyType1
@@ -453,6 +454,7 @@ from .app_response_eviction_priority import AppResponseEvictionPriority
 from .app_response_function_callables import AppResponseFunctionCallables
 from .app_response_function_input_schema import AppResponseFunctionInputSchema
 from .app_response_managed_kind import AppResponseManagedKind
+from .app_response_migration_check import AppResponseMigrationCheck
 from .app_response_preview_pr_state import AppResponsePreviewPrState
 from .app_response_release_policy import AppResponseReleasePolicy
 from .app_response_runtime import AppResponseRuntime
@@ -1463,6 +1465,7 @@ from .edge_waf_emergency_app_response_window import EdgeWAFEmergencyAppResponseW
 from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_field_exclusion import EdgeWAFFieldExclusion
 from .edge_waf_promotion import EdgeWAFPromotion
 from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
@@ -4588,6 +4591,9 @@ from .release_git_hub_production_smoke_status import ReleaseGitHubProductionSmok
 from .release_git_hub_workflow_delivery import ReleaseGitHubWorkflowDelivery
 from .release_next_action import ReleaseNextAction
 from .release_next_action_kind import ReleaseNextActionKind
+from .release_notes_commit import ReleaseNotesCommit
+from .release_notes_pull_request import ReleaseNotesPullRequest
+from .release_notes_ready_webhook_payload import ReleaseNotesReadyWebhookPayload
 from .release_outcome_check import ReleaseOutcomeCheck
 from .release_outcome_check_task_status import ReleaseOutcomeCheckTaskStatus
 from .release_performance_capture_source import ReleasePerformanceCaptureSource
@@ -5429,6 +5435,9 @@ from .update_app_request_execution_mode_type_3_type_1 import UpdateAppRequestExe
 from .update_app_request_function_callables_type_0 import UpdateAppRequestFunctionCallablesType0
 from .update_app_request_function_input_schema_type_0 import UpdateAppRequestFunctionInputSchemaType0
 from .update_app_request_issue_capture import UpdateAppRequestIssueCapture
+from .update_app_request_migration_check_type_1 import UpdateAppRequestMigrationCheckType1
+from .update_app_request_migration_check_type_2_type_1 import UpdateAppRequestMigrationCheckType2Type1
+from .update_app_request_migration_check_type_3_type_1 import UpdateAppRequestMigrationCheckType3Type1
 from .update_app_request_pause import UpdateAppRequestPause
 from .update_app_request_release_policy_type_1 import UpdateAppRequestReleasePolicyType1
 from .update_app_request_release_policy_type_2_type_1 import UpdateAppRequestReleasePolicyType2Type1
@@ -6204,6 +6213,7 @@ __all__ = (
     "AppManifestExecutionModeType3Type1",
     "AppManifestHealthcheck",
     "AppManifestIssueCapture",
+    "AppManifestMigrationCheck",
     "AppManifestPause",
     "AppManifestReleasePolicy",
     "AppManifestRestartPolicyType1",
@@ -6244,6 +6254,7 @@ __all__ = (
     "AppResponseFunctionCallables",
     "AppResponseFunctionInputSchema",
     "AppResponseManagedKind",
+    "AppResponseMigrationCheck",
     "AppResponsePreviewPrState",
     "AppResponseReleasePolicy",
     "AppResponseRuntime",
@@ -7222,6 +7233,7 @@ __all__ = (
     "EdgeWAFEmergencyAppRule",
     "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFFieldExclusion",
     "EdgeWAFPromotion",
     "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
@@ -10105,6 +10117,9 @@ __all__ = (
     "ReleaseGitHubWorkflowDelivery",
     "ReleaseNextAction",
     "ReleaseNextActionKind",
+    "ReleaseNotesCommit",
+    "ReleaseNotesPullRequest",
+    "ReleaseNotesReadyWebhookPayload",
     "ReleaseOutcomeCheck",
     "ReleaseOutcomeCheckTaskStatus",
     "ReleasePerformanceCaptureSource",
@@ -10922,6 +10937,9 @@ __all__ = (
     "UpdateAppRequestFunctionCallablesType0",
     "UpdateAppRequestFunctionInputSchemaType0",
     "UpdateAppRequestIssueCapture",
+    "UpdateAppRequestMigrationCheckType1",
+    "UpdateAppRequestMigrationCheckType2Type1",
+    "UpdateAppRequestMigrationCheckType3Type1",
     "UpdateAppRequestPause",
     "UpdateAppRequestReleasePolicyType1",
     "UpdateAppRequestReleasePolicyType2Type1",

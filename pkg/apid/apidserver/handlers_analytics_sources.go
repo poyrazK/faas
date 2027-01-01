@@ -301,6 +301,7 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	anonymous := key.Kind == state.AnalyticsIngestKeyBrowser &&
 		s.platformFlagFor(platformflags.AnalyticsAnonymousVisitors, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+	insights.CorrectEventTimes(req.Events, req.SentAt, now)
 	events, invalid, err := s.analyticsIngestEvents(r, acct.ID, req.Events, now, anonymous)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
@@ -327,9 +328,12 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	if sources, ok := s.store.(state.AnalyticsSourceStore); ok {
 		_ = sources.TouchAnalyticsIngestKey(r.Context(), key.ID, now)
 	}
-	writeJSON(w, http.StatusOK, api.FlagEventsResponse{Accepted: res.Accepted, Identities: identities, Profiles: profiles,
-		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid},
-		Month:   api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped}})
+	out := api.FlagEventsResponse{Accepted: res.Accepted, Identities: identities, Profiles: profiles,
+		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid}}
+	if key.Kind == state.AnalyticsIngestKeyServer { // a browser key's answer is public
+		out.Month = api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // eventBatchProblem bounds an event batch: at most FlagEventsMaxBatch
