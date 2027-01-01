@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
@@ -285,6 +286,78 @@ func TestFanoutEscalates(t *testing.T) {
 		t.Fatalf("ended %+v", got.Fanout)
 	}
 	r.idle()
+}
+
+// A later candidate hears why each one before it did not pass, unless the
+// fan-out keeps that from it, and starts tainted when one of them was.
+func TestEscalationPassesOnWhatFailed(t *testing.T) {
+	r := newFanoutRig(t)
+	startsTainted := func(runID string) (tainted bool) {
+		t.Helper()
+		if err := r.pool.QueryRow(context.Background(), `SELECT input_untrusted FROM agent_runs WHERE id=$1`, runID).Scan(&tainted); err != nil {
+			t.Fatal(err)
+		}
+		return tainted
+	}
+	fanout := api.AgentFanout{Count: 3, Pick: "escalate", Test: "npm test"}
+	admit(t, r.s, agents.Admission{Fanout: &fanout})
+	first := r.claim()
+	if first.EarlierTries != nil {
+		t.Fatalf("the first candidate hears of %+v", first.EarlierTries)
+	}
+	r.finish(first, 0, `{"n":1}`)
+	r.advance()
+	test := r.claim()
+	if test.Override.TestCommand == "" || test.EarlierTries != nil {
+		t.Fatalf("claimed %+v, want the test, which hears of none", test)
+	}
+	r.finish(test, 0, "")
+	r.advance()
+	second := r.claim()
+	want := agentfanout.EarlierTry{Ordinal: 1, Reason: "the test command exited with code 1", Result: json.RawMessage(`{"n": 1}`),
+		TestCommand: "npm test", TestOutput: "log of " + test.RunID}
+	if len(second.EarlierTries) != 1 || !reflect.DeepEqual(second.EarlierTries[0], want) {
+		t.Fatalf("the second candidate hears of %+v, want %+v", second.EarlierTries, want)
+	}
+	if startsTainted(second.RunID) {
+		t.Error("the second candidate starts tainted after a clean one")
+	}
+	r.exec(`INSERT INTO agent_run_capability_summaries (run_id, account_id, tainted_at, taint_source) VALUES ($1, $2, now(), 'web')`, second.RunID, account)
+	r.finish(second, 0, "")
+	r.exec(`UPDATE agent_runs SET outcome_message='result.json lacks "summary"' WHERE id=$1`, second.RunID)
+	r.advance()
+	third := r.claim()
+	if len(third.EarlierTries) != 2 || third.EarlierTries[1].Detail != `result.json lacks "summary"` || third.EarlierTries[1].RunOutput != "log of "+second.RunID || third.EarlierTries[1].TestCommand != "" {
+		t.Fatalf("the third candidate hears of %+v", third.EarlierTries)
+	}
+	if !startsTainted(third.RunID) {
+		t.Error("the third candidate reads what a tainted one wrote, and does not start tainted")
+	}
+	r.finish(third, 0, "")
+	r.advance()
+
+	fanout.Retry, fanout.Test = api.AgentFanoutRetryFresh, ""
+	admit(t, r.s, agents.Admission{Fanout: &fanout})
+	r.finish(r.claim(), 0, "")
+	r.advance()
+	if fresh := r.claim(); fresh.EarlierTries != nil {
+		t.Fatalf("a fresh candidate hears of %+v", fresh.EarlierTries)
+	}
+}
+
+// An agentd without feedback queues the next candidate untainted after a
+// tainted one. Claimed by one that has it, it must not read what that one left.
+func TestUntaintedCandidateDoesNotHearOfATaintedOne(t *testing.T) {
+	r := newFanoutRig(t)
+	admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 2, Pick: "escalate"}})
+	first := r.claim()
+	r.exec(`INSERT INTO agent_run_capability_summaries (run_id, account_id, tainted_at, taint_source) VALUES ($1, $2, now(), 'web')`, first.RunID, account)
+	r.finish(first, 0, "")
+	r.advance()
+	r.exec(`UPDATE agent_runs SET input_untrusted=false WHERE state='queued'`)
+	if second := r.claim(); second.RunID == first.RunID || second.EarlierTries != nil {
+		t.Fatalf("an untainted candidate hears of %+v", second.EarlierTries)
+	}
 }
 
 // A checkout, its installation and the GitHub target reach the later

@@ -1409,9 +1409,9 @@ func SuspendedProblem() *api.Problem {
 		"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL)
 }
 
-// quotaSuspensionReader reports a suspension that is only the plan's monthly
+// QuotaSuspensionReader reports a suspension that is only the plan's monthly
 // quota stop (state.PgStore.QuotaSuspended).
-type quotaSuspensionReader interface {
+type QuotaSuspensionReader interface {
 	QuotaSuspended(ctx context.Context, id string) (bool, error)
 }
 
@@ -1426,21 +1426,32 @@ func QuotaStoppedProblem() *api.Problem {
 		"This account used up what its plan includes for this month. It starts again next month, or now on a larger plan: "+wire.DashboardBillingURL)
 }
 
-// inactiveProblem is the 402 for an account that may not reach a route. A
-// monthly quota stop reads as one; every other stop, and a store that cannot
-// say which it is, keeps the billing wording.
-func (m *Middleware) inactiveProblem(r *http.Request, acct state.Account) *api.Problem {
+// QuotaStopProblemFor is QuotaStoppedProblem when acct is held by the month's
+// quota stop and nothing else, and nil otherwise: an abuse hold, a payment or
+// operator suspension, or a store that cannot say which stop it is.
+func QuotaStopProblemFor(ctx context.Context, store any, acct state.Account) *api.Problem {
 	if acct.Status != state.AccountSuspended || acct.AbuseHeld() {
-		return SuspendedProblem()
+		return nil
 	}
-	reader, ok := m.Authn.(quotaSuspensionReader)
+	reader, ok := store.(QuotaSuspensionReader)
 	if !ok {
-		return SuspendedProblem()
+		return nil
 	}
-	if quota, err := reader.QuotaSuspended(r.Context(), acct.ID); err != nil || !quota {
-		return SuspendedProblem()
+	// A failed read answers as no quota stop: the caller keeps the general
+	// suspension answer, which is still a correct refusal.
+	if quota, _ := reader.QuotaSuspended(ctx, acct.ID); !quota {
+		return nil
 	}
 	return QuotaStoppedProblem()
+}
+
+// inactiveProblem is the 402 for an account that may not reach a route. A
+// monthly quota stop reads as one; every other stop keeps the billing wording.
+func (m *Middleware) inactiveProblem(r *http.Request, acct state.Account) *api.Problem {
+	if p := QuotaStopProblemFor(r.Context(), m.Authn, acct); p != nil {
+		return p
+	}
+	return SuspendedProblem()
 }
 
 func isBillingRecoveryRoute(method, path string) bool {
