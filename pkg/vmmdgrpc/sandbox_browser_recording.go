@@ -231,7 +231,7 @@ func (s *Server) watchRecording(ctx context.Context, wake fcvm.SandboxWakeReques
 		if q, ok := s.vmm.(quietReporter); ok && q.QuietPauseReport(wake.Instance).Paused {
 			continue
 		}
-		if !act.tryBegin() {
+		if !act.tryBegin(ctx) {
 			continue
 		}
 		upCtx, cancel := context.WithTimeout(ctx, browserRecordingCloseTimeout)

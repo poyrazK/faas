@@ -263,11 +263,12 @@ func (a *sandboxActivity) begin() {
 	a.mu.Unlock()
 }
 
-// tryBegin begins a call unless a pause is capturing the VM.
-func (a *sandboxActivity) tryBegin() bool {
-	a.lockBetweenRounds(context.Background())
+// tryBegin begins a call unless a pause is capturing the VM, or ctx ended
+// while a move's round was.
+func (a *sandboxActivity) tryBegin(ctx context.Context) bool {
+	a.lockBetweenRounds(ctx)
 	defer a.mu.Unlock()
-	if a.pausing {
+	if a.pausing || a.round != nil {
 		return false
 	}
 	a.inFlight++
@@ -857,7 +858,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 // capturing it skips them.
 func (s *Server) saveOnClose(ctx context.Context, instance string, act *sandboxActivity, saved chan<- struct{}) {
 	defer close(saved)
-	if !act.tryBegin() {
+	if !act.tryBegin(ctx) {
 		s.log.Warn("sandbox: browser profile and recording not saved at close: the session is pausing", "instance", instance)
 		return
 	}

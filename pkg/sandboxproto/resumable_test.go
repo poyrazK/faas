@@ -48,7 +48,7 @@ func (g *resumableGuest) cut() {
 
 // resume continues call id as the gateway does.
 func (g *resumableGuest) resume(ctx context.Context, link *sandboxproto.Link, id string) error {
-	conn := g.dial()
+	conn := g.dial() //nolint:contextcheck // the guest outlives its callers' connections.
 	if err := conn.WriteJSON(ctx, sandboxproto.FrameRequest, sandboxproto.Request{Op: sandboxproto.OpCallResume, CallID: id, Received: link.Received()}); err != nil {
 		return err
 	}

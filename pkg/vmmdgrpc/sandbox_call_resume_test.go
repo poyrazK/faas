@@ -84,7 +84,7 @@ func (v *movingVMM) DialSandboxSession(ctx context.Context, instance, sandboxID 
 	if guest == nil || sandboxID != moveSandbox {
 		return nil, fcvm.ErrSandboxNotFound
 	}
-	return guest.dial(), nil
+	return guest.dial(), nil //nolint:contextcheck // the guest outlives its callers' connections.
 }
 
 func (v *movingVMM) setGuest(g *movingGuest) {

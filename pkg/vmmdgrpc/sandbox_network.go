@@ -104,7 +104,7 @@ func (s *Server) sandboxNetworkEnd(ctx context.Context, instance string, act *sa
 	if problem := validSandboxNetwork(n); problem != "" {
 		return networkApplied(rev, problem)
 	}
-	if !act.tryBegin() {
+	if !act.tryBegin(ctx) {
 		// The capture takes the VM; the row's policy applies at resume.
 		return networkApplied(rev, api.SandboxNetworkUpdatePausing)
 	}
