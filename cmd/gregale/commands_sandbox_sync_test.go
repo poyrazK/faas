@@ -176,6 +176,9 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res, err := wsync.Scan(r.Context(), s.root, req.Path, wsync.ScanOptions{Matcher: m, Dirs: req.Dirs && !s.noDirs, Limits: wsync.ScanLimits{MaxEntries: 100}})
+		if r.Context().Err() != nil {
+			return // the command ended, or was stopped, during its sync
+		}
 		if err != nil {
 			s.t.Errorf("scan: %v", err)
 		}
