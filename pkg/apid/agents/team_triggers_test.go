@@ -167,7 +167,7 @@ func TestTeamWebhookTriggerDeploy(t *testing.T) {
 	f := newTeamFixture(t)
 	yaml := strings.Replace(teamYAML, "    budget_usd: 5\n", "    budget_usd: 5\n    triggers: [{webhook: crm}]\n", 1)
 	acct := state.Account{ID: callbackAccount, Plan: api.PlanPro}
-	_, prob := f.h.ResolveTeams(t.Context(), acct, eventApp, manifestWithPrompt(t, yaml))
+	_, prob := f.h.ResolveTeams(t.Context(), acct, eventApp, teamBuckets, manifestWithPrompt(t, yaml))
 	if prob == nil || prob.Status != 422 || !strings.Contains(prob.Detail, "crm") {
 		t.Fatalf("deployed without its endpoint: %+v", prob)
 	}
