@@ -1101,8 +1101,23 @@ gregale insight setup --project my-site --origin https://shop.example
 This creates the project if it does not exist (no deploy needed), registers the
 `page_viewed` event, creates a browser key for your origin and prints a script
 to paste into your pages. The script counts visitors who have not signed up,
-with a random id kept in the page's storage and no cookies. In a terminal the
+with a random id kept in the page's storage and no cookies, and where they come
+from: the host of the site that sent them (`referrer`) and the link's
+`utm_source`, `utm_medium` and `utm_campaign` tags. In a terminal the
 command then waits for the first event. It is safe to run again.
+
+See which source brings people who sign up. Your server sends `signup` with the
+[visitor linked to the user](#join-anonymous-visitors-to-users):
+
+```
+gregale insight funnel get page_viewed signup --unit subject \
+  --by property:utm_source --project my-site
+```
+
+Each visitor counts under the source of their first page view in the range;
+`(none)` is visitors who came without that tag. If you set the site up before
+these properties existed, run the command again to register them and replace the
+script.
 
 When a few visitors have come by, ask for your first reports:
 

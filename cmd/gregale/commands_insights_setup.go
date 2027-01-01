@@ -19,11 +19,16 @@ import (
 )
 
 const (
-	insightSetupPageEvent    = "page_viewed"
-	insightSetupPageProperty = "path"
-	insightSetupKeyName      = "website"
-	insightSetupWait         = 10 * time.Minute
+	insightSetupPageEvent = "page_viewed"
+	insightSetupKeyName   = "website"
+	insightSetupWait      = 10 * time.Minute
 )
+
+// insightSetupPageProperties are what a page view carries: its path, and on
+// arrival from another site or a campaign link, where from.
+func insightSetupPageProperties() []string {
+	return []string{"path", "referrer", "utm_source", "utm_medium", "utm_campaign"}
+}
 
 // insightSetupPoll is how often setup looks for the first event.
 var insightSetupPoll = 3 * time.Second
@@ -113,7 +118,7 @@ func checkInsightSetup(f *insightSetupFlags) error {
 
 func insightSetupNames(f insightSetupFlags) api.RegisterInsightEventNamesRequest {
 	return api.RegisterInsightEventNamesRequest{Events: append([]string{insightSetupPageEvent}, f.events...),
-		Properties: append([]string{insightSetupPageProperty}, f.properties...)}
+		Properties: append(insightSetupPageProperties(), f.properties...)}
 }
 
 func runInsightSetup(ctx context.Context, client *Client, f insightSetupFlags) int {
@@ -228,7 +233,7 @@ func insightSnippet(baseURL string, key api.AnalyticsIngestKey) string {
 		text = key.KeyPrefix + "_YOUR_KEY"
 	}
 	return strings.NewReplacer("{{URL}}", strings.TrimSuffix(baseURL, "/")+"/v1/events", "{{KEY}}", text,
-		"{{EVENT}}", insightSetupPageEvent, "{{PROPERTY}}", insightSetupPageProperty).Replace(`<script>
+		"{{EVENT}}", insightSetupPageEvent).Replace(`<script>
   window.gregaleVisit = (function (key) {
     var id;
     try {
@@ -248,7 +253,18 @@ func insightSnippet(baseURL string, key api.AnalyticsIngestKey) string {
       }).catch(function () {});
     };
   })("{{KEY}}");
-  gregaleVisit("{{EVENT}}", { {{PROPERTY}}: location.pathname });
+  (function () {
+    var view = { path: location.pathname }, query = new URLSearchParams(location.search);
+    try {
+      var from = new URL(document.referrer).host;
+      if (from !== location.host) view.referrer = from;
+    } catch (e) {}
+    ["utm_source", "utm_medium", "utm_campaign"].forEach(function (tag) {
+      var value = query.get(tag);
+      if (value && value.indexOf("@") < 0) view[tag] = value.slice(0, 64);
+    });
+    gregaleVisit("{{EVENT}}", view);
+  })();
 </script>`)
 }
 
