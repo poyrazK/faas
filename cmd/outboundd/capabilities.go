@@ -59,7 +59,8 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 	sandbox := &outbound.AgentToolSandbox{On: on("FAAS_OUTBOUND_AGENT_TOOL_SANDBOX")}
 	desktop := &outbound.AgentToolDesktop{On: on("FAAS_OUTBOUND_AGENT_TOOL_DESKTOP")}
 	if browse.On || browser.On || sandbox.On || desktop.On {
-		apid, err := outbound.NewApidAgentTools(outboundApidURL(getenv))
+		base := outboundApidURL(getenv)
+		apid, err := outbound.NewApidAgentTools(base)
 		if err != nil {
 			return nil, fmt.Errorf("outboundd: FAAS_OUTBOUND_APID_URL: %w", err)
 		}
