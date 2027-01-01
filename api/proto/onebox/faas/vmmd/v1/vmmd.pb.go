@@ -137,6 +137,64 @@ func (SnapshotBackingVerdict) EnumDescriptor() ([]byte, []int) {
 	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{1}
 }
 
+type SandboxMoveObject int32
+
+const (
+	SandboxMoveObject_SANDBOX_MOVE_OBJECT_UNSPECIFIED SandboxMoveObject = 0
+	SandboxMoveObject_SANDBOX_MOVE_OBJECT_MEM         SandboxMoveObject = 1
+	SandboxMoveObject_SANDBOX_MOVE_OBJECT_VMSTATE     SandboxMoveObject = 2
+	SandboxMoveObject_SANDBOX_MOVE_OBJECT_DRIVE       SandboxMoveObject = 3
+	SandboxMoveObject_SANDBOX_MOVE_OBJECT_BACKING     SandboxMoveObject = 4
+	SandboxMoveObject_SANDBOX_MOVE_OBJECT_VOLUME      SandboxMoveObject = 5
+)
+
+// Enum value maps for SandboxMoveObject.
+var (
+	SandboxMoveObject_name = map[int32]string{
+		0: "SANDBOX_MOVE_OBJECT_UNSPECIFIED",
+		1: "SANDBOX_MOVE_OBJECT_MEM",
+		2: "SANDBOX_MOVE_OBJECT_VMSTATE",
+		3: "SANDBOX_MOVE_OBJECT_DRIVE",
+		4: "SANDBOX_MOVE_OBJECT_BACKING",
+		5: "SANDBOX_MOVE_OBJECT_VOLUME",
+	}
+	SandboxMoveObject_value = map[string]int32{
+		"SANDBOX_MOVE_OBJECT_UNSPECIFIED": 0,
+		"SANDBOX_MOVE_OBJECT_MEM":         1,
+		"SANDBOX_MOVE_OBJECT_VMSTATE":     2,
+		"SANDBOX_MOVE_OBJECT_DRIVE":       3,
+		"SANDBOX_MOVE_OBJECT_BACKING":     4,
+		"SANDBOX_MOVE_OBJECT_VOLUME":      5,
+	}
+)
+
+func (x SandboxMoveObject) Enum() *SandboxMoveObject {
+	p := new(SandboxMoveObject)
+	*p = x
+	return p
+}
+
+func (x SandboxMoveObject) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SandboxMoveObject) Descriptor() protoreflect.EnumDescriptor {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_enumTypes[2].Descriptor()
+}
+
+func (SandboxMoveObject) Type() protoreflect.EnumType {
+	return &file_onebox_faas_vmmd_v1_vmmd_proto_enumTypes[2]
+}
+
+func (x SandboxMoveObject) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SandboxMoveObject.Descriptor instead.
+func (SandboxMoveObject) EnumDescriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{2}
+}
+
 type DatabaseArchiveHoldAction int32
 
 const (
@@ -173,11 +231,11 @@ func (x DatabaseArchiveHoldAction) String() string {
 }
 
 func (DatabaseArchiveHoldAction) Descriptor() protoreflect.EnumDescriptor {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_enumTypes[2].Descriptor()
+	return file_onebox_faas_vmmd_v1_vmmd_proto_enumTypes[3].Descriptor()
 }
 
 func (DatabaseArchiveHoldAction) Type() protoreflect.EnumType {
-	return &file_onebox_faas_vmmd_v1_vmmd_proto_enumTypes[2]
+	return &file_onebox_faas_vmmd_v1_vmmd_proto_enumTypes[3]
 }
 
 func (x DatabaseArchiveHoldAction) Number() protoreflect.EnumNumber {
@@ -186,7 +244,7 @@ func (x DatabaseArchiveHoldAction) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DatabaseArchiveHoldAction.Descriptor instead.
 func (DatabaseArchiveHoldAction) EnumDescriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{2}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{3}
 }
 
 // AppSpec flattens what the caller knows about an app. vmmd stores none of
@@ -20073,6 +20131,750 @@ func (x *CopySandboxCaptureResponse) GetFetched() int32 {
 	return 0
 }
 
+type CaptureSandboxMoveRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	SandboxId string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	Instance  string                 `protobuf:"bytes,3,opt,name=instance,proto3" json:"instance,omitempty"`
+	// capture_id is the round's UUID.
+	CaptureId string `protobuf:"bytes,4,opt,name=capture_id,json=captureId,proto3" json:"capture_id,omitempty"`
+	// target_node is the name of the one node that may read the round.
+	TargetNode    string `protobuf:"bytes,5,opt,name=target_node,json=targetNode,proto3" json:"target_node,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CaptureSandboxMoveRequest) Reset() {
+	*x = CaptureSandboxMoveRequest{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[229]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CaptureSandboxMoveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CaptureSandboxMoveRequest) ProtoMessage() {}
+
+func (x *CaptureSandboxMoveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[229]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CaptureSandboxMoveRequest.ProtoReflect.Descriptor instead.
+func (*CaptureSandboxMoveRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{229}
+}
+
+func (x *CaptureSandboxMoveRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *CaptureSandboxMoveRequest) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *CaptureSandboxMoveRequest) GetInstance() string {
+	if x != nil {
+		return x.Instance
+	}
+	return ""
+}
+
+func (x *CaptureSandboxMoveRequest) GetCaptureId() string {
+	if x != nil {
+		return x.CaptureId
+	}
+	return ""
+}
+
+func (x *CaptureSandboxMoveRequest) GetTargetNode() string {
+	if x != nil {
+		return x.TargetNode
+	}
+	return ""
+}
+
+type CaptureSandboxMoveResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// storage_key is the round's memory key on this node.
+	StorageKey string `protobuf:"bytes,1,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
+	FcVersion  string `protobuf:"bytes,2,opt,name=fc_version,json=fcVersion,proto3" json:"fc_version,omitempty"`
+	// mem_bytes is the guest's memory image, volume_bytes what the workspace
+	// volume holds (0: none).
+	MemBytes    int64 `protobuf:"varint,3,opt,name=mem_bytes,json=memBytes,proto3" json:"mem_bytes,omitempty"`
+	VolumeBytes int64 `protobuf:"varint,4,opt,name=volume_bytes,json=volumeBytes,proto3" json:"volume_bytes,omitempty"`
+	// capture_ms is the whole capture; the guest is paused for a part of it.
+	CaptureMs     int64 `protobuf:"varint,5,opt,name=capture_ms,json=captureMs,proto3" json:"capture_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CaptureSandboxMoveResponse) Reset() {
+	*x = CaptureSandboxMoveResponse{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[230]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CaptureSandboxMoveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CaptureSandboxMoveResponse) ProtoMessage() {}
+
+func (x *CaptureSandboxMoveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[230]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CaptureSandboxMoveResponse.ProtoReflect.Descriptor instead.
+func (*CaptureSandboxMoveResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{230}
+}
+
+func (x *CaptureSandboxMoveResponse) GetStorageKey() string {
+	if x != nil {
+		return x.StorageKey
+	}
+	return ""
+}
+
+func (x *CaptureSandboxMoveResponse) GetFcVersion() string {
+	if x != nil {
+		return x.FcVersion
+	}
+	return ""
+}
+
+func (x *CaptureSandboxMoveResponse) GetMemBytes() int64 {
+	if x != nil {
+		return x.MemBytes
+	}
+	return 0
+}
+
+func (x *CaptureSandboxMoveResponse) GetVolumeBytes() int64 {
+	if x != nil {
+		return x.VolumeBytes
+	}
+	return 0
+}
+
+func (x *CaptureSandboxMoveResponse) GetCaptureMs() int64 {
+	if x != nil {
+		return x.CaptureMs
+	}
+	return 0
+}
+
+type OfferSandboxMoveRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	SandboxId string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	// storage_key is the pause capture's memory key.
+	StorageKey    string `protobuf:"bytes,3,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
+	TargetNode    string `protobuf:"bytes,4,opt,name=target_node,json=targetNode,proto3" json:"target_node,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OfferSandboxMoveRequest) Reset() {
+	*x = OfferSandboxMoveRequest{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[231]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OfferSandboxMoveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OfferSandboxMoveRequest) ProtoMessage() {}
+
+func (x *OfferSandboxMoveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[231]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OfferSandboxMoveRequest.ProtoReflect.Descriptor instead.
+func (*OfferSandboxMoveRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{231}
+}
+
+func (x *OfferSandboxMoveRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *OfferSandboxMoveRequest) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *OfferSandboxMoveRequest) GetStorageKey() string {
+	if x != nil {
+		return x.StorageKey
+	}
+	return ""
+}
+
+func (x *OfferSandboxMoveRequest) GetTargetNode() string {
+	if x != nil {
+		return x.TargetNode
+	}
+	return ""
+}
+
+type OfferSandboxMoveResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OfferSandboxMoveResponse) Reset() {
+	*x = OfferSandboxMoveResponse{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[232]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OfferSandboxMoveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OfferSandboxMoveResponse) ProtoMessage() {}
+
+func (x *OfferSandboxMoveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[232]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OfferSandboxMoveResponse.ProtoReflect.Descriptor instead.
+func (*OfferSandboxMoveResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{232}
+}
+
+type PullSandboxMoveRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	AccountId  string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	SandboxId  string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	StorageKey string                 `protobuf:"bytes,3,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
+	// base_storage_key is a round both nodes hold; only what differs from it
+	// is sent. Empty sends everything.
+	BaseStorageKey string `protobuf:"bytes,4,opt,name=base_storage_key,json=baseStorageKey,proto3" json:"base_storage_key,omitempty"`
+	SourceNode     string `protobuf:"bytes,5,opt,name=source_node,json=sourceNode,proto3" json:"source_node,omitempty"`
+	SourceTarget   string `protobuf:"bytes,6,opt,name=source_target,json=sourceTarget,proto3" json:"source_target,omitempty"`
+	// fc_version is the source's Firecracker; another refuses the move.
+	FcVersion string `protobuf:"bytes,7,opt,name=fc_version,json=fcVersion,proto3" json:"fc_version,omitempty"`
+	// final keeps storage_key as the session's pause capture on this node,
+	// which uploads it if the source does not.
+	Final bool `protobuf:"varint,8,opt,name=final,proto3" json:"final,omitempty"`
+	// has_volume moves the session's workspace volume too; a final pull makes
+	// it this node's copy, as backup volume_backup_id.
+	HasVolume      bool   `protobuf:"varint,9,opt,name=has_volume,json=hasVolume,proto3" json:"has_volume,omitempty"`
+	VolumeBackupId string `protobuf:"bytes,10,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PullSandboxMoveRequest) Reset() {
+	*x = PullSandboxMoveRequest{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[233]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullSandboxMoveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullSandboxMoveRequest) ProtoMessage() {}
+
+func (x *PullSandboxMoveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[233]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullSandboxMoveRequest.ProtoReflect.Descriptor instead.
+func (*PullSandboxMoveRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{233}
+}
+
+func (x *PullSandboxMoveRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *PullSandboxMoveRequest) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *PullSandboxMoveRequest) GetStorageKey() string {
+	if x != nil {
+		return x.StorageKey
+	}
+	return ""
+}
+
+func (x *PullSandboxMoveRequest) GetBaseStorageKey() string {
+	if x != nil {
+		return x.BaseStorageKey
+	}
+	return ""
+}
+
+func (x *PullSandboxMoveRequest) GetSourceNode() string {
+	if x != nil {
+		return x.SourceNode
+	}
+	return ""
+}
+
+func (x *PullSandboxMoveRequest) GetSourceTarget() string {
+	if x != nil {
+		return x.SourceTarget
+	}
+	return ""
+}
+
+func (x *PullSandboxMoveRequest) GetFcVersion() string {
+	if x != nil {
+		return x.FcVersion
+	}
+	return ""
+}
+
+func (x *PullSandboxMoveRequest) GetFinal() bool {
+	if x != nil {
+		return x.Final
+	}
+	return false
+}
+
+func (x *PullSandboxMoveRequest) GetHasVolume() bool {
+	if x != nil {
+		return x.HasVolume
+	}
+	return false
+}
+
+func (x *PullSandboxMoveRequest) GetVolumeBackupId() string {
+	if x != nil {
+		return x.VolumeBackupId
+	}
+	return ""
+}
+
+type PullSandboxMoveResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// sent_bytes is the data that crossed the network.
+	SentBytes     int64 `protobuf:"varint,1,opt,name=sent_bytes,json=sentBytes,proto3" json:"sent_bytes,omitempty"`
+	PullMs        int64 `protobuf:"varint,2,opt,name=pull_ms,json=pullMs,proto3" json:"pull_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PullSandboxMoveResponse) Reset() {
+	*x = PullSandboxMoveResponse{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[234]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullSandboxMoveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullSandboxMoveResponse) ProtoMessage() {}
+
+func (x *PullSandboxMoveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[234]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullSandboxMoveResponse.ProtoReflect.Descriptor instead.
+func (*PullSandboxMoveResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{234}
+}
+
+func (x *PullSandboxMoveResponse) GetSentBytes() int64 {
+	if x != nil {
+		return x.SentBytes
+	}
+	return 0
+}
+
+func (x *PullSandboxMoveResponse) GetPullMs() int64 {
+	if x != nil {
+		return x.PullMs
+	}
+	return 0
+}
+
+type ReadSandboxMoveRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	AccountId      string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	SandboxId      string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	StorageKey     string                 `protobuf:"bytes,3,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
+	BaseStorageKey string                 `protobuf:"bytes,4,opt,name=base_storage_key,json=baseStorageKey,proto3" json:"base_storage_key,omitempty"`
+	Object         SandboxMoveObject      `protobuf:"varint,5,opt,name=object,proto3,enum=onebox.faas.vmmd.v1.SandboxMoveObject" json:"object,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ReadSandboxMoveRequest) Reset() {
+	*x = ReadSandboxMoveRequest{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[235]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadSandboxMoveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadSandboxMoveRequest) ProtoMessage() {}
+
+func (x *ReadSandboxMoveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[235]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadSandboxMoveRequest.ProtoReflect.Descriptor instead.
+func (*ReadSandboxMoveRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{235}
+}
+
+func (x *ReadSandboxMoveRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *ReadSandboxMoveRequest) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *ReadSandboxMoveRequest) GetStorageKey() string {
+	if x != nil {
+		return x.StorageKey
+	}
+	return ""
+}
+
+func (x *ReadSandboxMoveRequest) GetBaseStorageKey() string {
+	if x != nil {
+		return x.BaseStorageKey
+	}
+	return ""
+}
+
+func (x *ReadSandboxMoveRequest) GetObject() SandboxMoveObject {
+	if x != nil {
+		return x.Object
+	}
+	return SandboxMoveObject_SANDBOX_MOVE_OBJECT_UNSPECIFIED
+}
+
+// ReadSandboxMoveResponse is a piece of the object, or its end.
+type ReadSandboxMoveResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Offset int64                  `protobuf:"varint,1,opt,name=offset,proto3" json:"offset,omitempty"`
+	Data   []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	// zeros: that many zero bytes at offset, in place of data.
+	Zeros         int64               `protobuf:"varint,3,opt,name=zeros,proto3" json:"zeros,omitempty"`
+	End           *ReadSandboxMoveEnd `protobuf:"bytes,4,opt,name=end,proto3" json:"end,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadSandboxMoveResponse) Reset() {
+	*x = ReadSandboxMoveResponse{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[236]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadSandboxMoveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadSandboxMoveResponse) ProtoMessage() {}
+
+func (x *ReadSandboxMoveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[236]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadSandboxMoveResponse.ProtoReflect.Descriptor instead.
+func (*ReadSandboxMoveResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{236}
+}
+
+func (x *ReadSandboxMoveResponse) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *ReadSandboxMoveResponse) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ReadSandboxMoveResponse) GetZeros() int64 {
+	if x != nil {
+		return x.Zeros
+	}
+	return 0
+}
+
+func (x *ReadSandboxMoveResponse) GetEnd() *ReadSandboxMoveEnd {
+	if x != nil {
+		return x.End
+	}
+	return nil
+}
+
+type ReadSandboxMoveEnd struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Size  int64                  `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`
+	// sha256 covers every piece sent, with its place.
+	Sha256 []byte `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// missing: the capture has no such object (a capture without a backing).
+	Missing       bool `protobuf:"varint,3,opt,name=missing,proto3" json:"missing,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadSandboxMoveEnd) Reset() {
+	*x = ReadSandboxMoveEnd{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[237]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadSandboxMoveEnd) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadSandboxMoveEnd) ProtoMessage() {}
+
+func (x *ReadSandboxMoveEnd) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[237]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadSandboxMoveEnd.ProtoReflect.Descriptor instead.
+func (*ReadSandboxMoveEnd) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{237}
+}
+
+func (x *ReadSandboxMoveEnd) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ReadSandboxMoveEnd) GetSha256() []byte {
+	if x != nil {
+		return x.Sha256
+	}
+	return nil
+}
+
+func (x *ReadSandboxMoveEnd) GetMissing() bool {
+	if x != nil {
+		return x.Missing
+	}
+	return false
+}
+
+type DropSandboxMoveRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	SandboxId string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	// storage_keys are the rounds to delete; offers of the session end too.
+	StorageKeys   []string `protobuf:"bytes,3,rep,name=storage_keys,json=storageKeys,proto3" json:"storage_keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DropSandboxMoveRequest) Reset() {
+	*x = DropSandboxMoveRequest{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[238]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DropSandboxMoveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DropSandboxMoveRequest) ProtoMessage() {}
+
+func (x *DropSandboxMoveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[238]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DropSandboxMoveRequest.ProtoReflect.Descriptor instead.
+func (*DropSandboxMoveRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{238}
+}
+
+func (x *DropSandboxMoveRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *DropSandboxMoveRequest) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *DropSandboxMoveRequest) GetStorageKeys() []string {
+	if x != nil {
+		return x.StorageKeys
+	}
+	return nil
+}
+
+type DropSandboxMoveResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DropSandboxMoveResponse) Reset() {
+	*x = DropSandboxMoveResponse{}
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[239]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DropSandboxMoveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DropSandboxMoveResponse) ProtoMessage() {}
+
+func (x *DropSandboxMoveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[239]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DropSandboxMoveResponse.ProtoReflect.Descriptor instead.
+func (*DropSandboxMoveResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{239}
+}
+
 type WriteSandboxVolumeFilesRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
@@ -20090,7 +20892,7 @@ type WriteSandboxVolumeFilesRequest struct {
 
 func (x *WriteSandboxVolumeFilesRequest) Reset() {
 	*x = WriteSandboxVolumeFilesRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[229]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[240]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20102,7 +20904,7 @@ func (x *WriteSandboxVolumeFilesRequest) String() string {
 func (*WriteSandboxVolumeFilesRequest) ProtoMessage() {}
 
 func (x *WriteSandboxVolumeFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[229]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[240]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20115,7 +20917,7 @@ func (x *WriteSandboxVolumeFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteSandboxVolumeFilesRequest.ProtoReflect.Descriptor instead.
 func (*WriteSandboxVolumeFilesRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{229}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{240}
 }
 
 func (x *WriteSandboxVolumeFilesRequest) GetAccountId() string {
@@ -20182,7 +20984,7 @@ type SandboxVolumeFile struct {
 
 func (x *SandboxVolumeFile) Reset() {
 	*x = SandboxVolumeFile{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[230]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[241]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20194,7 +20996,7 @@ func (x *SandboxVolumeFile) String() string {
 func (*SandboxVolumeFile) ProtoMessage() {}
 
 func (x *SandboxVolumeFile) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[230]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[241]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20207,7 +21009,7 @@ func (x *SandboxVolumeFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxVolumeFile.ProtoReflect.Descriptor instead.
 func (*SandboxVolumeFile) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{230}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{241}
 }
 
 func (x *SandboxVolumeFile) GetUploadId() string {
@@ -20281,7 +21083,7 @@ type WriteSandboxVolumeFilesResponse struct {
 
 func (x *WriteSandboxVolumeFilesResponse) Reset() {
 	*x = WriteSandboxVolumeFilesResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[231]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[242]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20293,7 +21095,7 @@ func (x *WriteSandboxVolumeFilesResponse) String() string {
 func (*WriteSandboxVolumeFilesResponse) ProtoMessage() {}
 
 func (x *WriteSandboxVolumeFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[231]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[242]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20306,7 +21108,7 @@ func (x *WriteSandboxVolumeFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteSandboxVolumeFilesResponse.ProtoReflect.Descriptor instead.
 func (*WriteSandboxVolumeFilesResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{231}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{242}
 }
 
 func (x *WriteSandboxVolumeFilesResponse) GetStored() bool {
@@ -20355,7 +21157,7 @@ type SandboxVolumeFileFailure struct {
 
 func (x *SandboxVolumeFileFailure) Reset() {
 	*x = SandboxVolumeFileFailure{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[232]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[243]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20367,7 +21169,7 @@ func (x *SandboxVolumeFileFailure) String() string {
 func (*SandboxVolumeFileFailure) ProtoMessage() {}
 
 func (x *SandboxVolumeFileFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[232]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[243]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20380,7 +21182,7 @@ func (x *SandboxVolumeFileFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxVolumeFileFailure.ProtoReflect.Descriptor instead.
 func (*SandboxVolumeFileFailure) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{232}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{243}
 }
 
 func (x *SandboxVolumeFileFailure) GetUploadId() string {
@@ -20424,7 +21226,7 @@ type RunSandboxPaused struct {
 
 func (x *RunSandboxPaused) Reset() {
 	*x = RunSandboxPaused{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[233]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[244]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20436,7 +21238,7 @@ func (x *RunSandboxPaused) String() string {
 func (*RunSandboxPaused) ProtoMessage() {}
 
 func (x *RunSandboxPaused) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[233]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[244]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20449,7 +21251,7 @@ func (x *RunSandboxPaused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxPaused.ProtoReflect.Descriptor instead.
 func (*RunSandboxPaused) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{233}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{244}
 }
 
 func (x *RunSandboxPaused) GetSnapshot() *AgentRunSnapshot {
@@ -20510,7 +21312,7 @@ type RunSandboxPauseRefused struct {
 
 func (x *RunSandboxPauseRefused) Reset() {
 	*x = RunSandboxPauseRefused{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[234]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[245]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20522,7 +21324,7 @@ func (x *RunSandboxPauseRefused) String() string {
 func (*RunSandboxPauseRefused) ProtoMessage() {}
 
 func (x *RunSandboxPauseRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[234]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[245]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20535,7 +21337,7 @@ func (x *RunSandboxPauseRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxPauseRefused.ProtoReflect.Descriptor instead.
 func (*RunSandboxPauseRefused) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{234}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{245}
 }
 
 func (x *RunSandboxPauseRefused) GetReason() string {
@@ -20554,7 +21356,7 @@ type RunSandboxWebDomains struct {
 
 func (x *RunSandboxWebDomains) Reset() {
 	*x = RunSandboxWebDomains{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[235]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[246]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20566,7 +21368,7 @@ func (x *RunSandboxWebDomains) String() string {
 func (*RunSandboxWebDomains) ProtoMessage() {}
 
 func (x *RunSandboxWebDomains) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[235]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[246]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20579,7 +21381,7 @@ func (x *RunSandboxWebDomains) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxWebDomains.ProtoReflect.Descriptor instead.
 func (*RunSandboxWebDomains) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{235}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{246}
 }
 
 func (x *RunSandboxWebDomains) GetDomains() []*RunSandboxWebDomain {
@@ -20603,7 +21405,7 @@ type RunSandboxWebDomain struct {
 
 func (x *RunSandboxWebDomain) Reset() {
 	*x = RunSandboxWebDomain{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[236]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[247]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20615,7 +21417,7 @@ func (x *RunSandboxWebDomain) String() string {
 func (*RunSandboxWebDomain) ProtoMessage() {}
 
 func (x *RunSandboxWebDomain) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[236]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[247]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20628,7 +21430,7 @@ func (x *RunSandboxWebDomain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxWebDomain.ProtoReflect.Descriptor instead.
 func (*RunSandboxWebDomain) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{236}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{247}
 }
 
 func (x *RunSandboxWebDomain) GetDomain() string {
@@ -20688,7 +21490,7 @@ type RunSandboxBooted struct {
 
 func (x *RunSandboxBooted) Reset() {
 	*x = RunSandboxBooted{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[237]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[248]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20700,7 +21502,7 @@ func (x *RunSandboxBooted) String() string {
 func (*RunSandboxBooted) ProtoMessage() {}
 
 func (x *RunSandboxBooted) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[237]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[248]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20713,7 +21515,7 @@ func (x *RunSandboxBooted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxBooted.ProtoReflect.Descriptor instead.
 func (*RunSandboxBooted) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{237}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{248}
 }
 
 func (x *RunSandboxBooted) GetMethod() WakeMethod {
@@ -20798,7 +21600,7 @@ type RunSandboxActivity struct {
 
 func (x *RunSandboxActivity) Reset() {
 	*x = RunSandboxActivity{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[238]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[249]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20810,7 +21612,7 @@ func (x *RunSandboxActivity) String() string {
 func (*RunSandboxActivity) ProtoMessage() {}
 
 func (x *RunSandboxActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[238]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[249]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20823,7 +21625,7 @@ func (x *RunSandboxActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxActivity.ProtoReflect.Descriptor instead.
 func (*RunSandboxActivity) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{238}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{249}
 }
 
 func (x *RunSandboxActivity) GetCallsInFlight() int32 {
@@ -20848,7 +21650,7 @@ type RunSandboxFrozen struct {
 
 func (x *RunSandboxFrozen) Reset() {
 	*x = RunSandboxFrozen{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[239]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[250]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20860,7 +21662,7 @@ func (x *RunSandboxFrozen) String() string {
 func (*RunSandboxFrozen) ProtoMessage() {}
 
 func (x *RunSandboxFrozen) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[239]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[250]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20873,7 +21675,7 @@ func (x *RunSandboxFrozen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxFrozen.ProtoReflect.Descriptor instead.
 func (*RunSandboxFrozen) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{239}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{250}
 }
 
 // RunSandboxFreezeRefused: a call was in flight, or the VM could not be
@@ -20887,7 +21689,7 @@ type RunSandboxFreezeRefused struct {
 
 func (x *RunSandboxFreezeRefused) Reset() {
 	*x = RunSandboxFreezeRefused{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[240]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[251]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20899,7 +21701,7 @@ func (x *RunSandboxFreezeRefused) String() string {
 func (*RunSandboxFreezeRefused) ProtoMessage() {}
 
 func (x *RunSandboxFreezeRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[240]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[251]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20912,7 +21714,7 @@ func (x *RunSandboxFreezeRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxFreezeRefused.ProtoReflect.Descriptor instead.
 func (*RunSandboxFreezeRefused) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{240}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{251}
 }
 
 func (x *RunSandboxFreezeRefused) GetReason() string {
@@ -20930,7 +21732,7 @@ type RunSandboxThawed struct {
 
 func (x *RunSandboxThawed) Reset() {
 	*x = RunSandboxThawed{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[241]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[252]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20942,7 +21744,7 @@ func (x *RunSandboxThawed) String() string {
 func (*RunSandboxThawed) ProtoMessage() {}
 
 func (x *RunSandboxThawed) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[241]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[252]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20955,7 +21757,7 @@ func (x *RunSandboxThawed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxThawed.ProtoReflect.Descriptor instead.
 func (*RunSandboxThawed) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{241}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{252}
 }
 
 // RunSandboxPersistRequested asks agentd for room for one workspace
@@ -20987,7 +21789,7 @@ type RunSandboxBrowserProfile struct {
 
 func (x *RunSandboxBrowserProfile) Reset() {
 	*x = RunSandboxBrowserProfile{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[242]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[253]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20999,7 +21801,7 @@ func (x *RunSandboxBrowserProfile) String() string {
 func (*RunSandboxBrowserProfile) ProtoMessage() {}
 
 func (x *RunSandboxBrowserProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[242]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[253]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21012,7 +21814,7 @@ func (x *RunSandboxBrowserProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxBrowserProfile.ProtoReflect.Descriptor instead.
 func (*RunSandboxBrowserProfile) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{242}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{253}
 }
 
 func (x *RunSandboxBrowserProfile) GetProfileId() string {
@@ -21080,7 +21882,7 @@ type RunSandboxRecording struct {
 
 func (x *RunSandboxRecording) Reset() {
 	*x = RunSandboxRecording{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[243]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[254]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21092,7 +21894,7 @@ func (x *RunSandboxRecording) String() string {
 func (*RunSandboxRecording) ProtoMessage() {}
 
 func (x *RunSandboxRecording) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[243]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[254]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21105,7 +21907,7 @@ func (x *RunSandboxRecording) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxRecording.ProtoReflect.Descriptor instead.
 func (*RunSandboxRecording) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{243}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{254}
 }
 
 func (x *RunSandboxRecording) GetMaxBytes() int64 {
@@ -21144,7 +21946,7 @@ type RunSandboxPersistRequested struct {
 
 func (x *RunSandboxPersistRequested) Reset() {
 	*x = RunSandboxPersistRequested{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[244]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[255]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21156,7 +21958,7 @@ func (x *RunSandboxPersistRequested) String() string {
 func (*RunSandboxPersistRequested) ProtoMessage() {}
 
 func (x *RunSandboxPersistRequested) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[244]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[255]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21169,7 +21971,7 @@ func (x *RunSandboxPersistRequested) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxPersistRequested.ProtoReflect.Descriptor instead.
 func (*RunSandboxPersistRequested) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{244}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{255}
 }
 
 func (x *RunSandboxPersistRequested) GetRequestId() string {
@@ -21211,7 +22013,7 @@ type RunSandboxRecordingSegment struct {
 
 func (x *RunSandboxRecordingSegment) Reset() {
 	*x = RunSandboxRecordingSegment{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[245]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[256]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21223,7 +22025,7 @@ func (x *RunSandboxRecordingSegment) String() string {
 func (*RunSandboxRecordingSegment) ProtoMessage() {}
 
 func (x *RunSandboxRecordingSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[245]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[256]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21236,7 +22038,7 @@ func (x *RunSandboxRecordingSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxRecordingSegment.ProtoReflect.Descriptor instead.
 func (*RunSandboxRecordingSegment) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{245}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{256}
 }
 
 func (x *RunSandboxRecordingSegment) GetN() int32 {
@@ -21301,7 +22103,7 @@ type RunSandboxPersistGrant struct {
 
 func (x *RunSandboxPersistGrant) Reset() {
 	*x = RunSandboxPersistGrant{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[246]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[257]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21313,7 +22115,7 @@ func (x *RunSandboxPersistGrant) String() string {
 func (*RunSandboxPersistGrant) ProtoMessage() {}
 
 func (x *RunSandboxPersistGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[246]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[257]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21326,7 +22128,7 @@ func (x *RunSandboxPersistGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxPersistGrant.ProtoReflect.Descriptor instead.
 func (*RunSandboxPersistGrant) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{246}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{257}
 }
 
 func (x *RunSandboxPersistGrant) GetRequestId() string {
@@ -21399,7 +22201,7 @@ type RunSandboxPersistDone struct {
 
 func (x *RunSandboxPersistDone) Reset() {
 	*x = RunSandboxPersistDone{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[247]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[258]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21411,7 +22213,7 @@ func (x *RunSandboxPersistDone) String() string {
 func (*RunSandboxPersistDone) ProtoMessage() {}
 
 func (x *RunSandboxPersistDone) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[247]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[258]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21424,7 +22226,7 @@ func (x *RunSandboxPersistDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxPersistDone.ProtoReflect.Descriptor instead.
 func (*RunSandboxPersistDone) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{247}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{258}
 }
 
 func (x *RunSandboxPersistDone) GetRequestId() string {
@@ -21495,7 +22297,7 @@ type RunSandboxPersistRecorded struct {
 
 func (x *RunSandboxPersistRecorded) Reset() {
 	*x = RunSandboxPersistRecorded{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[248]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[259]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21507,7 +22309,7 @@ func (x *RunSandboxPersistRecorded) String() string {
 func (*RunSandboxPersistRecorded) ProtoMessage() {}
 
 func (x *RunSandboxPersistRecorded) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[248]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[259]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21520,7 +22322,7 @@ func (x *RunSandboxPersistRecorded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSandboxPersistRecorded.ProtoReflect.Descriptor instead.
 func (*RunSandboxPersistRecorded) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{248}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{259}
 }
 
 func (x *RunSandboxPersistRecorded) GetRequestId() string {
@@ -21549,7 +22351,7 @@ type SaveSandboxBrowserProfileRequest struct {
 
 func (x *SaveSandboxBrowserProfileRequest) Reset() {
 	*x = SaveSandboxBrowserProfileRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[249]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[260]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21561,7 +22363,7 @@ func (x *SaveSandboxBrowserProfileRequest) String() string {
 func (*SaveSandboxBrowserProfileRequest) ProtoMessage() {}
 
 func (x *SaveSandboxBrowserProfileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[249]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[260]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21574,7 +22376,7 @@ func (x *SaveSandboxBrowserProfileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveSandboxBrowserProfileRequest.ProtoReflect.Descriptor instead.
 func (*SaveSandboxBrowserProfileRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{249}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{260}
 }
 
 func (x *SaveSandboxBrowserProfileRequest) GetInstance() string {
@@ -21601,7 +22403,7 @@ type SaveSandboxBrowserProfileResponse struct {
 
 func (x *SaveSandboxBrowserProfileResponse) Reset() {
 	*x = SaveSandboxBrowserProfileResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[250]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[261]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21613,7 +22415,7 @@ func (x *SaveSandboxBrowserProfileResponse) String() string {
 func (*SaveSandboxBrowserProfileResponse) ProtoMessage() {}
 
 func (x *SaveSandboxBrowserProfileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[250]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[261]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21626,7 +22428,7 @@ func (x *SaveSandboxBrowserProfileResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use SaveSandboxBrowserProfileResponse.ProtoReflect.Descriptor instead.
 func (*SaveSandboxBrowserProfileResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{250}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{261}
 }
 
 func (x *SaveSandboxBrowserProfileResponse) GetBytes() int64 {
@@ -21654,7 +22456,7 @@ type SandboxStatsRequest struct {
 
 func (x *SandboxStatsRequest) Reset() {
 	*x = SandboxStatsRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[251]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[262]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21666,7 +22468,7 @@ func (x *SandboxStatsRequest) String() string {
 func (*SandboxStatsRequest) ProtoMessage() {}
 
 func (x *SandboxStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[251]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[262]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21679,7 +22481,7 @@ func (x *SandboxStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxStatsRequest.ProtoReflect.Descriptor instead.
 func (*SandboxStatsRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{251}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{262}
 }
 
 func (x *SandboxStatsRequest) GetInstance() string {
@@ -21714,7 +22516,7 @@ type SandboxStatsSample struct {
 
 func (x *SandboxStatsSample) Reset() {
 	*x = SandboxStatsSample{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[252]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[263]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21726,7 +22528,7 @@ func (x *SandboxStatsSample) String() string {
 func (*SandboxStatsSample) ProtoMessage() {}
 
 func (x *SandboxStatsSample) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[252]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[263]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21739,7 +22541,7 @@ func (x *SandboxStatsSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxStatsSample.ProtoReflect.Descriptor instead.
 func (*SandboxStatsSample) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{252}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{263}
 }
 
 func (x *SandboxStatsSample) GetAt() *timestamppb.Timestamp {
@@ -21795,7 +22597,7 @@ type SandboxStatsResponse struct {
 
 func (x *SandboxStatsResponse) Reset() {
 	*x = SandboxStatsResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[253]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[264]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21807,7 +22609,7 @@ func (x *SandboxStatsResponse) String() string {
 func (*SandboxStatsResponse) ProtoMessage() {}
 
 func (x *SandboxStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[253]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[264]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21820,7 +22622,7 @@ func (x *SandboxStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxStatsResponse.ProtoReflect.Descriptor instead.
 func (*SandboxStatsResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{253}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{264}
 }
 
 func (x *SandboxStatsResponse) GetFrozen() bool {
@@ -21894,7 +22696,7 @@ type PersistSandboxWorkspaceRequest struct {
 
 func (x *PersistSandboxWorkspaceRequest) Reset() {
 	*x = PersistSandboxWorkspaceRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[254]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[265]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21906,7 +22708,7 @@ func (x *PersistSandboxWorkspaceRequest) String() string {
 func (*PersistSandboxWorkspaceRequest) ProtoMessage() {}
 
 func (x *PersistSandboxWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[254]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[265]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21919,7 +22721,7 @@ func (x *PersistSandboxWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PersistSandboxWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*PersistSandboxWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{254}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{265}
 }
 
 func (x *PersistSandboxWorkspaceRequest) GetInstance() string {
@@ -21963,7 +22765,7 @@ type PersistSandboxWorkspaceResponse struct {
 
 func (x *PersistSandboxWorkspaceResponse) Reset() {
 	*x = PersistSandboxWorkspaceResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[255]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[266]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21975,7 +22777,7 @@ func (x *PersistSandboxWorkspaceResponse) String() string {
 func (*PersistSandboxWorkspaceResponse) ProtoMessage() {}
 
 func (x *PersistSandboxWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[255]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[266]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21988,7 +22790,7 @@ func (x *PersistSandboxWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PersistSandboxWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*PersistSandboxWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{255}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{266}
 }
 
 func (x *PersistSandboxWorkspaceResponse) GetSnapshotId() string {
@@ -22039,7 +22841,7 @@ type SandboxCallRequest struct {
 
 func (x *SandboxCallRequest) Reset() {
 	*x = SandboxCallRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[256]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[267]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22051,7 +22853,7 @@ func (x *SandboxCallRequest) String() string {
 func (*SandboxCallRequest) ProtoMessage() {}
 
 func (x *SandboxCallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[256]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[267]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22064,7 +22866,7 @@ func (x *SandboxCallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxCallRequest.ProtoReflect.Descriptor instead.
 func (*SandboxCallRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{256}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{267}
 }
 
 func (x *SandboxCallRequest) GetMessage() isSandboxCallRequest_Message {
@@ -22122,7 +22924,7 @@ type SandboxCallStart struct {
 
 func (x *SandboxCallStart) Reset() {
 	*x = SandboxCallStart{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[257]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[268]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22134,7 +22936,7 @@ func (x *SandboxCallStart) String() string {
 func (*SandboxCallStart) ProtoMessage() {}
 
 func (x *SandboxCallStart) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[257]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[268]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22147,7 +22949,7 @@ func (x *SandboxCallStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxCallStart.ProtoReflect.Descriptor instead.
 func (*SandboxCallStart) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{257}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{268}
 }
 
 func (x *SandboxCallStart) GetInstance() string {
@@ -22181,7 +22983,7 @@ type SandboxFrame struct {
 
 func (x *SandboxFrame) Reset() {
 	*x = SandboxFrame{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[258]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[269]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22193,7 +22995,7 @@ func (x *SandboxFrame) String() string {
 func (*SandboxFrame) ProtoMessage() {}
 
 func (x *SandboxFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[258]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[269]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22206,7 +23008,7 @@ func (x *SandboxFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxFrame.ProtoReflect.Descriptor instead.
 func (*SandboxFrame) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{258}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{269}
 }
 
 func (x *SandboxFrame) GetType() uint32 {
@@ -22234,7 +23036,7 @@ type SandboxCallEvent struct {
 
 func (x *SandboxCallEvent) Reset() {
 	*x = SandboxCallEvent{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[259]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[270]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22246,7 +23048,7 @@ func (x *SandboxCallEvent) String() string {
 func (*SandboxCallEvent) ProtoMessage() {}
 
 func (x *SandboxCallEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[259]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[270]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22259,7 +23061,7 @@ func (x *SandboxCallEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxCallEvent.ProtoReflect.Descriptor instead.
 func (*SandboxCallEvent) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{259}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{270}
 }
 
 func (x *SandboxCallEvent) GetFrame() *SandboxFrame {
@@ -22294,7 +23096,7 @@ type AllowResolvedEgressRequest struct {
 
 func (x *AllowResolvedEgressRequest) Reset() {
 	*x = AllowResolvedEgressRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[260]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[271]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22306,7 +23108,7 @@ func (x *AllowResolvedEgressRequest) String() string {
 func (*AllowResolvedEgressRequest) ProtoMessage() {}
 
 func (x *AllowResolvedEgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[260]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[271]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22319,7 +23121,7 @@ func (x *AllowResolvedEgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AllowResolvedEgressRequest.ProtoReflect.Descriptor instead.
 func (*AllowResolvedEgressRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{260}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{271}
 }
 
 func (x *AllowResolvedEgressRequest) GetSourceIp() string {
@@ -22381,7 +23183,7 @@ type AllowResolvedEgressAck struct {
 
 func (x *AllowResolvedEgressAck) Reset() {
 	*x = AllowResolvedEgressAck{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[261]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[272]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22393,7 +23195,7 @@ func (x *AllowResolvedEgressAck) String() string {
 func (*AllowResolvedEgressAck) ProtoMessage() {}
 
 func (x *AllowResolvedEgressAck) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[261]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[272]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22406,7 +23208,7 @@ func (x *AllowResolvedEgressAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AllowResolvedEgressAck.ProtoReflect.Descriptor instead.
 func (*AllowResolvedEgressAck) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{261}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{272}
 }
 
 func (x *AllowResolvedEgressAck) GetMatched() bool {
@@ -22429,7 +23231,7 @@ type UpdateAppEgressPolicyRequest struct {
 
 func (x *UpdateAppEgressPolicyRequest) Reset() {
 	*x = UpdateAppEgressPolicyRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[262]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[273]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22441,7 +23243,7 @@ func (x *UpdateAppEgressPolicyRequest) String() string {
 func (*UpdateAppEgressPolicyRequest) ProtoMessage() {}
 
 func (x *UpdateAppEgressPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[262]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[273]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22454,7 +23256,7 @@ func (x *UpdateAppEgressPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAppEgressPolicyRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAppEgressPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{262}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{273}
 }
 
 func (x *UpdateAppEgressPolicyRequest) GetAppId() string {
@@ -22494,7 +23296,7 @@ type UpdateAppEgressPolicyAck struct {
 
 func (x *UpdateAppEgressPolicyAck) Reset() {
 	*x = UpdateAppEgressPolicyAck{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[263]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[274]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22506,7 +23308,7 @@ func (x *UpdateAppEgressPolicyAck) String() string {
 func (*UpdateAppEgressPolicyAck) ProtoMessage() {}
 
 func (x *UpdateAppEgressPolicyAck) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[263]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[274]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22519,7 +23321,7 @@ func (x *UpdateAppEgressPolicyAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAppEgressPolicyAck.ProtoReflect.Descriptor instead.
 func (*UpdateAppEgressPolicyAck) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{263}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{274}
 }
 
 func (x *UpdateAppEgressPolicyAck) GetRevision() int64 {
@@ -22537,7 +23339,7 @@ type AdoptionReportRequest struct {
 
 func (x *AdoptionReportRequest) Reset() {
 	*x = AdoptionReportRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[264]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[275]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22549,7 +23351,7 @@ func (x *AdoptionReportRequest) String() string {
 func (*AdoptionReportRequest) ProtoMessage() {}
 
 func (x *AdoptionReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[264]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[275]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22562,7 +23364,7 @@ func (x *AdoptionReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionReportRequest.ProtoReflect.Descriptor instead.
 func (*AdoptionReportRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{264}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{275}
 }
 
 type AdoptionReportResponse struct {
@@ -22591,7 +23393,7 @@ type AdoptionReportResponse struct {
 
 func (x *AdoptionReportResponse) Reset() {
 	*x = AdoptionReportResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[265]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[276]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22603,7 +23405,7 @@ func (x *AdoptionReportResponse) String() string {
 func (*AdoptionReportResponse) ProtoMessage() {}
 
 func (x *AdoptionReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[265]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[276]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22616,7 +23418,7 @@ func (x *AdoptionReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionReportResponse.ProtoReflect.Descriptor instead.
 func (*AdoptionReportResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{265}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{276}
 }
 
 func (x *AdoptionReportResponse) GetNodeId() string {
@@ -22690,7 +23492,7 @@ type AdoptionInventoryRequest struct {
 
 func (x *AdoptionInventoryRequest) Reset() {
 	*x = AdoptionInventoryRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[266]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[277]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22702,7 +23504,7 @@ func (x *AdoptionInventoryRequest) String() string {
 func (*AdoptionInventoryRequest) ProtoMessage() {}
 
 func (x *AdoptionInventoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[266]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[277]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22715,7 +23517,7 @@ func (x *AdoptionInventoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionInventoryRequest.ProtoReflect.Descriptor instead.
 func (*AdoptionInventoryRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{266}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{277}
 }
 
 type AdoptionInventoryResponse struct {
@@ -22727,7 +23529,7 @@ type AdoptionInventoryResponse struct {
 
 func (x *AdoptionInventoryResponse) Reset() {
 	*x = AdoptionInventoryResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[267]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[278]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22739,7 +23541,7 @@ func (x *AdoptionInventoryResponse) String() string {
 func (*AdoptionInventoryResponse) ProtoMessage() {}
 
 func (x *AdoptionInventoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[267]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[278]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22752,7 +23554,7 @@ func (x *AdoptionInventoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionInventoryResponse.ProtoReflect.Descriptor instead.
 func (*AdoptionInventoryResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{267}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{278}
 }
 
 func (x *AdoptionInventoryResponse) GetRecords() []*AdoptionInventoryRecord {
@@ -22778,7 +23580,7 @@ type AdoptionInventoryRecord struct {
 
 func (x *AdoptionInventoryRecord) Reset() {
 	*x = AdoptionInventoryRecord{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[268]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[279]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22790,7 +23592,7 @@ func (x *AdoptionInventoryRecord) String() string {
 func (*AdoptionInventoryRecord) ProtoMessage() {}
 
 func (x *AdoptionInventoryRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[268]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[279]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22803,7 +23605,7 @@ func (x *AdoptionInventoryRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionInventoryRecord.ProtoReflect.Descriptor instead.
 func (*AdoptionInventoryRecord) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{268}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{279}
 }
 
 func (x *AdoptionInventoryRecord) GetRecord() []byte {
@@ -22857,7 +23659,7 @@ type AdoptionReportInstance struct {
 
 func (x *AdoptionReportInstance) Reset() {
 	*x = AdoptionReportInstance{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[269]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[280]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22869,7 +23671,7 @@ func (x *AdoptionReportInstance) String() string {
 func (*AdoptionReportInstance) ProtoMessage() {}
 
 func (x *AdoptionReportInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[269]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[280]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22882,7 +23684,7 @@ func (x *AdoptionReportInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionReportInstance.ProtoReflect.Descriptor instead.
 func (*AdoptionReportInstance) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{269}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{280}
 }
 
 func (x *AdoptionReportInstance) GetInstance() string {
@@ -22945,7 +23747,7 @@ type AdoptionReportAdmission struct {
 
 func (x *AdoptionReportAdmission) Reset() {
 	*x = AdoptionReportAdmission{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[270]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[281]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22957,7 +23759,7 @@ func (x *AdoptionReportAdmission) String() string {
 func (*AdoptionReportAdmission) ProtoMessage() {}
 
 func (x *AdoptionReportAdmission) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[270]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[281]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22970,7 +23772,7 @@ func (x *AdoptionReportAdmission) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptionReportAdmission.ProtoReflect.Descriptor instead.
 func (*AdoptionReportAdmission) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{270}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{281}
 }
 
 func (x *AdoptionReportAdmission) GetToken() string {
@@ -23031,7 +23833,7 @@ type RuntimeAdmissionIdentityRequest struct {
 
 func (x *RuntimeAdmissionIdentityRequest) Reset() {
 	*x = RuntimeAdmissionIdentityRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[271]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[282]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23043,7 +23845,7 @@ func (x *RuntimeAdmissionIdentityRequest) String() string {
 func (*RuntimeAdmissionIdentityRequest) ProtoMessage() {}
 
 func (x *RuntimeAdmissionIdentityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[271]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[282]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23056,7 +23858,7 @@ func (x *RuntimeAdmissionIdentityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeAdmissionIdentityRequest.ProtoReflect.Descriptor instead.
 func (*RuntimeAdmissionIdentityRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{271}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{282}
 }
 
 type RuntimeAdmissionIdentityResponse struct {
@@ -23072,7 +23874,7 @@ type RuntimeAdmissionIdentityResponse struct {
 
 func (x *RuntimeAdmissionIdentityResponse) Reset() {
 	*x = RuntimeAdmissionIdentityResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[272]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[283]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23084,7 +23886,7 @@ func (x *RuntimeAdmissionIdentityResponse) String() string {
 func (*RuntimeAdmissionIdentityResponse) ProtoMessage() {}
 
 func (x *RuntimeAdmissionIdentityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[272]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[283]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23097,7 +23899,7 @@ func (x *RuntimeAdmissionIdentityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeAdmissionIdentityResponse.ProtoReflect.Descriptor instead.
 func (*RuntimeAdmissionIdentityResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{272}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{283}
 }
 
 func (x *RuntimeAdmissionIdentityResponse) GetProtocolVersion() uint32 {
@@ -23158,7 +23960,7 @@ type RuntimeBootBinding struct {
 
 func (x *RuntimeBootBinding) Reset() {
 	*x = RuntimeBootBinding{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[273]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[284]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23170,7 +23972,7 @@ func (x *RuntimeBootBinding) String() string {
 func (*RuntimeBootBinding) ProtoMessage() {}
 
 func (x *RuntimeBootBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[273]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[284]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23183,7 +23985,7 @@ func (x *RuntimeBootBinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeBootBinding.ProtoReflect.Descriptor instead.
 func (*RuntimeBootBinding) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{273}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{284}
 }
 
 func (x *RuntimeBootBinding) GetProtocolVersion() uint32 {
@@ -23331,7 +24133,7 @@ type CreateAdmittedRuntimeRequest struct {
 
 func (x *CreateAdmittedRuntimeRequest) Reset() {
 	*x = CreateAdmittedRuntimeRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[274]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[285]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23343,7 +24145,7 @@ func (x *CreateAdmittedRuntimeRequest) String() string {
 func (*CreateAdmittedRuntimeRequest) ProtoMessage() {}
 
 func (x *CreateAdmittedRuntimeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[274]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[285]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23356,7 +24158,7 @@ func (x *CreateAdmittedRuntimeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAdmittedRuntimeRequest.ProtoReflect.Descriptor instead.
 func (*CreateAdmittedRuntimeRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{274}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{285}
 }
 
 func (x *CreateAdmittedRuntimeRequest) GetBinding() *RuntimeBootBinding {
@@ -23433,7 +24235,7 @@ type RuntimeSnapshotRestoreEvidence struct {
 
 func (x *RuntimeSnapshotRestoreEvidence) Reset() {
 	*x = RuntimeSnapshotRestoreEvidence{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[275]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[286]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23445,7 +24247,7 @@ func (x *RuntimeSnapshotRestoreEvidence) String() string {
 func (*RuntimeSnapshotRestoreEvidence) ProtoMessage() {}
 
 func (x *RuntimeSnapshotRestoreEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[275]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[286]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23458,7 +24260,7 @@ func (x *RuntimeSnapshotRestoreEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeSnapshotRestoreEvidence.ProtoReflect.Descriptor instead.
 func (*RuntimeSnapshotRestoreEvidence) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{275}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{286}
 }
 
 func (x *RuntimeSnapshotRestoreEvidence) GetVersion() uint32 {
@@ -23502,7 +24304,7 @@ type RuntimeArtifactSource struct {
 
 func (x *RuntimeArtifactSource) Reset() {
 	*x = RuntimeArtifactSource{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[276]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[287]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23514,7 +24316,7 @@ func (x *RuntimeArtifactSource) String() string {
 func (*RuntimeArtifactSource) ProtoMessage() {}
 
 func (x *RuntimeArtifactSource) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[276]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[287]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23527,7 +24329,7 @@ func (x *RuntimeArtifactSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeArtifactSource.ProtoReflect.Descriptor instead.
 func (*RuntimeArtifactSource) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{276}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{287}
 }
 
 func (x *RuntimeArtifactSource) GetKind() string {
@@ -23588,7 +24390,7 @@ type RuntimeBootReceipt struct {
 
 func (x *RuntimeBootReceipt) Reset() {
 	*x = RuntimeBootReceipt{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[277]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[288]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23600,7 +24402,7 @@ func (x *RuntimeBootReceipt) String() string {
 func (*RuntimeBootReceipt) ProtoMessage() {}
 
 func (x *RuntimeBootReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[277]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[288]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23613,7 +24415,7 @@ func (x *RuntimeBootReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeBootReceipt.ProtoReflect.Descriptor instead.
 func (*RuntimeBootReceipt) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{277}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{288}
 }
 
 func (x *RuntimeBootReceipt) GetBinding() *RuntimeBootBinding {
@@ -23708,7 +24510,7 @@ type RuntimeSnapshotConsumption struct {
 
 func (x *RuntimeSnapshotConsumption) Reset() {
 	*x = RuntimeSnapshotConsumption{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[278]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[289]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23720,7 +24522,7 @@ func (x *RuntimeSnapshotConsumption) String() string {
 func (*RuntimeSnapshotConsumption) ProtoMessage() {}
 
 func (x *RuntimeSnapshotConsumption) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[278]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[289]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23733,7 +24535,7 @@ func (x *RuntimeSnapshotConsumption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeSnapshotConsumption.ProtoReflect.Descriptor instead.
 func (*RuntimeSnapshotConsumption) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{278}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{289}
 }
 
 func (x *RuntimeSnapshotConsumption) GetVersion() uint32 {
@@ -23806,7 +24608,7 @@ type RuntimeSnapshotResumeEvidence struct {
 
 func (x *RuntimeSnapshotResumeEvidence) Reset() {
 	*x = RuntimeSnapshotResumeEvidence{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[279]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[290]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23818,7 +24620,7 @@ func (x *RuntimeSnapshotResumeEvidence) String() string {
 func (*RuntimeSnapshotResumeEvidence) ProtoMessage() {}
 
 func (x *RuntimeSnapshotResumeEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[279]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[290]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23831,7 +24633,7 @@ func (x *RuntimeSnapshotResumeEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeSnapshotResumeEvidence.ProtoReflect.Descriptor instead.
 func (*RuntimeSnapshotResumeEvidence) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{279}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{290}
 }
 
 func (x *RuntimeSnapshotResumeEvidence) GetVersion() uint32 {
@@ -23923,7 +24725,7 @@ type RuntimeArtifactConsumption struct {
 
 func (x *RuntimeArtifactConsumption) Reset() {
 	*x = RuntimeArtifactConsumption{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[280]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[291]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23935,7 +24737,7 @@ func (x *RuntimeArtifactConsumption) String() string {
 func (*RuntimeArtifactConsumption) ProtoMessage() {}
 
 func (x *RuntimeArtifactConsumption) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[280]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[291]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23948,7 +24750,7 @@ func (x *RuntimeArtifactConsumption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeArtifactConsumption.ProtoReflect.Descriptor instead.
 func (*RuntimeArtifactConsumption) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{280}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{291}
 }
 
 func (x *RuntimeArtifactConsumption) GetConfigHash() string {
@@ -23995,7 +24797,7 @@ type RuntimeConsumedDrive struct {
 
 func (x *RuntimeConsumedDrive) Reset() {
 	*x = RuntimeConsumedDrive{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[281]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[292]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24007,7 +24809,7 @@ func (x *RuntimeConsumedDrive) String() string {
 func (*RuntimeConsumedDrive) ProtoMessage() {}
 
 func (x *RuntimeConsumedDrive) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[281]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[292]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24020,7 +24822,7 @@ func (x *RuntimeConsumedDrive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeConsumedDrive.ProtoReflect.Descriptor instead.
 func (*RuntimeConsumedDrive) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{281}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{292}
 }
 
 func (x *RuntimeConsumedDrive) GetSource() *RuntimeArtifactSource {
@@ -24089,7 +24891,7 @@ type CreateAdmittedRuntimeResponse struct {
 
 func (x *CreateAdmittedRuntimeResponse) Reset() {
 	*x = CreateAdmittedRuntimeResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[282]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[293]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24101,7 +24903,7 @@ func (x *CreateAdmittedRuntimeResponse) String() string {
 func (*CreateAdmittedRuntimeResponse) ProtoMessage() {}
 
 func (x *CreateAdmittedRuntimeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[282]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[293]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24114,7 +24916,7 @@ func (x *CreateAdmittedRuntimeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAdmittedRuntimeResponse.ProtoReflect.Descriptor instead.
 func (*CreateAdmittedRuntimeResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{282}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{293}
 }
 
 func (x *CreateAdmittedRuntimeResponse) GetRuntime() *WakeResponse {
@@ -24143,7 +24945,7 @@ type PromoteAdmittedRuntimeRequest struct {
 
 func (x *PromoteAdmittedRuntimeRequest) Reset() {
 	*x = PromoteAdmittedRuntimeRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[283]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[294]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24155,7 +24957,7 @@ func (x *PromoteAdmittedRuntimeRequest) String() string {
 func (*PromoteAdmittedRuntimeRequest) ProtoMessage() {}
 
 func (x *PromoteAdmittedRuntimeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[283]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[294]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24168,7 +24970,7 @@ func (x *PromoteAdmittedRuntimeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteAdmittedRuntimeRequest.ProtoReflect.Descriptor instead.
 func (*PromoteAdmittedRuntimeRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{283}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{294}
 }
 
 func (x *PromoteAdmittedRuntimeRequest) GetBinding() *RuntimeBootBinding {
@@ -24194,7 +24996,7 @@ type PromoteAdmittedRuntimeResponse struct {
 
 func (x *PromoteAdmittedRuntimeResponse) Reset() {
 	*x = PromoteAdmittedRuntimeResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[284]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[295]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24206,7 +25008,7 @@ func (x *PromoteAdmittedRuntimeResponse) String() string {
 func (*PromoteAdmittedRuntimeResponse) ProtoMessage() {}
 
 func (x *PromoteAdmittedRuntimeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[284]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[295]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24219,7 +25021,7 @@ func (x *PromoteAdmittedRuntimeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteAdmittedRuntimeResponse.ProtoReflect.Descriptor instead.
 func (*PromoteAdmittedRuntimeResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{284}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{295}
 }
 
 func (x *PromoteAdmittedRuntimeResponse) GetReceipt() *RuntimeBootReceipt {
@@ -24247,7 +25049,7 @@ type ForwardUDPRequestInit struct {
 
 func (x *ForwardUDPRequestInit) Reset() {
 	*x = ForwardUDPRequestInit{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[285]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[296]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24259,7 +25061,7 @@ func (x *ForwardUDPRequestInit) String() string {
 func (*ForwardUDPRequestInit) ProtoMessage() {}
 
 func (x *ForwardUDPRequestInit) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[285]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[296]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24272,7 +25074,7 @@ func (x *ForwardUDPRequestInit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardUDPRequestInit.ProtoReflect.Descriptor instead.
 func (*ForwardUDPRequestInit) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{285}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{296}
 }
 
 func (x *ForwardUDPRequestInit) GetInstance() string {
@@ -24323,7 +25125,7 @@ type ForwardUDPRequest struct {
 
 func (x *ForwardUDPRequest) Reset() {
 	*x = ForwardUDPRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[286]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[297]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24335,7 +25137,7 @@ func (x *ForwardUDPRequest) String() string {
 func (*ForwardUDPRequest) ProtoMessage() {}
 
 func (x *ForwardUDPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[286]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[297]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24348,7 +25150,7 @@ func (x *ForwardUDPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardUDPRequest.ProtoReflect.Descriptor instead.
 func (*ForwardUDPRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{286}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{297}
 }
 
 func (x *ForwardUDPRequest) GetFrame() isForwardUDPRequest_Frame {
@@ -24403,7 +25205,7 @@ type ForwardUDPResponseInit struct {
 
 func (x *ForwardUDPResponseInit) Reset() {
 	*x = ForwardUDPResponseInit{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[287]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[298]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24415,7 +25217,7 @@ func (x *ForwardUDPResponseInit) String() string {
 func (*ForwardUDPResponseInit) ProtoMessage() {}
 
 func (x *ForwardUDPResponseInit) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[287]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[298]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24428,7 +25230,7 @@ func (x *ForwardUDPResponseInit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardUDPResponseInit.ProtoReflect.Descriptor instead.
 func (*ForwardUDPResponseInit) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{287}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{298}
 }
 
 func (x *ForwardUDPResponseInit) GetError() string {
@@ -24451,7 +25253,7 @@ type ForwardUDPResponse struct {
 
 func (x *ForwardUDPResponse) Reset() {
 	*x = ForwardUDPResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[288]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[299]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24463,7 +25265,7 @@ func (x *ForwardUDPResponse) String() string {
 func (*ForwardUDPResponse) ProtoMessage() {}
 
 func (x *ForwardUDPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[288]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[299]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24476,7 +25278,7 @@ func (x *ForwardUDPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardUDPResponse.ProtoReflect.Descriptor instead.
 func (*ForwardUDPResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{288}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{299}
 }
 
 func (x *ForwardUDPResponse) GetFrame() isForwardUDPResponse_Frame {
@@ -24531,7 +25333,7 @@ type UpdateAdmittedAppEgressPolicyRequest struct {
 
 func (x *UpdateAdmittedAppEgressPolicyRequest) Reset() {
 	*x = UpdateAdmittedAppEgressPolicyRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[289]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[300]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24543,7 +25345,7 @@ func (x *UpdateAdmittedAppEgressPolicyRequest) String() string {
 func (*UpdateAdmittedAppEgressPolicyRequest) ProtoMessage() {}
 
 func (x *UpdateAdmittedAppEgressPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[289]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[300]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24556,7 +25358,7 @@ func (x *UpdateAdmittedAppEgressPolicyRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use UpdateAdmittedAppEgressPolicyRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAdmittedAppEgressPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{289}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{300}
 }
 
 func (x *UpdateAdmittedAppEgressPolicyRequest) GetIdentity() *RuntimeAdmissionIdentityResponse {
@@ -24585,7 +25387,7 @@ type UpdateAdmittedAppEgressPolicyAck struct {
 
 func (x *UpdateAdmittedAppEgressPolicyAck) Reset() {
 	*x = UpdateAdmittedAppEgressPolicyAck{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[290]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[301]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24597,7 +25399,7 @@ func (x *UpdateAdmittedAppEgressPolicyAck) String() string {
 func (*UpdateAdmittedAppEgressPolicyAck) ProtoMessage() {}
 
 func (x *UpdateAdmittedAppEgressPolicyAck) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[290]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[301]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24610,7 +25412,7 @@ func (x *UpdateAdmittedAppEgressPolicyAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAdmittedAppEgressPolicyAck.ProtoReflect.Descriptor instead.
 func (*UpdateAdmittedAppEgressPolicyAck) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{290}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{301}
 }
 
 func (x *UpdateAdmittedAppEgressPolicyAck) GetIdentity() *RuntimeAdmissionIdentityResponse {
@@ -24656,7 +25458,7 @@ type RestoreEnvironmentQualificationRequest struct {
 
 func (x *RestoreEnvironmentQualificationRequest) Reset() {
 	*x = RestoreEnvironmentQualificationRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[291]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[302]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24668,7 +25470,7 @@ func (x *RestoreEnvironmentQualificationRequest) String() string {
 func (*RestoreEnvironmentQualificationRequest) ProtoMessage() {}
 
 func (x *RestoreEnvironmentQualificationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[291]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[302]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24681,7 +25483,7 @@ func (x *RestoreEnvironmentQualificationRequest) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use RestoreEnvironmentQualificationRequest.ProtoReflect.Descriptor instead.
 func (*RestoreEnvironmentQualificationRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{291}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{302}
 }
 
 func (x *RestoreEnvironmentQualificationRequest) GetExecution() *EnvironmentQualificationExecution {
@@ -24722,7 +25524,7 @@ type RestoreEnvironmentQualificationResponse struct {
 
 func (x *RestoreEnvironmentQualificationResponse) Reset() {
 	*x = RestoreEnvironmentQualificationResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[292]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[303]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24734,7 +25536,7 @@ func (x *RestoreEnvironmentQualificationResponse) String() string {
 func (*RestoreEnvironmentQualificationResponse) ProtoMessage() {}
 
 func (x *RestoreEnvironmentQualificationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[292]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[303]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24747,7 +25549,7 @@ func (x *RestoreEnvironmentQualificationResponse) ProtoReflect() protoreflect.Me
 
 // Deprecated: Use RestoreEnvironmentQualificationResponse.ProtoReflect.Descriptor instead.
 func (*RestoreEnvironmentQualificationResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{292}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{303}
 }
 
 func (x *RestoreEnvironmentQualificationResponse) GetExecution() *EnvironmentQualificationExecution {
@@ -24775,7 +25577,7 @@ type CreateDatabaseVolumeRequest struct {
 
 func (x *CreateDatabaseVolumeRequest) Reset() {
 	*x = CreateDatabaseVolumeRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[293]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[304]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24787,7 +25589,7 @@ func (x *CreateDatabaseVolumeRequest) String() string {
 func (*CreateDatabaseVolumeRequest) ProtoMessage() {}
 
 func (x *CreateDatabaseVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[293]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[304]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24800,7 +25602,7 @@ func (x *CreateDatabaseVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDatabaseVolumeRequest.ProtoReflect.Descriptor instead.
 func (*CreateDatabaseVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{293}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{304}
 }
 
 func (x *CreateDatabaseVolumeRequest) GetDatabaseId() string {
@@ -24825,7 +25627,7 @@ type CreateDatabaseVolumeResponse struct {
 
 func (x *CreateDatabaseVolumeResponse) Reset() {
 	*x = CreateDatabaseVolumeResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[294]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[305]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24837,7 +25639,7 @@ func (x *CreateDatabaseVolumeResponse) String() string {
 func (*CreateDatabaseVolumeResponse) ProtoMessage() {}
 
 func (x *CreateDatabaseVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[294]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[305]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24850,7 +25652,7 @@ func (x *CreateDatabaseVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDatabaseVolumeResponse.ProtoReflect.Descriptor instead.
 func (*CreateDatabaseVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{294}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{305}
 }
 
 type DeleteDatabaseVolumeRequest struct {
@@ -24873,7 +25675,7 @@ type DeleteDatabaseVolumeRequest struct {
 
 func (x *DeleteDatabaseVolumeRequest) Reset() {
 	*x = DeleteDatabaseVolumeRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[295]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[306]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24885,7 +25687,7 @@ func (x *DeleteDatabaseVolumeRequest) String() string {
 func (*DeleteDatabaseVolumeRequest) ProtoMessage() {}
 
 func (x *DeleteDatabaseVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[295]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[306]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24898,7 +25700,7 @@ func (x *DeleteDatabaseVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDatabaseVolumeRequest.ProtoReflect.Descriptor instead.
 func (*DeleteDatabaseVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{295}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{306}
 }
 
 func (x *DeleteDatabaseVolumeRequest) GetDatabaseId() string {
@@ -24937,7 +25739,7 @@ type DeleteDatabaseVolumeResponse struct {
 
 func (x *DeleteDatabaseVolumeResponse) Reset() {
 	*x = DeleteDatabaseVolumeResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[296]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[307]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24949,7 +25751,7 @@ func (x *DeleteDatabaseVolumeResponse) String() string {
 func (*DeleteDatabaseVolumeResponse) ProtoMessage() {}
 
 func (x *DeleteDatabaseVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[296]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[307]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24962,7 +25764,7 @@ func (x *DeleteDatabaseVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDatabaseVolumeResponse.ProtoReflect.Descriptor instead.
 func (*DeleteDatabaseVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{296}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{307}
 }
 
 type PruneDatabaseArchiveRequest struct {
@@ -24975,7 +25777,7 @@ type PruneDatabaseArchiveRequest struct {
 
 func (x *PruneDatabaseArchiveRequest) Reset() {
 	*x = PruneDatabaseArchiveRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[297]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[308]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24987,7 +25789,7 @@ func (x *PruneDatabaseArchiveRequest) String() string {
 func (*PruneDatabaseArchiveRequest) ProtoMessage() {}
 
 func (x *PruneDatabaseArchiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[297]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[308]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25000,7 +25802,7 @@ func (x *PruneDatabaseArchiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneDatabaseArchiveRequest.ProtoReflect.Descriptor instead.
 func (*PruneDatabaseArchiveRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{297}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{308}
 }
 
 func (x *PruneDatabaseArchiveRequest) GetDatabaseId() string {
@@ -25027,7 +25829,7 @@ type PruneDatabaseArchiveResponse struct {
 
 func (x *PruneDatabaseArchiveResponse) Reset() {
 	*x = PruneDatabaseArchiveResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[298]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[309]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25039,7 +25841,7 @@ func (x *PruneDatabaseArchiveResponse) String() string {
 func (*PruneDatabaseArchiveResponse) ProtoMessage() {}
 
 func (x *PruneDatabaseArchiveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[298]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[309]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25052,7 +25854,7 @@ func (x *PruneDatabaseArchiveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneDatabaseArchiveResponse.ProtoReflect.Descriptor instead.
 func (*PruneDatabaseArchiveResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{298}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{309}
 }
 
 func (x *PruneDatabaseArchiveResponse) GetBackups() int32 {
@@ -25083,7 +25885,7 @@ type DatabaseArchiveHoldRequest struct {
 
 func (x *DatabaseArchiveHoldRequest) Reset() {
 	*x = DatabaseArchiveHoldRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[299]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[310]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25095,7 +25897,7 @@ func (x *DatabaseArchiveHoldRequest) String() string {
 func (*DatabaseArchiveHoldRequest) ProtoMessage() {}
 
 func (x *DatabaseArchiveHoldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[299]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[310]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25108,7 +25910,7 @@ func (x *DatabaseArchiveHoldRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseArchiveHoldRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveHoldRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{299}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{310}
 }
 
 func (x *DatabaseArchiveHoldRequest) GetDatabaseId() string {
@@ -25150,7 +25952,7 @@ type DatabaseArchiveHoldResponse struct {
 
 func (x *DatabaseArchiveHoldResponse) Reset() {
 	*x = DatabaseArchiveHoldResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[300]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[311]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25162,7 +25964,7 @@ func (x *DatabaseArchiveHoldResponse) String() string {
 func (*DatabaseArchiveHoldResponse) ProtoMessage() {}
 
 func (x *DatabaseArchiveHoldResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[300]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[311]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25175,7 +25977,7 @@ func (x *DatabaseArchiveHoldResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseArchiveHoldResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveHoldResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{300}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{311}
 }
 
 func (x *DatabaseArchiveHoldResponse) GetPointInTime() *timestamppb.Timestamp {
@@ -25201,7 +26003,7 @@ type DatabaseArchiveBytesRequest struct {
 
 func (x *DatabaseArchiveBytesRequest) Reset() {
 	*x = DatabaseArchiveBytesRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[301]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[312]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25213,7 +26015,7 @@ func (x *DatabaseArchiveBytesRequest) String() string {
 func (*DatabaseArchiveBytesRequest) ProtoMessage() {}
 
 func (x *DatabaseArchiveBytesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[301]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[312]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25226,7 +26028,7 @@ func (x *DatabaseArchiveBytesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseArchiveBytesRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveBytesRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{301}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{312}
 }
 
 func (x *DatabaseArchiveBytesRequest) GetDatabaseIds() []string {
@@ -25246,7 +26048,7 @@ type DatabaseArchiveBytesResponse struct {
 
 func (x *DatabaseArchiveBytesResponse) Reset() {
 	*x = DatabaseArchiveBytesResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[302]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[313]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25258,7 +26060,7 @@ func (x *DatabaseArchiveBytesResponse) String() string {
 func (*DatabaseArchiveBytesResponse) ProtoMessage() {}
 
 func (x *DatabaseArchiveBytesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[302]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[313]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25271,7 +26073,7 @@ func (x *DatabaseArchiveBytesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseArchiveBytesResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveBytesResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{302}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{313}
 }
 
 func (x *DatabaseArchiveBytesResponse) GetBytes() map[string]int64 {
@@ -25290,7 +26092,7 @@ type ExportDatabaseVolumeRequest struct {
 
 func (x *ExportDatabaseVolumeRequest) Reset() {
 	*x = ExportDatabaseVolumeRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[303]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[314]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25302,7 +26104,7 @@ func (x *ExportDatabaseVolumeRequest) String() string {
 func (*ExportDatabaseVolumeRequest) ProtoMessage() {}
 
 func (x *ExportDatabaseVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[303]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[314]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25315,7 +26117,7 @@ func (x *ExportDatabaseVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportDatabaseVolumeRequest.ProtoReflect.Descriptor instead.
 func (*ExportDatabaseVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{303}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{314}
 }
 
 func (x *ExportDatabaseVolumeRequest) GetDatabaseId() string {
@@ -25341,7 +26143,7 @@ type DatabaseVolumeChunk struct {
 
 func (x *DatabaseVolumeChunk) Reset() {
 	*x = DatabaseVolumeChunk{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[304]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[315]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25353,7 +26155,7 @@ func (x *DatabaseVolumeChunk) String() string {
 func (*DatabaseVolumeChunk) ProtoMessage() {}
 
 func (x *DatabaseVolumeChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[304]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[315]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25366,7 +26168,7 @@ func (x *DatabaseVolumeChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseVolumeChunk.ProtoReflect.Descriptor instead.
 func (*DatabaseVolumeChunk) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{304}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{315}
 }
 
 func (x *DatabaseVolumeChunk) GetDatabaseId() string {
@@ -25412,7 +26214,7 @@ type ImportDatabaseVolumeResponse struct {
 
 func (x *ImportDatabaseVolumeResponse) Reset() {
 	*x = ImportDatabaseVolumeResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[305]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[316]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25424,7 +26226,7 @@ func (x *ImportDatabaseVolumeResponse) String() string {
 func (*ImportDatabaseVolumeResponse) ProtoMessage() {}
 
 func (x *ImportDatabaseVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[305]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[316]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25437,7 +26239,7 @@ func (x *ImportDatabaseVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportDatabaseVolumeResponse.ProtoReflect.Descriptor instead.
 func (*ImportDatabaseVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{305}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{316}
 }
 
 type SyncDatabaseArchiveRequest struct {
@@ -25449,7 +26251,7 @@ type SyncDatabaseArchiveRequest struct {
 
 func (x *SyncDatabaseArchiveRequest) Reset() {
 	*x = SyncDatabaseArchiveRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[306]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[317]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25461,7 +26263,7 @@ func (x *SyncDatabaseArchiveRequest) String() string {
 func (*SyncDatabaseArchiveRequest) ProtoMessage() {}
 
 func (x *SyncDatabaseArchiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[306]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[317]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25474,7 +26276,7 @@ func (x *SyncDatabaseArchiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncDatabaseArchiveRequest.ProtoReflect.Descriptor instead.
 func (*SyncDatabaseArchiveRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{306}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{317}
 }
 
 func (x *SyncDatabaseArchiveRequest) GetDatabaseId() string {
@@ -25494,7 +26296,7 @@ type SyncDatabaseArchiveResponse struct {
 
 func (x *SyncDatabaseArchiveResponse) Reset() {
 	*x = SyncDatabaseArchiveResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[307]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[318]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25506,7 +26308,7 @@ func (x *SyncDatabaseArchiveResponse) String() string {
 func (*SyncDatabaseArchiveResponse) ProtoMessage() {}
 
 func (x *SyncDatabaseArchiveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[307]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[318]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25519,7 +26321,7 @@ func (x *SyncDatabaseArchiveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncDatabaseArchiveResponse.ProtoReflect.Descriptor instead.
 func (*SyncDatabaseArchiveResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{307}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{318}
 }
 
 func (x *SyncDatabaseArchiveResponse) GetUploaded() int64 {
@@ -25539,7 +26341,7 @@ type GrowDatabaseVolumeRequest struct {
 
 func (x *GrowDatabaseVolumeRequest) Reset() {
 	*x = GrowDatabaseVolumeRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[308]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[319]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25551,7 +26353,7 @@ func (x *GrowDatabaseVolumeRequest) String() string {
 func (*GrowDatabaseVolumeRequest) ProtoMessage() {}
 
 func (x *GrowDatabaseVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[308]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[319]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25564,7 +26366,7 @@ func (x *GrowDatabaseVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrowDatabaseVolumeRequest.ProtoReflect.Descriptor instead.
 func (*GrowDatabaseVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{308}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{319}
 }
 
 func (x *GrowDatabaseVolumeRequest) GetDatabaseId() string {
@@ -25589,7 +26391,7 @@ type GrowDatabaseVolumeResponse struct {
 
 func (x *GrowDatabaseVolumeResponse) Reset() {
 	*x = GrowDatabaseVolumeResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[309]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[320]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25601,7 +26403,7 @@ func (x *GrowDatabaseVolumeResponse) String() string {
 func (*GrowDatabaseVolumeResponse) ProtoMessage() {}
 
 func (x *GrowDatabaseVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[309]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[320]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25614,7 +26416,7 @@ func (x *GrowDatabaseVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrowDatabaseVolumeResponse.ProtoReflect.Descriptor instead.
 func (*GrowDatabaseVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{309}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{320}
 }
 
 type ListDatabaseVolumesRequest struct {
@@ -25625,7 +26427,7 @@ type ListDatabaseVolumesRequest struct {
 
 func (x *ListDatabaseVolumesRequest) Reset() {
 	*x = ListDatabaseVolumesRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[310]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[321]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25637,7 +26439,7 @@ func (x *ListDatabaseVolumesRequest) String() string {
 func (*ListDatabaseVolumesRequest) ProtoMessage() {}
 
 func (x *ListDatabaseVolumesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[310]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[321]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25650,7 +26452,7 @@ func (x *ListDatabaseVolumesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDatabaseVolumesRequest.ProtoReflect.Descriptor instead.
 func (*ListDatabaseVolumesRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{310}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{321}
 }
 
 type ListDatabaseVolumesResponse struct {
@@ -25662,7 +26464,7 @@ type ListDatabaseVolumesResponse struct {
 
 func (x *ListDatabaseVolumesResponse) Reset() {
 	*x = ListDatabaseVolumesResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[311]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[322]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25674,7 +26476,7 @@ func (x *ListDatabaseVolumesResponse) String() string {
 func (*ListDatabaseVolumesResponse) ProtoMessage() {}
 
 func (x *ListDatabaseVolumesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[311]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[322]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25687,7 +26489,7 @@ func (x *ListDatabaseVolumesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDatabaseVolumesResponse.ProtoReflect.Descriptor instead.
 func (*ListDatabaseVolumesResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{311}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{322}
 }
 
 func (x *ListDatabaseVolumesResponse) GetVolumes() []*DatabaseVolume {
@@ -25708,7 +26510,7 @@ type DatabaseVolume struct {
 
 func (x *DatabaseVolume) Reset() {
 	*x = DatabaseVolume{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[312]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[323]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25720,7 +26522,7 @@ func (x *DatabaseVolume) String() string {
 func (*DatabaseVolume) ProtoMessage() {}
 
 func (x *DatabaseVolume) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[312]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[323]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25733,7 +26535,7 @@ func (x *DatabaseVolume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseVolume.ProtoReflect.Descriptor instead.
 func (*DatabaseVolume) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{312}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{323}
 }
 
 func (x *DatabaseVolume) GetDatabaseId() string {
@@ -25793,7 +26595,7 @@ type StartDatabaseRequest struct {
 
 func (x *StartDatabaseRequest) Reset() {
 	*x = StartDatabaseRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[313]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[324]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25805,7 +26607,7 @@ func (x *StartDatabaseRequest) String() string {
 func (*StartDatabaseRequest) ProtoMessage() {}
 
 func (x *StartDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[313]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[324]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25818,7 +26620,7 @@ func (x *StartDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*StartDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{313}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{324}
 }
 
 func (x *StartDatabaseRequest) GetDatabaseId() string {
@@ -25943,7 +26745,7 @@ type StartDatabaseResponse struct {
 
 func (x *StartDatabaseResponse) Reset() {
 	*x = StartDatabaseResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[314]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[325]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25955,7 +26757,7 @@ func (x *StartDatabaseResponse) String() string {
 func (*StartDatabaseResponse) ProtoMessage() {}
 
 func (x *StartDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[314]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[325]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25968,7 +26770,7 @@ func (x *StartDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*StartDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{314}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{325}
 }
 
 func (x *StartDatabaseResponse) GetState() string {
@@ -25987,7 +26789,7 @@ type StopDatabaseRequest struct {
 
 func (x *StopDatabaseRequest) Reset() {
 	*x = StopDatabaseRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[315]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[326]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25999,7 +26801,7 @@ func (x *StopDatabaseRequest) String() string {
 func (*StopDatabaseRequest) ProtoMessage() {}
 
 func (x *StopDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[315]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[326]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26012,7 +26814,7 @@ func (x *StopDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*StopDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{315}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{326}
 }
 
 func (x *StopDatabaseRequest) GetDatabaseId() string {
@@ -26030,7 +26832,7 @@ type StopDatabaseResponse struct {
 
 func (x *StopDatabaseResponse) Reset() {
 	*x = StopDatabaseResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[316]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[327]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26042,7 +26844,7 @@ func (x *StopDatabaseResponse) String() string {
 func (*StopDatabaseResponse) ProtoMessage() {}
 
 func (x *StopDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[316]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[327]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26055,7 +26857,7 @@ func (x *StopDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*StopDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{316}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{327}
 }
 
 type DatabaseExportRequest struct {
@@ -26069,7 +26871,7 @@ type DatabaseExportRequest struct {
 
 func (x *DatabaseExportRequest) Reset() {
 	*x = DatabaseExportRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[317]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[328]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26081,7 +26883,7 @@ func (x *DatabaseExportRequest) String() string {
 func (*DatabaseExportRequest) ProtoMessage() {}
 
 func (x *DatabaseExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[317]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[328]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26094,7 +26896,7 @@ func (x *DatabaseExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseExportRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseExportRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{317}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{328}
 }
 
 func (x *DatabaseExportRequest) GetDatabaseId() string {
@@ -26131,7 +26933,7 @@ type DatabaseExportFrame struct {
 
 func (x *DatabaseExportFrame) Reset() {
 	*x = DatabaseExportFrame{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[318]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[329]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26143,7 +26945,7 @@ func (x *DatabaseExportFrame) String() string {
 func (*DatabaseExportFrame) ProtoMessage() {}
 
 func (x *DatabaseExportFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[318]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[329]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26156,7 +26958,7 @@ func (x *DatabaseExportFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseExportFrame.ProtoReflect.Descriptor instead.
 func (*DatabaseExportFrame) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{318}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{329}
 }
 
 func (x *DatabaseExportFrame) GetContent() isDatabaseExportFrame_Content {
@@ -26210,7 +27012,7 @@ type DatabaseArchiveImportTarget struct {
 
 func (x *DatabaseArchiveImportTarget) Reset() {
 	*x = DatabaseArchiveImportTarget{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[319]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[330]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26222,7 +27024,7 @@ func (x *DatabaseArchiveImportTarget) String() string {
 func (*DatabaseArchiveImportTarget) ProtoMessage() {}
 
 func (x *DatabaseArchiveImportTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[319]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[330]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26235,7 +27037,7 @@ func (x *DatabaseArchiveImportTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseArchiveImportTarget.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveImportTarget) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{319}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{330}
 }
 
 func (x *DatabaseArchiveImportTarget) GetDatabaseId() string {
@@ -26265,7 +27067,7 @@ type DatabaseArchiveImportFrame struct {
 
 func (x *DatabaseArchiveImportFrame) Reset() {
 	*x = DatabaseArchiveImportFrame{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[320]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[331]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26277,7 +27079,7 @@ func (x *DatabaseArchiveImportFrame) String() string {
 func (*DatabaseArchiveImportFrame) ProtoMessage() {}
 
 func (x *DatabaseArchiveImportFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[320]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[331]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26290,7 +27092,7 @@ func (x *DatabaseArchiveImportFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseArchiveImportFrame.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveImportFrame) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{320}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{331}
 }
 
 func (x *DatabaseArchiveImportFrame) GetContent() isDatabaseArchiveImportFrame_Content {
@@ -26344,7 +27146,7 @@ type DatabaseArchiveImportProgress struct {
 
 func (x *DatabaseArchiveImportProgress) Reset() {
 	*x = DatabaseArchiveImportProgress{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[321]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[332]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26356,7 +27158,7 @@ func (x *DatabaseArchiveImportProgress) String() string {
 func (*DatabaseArchiveImportProgress) ProtoMessage() {}
 
 func (x *DatabaseArchiveImportProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[321]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[332]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26369,7 +27171,7 @@ func (x *DatabaseArchiveImportProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseArchiveImportProgress.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveImportProgress) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{321}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{332}
 }
 
 func (x *DatabaseArchiveImportProgress) GetReadyForUpload() bool {
@@ -26427,7 +27229,7 @@ type DatabaseControlRequest struct {
 
 func (x *DatabaseControlRequest) Reset() {
 	*x = DatabaseControlRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[322]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[333]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26439,7 +27241,7 @@ func (x *DatabaseControlRequest) String() string {
 func (*DatabaseControlRequest) ProtoMessage() {}
 
 func (x *DatabaseControlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[322]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[333]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26452,7 +27254,7 @@ func (x *DatabaseControlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseControlRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseControlRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{322}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{333}
 }
 
 func (x *DatabaseControlRequest) GetDatabaseId() string {
@@ -26598,7 +27400,7 @@ type DatabaseMigrationActivation struct {
 
 func (x *DatabaseMigrationActivation) Reset() {
 	*x = DatabaseMigrationActivation{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[323]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[334]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26610,7 +27412,7 @@ func (x *DatabaseMigrationActivation) String() string {
 func (*DatabaseMigrationActivation) ProtoMessage() {}
 
 func (x *DatabaseMigrationActivation) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[323]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[334]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26623,7 +27425,7 @@ func (x *DatabaseMigrationActivation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseMigrationActivation.ProtoReflect.Descriptor instead.
 func (*DatabaseMigrationActivation) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{323}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{334}
 }
 
 func (x *DatabaseMigrationActivation) GetSwitchId() string {
@@ -26684,7 +27486,7 @@ type DatabaseImport struct {
 
 func (x *DatabaseImport) Reset() {
 	*x = DatabaseImport{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[324]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[335]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26696,7 +27498,7 @@ func (x *DatabaseImport) String() string {
 func (*DatabaseImport) ProtoMessage() {}
 
 func (x *DatabaseImport) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[324]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[335]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26709,7 +27511,7 @@ func (x *DatabaseImport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImport.ProtoReflect.Descriptor instead.
 func (*DatabaseImport) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{324}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{335}
 }
 
 func (x *DatabaseImport) GetHost() string {
@@ -26799,7 +27601,7 @@ type DatabaseImportStatus struct {
 
 func (x *DatabaseImportStatus) Reset() {
 	*x = DatabaseImportStatus{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[325]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[336]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26811,7 +27613,7 @@ func (x *DatabaseImportStatus) String() string {
 func (*DatabaseImportStatus) ProtoMessage() {}
 
 func (x *DatabaseImportStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[325]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[336]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26824,7 +27626,7 @@ func (x *DatabaseImportStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseImportStatus.ProtoReflect.Descriptor instead.
 func (*DatabaseImportStatus) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{325}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{336}
 }
 
 func (x *DatabaseImportStatus) GetState() string {
@@ -26904,7 +27706,7 @@ type DatabaseMigrationPreparation struct {
 
 func (x *DatabaseMigrationPreparation) Reset() {
 	*x = DatabaseMigrationPreparation{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[326]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[337]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26916,7 +27718,7 @@ func (x *DatabaseMigrationPreparation) String() string {
 func (*DatabaseMigrationPreparation) ProtoMessage() {}
 
 func (x *DatabaseMigrationPreparation) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[326]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[337]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26929,7 +27731,7 @@ func (x *DatabaseMigrationPreparation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseMigrationPreparation.ProtoReflect.Descriptor instead.
 func (*DatabaseMigrationPreparation) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{326}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{337}
 }
 
 func (x *DatabaseMigrationPreparation) GetState() string {
@@ -26988,7 +27790,7 @@ type DatabaseMigrationVerification struct {
 
 func (x *DatabaseMigrationVerification) Reset() {
 	*x = DatabaseMigrationVerification{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[327]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[338]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27000,7 +27802,7 @@ func (x *DatabaseMigrationVerification) String() string {
 func (*DatabaseMigrationVerification) ProtoMessage() {}
 
 func (x *DatabaseMigrationVerification) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[327]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[338]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27013,7 +27815,7 @@ func (x *DatabaseMigrationVerification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseMigrationVerification.ProtoReflect.Descriptor instead.
 func (*DatabaseMigrationVerification) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{327}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{338}
 }
 
 func (x *DatabaseMigrationVerification) GetVerificationId() string {
@@ -27075,7 +27877,7 @@ type DatabaseMigrationProgress struct {
 
 func (x *DatabaseMigrationProgress) Reset() {
 	*x = DatabaseMigrationProgress{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[328]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[339]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27087,7 +27889,7 @@ func (x *DatabaseMigrationProgress) String() string {
 func (*DatabaseMigrationProgress) ProtoMessage() {}
 
 func (x *DatabaseMigrationProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[328]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[339]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27100,7 +27902,7 @@ func (x *DatabaseMigrationProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseMigrationProgress.ProtoReflect.Descriptor instead.
 func (*DatabaseMigrationProgress) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{328}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{339}
 }
 
 func (x *DatabaseMigrationProgress) GetOperationId() string {
@@ -27187,7 +27989,7 @@ type DatabaseMigrationCheck struct {
 
 func (x *DatabaseMigrationCheck) Reset() {
 	*x = DatabaseMigrationCheck{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[329]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[340]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27199,7 +28001,7 @@ func (x *DatabaseMigrationCheck) String() string {
 func (*DatabaseMigrationCheck) ProtoMessage() {}
 
 func (x *DatabaseMigrationCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[329]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[340]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27212,7 +28014,7 @@ func (x *DatabaseMigrationCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseMigrationCheck.ProtoReflect.Descriptor instead.
 func (*DatabaseMigrationCheck) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{329}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{340}
 }
 
 func (x *DatabaseMigrationCheck) GetOutcome() string {
@@ -27324,7 +28126,7 @@ type DatabaseActivitySample struct {
 
 func (x *DatabaseActivitySample) Reset() {
 	*x = DatabaseActivitySample{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[330]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[341]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27336,7 +28138,7 @@ func (x *DatabaseActivitySample) String() string {
 func (*DatabaseActivitySample) ProtoMessage() {}
 
 func (x *DatabaseActivitySample) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[330]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[341]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27349,7 +28151,7 @@ func (x *DatabaseActivitySample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseActivitySample.ProtoReflect.Descriptor instead.
 func (*DatabaseActivitySample) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{330}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{341}
 }
 
 func (x *DatabaseActivitySample) GetSampledAt() *timestamppb.Timestamp {
@@ -27434,7 +28236,7 @@ type DatabaseSessionSample struct {
 
 func (x *DatabaseSessionSample) Reset() {
 	*x = DatabaseSessionSample{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[331]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[342]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27446,7 +28248,7 @@ func (x *DatabaseSessionSample) String() string {
 func (*DatabaseSessionSample) ProtoMessage() {}
 
 func (x *DatabaseSessionSample) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[331]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[342]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27459,7 +28261,7 @@ func (x *DatabaseSessionSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseSessionSample.ProtoReflect.Descriptor instead.
 func (*DatabaseSessionSample) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{331}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{342}
 }
 
 func (x *DatabaseSessionSample) GetSampledAt() *timestamppb.Timestamp {
@@ -27500,7 +28302,7 @@ type DatabaseAutovacuumSettings struct {
 
 func (x *DatabaseAutovacuumSettings) Reset() {
 	*x = DatabaseAutovacuumSettings{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[332]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[343]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27512,7 +28314,7 @@ func (x *DatabaseAutovacuumSettings) String() string {
 func (*DatabaseAutovacuumSettings) ProtoMessage() {}
 
 func (x *DatabaseAutovacuumSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[332]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[343]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27525,7 +28327,7 @@ func (x *DatabaseAutovacuumSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseAutovacuumSettings.ProtoReflect.Descriptor instead.
 func (*DatabaseAutovacuumSettings) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{332}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{343}
 }
 
 func (x *DatabaseAutovacuumSettings) GetVacuumScaleFactor() float64 {
@@ -27552,7 +28354,7 @@ type DatabaseTableHealthOptions struct {
 
 func (x *DatabaseTableHealthOptions) Reset() {
 	*x = DatabaseTableHealthOptions{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[333]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[344]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27564,7 +28366,7 @@ func (x *DatabaseTableHealthOptions) String() string {
 func (*DatabaseTableHealthOptions) ProtoMessage() {}
 
 func (x *DatabaseTableHealthOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[333]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[344]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27577,7 +28379,7 @@ func (x *DatabaseTableHealthOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseTableHealthOptions.ProtoReflect.Descriptor instead.
 func (*DatabaseTableHealthOptions) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{333}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{344}
 }
 
 func (x *DatabaseTableHealthOptions) GetSort() string {
@@ -27605,7 +28407,7 @@ type DatabaseTableHealthSample struct {
 
 func (x *DatabaseTableHealthSample) Reset() {
 	*x = DatabaseTableHealthSample{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[334]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[345]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27617,7 +28419,7 @@ func (x *DatabaseTableHealthSample) String() string {
 func (*DatabaseTableHealthSample) ProtoMessage() {}
 
 func (x *DatabaseTableHealthSample) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[334]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[345]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27630,7 +28432,7 @@ func (x *DatabaseTableHealthSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseTableHealthSample.ProtoReflect.Descriptor instead.
 func (*DatabaseTableHealthSample) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{334}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{345}
 }
 
 func (x *DatabaseTableHealthSample) GetSampledAt() *timestamppb.Timestamp {
@@ -27667,7 +28469,7 @@ type DatabaseQuerySample struct {
 
 func (x *DatabaseQuerySample) Reset() {
 	*x = DatabaseQuerySample{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[335]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[346]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27679,7 +28481,7 @@ func (x *DatabaseQuerySample) String() string {
 func (*DatabaseQuerySample) ProtoMessage() {}
 
 func (x *DatabaseQuerySample) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[335]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[346]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27692,7 +28494,7 @@ func (x *DatabaseQuerySample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseQuerySample.ProtoReflect.Descriptor instead.
 func (*DatabaseQuerySample) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{335}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{346}
 }
 
 func (x *DatabaseQuerySample) GetAt() *timestamppb.Timestamp {
@@ -27777,7 +28579,7 @@ type DatabaseControlResponse struct {
 
 func (x *DatabaseControlResponse) Reset() {
 	*x = DatabaseControlResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[336]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[347]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27789,7 +28591,7 @@ func (x *DatabaseControlResponse) String() string {
 func (*DatabaseControlResponse) ProtoMessage() {}
 
 func (x *DatabaseControlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[336]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[347]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27802,7 +28604,7 @@ func (x *DatabaseControlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseControlResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseControlResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{336}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{347}
 }
 
 func (x *DatabaseControlResponse) GetState() string {
@@ -27998,7 +28800,7 @@ type DatabaseExtensionVersion struct {
 
 func (x *DatabaseExtensionVersion) Reset() {
 	*x = DatabaseExtensionVersion{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[337]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[348]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28010,7 +28812,7 @@ func (x *DatabaseExtensionVersion) String() string {
 func (*DatabaseExtensionVersion) ProtoMessage() {}
 
 func (x *DatabaseExtensionVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[337]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[348]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28023,7 +28825,7 @@ func (x *DatabaseExtensionVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseExtensionVersion.ProtoReflect.Descriptor instead.
 func (*DatabaseExtensionVersion) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{337}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{348}
 }
 
 func (x *DatabaseExtensionVersion) GetName() string {
@@ -28057,7 +28859,7 @@ type DatabaseExtensionCatalog struct {
 
 func (x *DatabaseExtensionCatalog) Reset() {
 	*x = DatabaseExtensionCatalog{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[338]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[349]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28069,7 +28871,7 @@ func (x *DatabaseExtensionCatalog) String() string {
 func (*DatabaseExtensionCatalog) ProtoMessage() {}
 
 func (x *DatabaseExtensionCatalog) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[338]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[349]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28082,7 +28884,7 @@ func (x *DatabaseExtensionCatalog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseExtensionCatalog.ProtoReflect.Descriptor instead.
 func (*DatabaseExtensionCatalog) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{338}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{349}
 }
 
 func (x *DatabaseExtensionCatalog) GetInstalled() []*DatabaseExtensionVersion {
@@ -28113,7 +28915,7 @@ type DatabaseStorage struct {
 
 func (x *DatabaseStorage) Reset() {
 	*x = DatabaseStorage{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[339]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[350]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28125,7 +28927,7 @@ func (x *DatabaseStorage) String() string {
 func (*DatabaseStorage) ProtoMessage() {}
 
 func (x *DatabaseStorage) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[339]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[350]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28138,7 +28940,7 @@ func (x *DatabaseStorage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseStorage.ProtoReflect.Descriptor instead.
 func (*DatabaseStorage) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{339}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{350}
 }
 
 func (x *DatabaseStorage) GetTotalBytes() int64 {
@@ -28184,7 +28986,7 @@ type DatabaseReplicationStatus struct {
 
 func (x *DatabaseReplicationStatus) Reset() {
 	*x = DatabaseReplicationStatus{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[340]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[351]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28196,7 +28998,7 @@ func (x *DatabaseReplicationStatus) String() string {
 func (*DatabaseReplicationStatus) ProtoMessage() {}
 
 func (x *DatabaseReplicationStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[340]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[351]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28209,7 +29011,7 @@ func (x *DatabaseReplicationStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseReplicationStatus.ProtoReflect.Descriptor instead.
 func (*DatabaseReplicationStatus) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{340}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{351}
 }
 
 func (x *DatabaseReplicationStatus) GetMode() string {
@@ -28258,7 +29060,7 @@ type DatabaseSessionFrame struct {
 
 func (x *DatabaseSessionFrame) Reset() {
 	*x = DatabaseSessionFrame{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[341]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[352]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28270,7 +29072,7 @@ func (x *DatabaseSessionFrame) String() string {
 func (*DatabaseSessionFrame) ProtoMessage() {}
 
 func (x *DatabaseSessionFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[341]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[352]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28283,7 +29085,7 @@ func (x *DatabaseSessionFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseSessionFrame.ProtoReflect.Descriptor instead.
 func (*DatabaseSessionFrame) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{341}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{352}
 }
 
 func (x *DatabaseSessionFrame) GetDatabaseId() string {
@@ -28318,7 +29120,7 @@ type ManagedPostgresDrainFrame struct {
 
 func (x *ManagedPostgresDrainFrame) Reset() {
 	*x = ManagedPostgresDrainFrame{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[342]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[353]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28330,7 +29132,7 @@ func (x *ManagedPostgresDrainFrame) String() string {
 func (*ManagedPostgresDrainFrame) ProtoMessage() {}
 
 func (x *ManagedPostgresDrainFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[342]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[353]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28343,7 +29145,7 @@ func (x *ManagedPostgresDrainFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManagedPostgresDrainFrame.ProtoReflect.Descriptor instead.
 func (*ManagedPostgresDrainFrame) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{342}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{353}
 }
 
 func (x *ManagedPostgresDrainFrame) GetId() string {
@@ -28429,7 +29231,7 @@ type ManagedPostgresDrainProof struct {
 
 func (x *ManagedPostgresDrainProof) Reset() {
 	*x = ManagedPostgresDrainProof{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[343]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[354]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28441,7 +29243,7 @@ func (x *ManagedPostgresDrainProof) String() string {
 func (*ManagedPostgresDrainProof) ProtoMessage() {}
 
 func (x *ManagedPostgresDrainProof) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[343]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[354]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28454,7 +29256,7 @@ func (x *ManagedPostgresDrainProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManagedPostgresDrainProof.ProtoReflect.Descriptor instead.
 func (*ManagedPostgresDrainProof) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{343}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{354}
 }
 
 func (x *ManagedPostgresDrainProof) GetDrainId() string {
@@ -28501,7 +29303,7 @@ type RetireManagedPostgresDrainRequest struct {
 
 func (x *RetireManagedPostgresDrainRequest) Reset() {
 	*x = RetireManagedPostgresDrainRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[344]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[355]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28513,7 +29315,7 @@ func (x *RetireManagedPostgresDrainRequest) String() string {
 func (*RetireManagedPostgresDrainRequest) ProtoMessage() {}
 
 func (x *RetireManagedPostgresDrainRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[344]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[355]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28526,7 +29328,7 @@ func (x *RetireManagedPostgresDrainRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use RetireManagedPostgresDrainRequest.ProtoReflect.Descriptor instead.
 func (*RetireManagedPostgresDrainRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{344}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{355}
 }
 
 func (x *RetireManagedPostgresDrainRequest) GetFrame() *ManagedPostgresDrainFrame {
@@ -28546,7 +29348,7 @@ type RetireManagedPostgresDrainResponse struct {
 
 func (x *RetireManagedPostgresDrainResponse) Reset() {
 	*x = RetireManagedPostgresDrainResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[345]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[356]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28558,7 +29360,7 @@ func (x *RetireManagedPostgresDrainResponse) String() string {
 func (*RetireManagedPostgresDrainResponse) ProtoMessage() {}
 
 func (x *RetireManagedPostgresDrainResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[345]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[356]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28571,7 +29373,7 @@ func (x *RetireManagedPostgresDrainResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use RetireManagedPostgresDrainResponse.ProtoReflect.Descriptor instead.
 func (*RetireManagedPostgresDrainResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{345}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{356}
 }
 
 func (x *RetireManagedPostgresDrainResponse) GetFrame() *ManagedPostgresDrainFrame {
@@ -28597,7 +29399,7 @@ type ResolveServiceCallerRequest struct {
 
 func (x *ResolveServiceCallerRequest) Reset() {
 	*x = ResolveServiceCallerRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[346]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[357]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28609,7 +29411,7 @@ func (x *ResolveServiceCallerRequest) String() string {
 func (*ResolveServiceCallerRequest) ProtoMessage() {}
 
 func (x *ResolveServiceCallerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[346]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[357]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28622,7 +29424,7 @@ func (x *ResolveServiceCallerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveServiceCallerRequest.ProtoReflect.Descriptor instead.
 func (*ResolveServiceCallerRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{346}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{357}
 }
 
 func (x *ResolveServiceCallerRequest) GetSourceIp() string {
@@ -28654,7 +29456,7 @@ type ResolveServiceCallerResponse struct {
 
 func (x *ResolveServiceCallerResponse) Reset() {
 	*x = ResolveServiceCallerResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[347]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[358]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28666,7 +29468,7 @@ func (x *ResolveServiceCallerResponse) String() string {
 func (*ResolveServiceCallerResponse) ProtoMessage() {}
 
 func (x *ResolveServiceCallerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[347]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[358]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28679,7 +29481,7 @@ func (x *ResolveServiceCallerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveServiceCallerResponse.ProtoReflect.Descriptor instead.
 func (*ResolveServiceCallerResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{347}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{358}
 }
 
 func (x *ResolveServiceCallerResponse) GetMatched() bool {
@@ -28753,7 +29555,7 @@ type DataRepairRehearsalIdentityRequest struct {
 
 func (x *DataRepairRehearsalIdentityRequest) Reset() {
 	*x = DataRepairRehearsalIdentityRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[348]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[359]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28765,7 +29567,7 @@ func (x *DataRepairRehearsalIdentityRequest) String() string {
 func (*DataRepairRehearsalIdentityRequest) ProtoMessage() {}
 
 func (x *DataRepairRehearsalIdentityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[348]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[359]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28778,7 +29580,7 @@ func (x *DataRepairRehearsalIdentityRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use DataRepairRehearsalIdentityRequest.ProtoReflect.Descriptor instead.
 func (*DataRepairRehearsalIdentityRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{348}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{359}
 }
 
 type DataRepairRehearsalIdentityResponse struct {
@@ -28792,7 +29594,7 @@ type DataRepairRehearsalIdentityResponse struct {
 
 func (x *DataRepairRehearsalIdentityResponse) Reset() {
 	*x = DataRepairRehearsalIdentityResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[349]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[360]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28804,7 +29606,7 @@ func (x *DataRepairRehearsalIdentityResponse) String() string {
 func (*DataRepairRehearsalIdentityResponse) ProtoMessage() {}
 
 func (x *DataRepairRehearsalIdentityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[349]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[360]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28817,7 +29619,7 @@ func (x *DataRepairRehearsalIdentityResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use DataRepairRehearsalIdentityResponse.ProtoReflect.Descriptor instead.
 func (*DataRepairRehearsalIdentityResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{349}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{360}
 }
 
 func (x *DataRepairRehearsalIdentityResponse) GetNodeId() string {
@@ -28851,7 +29653,7 @@ type DataRepairRehearsalChunk struct {
 
 func (x *DataRepairRehearsalChunk) Reset() {
 	*x = DataRepairRehearsalChunk{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[350]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[361]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28863,7 +29665,7 @@ func (x *DataRepairRehearsalChunk) String() string {
 func (*DataRepairRehearsalChunk) ProtoMessage() {}
 
 func (x *DataRepairRehearsalChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[350]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[361]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28876,7 +29678,7 @@ func (x *DataRepairRehearsalChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataRepairRehearsalChunk.ProtoReflect.Descriptor instead.
 func (*DataRepairRehearsalChunk) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{350}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{361}
 }
 
 func (x *DataRepairRehearsalChunk) GetFrameJson() []byte {
@@ -28902,7 +29704,7 @@ type DataRepairRehearsalResult struct {
 
 func (x *DataRepairRehearsalResult) Reset() {
 	*x = DataRepairRehearsalResult{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[351]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[362]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28914,7 +29716,7 @@ func (x *DataRepairRehearsalResult) String() string {
 func (*DataRepairRehearsalResult) ProtoMessage() {}
 
 func (x *DataRepairRehearsalResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[351]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[362]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28927,7 +29729,7 @@ func (x *DataRepairRehearsalResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataRepairRehearsalResult.ProtoReflect.Descriptor instead.
 func (*DataRepairRehearsalResult) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{351}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{362}
 }
 
 func (x *DataRepairRehearsalResult) GetEvidenceJson() []byte {
@@ -28946,7 +29748,7 @@ type RetireDataRepairRehearsalRequest struct {
 
 func (x *RetireDataRepairRehearsalRequest) Reset() {
 	*x = RetireDataRepairRehearsalRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[352]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[363]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28958,7 +29760,7 @@ func (x *RetireDataRepairRehearsalRequest) String() string {
 func (*RetireDataRepairRehearsalRequest) ProtoMessage() {}
 
 func (x *RetireDataRepairRehearsalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[352]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[363]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28971,7 +29773,7 @@ func (x *RetireDataRepairRehearsalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetireDataRepairRehearsalRequest.ProtoReflect.Descriptor instead.
 func (*RetireDataRepairRehearsalRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{352}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{363}
 }
 
 func (x *RetireDataRepairRehearsalRequest) GetFrameJson() []byte {
@@ -28991,7 +29793,7 @@ type RetireDataRepairRehearsalResponse struct {
 
 func (x *RetireDataRepairRehearsalResponse) Reset() {
 	*x = RetireDataRepairRehearsalResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[353]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[364]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29003,7 +29805,7 @@ func (x *RetireDataRepairRehearsalResponse) String() string {
 func (*RetireDataRepairRehearsalResponse) ProtoMessage() {}
 
 func (x *RetireDataRepairRehearsalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[353]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[364]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29016,7 +29818,7 @@ func (x *RetireDataRepairRehearsalResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use RetireDataRepairRehearsalResponse.ProtoReflect.Descriptor instead.
 func (*RetireDataRepairRehearsalResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{353}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{364}
 }
 
 func (x *RetireDataRepairRehearsalResponse) GetFrameJson() []byte {
@@ -29044,7 +29846,7 @@ type RehearseSuspendResumeRequest struct {
 
 func (x *RehearseSuspendResumeRequest) Reset() {
 	*x = RehearseSuspendResumeRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[354]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[365]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29056,7 +29858,7 @@ func (x *RehearseSuspendResumeRequest) String() string {
 func (*RehearseSuspendResumeRequest) ProtoMessage() {}
 
 func (x *RehearseSuspendResumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[354]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[365]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29069,7 +29871,7 @@ func (x *RehearseSuspendResumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RehearseSuspendResumeRequest.ProtoReflect.Descriptor instead.
 func (*RehearseSuspendResumeRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{354}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{365}
 }
 
 func (x *RehearseSuspendResumeRequest) GetInstance() string {
@@ -29096,7 +29898,7 @@ type RehearseSuspendResumeResponse struct {
 
 func (x *RehearseSuspendResumeResponse) Reset() {
 	*x = RehearseSuspendResumeResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[355]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[366]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29108,7 +29910,7 @@ func (x *RehearseSuspendResumeResponse) String() string {
 func (*RehearseSuspendResumeResponse) ProtoMessage() {}
 
 func (x *RehearseSuspendResumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[355]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[366]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29121,7 +29923,7 @@ func (x *RehearseSuspendResumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RehearseSuspendResumeResponse.ProtoReflect.Descriptor instead.
 func (*RehearseSuspendResumeResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{355}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{366}
 }
 
 func (x *RehearseSuspendResumeResponse) GetInstance() string {
@@ -29149,7 +29951,7 @@ type InflightRequestTraceRequest struct {
 
 func (x *InflightRequestTraceRequest) Reset() {
 	*x = InflightRequestTraceRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[356]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[367]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29161,7 +29963,7 @@ func (x *InflightRequestTraceRequest) String() string {
 func (*InflightRequestTraceRequest) ProtoMessage() {}
 
 func (x *InflightRequestTraceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[356]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[367]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29174,7 +29976,7 @@ func (x *InflightRequestTraceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InflightRequestTraceRequest.ProtoReflect.Descriptor instead.
 func (*InflightRequestTraceRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{356}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{367}
 }
 
 func (x *InflightRequestTraceRequest) GetSourceIp() string {
@@ -29199,7 +30001,7 @@ type InflightRequestTraceResponse struct {
 
 func (x *InflightRequestTraceResponse) Reset() {
 	*x = InflightRequestTraceResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[357]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[368]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29211,7 +30013,7 @@ func (x *InflightRequestTraceResponse) String() string {
 func (*InflightRequestTraceResponse) ProtoMessage() {}
 
 func (x *InflightRequestTraceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[357]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[368]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29224,7 +30026,7 @@ func (x *InflightRequestTraceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InflightRequestTraceResponse.ProtoReflect.Descriptor instead.
 func (*InflightRequestTraceResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{357}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{368}
 }
 
 func (x *InflightRequestTraceResponse) GetTraceparent() string {
@@ -29261,7 +30063,7 @@ type BaseGenerationReadiness struct {
 
 func (x *BaseGenerationReadiness) Reset() {
 	*x = BaseGenerationReadiness{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[358]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[369]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29273,7 +30075,7 @@ func (x *BaseGenerationReadiness) String() string {
 func (*BaseGenerationReadiness) ProtoMessage() {}
 
 func (x *BaseGenerationReadiness) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[358]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[369]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29286,7 +30088,7 @@ func (x *BaseGenerationReadiness) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BaseGenerationReadiness.ProtoReflect.Descriptor instead.
 func (*BaseGenerationReadiness) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{358}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{369}
 }
 
 func (x *BaseGenerationReadiness) GetBaseKey() string {
@@ -29338,7 +30140,7 @@ type CaptureExecutionTemplateRequest struct {
 
 func (x *CaptureExecutionTemplateRequest) Reset() {
 	*x = CaptureExecutionTemplateRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[359]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[370]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29350,7 +30152,7 @@ func (x *CaptureExecutionTemplateRequest) String() string {
 func (*CaptureExecutionTemplateRequest) ProtoMessage() {}
 
 func (x *CaptureExecutionTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[359]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[370]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29363,7 +30165,7 @@ func (x *CaptureExecutionTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureExecutionTemplateRequest.ProtoReflect.Descriptor instead.
 func (*CaptureExecutionTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{359}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{370}
 }
 
 func (x *CaptureExecutionTemplateRequest) GetAccountId() string {
@@ -29439,7 +30241,7 @@ type CaptureExecutionTemplateResponse struct {
 
 func (x *CaptureExecutionTemplateResponse) Reset() {
 	*x = CaptureExecutionTemplateResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[360]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[371]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29451,7 +30253,7 @@ func (x *CaptureExecutionTemplateResponse) String() string {
 func (*CaptureExecutionTemplateResponse) ProtoMessage() {}
 
 func (x *CaptureExecutionTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[360]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[371]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29464,7 +30266,7 @@ func (x *CaptureExecutionTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureExecutionTemplateResponse.ProtoReflect.Descriptor instead.
 func (*CaptureExecutionTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{360}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{371}
 }
 
 func (x *CaptureExecutionTemplateResponse) GetSnapshot() *SnapshotRef {
@@ -29491,7 +30293,7 @@ type DescribeExecutionBaseRequest struct {
 
 func (x *DescribeExecutionBaseRequest) Reset() {
 	*x = DescribeExecutionBaseRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[361]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[372]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29503,7 +30305,7 @@ func (x *DescribeExecutionBaseRequest) String() string {
 func (*DescribeExecutionBaseRequest) ProtoMessage() {}
 
 func (x *DescribeExecutionBaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[361]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[372]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29516,7 +30318,7 @@ func (x *DescribeExecutionBaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeExecutionBaseRequest.ProtoReflect.Descriptor instead.
 func (*DescribeExecutionBaseRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{361}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{372}
 }
 
 func (x *DescribeExecutionBaseRequest) GetBaseKey() string {
@@ -29538,7 +30340,7 @@ type DescribeExecutionBaseResponse struct {
 
 func (x *DescribeExecutionBaseResponse) Reset() {
 	*x = DescribeExecutionBaseResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[362]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[373]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29550,7 +30352,7 @@ func (x *DescribeExecutionBaseResponse) String() string {
 func (*DescribeExecutionBaseResponse) ProtoMessage() {}
 
 func (x *DescribeExecutionBaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[362]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[373]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29563,7 +30365,7 @@ func (x *DescribeExecutionBaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeExecutionBaseResponse.ProtoReflect.Descriptor instead.
 func (*DescribeExecutionBaseResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{362}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{373}
 }
 
 func (x *DescribeExecutionBaseResponse) GetBaseDigest() string {
@@ -29595,7 +30397,7 @@ type DatabaseArchiveRestoreCheckRequest struct {
 
 func (x *DatabaseArchiveRestoreCheckRequest) Reset() {
 	*x = DatabaseArchiveRestoreCheckRequest{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[363]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[374]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29607,7 +30409,7 @@ func (x *DatabaseArchiveRestoreCheckRequest) String() string {
 func (*DatabaseArchiveRestoreCheckRequest) ProtoMessage() {}
 
 func (x *DatabaseArchiveRestoreCheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[363]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[374]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29620,7 +30422,7 @@ func (x *DatabaseArchiveRestoreCheckRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use DatabaseArchiveRestoreCheckRequest.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveRestoreCheckRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{363}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{374}
 }
 
 func (x *DatabaseArchiveRestoreCheckRequest) GetDatabaseId() string {
@@ -29682,7 +30484,7 @@ type DatabaseArchiveRestoreCheckResponse struct {
 
 func (x *DatabaseArchiveRestoreCheckResponse) Reset() {
 	*x = DatabaseArchiveRestoreCheckResponse{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[364]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[375]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29694,7 +30496,7 @@ func (x *DatabaseArchiveRestoreCheckResponse) String() string {
 func (*DatabaseArchiveRestoreCheckResponse) ProtoMessage() {}
 
 func (x *DatabaseArchiveRestoreCheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[364]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[375]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29707,7 +30509,7 @@ func (x *DatabaseArchiveRestoreCheckResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use DatabaseArchiveRestoreCheckResponse.ProtoReflect.Descriptor instead.
 func (*DatabaseArchiveRestoreCheckResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{364}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{375}
 }
 
 func (x *DatabaseArchiveRestoreCheckResponse) GetOutcome() string {
@@ -29783,7 +30585,7 @@ type DatabaseMigrationPreparation_Blocker struct {
 
 func (x *DatabaseMigrationPreparation_Blocker) Reset() {
 	*x = DatabaseMigrationPreparation_Blocker{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[369]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[380]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29795,7 +30597,7 @@ func (x *DatabaseMigrationPreparation_Blocker) String() string {
 func (*DatabaseMigrationPreparation_Blocker) ProtoMessage() {}
 
 func (x *DatabaseMigrationPreparation_Blocker) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[369]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[380]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29808,7 +30610,7 @@ func (x *DatabaseMigrationPreparation_Blocker) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use DatabaseMigrationPreparation_Blocker.ProtoReflect.Descriptor instead.
 func (*DatabaseMigrationPreparation_Blocker) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{326, 0}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{337, 0}
 }
 
 func (x *DatabaseMigrationPreparation_Blocker) GetCode() string {
@@ -29835,7 +30637,7 @@ type DatabaseActivitySample_BlockedSession struct {
 
 func (x *DatabaseActivitySample_BlockedSession) Reset() {
 	*x = DatabaseActivitySample_BlockedSession{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[370]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[381]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29847,7 +30649,7 @@ func (x *DatabaseActivitySample_BlockedSession) String() string {
 func (*DatabaseActivitySample_BlockedSession) ProtoMessage() {}
 
 func (x *DatabaseActivitySample_BlockedSession) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[370]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[381]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29860,7 +30662,7 @@ func (x *DatabaseActivitySample_BlockedSession) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use DatabaseActivitySample_BlockedSession.ProtoReflect.Descriptor instead.
 func (*DatabaseActivitySample_BlockedSession) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{330, 0}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{341, 0}
 }
 
 func (x *DatabaseActivitySample_BlockedSession) GetPid() int32 {
@@ -29893,7 +30695,7 @@ type DatabaseActivitySample_BlockerSession struct {
 
 func (x *DatabaseActivitySample_BlockerSession) Reset() {
 	*x = DatabaseActivitySample_BlockerSession{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[371]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[382]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29905,7 +30707,7 @@ func (x *DatabaseActivitySample_BlockerSession) String() string {
 func (*DatabaseActivitySample_BlockerSession) ProtoMessage() {}
 
 func (x *DatabaseActivitySample_BlockerSession) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[371]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[382]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29918,7 +30720,7 @@ func (x *DatabaseActivitySample_BlockerSession) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use DatabaseActivitySample_BlockerSession.ProtoReflect.Descriptor instead.
 func (*DatabaseActivitySample_BlockerSession) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{330, 1}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{341, 1}
 }
 
 func (x *DatabaseActivitySample_BlockerSession) GetPid() int32 {
@@ -29993,7 +30795,7 @@ type DatabaseSessionSample_Session struct {
 
 func (x *DatabaseSessionSample_Session) Reset() {
 	*x = DatabaseSessionSample_Session{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[372]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[383]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30005,7 +30807,7 @@ func (x *DatabaseSessionSample_Session) String() string {
 func (*DatabaseSessionSample_Session) ProtoMessage() {}
 
 func (x *DatabaseSessionSample_Session) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[372]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[383]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30018,7 +30820,7 @@ func (x *DatabaseSessionSample_Session) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseSessionSample_Session.ProtoReflect.Descriptor instead.
 func (*DatabaseSessionSample_Session) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{331, 0}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{342, 0}
 }
 
 func (x *DatabaseSessionSample_Session) GetPid() int32 {
@@ -30094,7 +30896,7 @@ type DatabaseTableHealthSample_Table struct {
 
 func (x *DatabaseTableHealthSample_Table) Reset() {
 	*x = DatabaseTableHealthSample_Table{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[373]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[384]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30106,7 +30908,7 @@ func (x *DatabaseTableHealthSample_Table) String() string {
 func (*DatabaseTableHealthSample_Table) ProtoMessage() {}
 
 func (x *DatabaseTableHealthSample_Table) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[373]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[384]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30119,7 +30921,7 @@ func (x *DatabaseTableHealthSample_Table) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseTableHealthSample_Table.ProtoReflect.Descriptor instead.
 func (*DatabaseTableHealthSample_Table) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{334, 0}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{345, 0}
 }
 
 func (x *DatabaseTableHealthSample_Table) GetSchema() string {
@@ -30197,7 +30999,7 @@ type DatabaseQuerySample_Counter struct {
 
 func (x *DatabaseQuerySample_Counter) Reset() {
 	*x = DatabaseQuerySample_Counter{}
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[374]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[385]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30209,7 +31011,7 @@ func (x *DatabaseQuerySample_Counter) String() string {
 func (*DatabaseQuerySample_Counter) ProtoMessage() {}
 
 func (x *DatabaseQuerySample_Counter) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[374]
+	mi := &file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[385]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30222,7 +31024,7 @@ func (x *DatabaseQuerySample_Counter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseQuerySample_Counter.ProtoReflect.Descriptor instead.
 func (*DatabaseQuerySample_Counter) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{335, 0}
+	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{346, 0}
 }
 
 func (x *DatabaseQuerySample_Counter) GetQueryId() string {
@@ -31886,7 +32688,83 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\vstorage_key\x18\x02 \x01(\tR\n" +
 	"storageKey\"6\n" +
 	"\x1aCopySandboxCaptureResponse\x12\x18\n" +
-	"\afetched\x18\x01 \x01(\x05R\afetched\"\xfa\x01\n" +
+	"\afetched\x18\x01 \x01(\x05R\afetched\"\xb5\x01\n" +
+	"\x19CaptureSandboxMoveRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x1a\n" +
+	"\binstance\x18\x03 \x01(\tR\binstance\x12\x1d\n" +
+	"\n" +
+	"capture_id\x18\x04 \x01(\tR\tcaptureId\x12\x1f\n" +
+	"\vtarget_node\x18\x05 \x01(\tR\n" +
+	"targetNode\"\xbb\x01\n" +
+	"\x1aCaptureSandboxMoveResponse\x12\x1f\n" +
+	"\vstorage_key\x18\x01 \x01(\tR\n" +
+	"storageKey\x12\x1d\n" +
+	"\n" +
+	"fc_version\x18\x02 \x01(\tR\tfcVersion\x12\x1b\n" +
+	"\tmem_bytes\x18\x03 \x01(\x03R\bmemBytes\x12!\n" +
+	"\fvolume_bytes\x18\x04 \x01(\x03R\vvolumeBytes\x12\x1d\n" +
+	"\n" +
+	"capture_ms\x18\x05 \x01(\x03R\tcaptureMs\"\x99\x01\n" +
+	"\x17OfferSandboxMoveRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x1f\n" +
+	"\vstorage_key\x18\x03 \x01(\tR\n" +
+	"storageKey\x12\x1f\n" +
+	"\vtarget_node\x18\x04 \x01(\tR\n" +
+	"targetNode\"\x1a\n" +
+	"\x18OfferSandboxMoveResponse\"\xe5\x02\n" +
+	"\x16PullSandboxMoveRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x1f\n" +
+	"\vstorage_key\x18\x03 \x01(\tR\n" +
+	"storageKey\x12(\n" +
+	"\x10base_storage_key\x18\x04 \x01(\tR\x0ebaseStorageKey\x12\x1f\n" +
+	"\vsource_node\x18\x05 \x01(\tR\n" +
+	"sourceNode\x12#\n" +
+	"\rsource_target\x18\x06 \x01(\tR\fsourceTarget\x12\x1d\n" +
+	"\n" +
+	"fc_version\x18\a \x01(\tR\tfcVersion\x12\x14\n" +
+	"\x05final\x18\b \x01(\bR\x05final\x12\x1d\n" +
+	"\n" +
+	"has_volume\x18\t \x01(\bR\thasVolume\x12(\n" +
+	"\x10volume_backup_id\x18\n" +
+	" \x01(\tR\x0evolumeBackupId\"Q\n" +
+	"\x17PullSandboxMoveResponse\x12\x1d\n" +
+	"\n" +
+	"sent_bytes\x18\x01 \x01(\x03R\tsentBytes\x12\x17\n" +
+	"\apull_ms\x18\x02 \x01(\x03R\x06pullMs\"\xe1\x01\n" +
+	"\x16ReadSandboxMoveRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x1f\n" +
+	"\vstorage_key\x18\x03 \x01(\tR\n" +
+	"storageKey\x12(\n" +
+	"\x10base_storage_key\x18\x04 \x01(\tR\x0ebaseStorageKey\x12>\n" +
+	"\x06object\x18\x05 \x01(\x0e2&.onebox.faas.vmmd.v1.SandboxMoveObjectR\x06object\"\x96\x01\n" +
+	"\x17ReadSandboxMoveResponse\x12\x16\n" +
+	"\x06offset\x18\x01 \x01(\x03R\x06offset\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x14\n" +
+	"\x05zeros\x18\x03 \x01(\x03R\x05zeros\x129\n" +
+	"\x03end\x18\x04 \x01(\v2'.onebox.faas.vmmd.v1.ReadSandboxMoveEndR\x03end\"Z\n" +
+	"\x12ReadSandboxMoveEnd\x12\x12\n" +
+	"\x04size\x18\x01 \x01(\x03R\x04size\x12\x16\n" +
+	"\x06sha256\x18\x02 \x01(\fR\x06sha256\x12\x18\n" +
+	"\amissing\x18\x03 \x01(\bR\amissing\"y\n" +
+	"\x16DropSandboxMoveRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12!\n" +
+	"\fstorage_keys\x18\x03 \x03(\tR\vstorageKeys\"\x19\n" +
+	"\x17DropSandboxMoveResponse\"\xfa\x01\n" +
 	"\x1eWriteSandboxVolumeFilesRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
@@ -32734,12 +33612,19 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"$SNAPSHOT_BACKING_VERDICT_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18SNAPSHOT_BACKING_CURRENT\x10\x01\x12\x1a\n" +
 	"\x16SNAPSHOT_BACKING_STALE\x10\x02\x12\x1c\n" +
-	"\x18SNAPSHOT_BACKING_UNKNOWN\x10\x03*\xbe\x01\n" +
+	"\x18SNAPSHOT_BACKING_UNKNOWN\x10\x03*\xd6\x01\n" +
+	"\x11SandboxMoveObject\x12#\n" +
+	"\x1fSANDBOX_MOVE_OBJECT_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17SANDBOX_MOVE_OBJECT_MEM\x10\x01\x12\x1f\n" +
+	"\x1bSANDBOX_MOVE_OBJECT_VMSTATE\x10\x02\x12\x1d\n" +
+	"\x19SANDBOX_MOVE_OBJECT_DRIVE\x10\x03\x12\x1f\n" +
+	"\x1bSANDBOX_MOVE_OBJECT_BACKING\x10\x04\x12\x1e\n" +
+	"\x1aSANDBOX_MOVE_OBJECT_VOLUME\x10\x05*\xbe\x01\n" +
 	"\x19DatabaseArchiveHoldAction\x12,\n" +
 	"(DATABASE_ARCHIVE_HOLD_ACTION_UNSPECIFIED\x10\x00\x12$\n" +
 	" DATABASE_ARCHIVE_HOLD_ACTION_PUT\x10\x01\x12$\n" +
 	" DATABASE_ARCHIVE_HOLD_ACTION_GET\x10\x02\x12'\n" +
-	"#DATABASE_ARCHIVE_HOLD_ACTION_DELETE\x10\x032\xe4t\n" +
+	"#DATABASE_ARCHIVE_HOLD_ACTION_DELETE\x10\x032\x98y\n" +
 	"\x04Vmmd\x12\x90\x01\n" +
 	"\x1bDataRepairRehearsalIdentity\x127.onebox.faas.vmmd.v1.DataRepairRehearsalIdentityRequest\x1a8.onebox.faas.vmmd.v1.DataRepairRehearsalIdentityResponse\x12y\n" +
 	"\x16RunDataRepairRehearsal\x12-.onebox.faas.vmmd.v1.DataRepairRehearsalChunk\x1a..onebox.faas.vmmd.v1.DataRepairRehearsalResult(\x01\x12\x8a\x01\n" +
@@ -32782,7 +33667,12 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x13DeleteSandboxVolume\x12/.onebox.faas.vmmd.v1.DeleteSandboxVolumeRequest\x1a0.onebox.faas.vmmd.v1.DeleteSandboxVolumeResponse\x12r\n" +
 	"\x11SandboxVolumeRoom\x12-.onebox.faas.vmmd.v1.SandboxVolumeRoomRequest\x1a..onebox.faas.vmmd.v1.SandboxVolumeRoomResponse\x12\x84\x01\n" +
 	"\x17WriteSandboxVolumeFiles\x123.onebox.faas.vmmd.v1.WriteSandboxVolumeFilesRequest\x1a4.onebox.faas.vmmd.v1.WriteSandboxVolumeFilesResponse\x12u\n" +
-	"\x12CopySandboxCapture\x12..onebox.faas.vmmd.v1.CopySandboxCaptureRequest\x1a/.onebox.faas.vmmd.v1.CopySandboxCaptureResponse\x12\x84\x01\n" +
+	"\x12CopySandboxCapture\x12..onebox.faas.vmmd.v1.CopySandboxCaptureRequest\x1a/.onebox.faas.vmmd.v1.CopySandboxCaptureResponse\x12u\n" +
+	"\x12CaptureSandboxMove\x12..onebox.faas.vmmd.v1.CaptureSandboxMoveRequest\x1a/.onebox.faas.vmmd.v1.CaptureSandboxMoveResponse\x12o\n" +
+	"\x10OfferSandboxMove\x12,.onebox.faas.vmmd.v1.OfferSandboxMoveRequest\x1a-.onebox.faas.vmmd.v1.OfferSandboxMoveResponse\x12l\n" +
+	"\x0fPullSandboxMove\x12+.onebox.faas.vmmd.v1.PullSandboxMoveRequest\x1a,.onebox.faas.vmmd.v1.PullSandboxMoveResponse\x12n\n" +
+	"\x0fReadSandboxMove\x12+.onebox.faas.vmmd.v1.ReadSandboxMoveRequest\x1a,.onebox.faas.vmmd.v1.ReadSandboxMoveResponse0\x01\x12l\n" +
+	"\x0fDropSandboxMove\x12+.onebox.faas.vmmd.v1.DropSandboxMoveRequest\x1a,.onebox.faas.vmmd.v1.DropSandboxMoveResponse\x12\x84\x01\n" +
 	"\x17PersistSandboxWorkspace\x123.onebox.faas.vmmd.v1.PersistSandboxWorkspaceRequest\x1a4.onebox.faas.vmmd.v1.PersistSandboxWorkspaceResponse\x12\x8a\x01\n" +
 	"\x19SaveSandboxBrowserProfile\x125.onebox.faas.vmmd.v1.SaveSandboxBrowserProfileRequest\x1a6.onebox.faas.vmmd.v1.SaveSandboxBrowserProfileResponse\x12c\n" +
 	"\fSandboxStats\x12(.onebox.faas.vmmd.v1.SandboxStatsRequest\x1a).onebox.faas.vmmd.v1.SandboxStatsResponse\x12\\\n" +
@@ -32879,953 +33769,977 @@ func file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP() []byte {
 	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescData
 }
 
-var file_onebox_faas_vmmd_v1_vmmd_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes = make([]protoimpl.MessageInfo, 375)
+var file_onebox_faas_vmmd_v1_vmmd_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes = make([]protoimpl.MessageInfo, 386)
 var file_onebox_faas_vmmd_v1_vmmd_proto_goTypes = []any{
 	(WakeMethod)(0),                                         // 0: onebox.faas.vmmd.v1.WakeMethod
 	(SnapshotBackingVerdict)(0),                             // 1: onebox.faas.vmmd.v1.SnapshotBackingVerdict
-	(DatabaseArchiveHoldAction)(0),                          // 2: onebox.faas.vmmd.v1.DatabaseArchiveHoldAction
-	(*AppSpec)(nil),                                         // 3: onebox.faas.vmmd.v1.AppSpec
-	(*SidecarSpec)(nil),                                     // 4: onebox.faas.vmmd.v1.SidecarSpec
-	(*SidecarProbeSpec)(nil),                                // 5: onebox.faas.vmmd.v1.SidecarProbeSpec
-	(*SealedSecret)(nil),                                    // 6: onebox.faas.vmmd.v1.SealedSecret
-	(*APIEnvEntry)(nil),                                     // 7: onebox.faas.vmmd.v1.APIEnvEntry
-	(*WorkloadDependency)(nil),                              // 8: onebox.faas.vmmd.v1.WorkloadDependency
-	(*SnapshotRef)(nil),                                     // 9: onebox.faas.vmmd.v1.SnapshotRef
-	(*WakeResponse)(nil),                                    // 10: onebox.faas.vmmd.v1.WakeResponse
-	(*CreateFromSnapshotRequest)(nil),                       // 11: onebox.faas.vmmd.v1.CreateFromSnapshotRequest
-	(*EnvironmentQualificationExecution)(nil),               // 12: onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	(*EnvironmentQualificationArtifact)(nil),                // 13: onebox.faas.vmmd.v1.EnvironmentQualificationArtifact
-	(*CreateEnvironmentQualificationRequest)(nil),           // 14: onebox.faas.vmmd.v1.CreateEnvironmentQualificationRequest
-	(*CreateEnvironmentQualificationResponse)(nil),          // 15: onebox.faas.vmmd.v1.CreateEnvironmentQualificationResponse
-	(*RetireEnvironmentQualificationRequest)(nil),           // 16: onebox.faas.vmmd.v1.RetireEnvironmentQualificationRequest
-	(*EnvironmentQualificationRetirement)(nil),              // 17: onebox.faas.vmmd.v1.EnvironmentQualificationRetirement
-	(*RetireEnvironmentQualificationResponse)(nil),          // 18: onebox.faas.vmmd.v1.RetireEnvironmentQualificationResponse
-	(*CaptureEnvironmentQualificationRequest)(nil),          // 19: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationRequest
-	(*EnvironmentQualificationSnapshot)(nil),                // 20: onebox.faas.vmmd.v1.EnvironmentQualificationSnapshot
-	(*CaptureEnvironmentQualificationResponse)(nil),         // 21: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationResponse
-	(*EnvironmentQualificationSmokeReceipt)(nil),            // 22: onebox.faas.vmmd.v1.EnvironmentQualificationSmokeReceipt
-	(*RetireEnvironmentQualificationArtifactsRequest)(nil),  // 23: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest
-	(*RetireEnvironmentQualificationArtifactsResponse)(nil), // 24: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsResponse
-	(*CreateColdBootRequest)(nil),                           // 25: onebox.faas.vmmd.v1.CreateColdBootRequest
-	(*JobColdBootRequest)(nil),                              // 26: onebox.faas.vmmd.v1.JobColdBootRequest
-	(*JobInteractiveAttach)(nil),                            // 27: onebox.faas.vmmd.v1.JobInteractiveAttach
-	(*JobColdBootResponse)(nil),                             // 28: onebox.faas.vmmd.v1.JobColdBootResponse
-	(*ReleaseJobStartRequest)(nil),                          // 29: onebox.faas.vmmd.v1.ReleaseJobStartRequest
-	(*ReleaseJobStartResponse)(nil),                         // 30: onebox.faas.vmmd.v1.ReleaseJobStartResponse
-	(*WaitJobExitRequest)(nil),                              // 31: onebox.faas.vmmd.v1.WaitJobExitRequest
-	(*JobExitResponse)(nil),                                 // 32: onebox.faas.vmmd.v1.JobExitResponse
-	(*BuildSpec)(nil),                                       // 33: onebox.faas.vmmd.v1.BuildSpec
-	(*BuildRegistryCredential)(nil),                         // 34: onebox.faas.vmmd.v1.BuildRegistryCredential
-	(*PauseAndSnapshotRequest)(nil),                         // 35: onebox.faas.vmmd.v1.PauseAndSnapshotRequest
-	(*SnapshotResponse)(nil),                                // 36: onebox.faas.vmmd.v1.SnapshotResponse
-	(*RuntimeCapturedArtifact)(nil),                         // 37: onebox.faas.vmmd.v1.RuntimeCapturedArtifact
-	(*RuntimeSnapshotCapture)(nil),                          // 38: onebox.faas.vmmd.v1.RuntimeSnapshotCapture
-	(*RuntimeSnapshotGrant)(nil),                            // 39: onebox.faas.vmmd.v1.RuntimeSnapshotGrant
-	(*RuntimeSnapshotAcknowledgment)(nil),                   // 40: onebox.faas.vmmd.v1.RuntimeSnapshotAcknowledgment
-	(*CaptureAdmittedRuntimeRequest)(nil),                   // 41: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeRequest
-	(*CaptureAdmittedRuntimeResponse)(nil),                  // 42: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeResponse
-	(*WarmSnapshotRequest)(nil),                             // 43: onebox.faas.vmmd.v1.WarmSnapshotRequest
-	(*FrameworkReadyRequest)(nil),                           // 44: onebox.faas.vmmd.v1.FrameworkReadyRequest
-	(*FrameworkReadyResponse)(nil),                          // 45: onebox.faas.vmmd.v1.FrameworkReadyResponse
-	(*DestroyRequest)(nil),                                  // 46: onebox.faas.vmmd.v1.DestroyRequest
-	(*GetOperatorRestartGenerationRequest)(nil),             // 47: onebox.faas.vmmd.v1.GetOperatorRestartGenerationRequest
-	(*GetOperatorRestartGenerationResponse)(nil),            // 48: onebox.faas.vmmd.v1.GetOperatorRestartGenerationResponse
-	(*ExecuteOperatorRestartDestroyRequest)(nil),            // 49: onebox.faas.vmmd.v1.ExecuteOperatorRestartDestroyRequest
-	(*ExecuteOperatorRestartDestroyResponse)(nil),           // 50: onebox.faas.vmmd.v1.ExecuteOperatorRestartDestroyResponse
-	(*ExecuteOperatorParkRequest)(nil),                      // 51: onebox.faas.vmmd.v1.ExecuteOperatorParkRequest
-	(*ExecuteOperatorParkResponse)(nil),                     // 52: onebox.faas.vmmd.v1.ExecuteOperatorParkResponse
-	(*DestroyResponse)(nil),                                 // 53: onebox.faas.vmmd.v1.DestroyResponse
-	(*StopInstanceRequest)(nil),                             // 54: onebox.faas.vmmd.v1.StopInstanceRequest
-	(*StopInstanceResponse)(nil),                            // 55: onebox.faas.vmmd.v1.StopInstanceResponse
-	(*StatsRequest)(nil),                                    // 56: onebox.faas.vmmd.v1.StatsRequest
-	(*StatsResponse)(nil),                                   // 57: onebox.faas.vmmd.v1.StatsResponse
-	(*InstanceStats)(nil),                                   // 58: onebox.faas.vmmd.v1.InstanceStats
-	(*HTTPAdmissionEnforcement)(nil),                        // 59: onebox.faas.vmmd.v1.HTTPAdmissionEnforcement
-	(*EgressCircuitEnforcement)(nil),                        // 60: onebox.faas.vmmd.v1.EgressCircuitEnforcement
-	(*PingRequest)(nil),                                     // 61: onebox.faas.vmmd.v1.PingRequest
-	(*PingResponse)(nil),                                    // 62: onebox.faas.vmmd.v1.PingResponse
-	(*Header)(nil),                                          // 63: onebox.faas.vmmd.v1.Header
-	(*HeartbeatRequest)(nil),                                // 64: onebox.faas.vmmd.v1.HeartbeatRequest
-	(*HeartbeatResponse)(nil),                               // 65: onebox.faas.vmmd.v1.HeartbeatResponse
-	(*UpdateEgressAllowlistRequest)(nil),                    // 66: onebox.faas.vmmd.v1.UpdateEgressAllowlistRequest
-	(*UpdateEgressAllowlistAck)(nil),                        // 67: onebox.faas.vmmd.v1.UpdateEgressAllowlistAck
-	(*UpdateAppCPULimitRequest)(nil),                        // 68: onebox.faas.vmmd.v1.UpdateAppCPULimitRequest
-	(*UpdateAppCPULimitAck)(nil),                            // 69: onebox.faas.vmmd.v1.UpdateAppCPULimitAck
-	(*CaptureProfileRequest)(nil),                           // 70: onebox.faas.vmmd.v1.CaptureProfileRequest
-	(*CapturedProfile)(nil),                                 // 71: onebox.faas.vmmd.v1.CapturedProfile
-	(*CaptureProfileResponse)(nil),                          // 72: onebox.faas.vmmd.v1.CaptureProfileResponse
-	(*UpdateEgressCircuitRequest)(nil),                      // 73: onebox.faas.vmmd.v1.UpdateEgressCircuitRequest
-	(*EgressCircuitTarget)(nil),                             // 74: onebox.faas.vmmd.v1.EgressCircuitTarget
-	(*UpdateEgressCircuitAck)(nil),                          // 75: onebox.faas.vmmd.v1.UpdateEgressCircuitAck
-	(*UpdateStaticEgressIPRequest)(nil),                     // 76: onebox.faas.vmmd.v1.UpdateStaticEgressIPRequest
-	(*UpdateStaticEgressIPAck)(nil),                         // 77: onebox.faas.vmmd.v1.UpdateStaticEgressIPAck
-	(*UpdatePrivateNetworkRequest)(nil),                     // 78: onebox.faas.vmmd.v1.UpdatePrivateNetworkRequest
-	(*UpdatePrivateNetworkAck)(nil),                         // 79: onebox.faas.vmmd.v1.UpdatePrivateNetworkAck
-	(*SeccompStatusRequest)(nil),                            // 80: onebox.faas.vmmd.v1.SeccompStatusRequest
-	(*SeccompStatusResponse)(nil),                           // 81: onebox.faas.vmmd.v1.SeccompStatusResponse
-	(*LogsRequest)(nil),                                     // 82: onebox.faas.vmmd.v1.LogsRequest
-	(*LogsResponse)(nil),                                    // 83: onebox.faas.vmmd.v1.LogsResponse
-	(*MountParentExt4ReadOnlyRequest)(nil),                  // 84: onebox.faas.vmmd.v1.MountParentExt4ReadOnlyRequest
-	(*MountParentExt4ReadOnlyResponse)(nil),                 // 85: onebox.faas.vmmd.v1.MountParentExt4ReadOnlyResponse
-	(*MaterializeParentExt4Request)(nil),                    // 86: onebox.faas.vmmd.v1.MaterializeParentExt4Request
-	(*MaterializeParentExt4Response)(nil),                   // 87: onebox.faas.vmmd.v1.MaterializeParentExt4Response
-	(*MaterializeVerifiedParentExt4Request)(nil),            // 88: onebox.faas.vmmd.v1.MaterializeVerifiedParentExt4Request
-	(*MaterializeVerifiedParentExt4Response)(nil),           // 89: onebox.faas.vmmd.v1.MaterializeVerifiedParentExt4Response
-	(*MaterializeRuntimeScanRequest)(nil),                   // 90: onebox.faas.vmmd.v1.MaterializeRuntimeScanRequest
-	(*RuntimeScanTree)(nil),                                 // 91: onebox.faas.vmmd.v1.RuntimeScanTree
-	(*RuntimeScanView)(nil),                                 // 92: onebox.faas.vmmd.v1.RuntimeScanView
-	(*MaterializeRuntimeScanResponse)(nil),                  // 93: onebox.faas.vmmd.v1.MaterializeRuntimeScanResponse
-	(*UmountParentExt4Request)(nil),                         // 94: onebox.faas.vmmd.v1.UmountParentExt4Request
-	(*UmountParentExt4Response)(nil),                        // 95: onebox.faas.vmmd.v1.UmountParentExt4Response
-	(*MountOverlayParentRequest)(nil),                       // 96: onebox.faas.vmmd.v1.MountOverlayParentRequest
-	(*MountOverlayParentResponse)(nil),                      // 97: onebox.faas.vmmd.v1.MountOverlayParentResponse
-	(*UmountOverlayParentRequest)(nil),                      // 98: onebox.faas.vmmd.v1.UmountOverlayParentRequest
-	(*UmountOverlayParentResponse)(nil),                     // 99: onebox.faas.vmmd.v1.UmountOverlayParentResponse
-	(*ForwardHTTPStreamRequest)(nil),                        // 100: onebox.faas.vmmd.v1.ForwardHTTPStreamRequest
-	(*ForwardHTTPRequestInit)(nil),                          // 101: onebox.faas.vmmd.v1.ForwardHTTPRequestInit
-	(*EdgeSecretHeader)(nil),                                // 102: onebox.faas.vmmd.v1.EdgeSecretHeader
-	(*ForwardHTTPStreamResponse)(nil),                       // 103: onebox.faas.vmmd.v1.ForwardHTTPStreamResponse
-	(*ForwardHTTPResponseInit)(nil),                         // 104: onebox.faas.vmmd.v1.ForwardHTTPResponseInit
-	(*PrepareLiveMigrationRequest)(nil),                     // 105: onebox.faas.vmmd.v1.PrepareLiveMigrationRequest
-	(*PrepareLiveMigrationResponse)(nil),                    // 106: onebox.faas.vmmd.v1.PrepareLiveMigrationResponse
-	(*AdoptMigratedInstanceRequest)(nil),                    // 107: onebox.faas.vmmd.v1.AdoptMigratedInstanceRequest
-	(*RetireMigrationAdoptionRequest)(nil),                  // 108: onebox.faas.vmmd.v1.RetireMigrationAdoptionRequest
-	(*RetireMigrationAdoptionResponse)(nil),                 // 109: onebox.faas.vmmd.v1.RetireMigrationAdoptionResponse
-	(*AdoptMigratedInstanceResponse)(nil),                   // 110: onebox.faas.vmmd.v1.AdoptMigratedInstanceResponse
-	(*AcknowledgeMigrationRequest)(nil),                     // 111: onebox.faas.vmmd.v1.AcknowledgeMigrationRequest
-	(*AcknowledgeMigrationResponse)(nil),                    // 112: onebox.faas.vmmd.v1.AcknowledgeMigrationResponse
-	(*CancelLiveMigrationRequest)(nil),                      // 113: onebox.faas.vmmd.v1.CancelLiveMigrationRequest
-	(*CancelLiveMigrationResponse)(nil),                     // 114: onebox.faas.vmmd.v1.CancelLiveMigrationResponse
-	(*ForwardRawRequestInit)(nil),                           // 115: onebox.faas.vmmd.v1.ForwardRawRequestInit
-	(*ForwardRawRequest)(nil),                               // 116: onebox.faas.vmmd.v1.ForwardRawRequest
-	(*ForwardRawResponseInit)(nil),                          // 117: onebox.faas.vmmd.v1.ForwardRawResponseInit
-	(*ForwardRawResponse)(nil),                              // 118: onebox.faas.vmmd.v1.ForwardRawResponse
-	(*WaitBuilderReadyRequest)(nil),                         // 119: onebox.faas.vmmd.v1.WaitBuilderReadyRequest
-	(*WaitBuilderReadyResponse)(nil),                        // 120: onebox.faas.vmmd.v1.WaitBuilderReadyResponse
-	(*DeleteWarmSnapshotRequest)(nil),                       // 121: onebox.faas.vmmd.v1.DeleteWarmSnapshotRequest
-	(*DeleteWarmSnapshotResponse)(nil),                      // 122: onebox.faas.vmmd.v1.DeleteWarmSnapshotResponse
-	(*AppVolume)(nil),                                       // 123: onebox.faas.vmmd.v1.AppVolume
-	(*PrepareAppVolumesRequest)(nil),                        // 124: onebox.faas.vmmd.v1.PrepareAppVolumesRequest
-	(*PrepareAppVolumesResponse)(nil),                       // 125: onebox.faas.vmmd.v1.PrepareAppVolumesResponse
-	(*JobVolume)(nil),                                       // 126: onebox.faas.vmmd.v1.JobVolume
-	(*PublishJobVolumeRequest)(nil),                         // 127: onebox.faas.vmmd.v1.PublishJobVolumeRequest
-	(*PublishJobVolumeResponse)(nil),                        // 128: onebox.faas.vmmd.v1.PublishJobVolumeResponse
-	(*DropJobVolumeRequest)(nil),                            // 129: onebox.faas.vmmd.v1.DropJobVolumeRequest
-	(*DropJobVolumeResponse)(nil),                           // 130: onebox.faas.vmmd.v1.DropJobVolumeResponse
-	(*SnapshotBackingCurrentRequest)(nil),                   // 131: onebox.faas.vmmd.v1.SnapshotBackingCurrentRequest
-	(*SnapshotBackingCurrentResponse)(nil),                  // 132: onebox.faas.vmmd.v1.SnapshotBackingCurrentResponse
-	(*RetireNativeRuntimeSnapshotObjectRequest)(nil),        // 133: onebox.faas.vmmd.v1.RetireNativeRuntimeSnapshotObjectRequest
-	(*RetireNativeRuntimeSnapshotObjectResponse)(nil),       // 134: onebox.faas.vmmd.v1.RetireNativeRuntimeSnapshotObjectResponse
-	(*ExecuteExecutionRequest)(nil),                         // 135: onebox.faas.vmmd.v1.ExecuteExecutionRequest
-	(*ExecutionSourceFile)(nil),                             // 136: onebox.faas.vmmd.v1.ExecutionSourceFile
-	(*ExecutionArtifact)(nil),                               // 137: onebox.faas.vmmd.v1.ExecutionArtifact
-	(*ExecuteExecutionResponse)(nil),                        // 138: onebox.faas.vmmd.v1.ExecuteExecutionResponse
-	(*ExecuteExecutionEvent)(nil),                           // 139: onebox.faas.vmmd.v1.ExecuteExecutionEvent
-	(*ExecuteExecutionOutputChunk)(nil),                     // 140: onebox.faas.vmmd.v1.ExecuteExecutionOutputChunk
-	(*RunAgentRequest)(nil),                                 // 141: onebox.faas.vmmd.v1.RunAgentRequest
-	(*RunAgentExtend)(nil),                                  // 142: onebox.faas.vmmd.v1.RunAgentExtend
-	(*RunAgentStart)(nil),                                   // 143: onebox.faas.vmmd.v1.RunAgentStart
-	(*AgentRunSnapshot)(nil),                                // 144: onebox.faas.vmmd.v1.AgentRunSnapshot
-	(*CaptureAgentSnapshotRequest)(nil),                     // 145: onebox.faas.vmmd.v1.CaptureAgentSnapshotRequest
-	(*CaptureAgentSnapshotResponse)(nil),                    // 146: onebox.faas.vmmd.v1.CaptureAgentSnapshotResponse
-	(*RunAgentRelay)(nil),                                   // 147: onebox.faas.vmmd.v1.RunAgentRelay
-	(*RunAgentCancel)(nil),                                  // 148: onebox.faas.vmmd.v1.RunAgentCancel
-	(*RunAgentEvent)(nil),                                   // 149: onebox.faas.vmmd.v1.RunAgentEvent
-	(*AgentRunUsage)(nil),                                   // 150: onebox.faas.vmmd.v1.AgentRunUsage
-	(*SandboxReading)(nil),                                  // 151: onebox.faas.vmmd.v1.SandboxReading
-	(*RunAgentBooted)(nil),                                  // 152: onebox.faas.vmmd.v1.RunAgentBooted
-	(*RunAgentResult)(nil),                                  // 153: onebox.faas.vmmd.v1.RunAgentResult
-	(*ExecuteExecutionBrokerRequest)(nil),                   // 154: onebox.faas.vmmd.v1.ExecuteExecutionBrokerRequest
-	(*ExecuteExecutionBrokerEvent)(nil),                     // 155: onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent
-	(*ExecuteExecutionOutboundCall)(nil),                    // 156: onebox.faas.vmmd.v1.ExecuteExecutionOutboundCall
-	(*ExecuteExecutionOutboundResponse)(nil),                // 157: onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse
-	(*RestoreExecutionRequest)(nil),                         // 158: onebox.faas.vmmd.v1.RestoreExecutionRequest
-	(*RestoreExecutionResponse)(nil),                        // 159: onebox.faas.vmmd.v1.RestoreExecutionResponse
-	(*ReconcilePrivateNetworkFabricRequest)(nil),            // 160: onebox.faas.vmmd.v1.ReconcilePrivateNetworkFabricRequest
-	(*ReconcilePrivateNetworkFabricAck)(nil),                // 161: onebox.faas.vmmd.v1.ReconcilePrivateNetworkFabricAck
-	(*PrivateNetworkRouterNetwork)(nil),                     // 162: onebox.faas.vmmd.v1.PrivateNetworkRouterNetwork
-	(*PrivateNetworkRouterRoute)(nil),                       // 163: onebox.faas.vmmd.v1.PrivateNetworkRouterRoute
-	(*ReconcilePrivateNetworkPeeringsRequest)(nil),          // 164: onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest
-	(*ReconcilePrivateNetworkPeeringsAck)(nil),              // 165: onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsAck
-	(*RemovePrivateNetworkFabricRequest)(nil),               // 166: onebox.faas.vmmd.v1.RemovePrivateNetworkFabricRequest
-	(*RemovePrivateNetworkFabricAck)(nil),                   // 167: onebox.faas.vmmd.v1.RemovePrivateNetworkFabricAck
-	(*ForwardTCPRequestInit)(nil),                           // 168: onebox.faas.vmmd.v1.ForwardTCPRequestInit
-	(*ForwardTCPRequest)(nil),                               // 169: onebox.faas.vmmd.v1.ForwardTCPRequest
-	(*ForwardTCPResponseInit)(nil),                          // 170: onebox.faas.vmmd.v1.ForwardTCPResponseInit
-	(*ForwardTCPResponse)(nil),                              // 171: onebox.faas.vmmd.v1.ForwardTCPResponse
-	(*FlowSummary)(nil),                                     // 172: onebox.faas.vmmd.v1.FlowSummary
-	(*PrivateNetworkFirewallRule)(nil),                      // 173: onebox.faas.vmmd.v1.PrivateNetworkFirewallRule
-	(*ResumeWarmInstanceRequest)(nil),                       // 174: onebox.faas.vmmd.v1.ResumeWarmInstanceRequest
-	(*ResumeWarmInstanceResponse)(nil),                      // 175: onebox.faas.vmmd.v1.ResumeWarmInstanceResponse
-	(*FreezeInstanceRequest)(nil),                           // 176: onebox.faas.vmmd.v1.FreezeInstanceRequest
-	(*PrimeInstanceRequest)(nil),                            // 177: onebox.faas.vmmd.v1.PrimeInstanceRequest
-	(*PrimeInstanceResponse)(nil),                           // 178: onebox.faas.vmmd.v1.PrimeInstanceResponse
-	(*FreezeInstanceResponse)(nil),                          // 179: onebox.faas.vmmd.v1.FreezeInstanceResponse
-	(*ThawInstanceRequest)(nil),                             // 180: onebox.faas.vmmd.v1.ThawInstanceRequest
-	(*ThawInstanceResponse)(nil),                            // 181: onebox.faas.vmmd.v1.ThawInstanceResponse
-	(*RestoreAppTaskRequest)(nil),                           // 182: onebox.faas.vmmd.v1.RestoreAppTaskRequest
-	(*RestoreAppTaskResponse)(nil),                          // 183: onebox.faas.vmmd.v1.RestoreAppTaskResponse
-	(*ExecuteAppTaskRequest)(nil),                           // 184: onebox.faas.vmmd.v1.ExecuteAppTaskRequest
-	(*ExecuteAppTaskResponse)(nil),                          // 185: onebox.faas.vmmd.v1.ExecuteAppTaskResponse
-	(*ExecuteAppTaskEvent)(nil),                             // 186: onebox.faas.vmmd.v1.ExecuteAppTaskEvent
-	(*ExecuteAppTaskOutputChunk)(nil),                       // 187: onebox.faas.vmmd.v1.ExecuteAppTaskOutputChunk
-	(*AttachAppTaskRequest)(nil),                            // 188: onebox.faas.vmmd.v1.AttachAppTaskRequest
-	(*AttachAppTaskStart)(nil),                              // 189: onebox.faas.vmmd.v1.AttachAppTaskStart
-	(*AttachAppTaskResize)(nil),                             // 190: onebox.faas.vmmd.v1.AttachAppTaskResize
-	(*AttachAppTaskStdinClose)(nil),                         // 191: onebox.faas.vmmd.v1.AttachAppTaskStdinClose
-	(*AttachAppTaskEvent)(nil),                              // 192: onebox.faas.vmmd.v1.AttachAppTaskEvent
-	(*AttachAppTaskAttached)(nil),                           // 193: onebox.faas.vmmd.v1.AttachAppTaskAttached
-	(*RunSandboxRequest)(nil),                               // 194: onebox.faas.vmmd.v1.RunSandboxRequest
-	(*RunSandboxVolumeVersion)(nil),                         // 195: onebox.faas.vmmd.v1.RunSandboxVolumeVersion
-	(*RunSandboxNetwork)(nil),                               // 196: onebox.faas.vmmd.v1.RunSandboxNetwork
-	(*RunSandboxNetworkApplied)(nil),                        // 197: onebox.faas.vmmd.v1.RunSandboxNetworkApplied
-	(*RunSandboxFork)(nil),                                  // 198: onebox.faas.vmmd.v1.RunSandboxFork
-	(*RunSandboxPause)(nil),                                 // 199: onebox.faas.vmmd.v1.RunSandboxPause
-	(*RunSandboxLocale)(nil),                                // 200: onebox.faas.vmmd.v1.RunSandboxLocale
-	(*RunSandboxDevice)(nil),                                // 201: onebox.faas.vmmd.v1.RunSandboxDevice
-	(*RunSandboxStart)(nil),                                 // 202: onebox.faas.vmmd.v1.RunSandboxStart
-	(*RunSandboxNamedVolume)(nil),                           // 203: onebox.faas.vmmd.v1.RunSandboxNamedVolume
-	(*RunSandboxAction)(nil),                                // 204: onebox.faas.vmmd.v1.RunSandboxAction
-	(*RunSandboxStorageState)(nil),                          // 205: onebox.faas.vmmd.v1.RunSandboxStorageState
-	(*RunSandboxDialogAnswer)(nil),                          // 206: onebox.faas.vmmd.v1.RunSandboxDialogAnswer
-	(*RunSandboxExecAction)(nil),                            // 207: onebox.faas.vmmd.v1.RunSandboxExecAction
-	(*RunSandboxCaptureRead)(nil),                           // 208: onebox.faas.vmmd.v1.RunSandboxCaptureRead
-	(*RunSandboxDesktopAction)(nil),                         // 209: onebox.faas.vmmd.v1.RunSandboxDesktopAction
-	(*RunSandboxDesktopStep)(nil),                           // 210: onebox.faas.vmmd.v1.RunSandboxDesktopStep
-	(*RunSandboxActionDone)(nil),                            // 211: onebox.faas.vmmd.v1.RunSandboxActionDone
-	(*RunSandboxTask)(nil),                                  // 212: onebox.faas.vmmd.v1.RunSandboxTask
-	(*RunSandboxTaskDone)(nil),                              // 213: onebox.faas.vmmd.v1.RunSandboxTaskDone
-	(*CaptureSandboxSnapshotRequest)(nil),                   // 214: onebox.faas.vmmd.v1.CaptureSandboxSnapshotRequest
-	(*RunSandboxFreeze)(nil),                                // 215: onebox.faas.vmmd.v1.RunSandboxFreeze
-	(*RunSandboxClose)(nil),                                 // 216: onebox.faas.vmmd.v1.RunSandboxClose
-	(*RunSandboxEvent)(nil),                                 // 217: onebox.faas.vmmd.v1.RunSandboxEvent
-	(*RunSandboxTraffic)(nil),                               // 218: onebox.faas.vmmd.v1.RunSandboxTraffic
-	(*RunSandboxTrafficGroup)(nil),                          // 219: onebox.faas.vmmd.v1.RunSandboxTrafficGroup
-	(*RunSandboxTrafficRefusal)(nil),                        // 220: onebox.faas.vmmd.v1.RunSandboxTrafficRefusal
-	(*RunSandboxEvacuate)(nil),                              // 221: onebox.faas.vmmd.v1.RunSandboxEvacuate
-	(*RunSandboxForked)(nil),                                // 222: onebox.faas.vmmd.v1.RunSandboxForked
-	(*RunSandboxForkVolumeVersion)(nil),                     // 223: onebox.faas.vmmd.v1.RunSandboxForkVolumeVersion
-	(*RunSandboxForkRefused)(nil),                           // 224: onebox.faas.vmmd.v1.RunSandboxForkRefused
-	(*RunSandboxVolumeBackup)(nil),                          // 225: onebox.faas.vmmd.v1.RunSandboxVolumeBackup
-	(*DeleteSandboxVolumeRequest)(nil),                      // 226: onebox.faas.vmmd.v1.DeleteSandboxVolumeRequest
-	(*DeleteSandboxVolumeResponse)(nil),                     // 227: onebox.faas.vmmd.v1.DeleteSandboxVolumeResponse
-	(*SandboxVolumeRoomRequest)(nil),                        // 228: onebox.faas.vmmd.v1.SandboxVolumeRoomRequest
-	(*SandboxVolumeRoomResponse)(nil),                       // 229: onebox.faas.vmmd.v1.SandboxVolumeRoomResponse
-	(*CopySandboxCaptureRequest)(nil),                       // 230: onebox.faas.vmmd.v1.CopySandboxCaptureRequest
-	(*CopySandboxCaptureResponse)(nil),                      // 231: onebox.faas.vmmd.v1.CopySandboxCaptureResponse
-	(*WriteSandboxVolumeFilesRequest)(nil),                  // 232: onebox.faas.vmmd.v1.WriteSandboxVolumeFilesRequest
-	(*SandboxVolumeFile)(nil),                               // 233: onebox.faas.vmmd.v1.SandboxVolumeFile
-	(*WriteSandboxVolumeFilesResponse)(nil),                 // 234: onebox.faas.vmmd.v1.WriteSandboxVolumeFilesResponse
-	(*SandboxVolumeFileFailure)(nil),                        // 235: onebox.faas.vmmd.v1.SandboxVolumeFileFailure
-	(*RunSandboxPaused)(nil),                                // 236: onebox.faas.vmmd.v1.RunSandboxPaused
-	(*RunSandboxPauseRefused)(nil),                          // 237: onebox.faas.vmmd.v1.RunSandboxPauseRefused
-	(*RunSandboxWebDomains)(nil),                            // 238: onebox.faas.vmmd.v1.RunSandboxWebDomains
-	(*RunSandboxWebDomain)(nil),                             // 239: onebox.faas.vmmd.v1.RunSandboxWebDomain
-	(*RunSandboxBooted)(nil),                                // 240: onebox.faas.vmmd.v1.RunSandboxBooted
-	(*RunSandboxActivity)(nil),                              // 241: onebox.faas.vmmd.v1.RunSandboxActivity
-	(*RunSandboxFrozen)(nil),                                // 242: onebox.faas.vmmd.v1.RunSandboxFrozen
-	(*RunSandboxFreezeRefused)(nil),                         // 243: onebox.faas.vmmd.v1.RunSandboxFreezeRefused
-	(*RunSandboxThawed)(nil),                                // 244: onebox.faas.vmmd.v1.RunSandboxThawed
-	(*RunSandboxBrowserProfile)(nil),                        // 245: onebox.faas.vmmd.v1.RunSandboxBrowserProfile
-	(*RunSandboxRecording)(nil),                             // 246: onebox.faas.vmmd.v1.RunSandboxRecording
-	(*RunSandboxPersistRequested)(nil),                      // 247: onebox.faas.vmmd.v1.RunSandboxPersistRequested
-	(*RunSandboxRecordingSegment)(nil),                      // 248: onebox.faas.vmmd.v1.RunSandboxRecordingSegment
-	(*RunSandboxPersistGrant)(nil),                          // 249: onebox.faas.vmmd.v1.RunSandboxPersistGrant
-	(*RunSandboxPersistDone)(nil),                           // 250: onebox.faas.vmmd.v1.RunSandboxPersistDone
-	(*RunSandboxPersistRecorded)(nil),                       // 251: onebox.faas.vmmd.v1.RunSandboxPersistRecorded
-	(*SaveSandboxBrowserProfileRequest)(nil),                // 252: onebox.faas.vmmd.v1.SaveSandboxBrowserProfileRequest
-	(*SaveSandboxBrowserProfileResponse)(nil),               // 253: onebox.faas.vmmd.v1.SaveSandboxBrowserProfileResponse
-	(*SandboxStatsRequest)(nil),                             // 254: onebox.faas.vmmd.v1.SandboxStatsRequest
-	(*SandboxStatsSample)(nil),                              // 255: onebox.faas.vmmd.v1.SandboxStatsSample
-	(*SandboxStatsResponse)(nil),                            // 256: onebox.faas.vmmd.v1.SandboxStatsResponse
-	(*PersistSandboxWorkspaceRequest)(nil),                  // 257: onebox.faas.vmmd.v1.PersistSandboxWorkspaceRequest
-	(*PersistSandboxWorkspaceResponse)(nil),                 // 258: onebox.faas.vmmd.v1.PersistSandboxWorkspaceResponse
-	(*SandboxCallRequest)(nil),                              // 259: onebox.faas.vmmd.v1.SandboxCallRequest
-	(*SandboxCallStart)(nil),                                // 260: onebox.faas.vmmd.v1.SandboxCallStart
-	(*SandboxFrame)(nil),                                    // 261: onebox.faas.vmmd.v1.SandboxFrame
-	(*SandboxCallEvent)(nil),                                // 262: onebox.faas.vmmd.v1.SandboxCallEvent
-	(*AllowResolvedEgressRequest)(nil),                      // 263: onebox.faas.vmmd.v1.AllowResolvedEgressRequest
-	(*AllowResolvedEgressAck)(nil),                          // 264: onebox.faas.vmmd.v1.AllowResolvedEgressAck
-	(*UpdateAppEgressPolicyRequest)(nil),                    // 265: onebox.faas.vmmd.v1.UpdateAppEgressPolicyRequest
-	(*UpdateAppEgressPolicyAck)(nil),                        // 266: onebox.faas.vmmd.v1.UpdateAppEgressPolicyAck
-	(*AdoptionReportRequest)(nil),                           // 267: onebox.faas.vmmd.v1.AdoptionReportRequest
-	(*AdoptionReportResponse)(nil),                          // 268: onebox.faas.vmmd.v1.AdoptionReportResponse
-	(*AdoptionInventoryRequest)(nil),                        // 269: onebox.faas.vmmd.v1.AdoptionInventoryRequest
-	(*AdoptionInventoryResponse)(nil),                       // 270: onebox.faas.vmmd.v1.AdoptionInventoryResponse
-	(*AdoptionInventoryRecord)(nil),                         // 271: onebox.faas.vmmd.v1.AdoptionInventoryRecord
-	(*AdoptionReportInstance)(nil),                          // 272: onebox.faas.vmmd.v1.AdoptionReportInstance
-	(*AdoptionReportAdmission)(nil),                         // 273: onebox.faas.vmmd.v1.AdoptionReportAdmission
-	(*RuntimeAdmissionIdentityRequest)(nil),                 // 274: onebox.faas.vmmd.v1.RuntimeAdmissionIdentityRequest
-	(*RuntimeAdmissionIdentityResponse)(nil),                // 275: onebox.faas.vmmd.v1.RuntimeAdmissionIdentityResponse
-	(*RuntimeBootBinding)(nil),                              // 276: onebox.faas.vmmd.v1.RuntimeBootBinding
-	(*CreateAdmittedRuntimeRequest)(nil),                    // 277: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest
-	(*RuntimeSnapshotRestoreEvidence)(nil),                  // 278: onebox.faas.vmmd.v1.RuntimeSnapshotRestoreEvidence
-	(*RuntimeArtifactSource)(nil),                           // 279: onebox.faas.vmmd.v1.RuntimeArtifactSource
-	(*RuntimeBootReceipt)(nil),                              // 280: onebox.faas.vmmd.v1.RuntimeBootReceipt
-	(*RuntimeSnapshotConsumption)(nil),                      // 281: onebox.faas.vmmd.v1.RuntimeSnapshotConsumption
-	(*RuntimeSnapshotResumeEvidence)(nil),                   // 282: onebox.faas.vmmd.v1.RuntimeSnapshotResumeEvidence
-	(*RuntimeArtifactConsumption)(nil),                      // 283: onebox.faas.vmmd.v1.RuntimeArtifactConsumption
-	(*RuntimeConsumedDrive)(nil),                            // 284: onebox.faas.vmmd.v1.RuntimeConsumedDrive
-	(*CreateAdmittedRuntimeResponse)(nil),                   // 285: onebox.faas.vmmd.v1.CreateAdmittedRuntimeResponse
-	(*PromoteAdmittedRuntimeRequest)(nil),                   // 286: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeRequest
-	(*PromoteAdmittedRuntimeResponse)(nil),                  // 287: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeResponse
-	(*ForwardUDPRequestInit)(nil),                           // 288: onebox.faas.vmmd.v1.ForwardUDPRequestInit
-	(*ForwardUDPRequest)(nil),                               // 289: onebox.faas.vmmd.v1.ForwardUDPRequest
-	(*ForwardUDPResponseInit)(nil),                          // 290: onebox.faas.vmmd.v1.ForwardUDPResponseInit
-	(*ForwardUDPResponse)(nil),                              // 291: onebox.faas.vmmd.v1.ForwardUDPResponse
-	(*UpdateAdmittedAppEgressPolicyRequest)(nil),            // 292: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyRequest
-	(*UpdateAdmittedAppEgressPolicyAck)(nil),                // 293: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyAck
-	(*RestoreEnvironmentQualificationRequest)(nil),          // 294: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationRequest
-	(*RestoreEnvironmentQualificationResponse)(nil),         // 295: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationResponse
-	(*CreateDatabaseVolumeRequest)(nil),                     // 296: onebox.faas.vmmd.v1.CreateDatabaseVolumeRequest
-	(*CreateDatabaseVolumeResponse)(nil),                    // 297: onebox.faas.vmmd.v1.CreateDatabaseVolumeResponse
-	(*DeleteDatabaseVolumeRequest)(nil),                     // 298: onebox.faas.vmmd.v1.DeleteDatabaseVolumeRequest
-	(*DeleteDatabaseVolumeResponse)(nil),                    // 299: onebox.faas.vmmd.v1.DeleteDatabaseVolumeResponse
-	(*PruneDatabaseArchiveRequest)(nil),                     // 300: onebox.faas.vmmd.v1.PruneDatabaseArchiveRequest
-	(*PruneDatabaseArchiveResponse)(nil),                    // 301: onebox.faas.vmmd.v1.PruneDatabaseArchiveResponse
-	(*DatabaseArchiveHoldRequest)(nil),                      // 302: onebox.faas.vmmd.v1.DatabaseArchiveHoldRequest
-	(*DatabaseArchiveHoldResponse)(nil),                     // 303: onebox.faas.vmmd.v1.DatabaseArchiveHoldResponse
-	(*DatabaseArchiveBytesRequest)(nil),                     // 304: onebox.faas.vmmd.v1.DatabaseArchiveBytesRequest
-	(*DatabaseArchiveBytesResponse)(nil),                    // 305: onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse
-	(*ExportDatabaseVolumeRequest)(nil),                     // 306: onebox.faas.vmmd.v1.ExportDatabaseVolumeRequest
-	(*DatabaseVolumeChunk)(nil),                             // 307: onebox.faas.vmmd.v1.DatabaseVolumeChunk
-	(*ImportDatabaseVolumeResponse)(nil),                    // 308: onebox.faas.vmmd.v1.ImportDatabaseVolumeResponse
-	(*SyncDatabaseArchiveRequest)(nil),                      // 309: onebox.faas.vmmd.v1.SyncDatabaseArchiveRequest
-	(*SyncDatabaseArchiveResponse)(nil),                     // 310: onebox.faas.vmmd.v1.SyncDatabaseArchiveResponse
-	(*GrowDatabaseVolumeRequest)(nil),                       // 311: onebox.faas.vmmd.v1.GrowDatabaseVolumeRequest
-	(*GrowDatabaseVolumeResponse)(nil),                      // 312: onebox.faas.vmmd.v1.GrowDatabaseVolumeResponse
-	(*ListDatabaseVolumesRequest)(nil),                      // 313: onebox.faas.vmmd.v1.ListDatabaseVolumesRequest
-	(*ListDatabaseVolumesResponse)(nil),                     // 314: onebox.faas.vmmd.v1.ListDatabaseVolumesResponse
-	(*DatabaseVolume)(nil),                                  // 315: onebox.faas.vmmd.v1.DatabaseVolume
-	(*StartDatabaseRequest)(nil),                            // 316: onebox.faas.vmmd.v1.StartDatabaseRequest
-	(*StartDatabaseResponse)(nil),                           // 317: onebox.faas.vmmd.v1.StartDatabaseResponse
-	(*StopDatabaseRequest)(nil),                             // 318: onebox.faas.vmmd.v1.StopDatabaseRequest
-	(*StopDatabaseResponse)(nil),                            // 319: onebox.faas.vmmd.v1.StopDatabaseResponse
-	(*DatabaseExportRequest)(nil),                           // 320: onebox.faas.vmmd.v1.DatabaseExportRequest
-	(*DatabaseExportFrame)(nil),                             // 321: onebox.faas.vmmd.v1.DatabaseExportFrame
-	(*DatabaseArchiveImportTarget)(nil),                     // 322: onebox.faas.vmmd.v1.DatabaseArchiveImportTarget
-	(*DatabaseArchiveImportFrame)(nil),                      // 323: onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
-	(*DatabaseArchiveImportProgress)(nil),                   // 324: onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
-	(*DatabaseControlRequest)(nil),                          // 325: onebox.faas.vmmd.v1.DatabaseControlRequest
-	(*DatabaseMigrationActivation)(nil),                     // 326: onebox.faas.vmmd.v1.DatabaseMigrationActivation
-	(*DatabaseImport)(nil),                                  // 327: onebox.faas.vmmd.v1.DatabaseImport
-	(*DatabaseImportStatus)(nil),                            // 328: onebox.faas.vmmd.v1.DatabaseImportStatus
-	(*DatabaseMigrationPreparation)(nil),                    // 329: onebox.faas.vmmd.v1.DatabaseMigrationPreparation
-	(*DatabaseMigrationVerification)(nil),                   // 330: onebox.faas.vmmd.v1.DatabaseMigrationVerification
-	(*DatabaseMigrationProgress)(nil),                       // 331: onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	(*DatabaseMigrationCheck)(nil),                          // 332: onebox.faas.vmmd.v1.DatabaseMigrationCheck
-	(*DatabaseActivitySample)(nil),                          // 333: onebox.faas.vmmd.v1.DatabaseActivitySample
-	(*DatabaseSessionSample)(nil),                           // 334: onebox.faas.vmmd.v1.DatabaseSessionSample
-	(*DatabaseAutovacuumSettings)(nil),                      // 335: onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
-	(*DatabaseTableHealthOptions)(nil),                      // 336: onebox.faas.vmmd.v1.DatabaseTableHealthOptions
-	(*DatabaseTableHealthSample)(nil),                       // 337: onebox.faas.vmmd.v1.DatabaseTableHealthSample
-	(*DatabaseQuerySample)(nil),                             // 338: onebox.faas.vmmd.v1.DatabaseQuerySample
-	(*DatabaseControlResponse)(nil),                         // 339: onebox.faas.vmmd.v1.DatabaseControlResponse
-	(*DatabaseExtensionVersion)(nil),                        // 340: onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	(*DatabaseExtensionCatalog)(nil),                        // 341: onebox.faas.vmmd.v1.DatabaseExtensionCatalog
-	(*DatabaseStorage)(nil),                                 // 342: onebox.faas.vmmd.v1.DatabaseStorage
-	(*DatabaseReplicationStatus)(nil),                       // 343: onebox.faas.vmmd.v1.DatabaseReplicationStatus
-	(*DatabaseSessionFrame)(nil),                            // 344: onebox.faas.vmmd.v1.DatabaseSessionFrame
-	(*ManagedPostgresDrainFrame)(nil),                       // 345: onebox.faas.vmmd.v1.ManagedPostgresDrainFrame
-	(*ManagedPostgresDrainProof)(nil),                       // 346: onebox.faas.vmmd.v1.ManagedPostgresDrainProof
-	(*RetireManagedPostgresDrainRequest)(nil),               // 347: onebox.faas.vmmd.v1.RetireManagedPostgresDrainRequest
-	(*RetireManagedPostgresDrainResponse)(nil),              // 348: onebox.faas.vmmd.v1.RetireManagedPostgresDrainResponse
-	(*ResolveServiceCallerRequest)(nil),                     // 349: onebox.faas.vmmd.v1.ResolveServiceCallerRequest
-	(*ResolveServiceCallerResponse)(nil),                    // 350: onebox.faas.vmmd.v1.ResolveServiceCallerResponse
-	(*DataRepairRehearsalIdentityRequest)(nil),              // 351: onebox.faas.vmmd.v1.DataRepairRehearsalIdentityRequest
-	(*DataRepairRehearsalIdentityResponse)(nil),             // 352: onebox.faas.vmmd.v1.DataRepairRehearsalIdentityResponse
-	(*DataRepairRehearsalChunk)(nil),                        // 353: onebox.faas.vmmd.v1.DataRepairRehearsalChunk
-	(*DataRepairRehearsalResult)(nil),                       // 354: onebox.faas.vmmd.v1.DataRepairRehearsalResult
-	(*RetireDataRepairRehearsalRequest)(nil),                // 355: onebox.faas.vmmd.v1.RetireDataRepairRehearsalRequest
-	(*RetireDataRepairRehearsalResponse)(nil),               // 356: onebox.faas.vmmd.v1.RetireDataRepairRehearsalResponse
-	(*RehearseSuspendResumeRequest)(nil),                    // 357: onebox.faas.vmmd.v1.RehearseSuspendResumeRequest
-	(*RehearseSuspendResumeResponse)(nil),                   // 358: onebox.faas.vmmd.v1.RehearseSuspendResumeResponse
-	(*InflightRequestTraceRequest)(nil),                     // 359: onebox.faas.vmmd.v1.InflightRequestTraceRequest
-	(*InflightRequestTraceResponse)(nil),                    // 360: onebox.faas.vmmd.v1.InflightRequestTraceResponse
-	(*BaseGenerationReadiness)(nil),                         // 361: onebox.faas.vmmd.v1.BaseGenerationReadiness
-	(*CaptureExecutionTemplateRequest)(nil),                 // 362: onebox.faas.vmmd.v1.CaptureExecutionTemplateRequest
-	(*CaptureExecutionTemplateResponse)(nil),                // 363: onebox.faas.vmmd.v1.CaptureExecutionTemplateResponse
-	(*DescribeExecutionBaseRequest)(nil),                    // 364: onebox.faas.vmmd.v1.DescribeExecutionBaseRequest
-	(*DescribeExecutionBaseResponse)(nil),                   // 365: onebox.faas.vmmd.v1.DescribeExecutionBaseResponse
-	(*DatabaseArchiveRestoreCheckRequest)(nil),              // 366: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckRequest
-	(*DatabaseArchiveRestoreCheckResponse)(nil),             // 367: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse
-	nil, // 368: onebox.faas.vmmd.v1.JobColdBootRequest.EnvEntry
-	nil, // 369: onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse.HeadersEntry
-	nil, // 370: onebox.faas.vmmd.v1.RunSandboxExecAction.EnvEntry
-	nil, // 371: onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse.BytesEntry
-	(*DatabaseMigrationPreparation_Blocker)(nil),  // 372: onebox.faas.vmmd.v1.DatabaseMigrationPreparation.Blocker
-	(*DatabaseActivitySample_BlockedSession)(nil), // 373: onebox.faas.vmmd.v1.DatabaseActivitySample.BlockedSession
-	(*DatabaseActivitySample_BlockerSession)(nil), // 374: onebox.faas.vmmd.v1.DatabaseActivitySample.BlockerSession
-	(*DatabaseSessionSample_Session)(nil),         // 375: onebox.faas.vmmd.v1.DatabaseSessionSample.Session
-	(*DatabaseTableHealthSample_Table)(nil),       // 376: onebox.faas.vmmd.v1.DatabaseTableHealthSample.Table
-	(*DatabaseQuerySample_Counter)(nil),           // 377: onebox.faas.vmmd.v1.DatabaseQuerySample.Counter
-	(*structpb.Struct)(nil),                       // 378: google.protobuf.Struct
-	(*wrapperspb.Int64Value)(nil),                 // 379: google.protobuf.Int64Value
-	(*wrapperspb.DoubleValue)(nil),                // 380: google.protobuf.DoubleValue
-	(*timestamppb.Timestamp)(nil),                 // 381: google.protobuf.Timestamp
-	(*wrapperspb.Int32Value)(nil),                 // 382: google.protobuf.Int32Value
+	(SandboxMoveObject)(0),                                  // 2: onebox.faas.vmmd.v1.SandboxMoveObject
+	(DatabaseArchiveHoldAction)(0),                          // 3: onebox.faas.vmmd.v1.DatabaseArchiveHoldAction
+	(*AppSpec)(nil),                                         // 4: onebox.faas.vmmd.v1.AppSpec
+	(*SidecarSpec)(nil),                                     // 5: onebox.faas.vmmd.v1.SidecarSpec
+	(*SidecarProbeSpec)(nil),                                // 6: onebox.faas.vmmd.v1.SidecarProbeSpec
+	(*SealedSecret)(nil),                                    // 7: onebox.faas.vmmd.v1.SealedSecret
+	(*APIEnvEntry)(nil),                                     // 8: onebox.faas.vmmd.v1.APIEnvEntry
+	(*WorkloadDependency)(nil),                              // 9: onebox.faas.vmmd.v1.WorkloadDependency
+	(*SnapshotRef)(nil),                                     // 10: onebox.faas.vmmd.v1.SnapshotRef
+	(*WakeResponse)(nil),                                    // 11: onebox.faas.vmmd.v1.WakeResponse
+	(*CreateFromSnapshotRequest)(nil),                       // 12: onebox.faas.vmmd.v1.CreateFromSnapshotRequest
+	(*EnvironmentQualificationExecution)(nil),               // 13: onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	(*EnvironmentQualificationArtifact)(nil),                // 14: onebox.faas.vmmd.v1.EnvironmentQualificationArtifact
+	(*CreateEnvironmentQualificationRequest)(nil),           // 15: onebox.faas.vmmd.v1.CreateEnvironmentQualificationRequest
+	(*CreateEnvironmentQualificationResponse)(nil),          // 16: onebox.faas.vmmd.v1.CreateEnvironmentQualificationResponse
+	(*RetireEnvironmentQualificationRequest)(nil),           // 17: onebox.faas.vmmd.v1.RetireEnvironmentQualificationRequest
+	(*EnvironmentQualificationRetirement)(nil),              // 18: onebox.faas.vmmd.v1.EnvironmentQualificationRetirement
+	(*RetireEnvironmentQualificationResponse)(nil),          // 19: onebox.faas.vmmd.v1.RetireEnvironmentQualificationResponse
+	(*CaptureEnvironmentQualificationRequest)(nil),          // 20: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationRequest
+	(*EnvironmentQualificationSnapshot)(nil),                // 21: onebox.faas.vmmd.v1.EnvironmentQualificationSnapshot
+	(*CaptureEnvironmentQualificationResponse)(nil),         // 22: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationResponse
+	(*EnvironmentQualificationSmokeReceipt)(nil),            // 23: onebox.faas.vmmd.v1.EnvironmentQualificationSmokeReceipt
+	(*RetireEnvironmentQualificationArtifactsRequest)(nil),  // 24: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest
+	(*RetireEnvironmentQualificationArtifactsResponse)(nil), // 25: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsResponse
+	(*CreateColdBootRequest)(nil),                           // 26: onebox.faas.vmmd.v1.CreateColdBootRequest
+	(*JobColdBootRequest)(nil),                              // 27: onebox.faas.vmmd.v1.JobColdBootRequest
+	(*JobInteractiveAttach)(nil),                            // 28: onebox.faas.vmmd.v1.JobInteractiveAttach
+	(*JobColdBootResponse)(nil),                             // 29: onebox.faas.vmmd.v1.JobColdBootResponse
+	(*ReleaseJobStartRequest)(nil),                          // 30: onebox.faas.vmmd.v1.ReleaseJobStartRequest
+	(*ReleaseJobStartResponse)(nil),                         // 31: onebox.faas.vmmd.v1.ReleaseJobStartResponse
+	(*WaitJobExitRequest)(nil),                              // 32: onebox.faas.vmmd.v1.WaitJobExitRequest
+	(*JobExitResponse)(nil),                                 // 33: onebox.faas.vmmd.v1.JobExitResponse
+	(*BuildSpec)(nil),                                       // 34: onebox.faas.vmmd.v1.BuildSpec
+	(*BuildRegistryCredential)(nil),                         // 35: onebox.faas.vmmd.v1.BuildRegistryCredential
+	(*PauseAndSnapshotRequest)(nil),                         // 36: onebox.faas.vmmd.v1.PauseAndSnapshotRequest
+	(*SnapshotResponse)(nil),                                // 37: onebox.faas.vmmd.v1.SnapshotResponse
+	(*RuntimeCapturedArtifact)(nil),                         // 38: onebox.faas.vmmd.v1.RuntimeCapturedArtifact
+	(*RuntimeSnapshotCapture)(nil),                          // 39: onebox.faas.vmmd.v1.RuntimeSnapshotCapture
+	(*RuntimeSnapshotGrant)(nil),                            // 40: onebox.faas.vmmd.v1.RuntimeSnapshotGrant
+	(*RuntimeSnapshotAcknowledgment)(nil),                   // 41: onebox.faas.vmmd.v1.RuntimeSnapshotAcknowledgment
+	(*CaptureAdmittedRuntimeRequest)(nil),                   // 42: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeRequest
+	(*CaptureAdmittedRuntimeResponse)(nil),                  // 43: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeResponse
+	(*WarmSnapshotRequest)(nil),                             // 44: onebox.faas.vmmd.v1.WarmSnapshotRequest
+	(*FrameworkReadyRequest)(nil),                           // 45: onebox.faas.vmmd.v1.FrameworkReadyRequest
+	(*FrameworkReadyResponse)(nil),                          // 46: onebox.faas.vmmd.v1.FrameworkReadyResponse
+	(*DestroyRequest)(nil),                                  // 47: onebox.faas.vmmd.v1.DestroyRequest
+	(*GetOperatorRestartGenerationRequest)(nil),             // 48: onebox.faas.vmmd.v1.GetOperatorRestartGenerationRequest
+	(*GetOperatorRestartGenerationResponse)(nil),            // 49: onebox.faas.vmmd.v1.GetOperatorRestartGenerationResponse
+	(*ExecuteOperatorRestartDestroyRequest)(nil),            // 50: onebox.faas.vmmd.v1.ExecuteOperatorRestartDestroyRequest
+	(*ExecuteOperatorRestartDestroyResponse)(nil),           // 51: onebox.faas.vmmd.v1.ExecuteOperatorRestartDestroyResponse
+	(*ExecuteOperatorParkRequest)(nil),                      // 52: onebox.faas.vmmd.v1.ExecuteOperatorParkRequest
+	(*ExecuteOperatorParkResponse)(nil),                     // 53: onebox.faas.vmmd.v1.ExecuteOperatorParkResponse
+	(*DestroyResponse)(nil),                                 // 54: onebox.faas.vmmd.v1.DestroyResponse
+	(*StopInstanceRequest)(nil),                             // 55: onebox.faas.vmmd.v1.StopInstanceRequest
+	(*StopInstanceResponse)(nil),                            // 56: onebox.faas.vmmd.v1.StopInstanceResponse
+	(*StatsRequest)(nil),                                    // 57: onebox.faas.vmmd.v1.StatsRequest
+	(*StatsResponse)(nil),                                   // 58: onebox.faas.vmmd.v1.StatsResponse
+	(*InstanceStats)(nil),                                   // 59: onebox.faas.vmmd.v1.InstanceStats
+	(*HTTPAdmissionEnforcement)(nil),                        // 60: onebox.faas.vmmd.v1.HTTPAdmissionEnforcement
+	(*EgressCircuitEnforcement)(nil),                        // 61: onebox.faas.vmmd.v1.EgressCircuitEnforcement
+	(*PingRequest)(nil),                                     // 62: onebox.faas.vmmd.v1.PingRequest
+	(*PingResponse)(nil),                                    // 63: onebox.faas.vmmd.v1.PingResponse
+	(*Header)(nil),                                          // 64: onebox.faas.vmmd.v1.Header
+	(*HeartbeatRequest)(nil),                                // 65: onebox.faas.vmmd.v1.HeartbeatRequest
+	(*HeartbeatResponse)(nil),                               // 66: onebox.faas.vmmd.v1.HeartbeatResponse
+	(*UpdateEgressAllowlistRequest)(nil),                    // 67: onebox.faas.vmmd.v1.UpdateEgressAllowlistRequest
+	(*UpdateEgressAllowlistAck)(nil),                        // 68: onebox.faas.vmmd.v1.UpdateEgressAllowlistAck
+	(*UpdateAppCPULimitRequest)(nil),                        // 69: onebox.faas.vmmd.v1.UpdateAppCPULimitRequest
+	(*UpdateAppCPULimitAck)(nil),                            // 70: onebox.faas.vmmd.v1.UpdateAppCPULimitAck
+	(*CaptureProfileRequest)(nil),                           // 71: onebox.faas.vmmd.v1.CaptureProfileRequest
+	(*CapturedProfile)(nil),                                 // 72: onebox.faas.vmmd.v1.CapturedProfile
+	(*CaptureProfileResponse)(nil),                          // 73: onebox.faas.vmmd.v1.CaptureProfileResponse
+	(*UpdateEgressCircuitRequest)(nil),                      // 74: onebox.faas.vmmd.v1.UpdateEgressCircuitRequest
+	(*EgressCircuitTarget)(nil),                             // 75: onebox.faas.vmmd.v1.EgressCircuitTarget
+	(*UpdateEgressCircuitAck)(nil),                          // 76: onebox.faas.vmmd.v1.UpdateEgressCircuitAck
+	(*UpdateStaticEgressIPRequest)(nil),                     // 77: onebox.faas.vmmd.v1.UpdateStaticEgressIPRequest
+	(*UpdateStaticEgressIPAck)(nil),                         // 78: onebox.faas.vmmd.v1.UpdateStaticEgressIPAck
+	(*UpdatePrivateNetworkRequest)(nil),                     // 79: onebox.faas.vmmd.v1.UpdatePrivateNetworkRequest
+	(*UpdatePrivateNetworkAck)(nil),                         // 80: onebox.faas.vmmd.v1.UpdatePrivateNetworkAck
+	(*SeccompStatusRequest)(nil),                            // 81: onebox.faas.vmmd.v1.SeccompStatusRequest
+	(*SeccompStatusResponse)(nil),                           // 82: onebox.faas.vmmd.v1.SeccompStatusResponse
+	(*LogsRequest)(nil),                                     // 83: onebox.faas.vmmd.v1.LogsRequest
+	(*LogsResponse)(nil),                                    // 84: onebox.faas.vmmd.v1.LogsResponse
+	(*MountParentExt4ReadOnlyRequest)(nil),                  // 85: onebox.faas.vmmd.v1.MountParentExt4ReadOnlyRequest
+	(*MountParentExt4ReadOnlyResponse)(nil),                 // 86: onebox.faas.vmmd.v1.MountParentExt4ReadOnlyResponse
+	(*MaterializeParentExt4Request)(nil),                    // 87: onebox.faas.vmmd.v1.MaterializeParentExt4Request
+	(*MaterializeParentExt4Response)(nil),                   // 88: onebox.faas.vmmd.v1.MaterializeParentExt4Response
+	(*MaterializeVerifiedParentExt4Request)(nil),            // 89: onebox.faas.vmmd.v1.MaterializeVerifiedParentExt4Request
+	(*MaterializeVerifiedParentExt4Response)(nil),           // 90: onebox.faas.vmmd.v1.MaterializeVerifiedParentExt4Response
+	(*MaterializeRuntimeScanRequest)(nil),                   // 91: onebox.faas.vmmd.v1.MaterializeRuntimeScanRequest
+	(*RuntimeScanTree)(nil),                                 // 92: onebox.faas.vmmd.v1.RuntimeScanTree
+	(*RuntimeScanView)(nil),                                 // 93: onebox.faas.vmmd.v1.RuntimeScanView
+	(*MaterializeRuntimeScanResponse)(nil),                  // 94: onebox.faas.vmmd.v1.MaterializeRuntimeScanResponse
+	(*UmountParentExt4Request)(nil),                         // 95: onebox.faas.vmmd.v1.UmountParentExt4Request
+	(*UmountParentExt4Response)(nil),                        // 96: onebox.faas.vmmd.v1.UmountParentExt4Response
+	(*MountOverlayParentRequest)(nil),                       // 97: onebox.faas.vmmd.v1.MountOverlayParentRequest
+	(*MountOverlayParentResponse)(nil),                      // 98: onebox.faas.vmmd.v1.MountOverlayParentResponse
+	(*UmountOverlayParentRequest)(nil),                      // 99: onebox.faas.vmmd.v1.UmountOverlayParentRequest
+	(*UmountOverlayParentResponse)(nil),                     // 100: onebox.faas.vmmd.v1.UmountOverlayParentResponse
+	(*ForwardHTTPStreamRequest)(nil),                        // 101: onebox.faas.vmmd.v1.ForwardHTTPStreamRequest
+	(*ForwardHTTPRequestInit)(nil),                          // 102: onebox.faas.vmmd.v1.ForwardHTTPRequestInit
+	(*EdgeSecretHeader)(nil),                                // 103: onebox.faas.vmmd.v1.EdgeSecretHeader
+	(*ForwardHTTPStreamResponse)(nil),                       // 104: onebox.faas.vmmd.v1.ForwardHTTPStreamResponse
+	(*ForwardHTTPResponseInit)(nil),                         // 105: onebox.faas.vmmd.v1.ForwardHTTPResponseInit
+	(*PrepareLiveMigrationRequest)(nil),                     // 106: onebox.faas.vmmd.v1.PrepareLiveMigrationRequest
+	(*PrepareLiveMigrationResponse)(nil),                    // 107: onebox.faas.vmmd.v1.PrepareLiveMigrationResponse
+	(*AdoptMigratedInstanceRequest)(nil),                    // 108: onebox.faas.vmmd.v1.AdoptMigratedInstanceRequest
+	(*RetireMigrationAdoptionRequest)(nil),                  // 109: onebox.faas.vmmd.v1.RetireMigrationAdoptionRequest
+	(*RetireMigrationAdoptionResponse)(nil),                 // 110: onebox.faas.vmmd.v1.RetireMigrationAdoptionResponse
+	(*AdoptMigratedInstanceResponse)(nil),                   // 111: onebox.faas.vmmd.v1.AdoptMigratedInstanceResponse
+	(*AcknowledgeMigrationRequest)(nil),                     // 112: onebox.faas.vmmd.v1.AcknowledgeMigrationRequest
+	(*AcknowledgeMigrationResponse)(nil),                    // 113: onebox.faas.vmmd.v1.AcknowledgeMigrationResponse
+	(*CancelLiveMigrationRequest)(nil),                      // 114: onebox.faas.vmmd.v1.CancelLiveMigrationRequest
+	(*CancelLiveMigrationResponse)(nil),                     // 115: onebox.faas.vmmd.v1.CancelLiveMigrationResponse
+	(*ForwardRawRequestInit)(nil),                           // 116: onebox.faas.vmmd.v1.ForwardRawRequestInit
+	(*ForwardRawRequest)(nil),                               // 117: onebox.faas.vmmd.v1.ForwardRawRequest
+	(*ForwardRawResponseInit)(nil),                          // 118: onebox.faas.vmmd.v1.ForwardRawResponseInit
+	(*ForwardRawResponse)(nil),                              // 119: onebox.faas.vmmd.v1.ForwardRawResponse
+	(*WaitBuilderReadyRequest)(nil),                         // 120: onebox.faas.vmmd.v1.WaitBuilderReadyRequest
+	(*WaitBuilderReadyResponse)(nil),                        // 121: onebox.faas.vmmd.v1.WaitBuilderReadyResponse
+	(*DeleteWarmSnapshotRequest)(nil),                       // 122: onebox.faas.vmmd.v1.DeleteWarmSnapshotRequest
+	(*DeleteWarmSnapshotResponse)(nil),                      // 123: onebox.faas.vmmd.v1.DeleteWarmSnapshotResponse
+	(*AppVolume)(nil),                                       // 124: onebox.faas.vmmd.v1.AppVolume
+	(*PrepareAppVolumesRequest)(nil),                        // 125: onebox.faas.vmmd.v1.PrepareAppVolumesRequest
+	(*PrepareAppVolumesResponse)(nil),                       // 126: onebox.faas.vmmd.v1.PrepareAppVolumesResponse
+	(*JobVolume)(nil),                                       // 127: onebox.faas.vmmd.v1.JobVolume
+	(*PublishJobVolumeRequest)(nil),                         // 128: onebox.faas.vmmd.v1.PublishJobVolumeRequest
+	(*PublishJobVolumeResponse)(nil),                        // 129: onebox.faas.vmmd.v1.PublishJobVolumeResponse
+	(*DropJobVolumeRequest)(nil),                            // 130: onebox.faas.vmmd.v1.DropJobVolumeRequest
+	(*DropJobVolumeResponse)(nil),                           // 131: onebox.faas.vmmd.v1.DropJobVolumeResponse
+	(*SnapshotBackingCurrentRequest)(nil),                   // 132: onebox.faas.vmmd.v1.SnapshotBackingCurrentRequest
+	(*SnapshotBackingCurrentResponse)(nil),                  // 133: onebox.faas.vmmd.v1.SnapshotBackingCurrentResponse
+	(*RetireNativeRuntimeSnapshotObjectRequest)(nil),        // 134: onebox.faas.vmmd.v1.RetireNativeRuntimeSnapshotObjectRequest
+	(*RetireNativeRuntimeSnapshotObjectResponse)(nil),       // 135: onebox.faas.vmmd.v1.RetireNativeRuntimeSnapshotObjectResponse
+	(*ExecuteExecutionRequest)(nil),                         // 136: onebox.faas.vmmd.v1.ExecuteExecutionRequest
+	(*ExecutionSourceFile)(nil),                             // 137: onebox.faas.vmmd.v1.ExecutionSourceFile
+	(*ExecutionArtifact)(nil),                               // 138: onebox.faas.vmmd.v1.ExecutionArtifact
+	(*ExecuteExecutionResponse)(nil),                        // 139: onebox.faas.vmmd.v1.ExecuteExecutionResponse
+	(*ExecuteExecutionEvent)(nil),                           // 140: onebox.faas.vmmd.v1.ExecuteExecutionEvent
+	(*ExecuteExecutionOutputChunk)(nil),                     // 141: onebox.faas.vmmd.v1.ExecuteExecutionOutputChunk
+	(*RunAgentRequest)(nil),                                 // 142: onebox.faas.vmmd.v1.RunAgentRequest
+	(*RunAgentExtend)(nil),                                  // 143: onebox.faas.vmmd.v1.RunAgentExtend
+	(*RunAgentStart)(nil),                                   // 144: onebox.faas.vmmd.v1.RunAgentStart
+	(*AgentRunSnapshot)(nil),                                // 145: onebox.faas.vmmd.v1.AgentRunSnapshot
+	(*CaptureAgentSnapshotRequest)(nil),                     // 146: onebox.faas.vmmd.v1.CaptureAgentSnapshotRequest
+	(*CaptureAgentSnapshotResponse)(nil),                    // 147: onebox.faas.vmmd.v1.CaptureAgentSnapshotResponse
+	(*RunAgentRelay)(nil),                                   // 148: onebox.faas.vmmd.v1.RunAgentRelay
+	(*RunAgentCancel)(nil),                                  // 149: onebox.faas.vmmd.v1.RunAgentCancel
+	(*RunAgentEvent)(nil),                                   // 150: onebox.faas.vmmd.v1.RunAgentEvent
+	(*AgentRunUsage)(nil),                                   // 151: onebox.faas.vmmd.v1.AgentRunUsage
+	(*SandboxReading)(nil),                                  // 152: onebox.faas.vmmd.v1.SandboxReading
+	(*RunAgentBooted)(nil),                                  // 153: onebox.faas.vmmd.v1.RunAgentBooted
+	(*RunAgentResult)(nil),                                  // 154: onebox.faas.vmmd.v1.RunAgentResult
+	(*ExecuteExecutionBrokerRequest)(nil),                   // 155: onebox.faas.vmmd.v1.ExecuteExecutionBrokerRequest
+	(*ExecuteExecutionBrokerEvent)(nil),                     // 156: onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent
+	(*ExecuteExecutionOutboundCall)(nil),                    // 157: onebox.faas.vmmd.v1.ExecuteExecutionOutboundCall
+	(*ExecuteExecutionOutboundResponse)(nil),                // 158: onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse
+	(*RestoreExecutionRequest)(nil),                         // 159: onebox.faas.vmmd.v1.RestoreExecutionRequest
+	(*RestoreExecutionResponse)(nil),                        // 160: onebox.faas.vmmd.v1.RestoreExecutionResponse
+	(*ReconcilePrivateNetworkFabricRequest)(nil),            // 161: onebox.faas.vmmd.v1.ReconcilePrivateNetworkFabricRequest
+	(*ReconcilePrivateNetworkFabricAck)(nil),                // 162: onebox.faas.vmmd.v1.ReconcilePrivateNetworkFabricAck
+	(*PrivateNetworkRouterNetwork)(nil),                     // 163: onebox.faas.vmmd.v1.PrivateNetworkRouterNetwork
+	(*PrivateNetworkRouterRoute)(nil),                       // 164: onebox.faas.vmmd.v1.PrivateNetworkRouterRoute
+	(*ReconcilePrivateNetworkPeeringsRequest)(nil),          // 165: onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest
+	(*ReconcilePrivateNetworkPeeringsAck)(nil),              // 166: onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsAck
+	(*RemovePrivateNetworkFabricRequest)(nil),               // 167: onebox.faas.vmmd.v1.RemovePrivateNetworkFabricRequest
+	(*RemovePrivateNetworkFabricAck)(nil),                   // 168: onebox.faas.vmmd.v1.RemovePrivateNetworkFabricAck
+	(*ForwardTCPRequestInit)(nil),                           // 169: onebox.faas.vmmd.v1.ForwardTCPRequestInit
+	(*ForwardTCPRequest)(nil),                               // 170: onebox.faas.vmmd.v1.ForwardTCPRequest
+	(*ForwardTCPResponseInit)(nil),                          // 171: onebox.faas.vmmd.v1.ForwardTCPResponseInit
+	(*ForwardTCPResponse)(nil),                              // 172: onebox.faas.vmmd.v1.ForwardTCPResponse
+	(*FlowSummary)(nil),                                     // 173: onebox.faas.vmmd.v1.FlowSummary
+	(*PrivateNetworkFirewallRule)(nil),                      // 174: onebox.faas.vmmd.v1.PrivateNetworkFirewallRule
+	(*ResumeWarmInstanceRequest)(nil),                       // 175: onebox.faas.vmmd.v1.ResumeWarmInstanceRequest
+	(*ResumeWarmInstanceResponse)(nil),                      // 176: onebox.faas.vmmd.v1.ResumeWarmInstanceResponse
+	(*FreezeInstanceRequest)(nil),                           // 177: onebox.faas.vmmd.v1.FreezeInstanceRequest
+	(*PrimeInstanceRequest)(nil),                            // 178: onebox.faas.vmmd.v1.PrimeInstanceRequest
+	(*PrimeInstanceResponse)(nil),                           // 179: onebox.faas.vmmd.v1.PrimeInstanceResponse
+	(*FreezeInstanceResponse)(nil),                          // 180: onebox.faas.vmmd.v1.FreezeInstanceResponse
+	(*ThawInstanceRequest)(nil),                             // 181: onebox.faas.vmmd.v1.ThawInstanceRequest
+	(*ThawInstanceResponse)(nil),                            // 182: onebox.faas.vmmd.v1.ThawInstanceResponse
+	(*RestoreAppTaskRequest)(nil),                           // 183: onebox.faas.vmmd.v1.RestoreAppTaskRequest
+	(*RestoreAppTaskResponse)(nil),                          // 184: onebox.faas.vmmd.v1.RestoreAppTaskResponse
+	(*ExecuteAppTaskRequest)(nil),                           // 185: onebox.faas.vmmd.v1.ExecuteAppTaskRequest
+	(*ExecuteAppTaskResponse)(nil),                          // 186: onebox.faas.vmmd.v1.ExecuteAppTaskResponse
+	(*ExecuteAppTaskEvent)(nil),                             // 187: onebox.faas.vmmd.v1.ExecuteAppTaskEvent
+	(*ExecuteAppTaskOutputChunk)(nil),                       // 188: onebox.faas.vmmd.v1.ExecuteAppTaskOutputChunk
+	(*AttachAppTaskRequest)(nil),                            // 189: onebox.faas.vmmd.v1.AttachAppTaskRequest
+	(*AttachAppTaskStart)(nil),                              // 190: onebox.faas.vmmd.v1.AttachAppTaskStart
+	(*AttachAppTaskResize)(nil),                             // 191: onebox.faas.vmmd.v1.AttachAppTaskResize
+	(*AttachAppTaskStdinClose)(nil),                         // 192: onebox.faas.vmmd.v1.AttachAppTaskStdinClose
+	(*AttachAppTaskEvent)(nil),                              // 193: onebox.faas.vmmd.v1.AttachAppTaskEvent
+	(*AttachAppTaskAttached)(nil),                           // 194: onebox.faas.vmmd.v1.AttachAppTaskAttached
+	(*RunSandboxRequest)(nil),                               // 195: onebox.faas.vmmd.v1.RunSandboxRequest
+	(*RunSandboxVolumeVersion)(nil),                         // 196: onebox.faas.vmmd.v1.RunSandboxVolumeVersion
+	(*RunSandboxNetwork)(nil),                               // 197: onebox.faas.vmmd.v1.RunSandboxNetwork
+	(*RunSandboxNetworkApplied)(nil),                        // 198: onebox.faas.vmmd.v1.RunSandboxNetworkApplied
+	(*RunSandboxFork)(nil),                                  // 199: onebox.faas.vmmd.v1.RunSandboxFork
+	(*RunSandboxPause)(nil),                                 // 200: onebox.faas.vmmd.v1.RunSandboxPause
+	(*RunSandboxLocale)(nil),                                // 201: onebox.faas.vmmd.v1.RunSandboxLocale
+	(*RunSandboxDevice)(nil),                                // 202: onebox.faas.vmmd.v1.RunSandboxDevice
+	(*RunSandboxStart)(nil),                                 // 203: onebox.faas.vmmd.v1.RunSandboxStart
+	(*RunSandboxNamedVolume)(nil),                           // 204: onebox.faas.vmmd.v1.RunSandboxNamedVolume
+	(*RunSandboxAction)(nil),                                // 205: onebox.faas.vmmd.v1.RunSandboxAction
+	(*RunSandboxStorageState)(nil),                          // 206: onebox.faas.vmmd.v1.RunSandboxStorageState
+	(*RunSandboxDialogAnswer)(nil),                          // 207: onebox.faas.vmmd.v1.RunSandboxDialogAnswer
+	(*RunSandboxExecAction)(nil),                            // 208: onebox.faas.vmmd.v1.RunSandboxExecAction
+	(*RunSandboxCaptureRead)(nil),                           // 209: onebox.faas.vmmd.v1.RunSandboxCaptureRead
+	(*RunSandboxDesktopAction)(nil),                         // 210: onebox.faas.vmmd.v1.RunSandboxDesktopAction
+	(*RunSandboxDesktopStep)(nil),                           // 211: onebox.faas.vmmd.v1.RunSandboxDesktopStep
+	(*RunSandboxActionDone)(nil),                            // 212: onebox.faas.vmmd.v1.RunSandboxActionDone
+	(*RunSandboxTask)(nil),                                  // 213: onebox.faas.vmmd.v1.RunSandboxTask
+	(*RunSandboxTaskDone)(nil),                              // 214: onebox.faas.vmmd.v1.RunSandboxTaskDone
+	(*CaptureSandboxSnapshotRequest)(nil),                   // 215: onebox.faas.vmmd.v1.CaptureSandboxSnapshotRequest
+	(*RunSandboxFreeze)(nil),                                // 216: onebox.faas.vmmd.v1.RunSandboxFreeze
+	(*RunSandboxClose)(nil),                                 // 217: onebox.faas.vmmd.v1.RunSandboxClose
+	(*RunSandboxEvent)(nil),                                 // 218: onebox.faas.vmmd.v1.RunSandboxEvent
+	(*RunSandboxTraffic)(nil),                               // 219: onebox.faas.vmmd.v1.RunSandboxTraffic
+	(*RunSandboxTrafficGroup)(nil),                          // 220: onebox.faas.vmmd.v1.RunSandboxTrafficGroup
+	(*RunSandboxTrafficRefusal)(nil),                        // 221: onebox.faas.vmmd.v1.RunSandboxTrafficRefusal
+	(*RunSandboxEvacuate)(nil),                              // 222: onebox.faas.vmmd.v1.RunSandboxEvacuate
+	(*RunSandboxForked)(nil),                                // 223: onebox.faas.vmmd.v1.RunSandboxForked
+	(*RunSandboxForkVolumeVersion)(nil),                     // 224: onebox.faas.vmmd.v1.RunSandboxForkVolumeVersion
+	(*RunSandboxForkRefused)(nil),                           // 225: onebox.faas.vmmd.v1.RunSandboxForkRefused
+	(*RunSandboxVolumeBackup)(nil),                          // 226: onebox.faas.vmmd.v1.RunSandboxVolumeBackup
+	(*DeleteSandboxVolumeRequest)(nil),                      // 227: onebox.faas.vmmd.v1.DeleteSandboxVolumeRequest
+	(*DeleteSandboxVolumeResponse)(nil),                     // 228: onebox.faas.vmmd.v1.DeleteSandboxVolumeResponse
+	(*SandboxVolumeRoomRequest)(nil),                        // 229: onebox.faas.vmmd.v1.SandboxVolumeRoomRequest
+	(*SandboxVolumeRoomResponse)(nil),                       // 230: onebox.faas.vmmd.v1.SandboxVolumeRoomResponse
+	(*CopySandboxCaptureRequest)(nil),                       // 231: onebox.faas.vmmd.v1.CopySandboxCaptureRequest
+	(*CopySandboxCaptureResponse)(nil),                      // 232: onebox.faas.vmmd.v1.CopySandboxCaptureResponse
+	(*CaptureSandboxMoveRequest)(nil),                       // 233: onebox.faas.vmmd.v1.CaptureSandboxMoveRequest
+	(*CaptureSandboxMoveResponse)(nil),                      // 234: onebox.faas.vmmd.v1.CaptureSandboxMoveResponse
+	(*OfferSandboxMoveRequest)(nil),                         // 235: onebox.faas.vmmd.v1.OfferSandboxMoveRequest
+	(*OfferSandboxMoveResponse)(nil),                        // 236: onebox.faas.vmmd.v1.OfferSandboxMoveResponse
+	(*PullSandboxMoveRequest)(nil),                          // 237: onebox.faas.vmmd.v1.PullSandboxMoveRequest
+	(*PullSandboxMoveResponse)(nil),                         // 238: onebox.faas.vmmd.v1.PullSandboxMoveResponse
+	(*ReadSandboxMoveRequest)(nil),                          // 239: onebox.faas.vmmd.v1.ReadSandboxMoveRequest
+	(*ReadSandboxMoveResponse)(nil),                         // 240: onebox.faas.vmmd.v1.ReadSandboxMoveResponse
+	(*ReadSandboxMoveEnd)(nil),                              // 241: onebox.faas.vmmd.v1.ReadSandboxMoveEnd
+	(*DropSandboxMoveRequest)(nil),                          // 242: onebox.faas.vmmd.v1.DropSandboxMoveRequest
+	(*DropSandboxMoveResponse)(nil),                         // 243: onebox.faas.vmmd.v1.DropSandboxMoveResponse
+	(*WriteSandboxVolumeFilesRequest)(nil),                  // 244: onebox.faas.vmmd.v1.WriteSandboxVolumeFilesRequest
+	(*SandboxVolumeFile)(nil),                               // 245: onebox.faas.vmmd.v1.SandboxVolumeFile
+	(*WriteSandboxVolumeFilesResponse)(nil),                 // 246: onebox.faas.vmmd.v1.WriteSandboxVolumeFilesResponse
+	(*SandboxVolumeFileFailure)(nil),                        // 247: onebox.faas.vmmd.v1.SandboxVolumeFileFailure
+	(*RunSandboxPaused)(nil),                                // 248: onebox.faas.vmmd.v1.RunSandboxPaused
+	(*RunSandboxPauseRefused)(nil),                          // 249: onebox.faas.vmmd.v1.RunSandboxPauseRefused
+	(*RunSandboxWebDomains)(nil),                            // 250: onebox.faas.vmmd.v1.RunSandboxWebDomains
+	(*RunSandboxWebDomain)(nil),                             // 251: onebox.faas.vmmd.v1.RunSandboxWebDomain
+	(*RunSandboxBooted)(nil),                                // 252: onebox.faas.vmmd.v1.RunSandboxBooted
+	(*RunSandboxActivity)(nil),                              // 253: onebox.faas.vmmd.v1.RunSandboxActivity
+	(*RunSandboxFrozen)(nil),                                // 254: onebox.faas.vmmd.v1.RunSandboxFrozen
+	(*RunSandboxFreezeRefused)(nil),                         // 255: onebox.faas.vmmd.v1.RunSandboxFreezeRefused
+	(*RunSandboxThawed)(nil),                                // 256: onebox.faas.vmmd.v1.RunSandboxThawed
+	(*RunSandboxBrowserProfile)(nil),                        // 257: onebox.faas.vmmd.v1.RunSandboxBrowserProfile
+	(*RunSandboxRecording)(nil),                             // 258: onebox.faas.vmmd.v1.RunSandboxRecording
+	(*RunSandboxPersistRequested)(nil),                      // 259: onebox.faas.vmmd.v1.RunSandboxPersistRequested
+	(*RunSandboxRecordingSegment)(nil),                      // 260: onebox.faas.vmmd.v1.RunSandboxRecordingSegment
+	(*RunSandboxPersistGrant)(nil),                          // 261: onebox.faas.vmmd.v1.RunSandboxPersistGrant
+	(*RunSandboxPersistDone)(nil),                           // 262: onebox.faas.vmmd.v1.RunSandboxPersistDone
+	(*RunSandboxPersistRecorded)(nil),                       // 263: onebox.faas.vmmd.v1.RunSandboxPersistRecorded
+	(*SaveSandboxBrowserProfileRequest)(nil),                // 264: onebox.faas.vmmd.v1.SaveSandboxBrowserProfileRequest
+	(*SaveSandboxBrowserProfileResponse)(nil),               // 265: onebox.faas.vmmd.v1.SaveSandboxBrowserProfileResponse
+	(*SandboxStatsRequest)(nil),                             // 266: onebox.faas.vmmd.v1.SandboxStatsRequest
+	(*SandboxStatsSample)(nil),                              // 267: onebox.faas.vmmd.v1.SandboxStatsSample
+	(*SandboxStatsResponse)(nil),                            // 268: onebox.faas.vmmd.v1.SandboxStatsResponse
+	(*PersistSandboxWorkspaceRequest)(nil),                  // 269: onebox.faas.vmmd.v1.PersistSandboxWorkspaceRequest
+	(*PersistSandboxWorkspaceResponse)(nil),                 // 270: onebox.faas.vmmd.v1.PersistSandboxWorkspaceResponse
+	(*SandboxCallRequest)(nil),                              // 271: onebox.faas.vmmd.v1.SandboxCallRequest
+	(*SandboxCallStart)(nil),                                // 272: onebox.faas.vmmd.v1.SandboxCallStart
+	(*SandboxFrame)(nil),                                    // 273: onebox.faas.vmmd.v1.SandboxFrame
+	(*SandboxCallEvent)(nil),                                // 274: onebox.faas.vmmd.v1.SandboxCallEvent
+	(*AllowResolvedEgressRequest)(nil),                      // 275: onebox.faas.vmmd.v1.AllowResolvedEgressRequest
+	(*AllowResolvedEgressAck)(nil),                          // 276: onebox.faas.vmmd.v1.AllowResolvedEgressAck
+	(*UpdateAppEgressPolicyRequest)(nil),                    // 277: onebox.faas.vmmd.v1.UpdateAppEgressPolicyRequest
+	(*UpdateAppEgressPolicyAck)(nil),                        // 278: onebox.faas.vmmd.v1.UpdateAppEgressPolicyAck
+	(*AdoptionReportRequest)(nil),                           // 279: onebox.faas.vmmd.v1.AdoptionReportRequest
+	(*AdoptionReportResponse)(nil),                          // 280: onebox.faas.vmmd.v1.AdoptionReportResponse
+	(*AdoptionInventoryRequest)(nil),                        // 281: onebox.faas.vmmd.v1.AdoptionInventoryRequest
+	(*AdoptionInventoryResponse)(nil),                       // 282: onebox.faas.vmmd.v1.AdoptionInventoryResponse
+	(*AdoptionInventoryRecord)(nil),                         // 283: onebox.faas.vmmd.v1.AdoptionInventoryRecord
+	(*AdoptionReportInstance)(nil),                          // 284: onebox.faas.vmmd.v1.AdoptionReportInstance
+	(*AdoptionReportAdmission)(nil),                         // 285: onebox.faas.vmmd.v1.AdoptionReportAdmission
+	(*RuntimeAdmissionIdentityRequest)(nil),                 // 286: onebox.faas.vmmd.v1.RuntimeAdmissionIdentityRequest
+	(*RuntimeAdmissionIdentityResponse)(nil),                // 287: onebox.faas.vmmd.v1.RuntimeAdmissionIdentityResponse
+	(*RuntimeBootBinding)(nil),                              // 288: onebox.faas.vmmd.v1.RuntimeBootBinding
+	(*CreateAdmittedRuntimeRequest)(nil),                    // 289: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest
+	(*RuntimeSnapshotRestoreEvidence)(nil),                  // 290: onebox.faas.vmmd.v1.RuntimeSnapshotRestoreEvidence
+	(*RuntimeArtifactSource)(nil),                           // 291: onebox.faas.vmmd.v1.RuntimeArtifactSource
+	(*RuntimeBootReceipt)(nil),                              // 292: onebox.faas.vmmd.v1.RuntimeBootReceipt
+	(*RuntimeSnapshotConsumption)(nil),                      // 293: onebox.faas.vmmd.v1.RuntimeSnapshotConsumption
+	(*RuntimeSnapshotResumeEvidence)(nil),                   // 294: onebox.faas.vmmd.v1.RuntimeSnapshotResumeEvidence
+	(*RuntimeArtifactConsumption)(nil),                      // 295: onebox.faas.vmmd.v1.RuntimeArtifactConsumption
+	(*RuntimeConsumedDrive)(nil),                            // 296: onebox.faas.vmmd.v1.RuntimeConsumedDrive
+	(*CreateAdmittedRuntimeResponse)(nil),                   // 297: onebox.faas.vmmd.v1.CreateAdmittedRuntimeResponse
+	(*PromoteAdmittedRuntimeRequest)(nil),                   // 298: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeRequest
+	(*PromoteAdmittedRuntimeResponse)(nil),                  // 299: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeResponse
+	(*ForwardUDPRequestInit)(nil),                           // 300: onebox.faas.vmmd.v1.ForwardUDPRequestInit
+	(*ForwardUDPRequest)(nil),                               // 301: onebox.faas.vmmd.v1.ForwardUDPRequest
+	(*ForwardUDPResponseInit)(nil),                          // 302: onebox.faas.vmmd.v1.ForwardUDPResponseInit
+	(*ForwardUDPResponse)(nil),                              // 303: onebox.faas.vmmd.v1.ForwardUDPResponse
+	(*UpdateAdmittedAppEgressPolicyRequest)(nil),            // 304: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyRequest
+	(*UpdateAdmittedAppEgressPolicyAck)(nil),                // 305: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyAck
+	(*RestoreEnvironmentQualificationRequest)(nil),          // 306: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationRequest
+	(*RestoreEnvironmentQualificationResponse)(nil),         // 307: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationResponse
+	(*CreateDatabaseVolumeRequest)(nil),                     // 308: onebox.faas.vmmd.v1.CreateDatabaseVolumeRequest
+	(*CreateDatabaseVolumeResponse)(nil),                    // 309: onebox.faas.vmmd.v1.CreateDatabaseVolumeResponse
+	(*DeleteDatabaseVolumeRequest)(nil),                     // 310: onebox.faas.vmmd.v1.DeleteDatabaseVolumeRequest
+	(*DeleteDatabaseVolumeResponse)(nil),                    // 311: onebox.faas.vmmd.v1.DeleteDatabaseVolumeResponse
+	(*PruneDatabaseArchiveRequest)(nil),                     // 312: onebox.faas.vmmd.v1.PruneDatabaseArchiveRequest
+	(*PruneDatabaseArchiveResponse)(nil),                    // 313: onebox.faas.vmmd.v1.PruneDatabaseArchiveResponse
+	(*DatabaseArchiveHoldRequest)(nil),                      // 314: onebox.faas.vmmd.v1.DatabaseArchiveHoldRequest
+	(*DatabaseArchiveHoldResponse)(nil),                     // 315: onebox.faas.vmmd.v1.DatabaseArchiveHoldResponse
+	(*DatabaseArchiveBytesRequest)(nil),                     // 316: onebox.faas.vmmd.v1.DatabaseArchiveBytesRequest
+	(*DatabaseArchiveBytesResponse)(nil),                    // 317: onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse
+	(*ExportDatabaseVolumeRequest)(nil),                     // 318: onebox.faas.vmmd.v1.ExportDatabaseVolumeRequest
+	(*DatabaseVolumeChunk)(nil),                             // 319: onebox.faas.vmmd.v1.DatabaseVolumeChunk
+	(*ImportDatabaseVolumeResponse)(nil),                    // 320: onebox.faas.vmmd.v1.ImportDatabaseVolumeResponse
+	(*SyncDatabaseArchiveRequest)(nil),                      // 321: onebox.faas.vmmd.v1.SyncDatabaseArchiveRequest
+	(*SyncDatabaseArchiveResponse)(nil),                     // 322: onebox.faas.vmmd.v1.SyncDatabaseArchiveResponse
+	(*GrowDatabaseVolumeRequest)(nil),                       // 323: onebox.faas.vmmd.v1.GrowDatabaseVolumeRequest
+	(*GrowDatabaseVolumeResponse)(nil),                      // 324: onebox.faas.vmmd.v1.GrowDatabaseVolumeResponse
+	(*ListDatabaseVolumesRequest)(nil),                      // 325: onebox.faas.vmmd.v1.ListDatabaseVolumesRequest
+	(*ListDatabaseVolumesResponse)(nil),                     // 326: onebox.faas.vmmd.v1.ListDatabaseVolumesResponse
+	(*DatabaseVolume)(nil),                                  // 327: onebox.faas.vmmd.v1.DatabaseVolume
+	(*StartDatabaseRequest)(nil),                            // 328: onebox.faas.vmmd.v1.StartDatabaseRequest
+	(*StartDatabaseResponse)(nil),                           // 329: onebox.faas.vmmd.v1.StartDatabaseResponse
+	(*StopDatabaseRequest)(nil),                             // 330: onebox.faas.vmmd.v1.StopDatabaseRequest
+	(*StopDatabaseResponse)(nil),                            // 331: onebox.faas.vmmd.v1.StopDatabaseResponse
+	(*DatabaseExportRequest)(nil),                           // 332: onebox.faas.vmmd.v1.DatabaseExportRequest
+	(*DatabaseExportFrame)(nil),                             // 333: onebox.faas.vmmd.v1.DatabaseExportFrame
+	(*DatabaseArchiveImportTarget)(nil),                     // 334: onebox.faas.vmmd.v1.DatabaseArchiveImportTarget
+	(*DatabaseArchiveImportFrame)(nil),                      // 335: onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
+	(*DatabaseArchiveImportProgress)(nil),                   // 336: onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
+	(*DatabaseControlRequest)(nil),                          // 337: onebox.faas.vmmd.v1.DatabaseControlRequest
+	(*DatabaseMigrationActivation)(nil),                     // 338: onebox.faas.vmmd.v1.DatabaseMigrationActivation
+	(*DatabaseImport)(nil),                                  // 339: onebox.faas.vmmd.v1.DatabaseImport
+	(*DatabaseImportStatus)(nil),                            // 340: onebox.faas.vmmd.v1.DatabaseImportStatus
+	(*DatabaseMigrationPreparation)(nil),                    // 341: onebox.faas.vmmd.v1.DatabaseMigrationPreparation
+	(*DatabaseMigrationVerification)(nil),                   // 342: onebox.faas.vmmd.v1.DatabaseMigrationVerification
+	(*DatabaseMigrationProgress)(nil),                       // 343: onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	(*DatabaseMigrationCheck)(nil),                          // 344: onebox.faas.vmmd.v1.DatabaseMigrationCheck
+	(*DatabaseActivitySample)(nil),                          // 345: onebox.faas.vmmd.v1.DatabaseActivitySample
+	(*DatabaseSessionSample)(nil),                           // 346: onebox.faas.vmmd.v1.DatabaseSessionSample
+	(*DatabaseAutovacuumSettings)(nil),                      // 347: onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
+	(*DatabaseTableHealthOptions)(nil),                      // 348: onebox.faas.vmmd.v1.DatabaseTableHealthOptions
+	(*DatabaseTableHealthSample)(nil),                       // 349: onebox.faas.vmmd.v1.DatabaseTableHealthSample
+	(*DatabaseQuerySample)(nil),                             // 350: onebox.faas.vmmd.v1.DatabaseQuerySample
+	(*DatabaseControlResponse)(nil),                         // 351: onebox.faas.vmmd.v1.DatabaseControlResponse
+	(*DatabaseExtensionVersion)(nil),                        // 352: onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	(*DatabaseExtensionCatalog)(nil),                        // 353: onebox.faas.vmmd.v1.DatabaseExtensionCatalog
+	(*DatabaseStorage)(nil),                                 // 354: onebox.faas.vmmd.v1.DatabaseStorage
+	(*DatabaseReplicationStatus)(nil),                       // 355: onebox.faas.vmmd.v1.DatabaseReplicationStatus
+	(*DatabaseSessionFrame)(nil),                            // 356: onebox.faas.vmmd.v1.DatabaseSessionFrame
+	(*ManagedPostgresDrainFrame)(nil),                       // 357: onebox.faas.vmmd.v1.ManagedPostgresDrainFrame
+	(*ManagedPostgresDrainProof)(nil),                       // 358: onebox.faas.vmmd.v1.ManagedPostgresDrainProof
+	(*RetireManagedPostgresDrainRequest)(nil),               // 359: onebox.faas.vmmd.v1.RetireManagedPostgresDrainRequest
+	(*RetireManagedPostgresDrainResponse)(nil),              // 360: onebox.faas.vmmd.v1.RetireManagedPostgresDrainResponse
+	(*ResolveServiceCallerRequest)(nil),                     // 361: onebox.faas.vmmd.v1.ResolveServiceCallerRequest
+	(*ResolveServiceCallerResponse)(nil),                    // 362: onebox.faas.vmmd.v1.ResolveServiceCallerResponse
+	(*DataRepairRehearsalIdentityRequest)(nil),              // 363: onebox.faas.vmmd.v1.DataRepairRehearsalIdentityRequest
+	(*DataRepairRehearsalIdentityResponse)(nil),             // 364: onebox.faas.vmmd.v1.DataRepairRehearsalIdentityResponse
+	(*DataRepairRehearsalChunk)(nil),                        // 365: onebox.faas.vmmd.v1.DataRepairRehearsalChunk
+	(*DataRepairRehearsalResult)(nil),                       // 366: onebox.faas.vmmd.v1.DataRepairRehearsalResult
+	(*RetireDataRepairRehearsalRequest)(nil),                // 367: onebox.faas.vmmd.v1.RetireDataRepairRehearsalRequest
+	(*RetireDataRepairRehearsalResponse)(nil),               // 368: onebox.faas.vmmd.v1.RetireDataRepairRehearsalResponse
+	(*RehearseSuspendResumeRequest)(nil),                    // 369: onebox.faas.vmmd.v1.RehearseSuspendResumeRequest
+	(*RehearseSuspendResumeResponse)(nil),                   // 370: onebox.faas.vmmd.v1.RehearseSuspendResumeResponse
+	(*InflightRequestTraceRequest)(nil),                     // 371: onebox.faas.vmmd.v1.InflightRequestTraceRequest
+	(*InflightRequestTraceResponse)(nil),                    // 372: onebox.faas.vmmd.v1.InflightRequestTraceResponse
+	(*BaseGenerationReadiness)(nil),                         // 373: onebox.faas.vmmd.v1.BaseGenerationReadiness
+	(*CaptureExecutionTemplateRequest)(nil),                 // 374: onebox.faas.vmmd.v1.CaptureExecutionTemplateRequest
+	(*CaptureExecutionTemplateResponse)(nil),                // 375: onebox.faas.vmmd.v1.CaptureExecutionTemplateResponse
+	(*DescribeExecutionBaseRequest)(nil),                    // 376: onebox.faas.vmmd.v1.DescribeExecutionBaseRequest
+	(*DescribeExecutionBaseResponse)(nil),                   // 377: onebox.faas.vmmd.v1.DescribeExecutionBaseResponse
+	(*DatabaseArchiveRestoreCheckRequest)(nil),              // 378: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckRequest
+	(*DatabaseArchiveRestoreCheckResponse)(nil),             // 379: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse
+	nil, // 380: onebox.faas.vmmd.v1.JobColdBootRequest.EnvEntry
+	nil, // 381: onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse.HeadersEntry
+	nil, // 382: onebox.faas.vmmd.v1.RunSandboxExecAction.EnvEntry
+	nil, // 383: onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse.BytesEntry
+	(*DatabaseMigrationPreparation_Blocker)(nil),  // 384: onebox.faas.vmmd.v1.DatabaseMigrationPreparation.Blocker
+	(*DatabaseActivitySample_BlockedSession)(nil), // 385: onebox.faas.vmmd.v1.DatabaseActivitySample.BlockedSession
+	(*DatabaseActivitySample_BlockerSession)(nil), // 386: onebox.faas.vmmd.v1.DatabaseActivitySample.BlockerSession
+	(*DatabaseSessionSample_Session)(nil),         // 387: onebox.faas.vmmd.v1.DatabaseSessionSample.Session
+	(*DatabaseTableHealthSample_Table)(nil),       // 388: onebox.faas.vmmd.v1.DatabaseTableHealthSample.Table
+	(*DatabaseQuerySample_Counter)(nil),           // 389: onebox.faas.vmmd.v1.DatabaseQuerySample.Counter
+	(*structpb.Struct)(nil),                       // 390: google.protobuf.Struct
+	(*wrapperspb.Int64Value)(nil),                 // 391: google.protobuf.Int64Value
+	(*wrapperspb.DoubleValue)(nil),                // 392: google.protobuf.DoubleValue
+	(*timestamppb.Timestamp)(nil),                 // 393: google.protobuf.Timestamp
+	(*wrapperspb.Int32Value)(nil),                 // 394: google.protobuf.Int32Value
 }
 var file_onebox_faas_vmmd_v1_vmmd_proto_depIdxs = []int32{
-	6,   // 0: onebox.faas.vmmd.v1.AppSpec.sealed_env:type_name -> onebox.faas.vmmd.v1.SealedSecret
-	7,   // 1: onebox.faas.vmmd.v1.AppSpec.api_env:type_name -> onebox.faas.vmmd.v1.APIEnvEntry
-	4,   // 2: onebox.faas.vmmd.v1.AppSpec.sidecars:type_name -> onebox.faas.vmmd.v1.SidecarSpec
-	173, // 3: onebox.faas.vmmd.v1.AppSpec.private_network_firewall_rules:type_name -> onebox.faas.vmmd.v1.PrivateNetworkFirewallRule
-	8,   // 4: onebox.faas.vmmd.v1.AppSpec.main_depends_on:type_name -> onebox.faas.vmmd.v1.WorkloadDependency
-	123, // 5: onebox.faas.vmmd.v1.AppSpec.volumes:type_name -> onebox.faas.vmmd.v1.AppVolume
-	6,   // 6: onebox.faas.vmmd.v1.SidecarSpec.sealed_env:type_name -> onebox.faas.vmmd.v1.SealedSecret
-	8,   // 7: onebox.faas.vmmd.v1.SidecarSpec.depends_on:type_name -> onebox.faas.vmmd.v1.WorkloadDependency
-	5,   // 8: onebox.faas.vmmd.v1.SidecarSpec.startup_probe:type_name -> onebox.faas.vmmd.v1.SidecarProbeSpec
-	5,   // 9: onebox.faas.vmmd.v1.SidecarSpec.liveness_probe:type_name -> onebox.faas.vmmd.v1.SidecarProbeSpec
-	5,   // 10: onebox.faas.vmmd.v1.SidecarSpec.readiness_probe:type_name -> onebox.faas.vmmd.v1.SidecarProbeSpec
-	6,   // 11: onebox.faas.vmmd.v1.SidecarSpec.sealed_secrets:type_name -> onebox.faas.vmmd.v1.SealedSecret
+	7,   // 0: onebox.faas.vmmd.v1.AppSpec.sealed_env:type_name -> onebox.faas.vmmd.v1.SealedSecret
+	8,   // 1: onebox.faas.vmmd.v1.AppSpec.api_env:type_name -> onebox.faas.vmmd.v1.APIEnvEntry
+	5,   // 2: onebox.faas.vmmd.v1.AppSpec.sidecars:type_name -> onebox.faas.vmmd.v1.SidecarSpec
+	174, // 3: onebox.faas.vmmd.v1.AppSpec.private_network_firewall_rules:type_name -> onebox.faas.vmmd.v1.PrivateNetworkFirewallRule
+	9,   // 4: onebox.faas.vmmd.v1.AppSpec.main_depends_on:type_name -> onebox.faas.vmmd.v1.WorkloadDependency
+	124, // 5: onebox.faas.vmmd.v1.AppSpec.volumes:type_name -> onebox.faas.vmmd.v1.AppVolume
+	7,   // 6: onebox.faas.vmmd.v1.SidecarSpec.sealed_env:type_name -> onebox.faas.vmmd.v1.SealedSecret
+	9,   // 7: onebox.faas.vmmd.v1.SidecarSpec.depends_on:type_name -> onebox.faas.vmmd.v1.WorkloadDependency
+	6,   // 8: onebox.faas.vmmd.v1.SidecarSpec.startup_probe:type_name -> onebox.faas.vmmd.v1.SidecarProbeSpec
+	6,   // 9: onebox.faas.vmmd.v1.SidecarSpec.liveness_probe:type_name -> onebox.faas.vmmd.v1.SidecarProbeSpec
+	6,   // 10: onebox.faas.vmmd.v1.SidecarSpec.readiness_probe:type_name -> onebox.faas.vmmd.v1.SidecarProbeSpec
+	7,   // 11: onebox.faas.vmmd.v1.SidecarSpec.sealed_secrets:type_name -> onebox.faas.vmmd.v1.SealedSecret
 	0,   // 12: onebox.faas.vmmd.v1.WakeResponse.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
 	0,   // 13: onebox.faas.vmmd.v1.WakeResponse.requested_method:type_name -> onebox.faas.vmmd.v1.WakeMethod
-	378, // 14: onebox.faas.vmmd.v1.WakeResponse.problem:type_name -> google.protobuf.Struct
-	378, // 15: onebox.faas.vmmd.v1.WakeResponse.characterization:type_name -> google.protobuf.Struct
-	3,   // 16: onebox.faas.vmmd.v1.CreateFromSnapshotRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
-	9,   // 17: onebox.faas.vmmd.v1.CreateFromSnapshotRequest.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotRef
-	33,  // 18: onebox.faas.vmmd.v1.CreateFromSnapshotRequest.build:type_name -> onebox.faas.vmmd.v1.BuildSpec
-	13,  // 19: onebox.faas.vmmd.v1.EnvironmentQualificationExecution.artifact:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationArtifact
-	12,  // 20: onebox.faas.vmmd.v1.CreateEnvironmentQualificationRequest.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	3,   // 21: onebox.faas.vmmd.v1.CreateEnvironmentQualificationRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
-	12,  // 22: onebox.faas.vmmd.v1.CreateEnvironmentQualificationResponse.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	10,  // 23: onebox.faas.vmmd.v1.CreateEnvironmentQualificationResponse.wake:type_name -> onebox.faas.vmmd.v1.WakeResponse
-	12,  // 24: onebox.faas.vmmd.v1.RetireEnvironmentQualificationRequest.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	12,  // 25: onebox.faas.vmmd.v1.RetireEnvironmentQualificationResponse.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	17,  // 26: onebox.faas.vmmd.v1.RetireEnvironmentQualificationResponse.retirement:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationRetirement
-	12,  // 27: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationRequest.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	12,  // 28: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationResponse.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	20,  // 29: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationResponse.snapshot:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationSnapshot
-	12,  // 30: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest.capture_execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	12,  // 31: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest.restore_execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	22,  // 32: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest.smoke_receipt:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationSmokeReceipt
-	3,   // 33: onebox.faas.vmmd.v1.CreateColdBootRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
-	33,  // 34: onebox.faas.vmmd.v1.CreateColdBootRequest.build:type_name -> onebox.faas.vmmd.v1.BuildSpec
-	368, // 35: onebox.faas.vmmd.v1.JobColdBootRequest.env:type_name -> onebox.faas.vmmd.v1.JobColdBootRequest.EnvEntry
-	12,  // 36: onebox.faas.vmmd.v1.JobColdBootRequest.qualification_execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	6,   // 37: onebox.faas.vmmd.v1.JobColdBootRequest.sealed_env:type_name -> onebox.faas.vmmd.v1.SealedSecret
-	27,  // 38: onebox.faas.vmmd.v1.JobColdBootRequest.interactive:type_name -> onebox.faas.vmmd.v1.JobInteractiveAttach
-	126, // 39: onebox.faas.vmmd.v1.JobColdBootRequest.volumes:type_name -> onebox.faas.vmmd.v1.JobVolume
-	34,  // 40: onebox.faas.vmmd.v1.BuildSpec.registry_credentials:type_name -> onebox.faas.vmmd.v1.BuildRegistryCredential
-	38,  // 41: onebox.faas.vmmd.v1.SnapshotResponse.capture:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotCapture
-	280, // 42: onebox.faas.vmmd.v1.RuntimeSnapshotCapture.parent:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
-	37,  // 43: onebox.faas.vmmd.v1.RuntimeSnapshotCapture.memory:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
-	37,  // 44: onebox.faas.vmmd.v1.RuntimeSnapshotCapture.vmstate:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
-	37,  // 45: onebox.faas.vmmd.v1.RuntimeSnapshotCapture.private_drive:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
-	280, // 46: onebox.faas.vmmd.v1.RuntimeSnapshotGrant.parent:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
-	39,  // 47: onebox.faas.vmmd.v1.RuntimeSnapshotAcknowledgment.grant:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotGrant
-	38,  // 48: onebox.faas.vmmd.v1.RuntimeSnapshotAcknowledgment.capture:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotCapture
-	39,  // 49: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeRequest.grant:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotGrant
-	36,  // 50: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeResponse.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotResponse
-	40,  // 51: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeResponse.acknowledgment:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotAcknowledgment
-	379, // 52: onebox.faas.vmmd.v1.StatsResponse.total_resident_bytes:type_name -> google.protobuf.Int64Value
-	58,  // 53: onebox.faas.vmmd.v1.StatsResponse.instances:type_name -> onebox.faas.vmmd.v1.InstanceStats
-	379, // 54: onebox.faas.vmmd.v1.StatsResponse.instance_bridge_resident_bytes:type_name -> google.protobuf.Int64Value
-	380, // 55: onebox.faas.vmmd.v1.StatsResponse.tenant_cpu_pressure_some_avg10:type_name -> google.protobuf.DoubleValue
-	380, // 56: onebox.faas.vmmd.v1.StatsResponse.host_cpu_busy_percent:type_name -> google.protobuf.DoubleValue
-	379, // 57: onebox.faas.vmmd.v1.InstanceStats.resident_bytes:type_name -> google.protobuf.Int64Value
-	380, // 58: onebox.faas.vmmd.v1.InstanceStats.cpu_pct:type_name -> google.protobuf.DoubleValue
-	380, // 59: onebox.faas.vmmd.v1.InstanceStats.cpu_seconds:type_name -> google.protobuf.DoubleValue
-	380, // 60: onebox.faas.vmmd.v1.InstanceStats.cpu_throttled_seconds:type_name -> google.protobuf.DoubleValue
-	381, // 61: onebox.faas.vmmd.v1.InstanceStats.last_request_at:type_name -> google.protobuf.Timestamp
-	379, // 62: onebox.faas.vmmd.v1.InstanceStats.net_tx_bytes:type_name -> google.protobuf.Int64Value
-	379, // 63: onebox.faas.vmmd.v1.InstanceStats.request_count_total:type_name -> google.protobuf.Int64Value
-	379, // 64: onebox.faas.vmmd.v1.InstanceStats.net_rx_bytes:type_name -> google.protobuf.Int64Value
-	379, // 65: onebox.faas.vmmd.v1.InstanceStats.disk_used_bytes:type_name -> google.protobuf.Int64Value
-	379, // 66: onebox.faas.vmmd.v1.InstanceStats.disk_capacity_bytes:type_name -> google.protobuf.Int64Value
-	172, // 67: onebox.faas.vmmd.v1.InstanceStats.flow_summaries:type_name -> onebox.faas.vmmd.v1.FlowSummary
-	379, // 68: onebox.faas.vmmd.v1.InstanceStats.egress_new_destinations_per_min:type_name -> google.protobuf.Int64Value
-	379, // 69: onebox.faas.vmmd.v1.InstanceStats.egress_flood_drops_per_min:type_name -> google.protobuf.Int64Value
-	381, // 70: onebox.faas.vmmd.v1.InstanceStats.quiet_paused_since:type_name -> google.protobuf.Timestamp
-	381, // 71: onebox.faas.vmmd.v1.InstanceStats.frozen_since:type_name -> google.protobuf.Timestamp
-	381, // 72: onebox.faas.vmmd.v1.InstanceStats.quiet_last_pause_started_at:type_name -> google.protobuf.Timestamp
-	381, // 73: onebox.faas.vmmd.v1.InstanceStats.quiet_last_pause_ended_at:type_name -> google.protobuf.Timestamp
-	379, // 74: onebox.faas.vmmd.v1.InstanceStats.quiet_paused_ns_total:type_name -> google.protobuf.Int64Value
-	60,  // 75: onebox.faas.vmmd.v1.InstanceStats.egress_circuit_enforcement:type_name -> onebox.faas.vmmd.v1.EgressCircuitEnforcement
-	59,  // 76: onebox.faas.vmmd.v1.InstanceStats.http_admission_enforcement:type_name -> onebox.faas.vmmd.v1.HTTPAdmissionEnforcement
-	379, // 77: onebox.faas.vmmd.v1.InstanceStats.internal_tx_bytes:type_name -> google.protobuf.Int64Value
-	379, // 78: onebox.faas.vmmd.v1.InstanceStats.open_inbound_conns:type_name -> google.protobuf.Int64Value
-	379, // 79: onebox.faas.vmmd.v1.InstanceStats.charge_bytes:type_name -> google.protobuf.Int64Value
-	381, // 80: onebox.faas.vmmd.v1.PingResponse.server_time:type_name -> google.protobuf.Timestamp
-	361, // 81: onebox.faas.vmmd.v1.PingResponse.base_generations:type_name -> onebox.faas.vmmd.v1.BaseGenerationReadiness
-	71,  // 82: onebox.faas.vmmd.v1.CaptureProfileResponse.profiles:type_name -> onebox.faas.vmmd.v1.CapturedProfile
-	74,  // 83: onebox.faas.vmmd.v1.UpdateEgressCircuitRequest.circuits:type_name -> onebox.faas.vmmd.v1.EgressCircuitTarget
-	173, // 84: onebox.faas.vmmd.v1.UpdatePrivateNetworkRequest.private_network_firewall_rules:type_name -> onebox.faas.vmmd.v1.PrivateNetworkFirewallRule
-	381, // 85: onebox.faas.vmmd.v1.LogsRequest.since_written_at:type_name -> google.protobuf.Timestamp
-	381, // 86: onebox.faas.vmmd.v1.LogsResponse.written_at:type_name -> google.protobuf.Timestamp
-	381, // 87: onebox.faas.vmmd.v1.LogsResponse.gap_to_written_at:type_name -> google.protobuf.Timestamp
-	279, // 88: onebox.faas.vmmd.v1.MaterializeRuntimeScanRequest.sources:type_name -> onebox.faas.vmmd.v1.RuntimeArtifactSource
-	91,  // 89: onebox.faas.vmmd.v1.RuntimeScanView.source_tree:type_name -> onebox.faas.vmmd.v1.RuntimeScanTree
-	91,  // 90: onebox.faas.vmmd.v1.RuntimeScanView.projection_tree:type_name -> onebox.faas.vmmd.v1.RuntimeScanTree
-	92,  // 91: onebox.faas.vmmd.v1.MaterializeRuntimeScanResponse.views:type_name -> onebox.faas.vmmd.v1.RuntimeScanView
-	101, // 92: onebox.faas.vmmd.v1.ForwardHTTPStreamRequest.init:type_name -> onebox.faas.vmmd.v1.ForwardHTTPRequestInit
-	63,  // 93: onebox.faas.vmmd.v1.ForwardHTTPRequestInit.headers:type_name -> onebox.faas.vmmd.v1.Header
-	102, // 94: onebox.faas.vmmd.v1.ForwardHTTPRequestInit.edge_secret_headers:type_name -> onebox.faas.vmmd.v1.EdgeSecretHeader
-	104, // 95: onebox.faas.vmmd.v1.ForwardHTTPStreamResponse.init:type_name -> onebox.faas.vmmd.v1.ForwardHTTPResponseInit
-	63,  // 96: onebox.faas.vmmd.v1.ForwardHTTPResponseInit.headers:type_name -> onebox.faas.vmmd.v1.Header
-	63,  // 97: onebox.faas.vmmd.v1.ForwardHTTPResponseInit.trailers:type_name -> onebox.faas.vmmd.v1.Header
-	3,   // 98: onebox.faas.vmmd.v1.AdoptMigratedInstanceRequest.app_spec:type_name -> onebox.faas.vmmd.v1.AppSpec
+	390, // 14: onebox.faas.vmmd.v1.WakeResponse.problem:type_name -> google.protobuf.Struct
+	390, // 15: onebox.faas.vmmd.v1.WakeResponse.characterization:type_name -> google.protobuf.Struct
+	4,   // 16: onebox.faas.vmmd.v1.CreateFromSnapshotRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
+	10,  // 17: onebox.faas.vmmd.v1.CreateFromSnapshotRequest.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotRef
+	34,  // 18: onebox.faas.vmmd.v1.CreateFromSnapshotRequest.build:type_name -> onebox.faas.vmmd.v1.BuildSpec
+	14,  // 19: onebox.faas.vmmd.v1.EnvironmentQualificationExecution.artifact:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationArtifact
+	13,  // 20: onebox.faas.vmmd.v1.CreateEnvironmentQualificationRequest.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	4,   // 21: onebox.faas.vmmd.v1.CreateEnvironmentQualificationRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
+	13,  // 22: onebox.faas.vmmd.v1.CreateEnvironmentQualificationResponse.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	11,  // 23: onebox.faas.vmmd.v1.CreateEnvironmentQualificationResponse.wake:type_name -> onebox.faas.vmmd.v1.WakeResponse
+	13,  // 24: onebox.faas.vmmd.v1.RetireEnvironmentQualificationRequest.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	13,  // 25: onebox.faas.vmmd.v1.RetireEnvironmentQualificationResponse.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	18,  // 26: onebox.faas.vmmd.v1.RetireEnvironmentQualificationResponse.retirement:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationRetirement
+	13,  // 27: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationRequest.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	13,  // 28: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationResponse.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	21,  // 29: onebox.faas.vmmd.v1.CaptureEnvironmentQualificationResponse.snapshot:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationSnapshot
+	13,  // 30: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest.capture_execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	13,  // 31: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest.restore_execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	23,  // 32: onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest.smoke_receipt:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationSmokeReceipt
+	4,   // 33: onebox.faas.vmmd.v1.CreateColdBootRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
+	34,  // 34: onebox.faas.vmmd.v1.CreateColdBootRequest.build:type_name -> onebox.faas.vmmd.v1.BuildSpec
+	380, // 35: onebox.faas.vmmd.v1.JobColdBootRequest.env:type_name -> onebox.faas.vmmd.v1.JobColdBootRequest.EnvEntry
+	13,  // 36: onebox.faas.vmmd.v1.JobColdBootRequest.qualification_execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	7,   // 37: onebox.faas.vmmd.v1.JobColdBootRequest.sealed_env:type_name -> onebox.faas.vmmd.v1.SealedSecret
+	28,  // 38: onebox.faas.vmmd.v1.JobColdBootRequest.interactive:type_name -> onebox.faas.vmmd.v1.JobInteractiveAttach
+	127, // 39: onebox.faas.vmmd.v1.JobColdBootRequest.volumes:type_name -> onebox.faas.vmmd.v1.JobVolume
+	35,  // 40: onebox.faas.vmmd.v1.BuildSpec.registry_credentials:type_name -> onebox.faas.vmmd.v1.BuildRegistryCredential
+	39,  // 41: onebox.faas.vmmd.v1.SnapshotResponse.capture:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotCapture
+	292, // 42: onebox.faas.vmmd.v1.RuntimeSnapshotCapture.parent:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
+	38,  // 43: onebox.faas.vmmd.v1.RuntimeSnapshotCapture.memory:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
+	38,  // 44: onebox.faas.vmmd.v1.RuntimeSnapshotCapture.vmstate:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
+	38,  // 45: onebox.faas.vmmd.v1.RuntimeSnapshotCapture.private_drive:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
+	292, // 46: onebox.faas.vmmd.v1.RuntimeSnapshotGrant.parent:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
+	40,  // 47: onebox.faas.vmmd.v1.RuntimeSnapshotAcknowledgment.grant:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotGrant
+	39,  // 48: onebox.faas.vmmd.v1.RuntimeSnapshotAcknowledgment.capture:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotCapture
+	40,  // 49: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeRequest.grant:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotGrant
+	37,  // 50: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeResponse.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotResponse
+	41,  // 51: onebox.faas.vmmd.v1.CaptureAdmittedRuntimeResponse.acknowledgment:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotAcknowledgment
+	391, // 52: onebox.faas.vmmd.v1.StatsResponse.total_resident_bytes:type_name -> google.protobuf.Int64Value
+	59,  // 53: onebox.faas.vmmd.v1.StatsResponse.instances:type_name -> onebox.faas.vmmd.v1.InstanceStats
+	391, // 54: onebox.faas.vmmd.v1.StatsResponse.instance_bridge_resident_bytes:type_name -> google.protobuf.Int64Value
+	392, // 55: onebox.faas.vmmd.v1.StatsResponse.tenant_cpu_pressure_some_avg10:type_name -> google.protobuf.DoubleValue
+	392, // 56: onebox.faas.vmmd.v1.StatsResponse.host_cpu_busy_percent:type_name -> google.protobuf.DoubleValue
+	391, // 57: onebox.faas.vmmd.v1.InstanceStats.resident_bytes:type_name -> google.protobuf.Int64Value
+	392, // 58: onebox.faas.vmmd.v1.InstanceStats.cpu_pct:type_name -> google.protobuf.DoubleValue
+	392, // 59: onebox.faas.vmmd.v1.InstanceStats.cpu_seconds:type_name -> google.protobuf.DoubleValue
+	392, // 60: onebox.faas.vmmd.v1.InstanceStats.cpu_throttled_seconds:type_name -> google.protobuf.DoubleValue
+	393, // 61: onebox.faas.vmmd.v1.InstanceStats.last_request_at:type_name -> google.protobuf.Timestamp
+	391, // 62: onebox.faas.vmmd.v1.InstanceStats.net_tx_bytes:type_name -> google.protobuf.Int64Value
+	391, // 63: onebox.faas.vmmd.v1.InstanceStats.request_count_total:type_name -> google.protobuf.Int64Value
+	391, // 64: onebox.faas.vmmd.v1.InstanceStats.net_rx_bytes:type_name -> google.protobuf.Int64Value
+	391, // 65: onebox.faas.vmmd.v1.InstanceStats.disk_used_bytes:type_name -> google.protobuf.Int64Value
+	391, // 66: onebox.faas.vmmd.v1.InstanceStats.disk_capacity_bytes:type_name -> google.protobuf.Int64Value
+	173, // 67: onebox.faas.vmmd.v1.InstanceStats.flow_summaries:type_name -> onebox.faas.vmmd.v1.FlowSummary
+	391, // 68: onebox.faas.vmmd.v1.InstanceStats.egress_new_destinations_per_min:type_name -> google.protobuf.Int64Value
+	391, // 69: onebox.faas.vmmd.v1.InstanceStats.egress_flood_drops_per_min:type_name -> google.protobuf.Int64Value
+	393, // 70: onebox.faas.vmmd.v1.InstanceStats.quiet_paused_since:type_name -> google.protobuf.Timestamp
+	393, // 71: onebox.faas.vmmd.v1.InstanceStats.frozen_since:type_name -> google.protobuf.Timestamp
+	393, // 72: onebox.faas.vmmd.v1.InstanceStats.quiet_last_pause_started_at:type_name -> google.protobuf.Timestamp
+	393, // 73: onebox.faas.vmmd.v1.InstanceStats.quiet_last_pause_ended_at:type_name -> google.protobuf.Timestamp
+	391, // 74: onebox.faas.vmmd.v1.InstanceStats.quiet_paused_ns_total:type_name -> google.protobuf.Int64Value
+	61,  // 75: onebox.faas.vmmd.v1.InstanceStats.egress_circuit_enforcement:type_name -> onebox.faas.vmmd.v1.EgressCircuitEnforcement
+	60,  // 76: onebox.faas.vmmd.v1.InstanceStats.http_admission_enforcement:type_name -> onebox.faas.vmmd.v1.HTTPAdmissionEnforcement
+	391, // 77: onebox.faas.vmmd.v1.InstanceStats.internal_tx_bytes:type_name -> google.protobuf.Int64Value
+	391, // 78: onebox.faas.vmmd.v1.InstanceStats.open_inbound_conns:type_name -> google.protobuf.Int64Value
+	391, // 79: onebox.faas.vmmd.v1.InstanceStats.charge_bytes:type_name -> google.protobuf.Int64Value
+	393, // 80: onebox.faas.vmmd.v1.PingResponse.server_time:type_name -> google.protobuf.Timestamp
+	373, // 81: onebox.faas.vmmd.v1.PingResponse.base_generations:type_name -> onebox.faas.vmmd.v1.BaseGenerationReadiness
+	72,  // 82: onebox.faas.vmmd.v1.CaptureProfileResponse.profiles:type_name -> onebox.faas.vmmd.v1.CapturedProfile
+	75,  // 83: onebox.faas.vmmd.v1.UpdateEgressCircuitRequest.circuits:type_name -> onebox.faas.vmmd.v1.EgressCircuitTarget
+	174, // 84: onebox.faas.vmmd.v1.UpdatePrivateNetworkRequest.private_network_firewall_rules:type_name -> onebox.faas.vmmd.v1.PrivateNetworkFirewallRule
+	393, // 85: onebox.faas.vmmd.v1.LogsRequest.since_written_at:type_name -> google.protobuf.Timestamp
+	393, // 86: onebox.faas.vmmd.v1.LogsResponse.written_at:type_name -> google.protobuf.Timestamp
+	393, // 87: onebox.faas.vmmd.v1.LogsResponse.gap_to_written_at:type_name -> google.protobuf.Timestamp
+	291, // 88: onebox.faas.vmmd.v1.MaterializeRuntimeScanRequest.sources:type_name -> onebox.faas.vmmd.v1.RuntimeArtifactSource
+	92,  // 89: onebox.faas.vmmd.v1.RuntimeScanView.source_tree:type_name -> onebox.faas.vmmd.v1.RuntimeScanTree
+	92,  // 90: onebox.faas.vmmd.v1.RuntimeScanView.projection_tree:type_name -> onebox.faas.vmmd.v1.RuntimeScanTree
+	93,  // 91: onebox.faas.vmmd.v1.MaterializeRuntimeScanResponse.views:type_name -> onebox.faas.vmmd.v1.RuntimeScanView
+	102, // 92: onebox.faas.vmmd.v1.ForwardHTTPStreamRequest.init:type_name -> onebox.faas.vmmd.v1.ForwardHTTPRequestInit
+	64,  // 93: onebox.faas.vmmd.v1.ForwardHTTPRequestInit.headers:type_name -> onebox.faas.vmmd.v1.Header
+	103, // 94: onebox.faas.vmmd.v1.ForwardHTTPRequestInit.edge_secret_headers:type_name -> onebox.faas.vmmd.v1.EdgeSecretHeader
+	105, // 95: onebox.faas.vmmd.v1.ForwardHTTPStreamResponse.init:type_name -> onebox.faas.vmmd.v1.ForwardHTTPResponseInit
+	64,  // 96: onebox.faas.vmmd.v1.ForwardHTTPResponseInit.headers:type_name -> onebox.faas.vmmd.v1.Header
+	64,  // 97: onebox.faas.vmmd.v1.ForwardHTTPResponseInit.trailers:type_name -> onebox.faas.vmmd.v1.Header
+	4,   // 98: onebox.faas.vmmd.v1.AdoptMigratedInstanceRequest.app_spec:type_name -> onebox.faas.vmmd.v1.AppSpec
 	0,   // 99: onebox.faas.vmmd.v1.AdoptMigratedInstanceResponse.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
-	102, // 100: onebox.faas.vmmd.v1.ForwardRawRequestInit.edge_secret_headers:type_name -> onebox.faas.vmmd.v1.EdgeSecretHeader
-	115, // 101: onebox.faas.vmmd.v1.ForwardRawRequest.init:type_name -> onebox.faas.vmmd.v1.ForwardRawRequestInit
-	63,  // 102: onebox.faas.vmmd.v1.ForwardRawResponseInit.headers:type_name -> onebox.faas.vmmd.v1.Header
-	117, // 103: onebox.faas.vmmd.v1.ForwardRawResponse.init:type_name -> onebox.faas.vmmd.v1.ForwardRawResponseInit
-	123, // 104: onebox.faas.vmmd.v1.PrepareAppVolumesRequest.volumes:type_name -> onebox.faas.vmmd.v1.AppVolume
-	9,   // 105: onebox.faas.vmmd.v1.SnapshotBackingCurrentRequest.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotRef
+	103, // 100: onebox.faas.vmmd.v1.ForwardRawRequestInit.edge_secret_headers:type_name -> onebox.faas.vmmd.v1.EdgeSecretHeader
+	116, // 101: onebox.faas.vmmd.v1.ForwardRawRequest.init:type_name -> onebox.faas.vmmd.v1.ForwardRawRequestInit
+	64,  // 102: onebox.faas.vmmd.v1.ForwardRawResponseInit.headers:type_name -> onebox.faas.vmmd.v1.Header
+	118, // 103: onebox.faas.vmmd.v1.ForwardRawResponse.init:type_name -> onebox.faas.vmmd.v1.ForwardRawResponseInit
+	124, // 104: onebox.faas.vmmd.v1.PrepareAppVolumesRequest.volumes:type_name -> onebox.faas.vmmd.v1.AppVolume
+	10,  // 105: onebox.faas.vmmd.v1.SnapshotBackingCurrentRequest.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotRef
 	1,   // 106: onebox.faas.vmmd.v1.SnapshotBackingCurrentResponse.verdict:type_name -> onebox.faas.vmmd.v1.SnapshotBackingVerdict
-	136, // 107: onebox.faas.vmmd.v1.ExecuteExecutionRequest.files:type_name -> onebox.faas.vmmd.v1.ExecutionSourceFile
-	382, // 108: onebox.faas.vmmd.v1.ExecuteExecutionResponse.exit_code:type_name -> google.protobuf.Int32Value
-	137, // 109: onebox.faas.vmmd.v1.ExecuteExecutionResponse.artifacts:type_name -> onebox.faas.vmmd.v1.ExecutionArtifact
-	140, // 110: onebox.faas.vmmd.v1.ExecuteExecutionEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutputChunk
-	138, // 111: onebox.faas.vmmd.v1.ExecuteExecutionEvent.terminal:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionResponse
-	143, // 112: onebox.faas.vmmd.v1.RunAgentRequest.start:type_name -> onebox.faas.vmmd.v1.RunAgentStart
-	148, // 113: onebox.faas.vmmd.v1.RunAgentRequest.cancel:type_name -> onebox.faas.vmmd.v1.RunAgentCancel
-	142, // 114: onebox.faas.vmmd.v1.RunAgentRequest.extend:type_name -> onebox.faas.vmmd.v1.RunAgentExtend
-	147, // 115: onebox.faas.vmmd.v1.RunAgentStart.relay:type_name -> onebox.faas.vmmd.v1.RunAgentRelay
-	144, // 116: onebox.faas.vmmd.v1.RunAgentStart.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
-	144, // 117: onebox.faas.vmmd.v1.CaptureAgentSnapshotResponse.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
-	152, // 118: onebox.faas.vmmd.v1.RunAgentEvent.booted:type_name -> onebox.faas.vmmd.v1.RunAgentBooted
-	140, // 119: onebox.faas.vmmd.v1.RunAgentEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutputChunk
-	153, // 120: onebox.faas.vmmd.v1.RunAgentEvent.result:type_name -> onebox.faas.vmmd.v1.RunAgentResult
-	150, // 121: onebox.faas.vmmd.v1.RunAgentEvent.usage:type_name -> onebox.faas.vmmd.v1.AgentRunUsage
-	151, // 122: onebox.faas.vmmd.v1.AgentRunUsage.reading:type_name -> onebox.faas.vmmd.v1.SandboxReading
-	381, // 123: onebox.faas.vmmd.v1.SandboxReading.at:type_name -> google.protobuf.Timestamp
-	381, // 124: onebox.faas.vmmd.v1.SandboxReading.started_at:type_name -> google.protobuf.Timestamp
+	137, // 107: onebox.faas.vmmd.v1.ExecuteExecutionRequest.files:type_name -> onebox.faas.vmmd.v1.ExecutionSourceFile
+	394, // 108: onebox.faas.vmmd.v1.ExecuteExecutionResponse.exit_code:type_name -> google.protobuf.Int32Value
+	138, // 109: onebox.faas.vmmd.v1.ExecuteExecutionResponse.artifacts:type_name -> onebox.faas.vmmd.v1.ExecutionArtifact
+	141, // 110: onebox.faas.vmmd.v1.ExecuteExecutionEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutputChunk
+	139, // 111: onebox.faas.vmmd.v1.ExecuteExecutionEvent.terminal:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionResponse
+	144, // 112: onebox.faas.vmmd.v1.RunAgentRequest.start:type_name -> onebox.faas.vmmd.v1.RunAgentStart
+	149, // 113: onebox.faas.vmmd.v1.RunAgentRequest.cancel:type_name -> onebox.faas.vmmd.v1.RunAgentCancel
+	143, // 114: onebox.faas.vmmd.v1.RunAgentRequest.extend:type_name -> onebox.faas.vmmd.v1.RunAgentExtend
+	148, // 115: onebox.faas.vmmd.v1.RunAgentStart.relay:type_name -> onebox.faas.vmmd.v1.RunAgentRelay
+	145, // 116: onebox.faas.vmmd.v1.RunAgentStart.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
+	145, // 117: onebox.faas.vmmd.v1.CaptureAgentSnapshotResponse.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
+	153, // 118: onebox.faas.vmmd.v1.RunAgentEvent.booted:type_name -> onebox.faas.vmmd.v1.RunAgentBooted
+	141, // 119: onebox.faas.vmmd.v1.RunAgentEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutputChunk
+	154, // 120: onebox.faas.vmmd.v1.RunAgentEvent.result:type_name -> onebox.faas.vmmd.v1.RunAgentResult
+	151, // 121: onebox.faas.vmmd.v1.RunAgentEvent.usage:type_name -> onebox.faas.vmmd.v1.AgentRunUsage
+	152, // 122: onebox.faas.vmmd.v1.AgentRunUsage.reading:type_name -> onebox.faas.vmmd.v1.SandboxReading
+	393, // 123: onebox.faas.vmmd.v1.SandboxReading.at:type_name -> google.protobuf.Timestamp
+	393, // 124: onebox.faas.vmmd.v1.SandboxReading.started_at:type_name -> google.protobuf.Timestamp
 	0,   // 125: onebox.faas.vmmd.v1.RunAgentBooted.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
-	135, // 126: onebox.faas.vmmd.v1.ExecuteExecutionBrokerRequest.start:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionRequest
-	157, // 127: onebox.faas.vmmd.v1.ExecuteExecutionBrokerRequest.outbound_response:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse
-	140, // 128: onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutputChunk
-	156, // 129: onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent.outbound_call:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutboundCall
-	138, // 130: onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent.terminal:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionResponse
-	369, // 131: onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse.headers:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse.HeadersEntry
-	9,   // 132: onebox.faas.vmmd.v1.RestoreExecutionRequest.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotRef
+	136, // 126: onebox.faas.vmmd.v1.ExecuteExecutionBrokerRequest.start:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionRequest
+	158, // 127: onebox.faas.vmmd.v1.ExecuteExecutionBrokerRequest.outbound_response:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse
+	141, // 128: onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutputChunk
+	157, // 129: onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent.outbound_call:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutboundCall
+	139, // 130: onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent.terminal:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionResponse
+	381, // 131: onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse.headers:type_name -> onebox.faas.vmmd.v1.ExecuteExecutionOutboundResponse.HeadersEntry
+	10,  // 132: onebox.faas.vmmd.v1.RestoreExecutionRequest.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotRef
 	0,   // 133: onebox.faas.vmmd.v1.RestoreExecutionResponse.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
 	0,   // 134: onebox.faas.vmmd.v1.RestoreExecutionResponse.requested_method:type_name -> onebox.faas.vmmd.v1.WakeMethod
-	162, // 135: onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest.networks:type_name -> onebox.faas.vmmd.v1.PrivateNetworkRouterNetwork
-	163, // 136: onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest.routes:type_name -> onebox.faas.vmmd.v1.PrivateNetworkRouterRoute
-	168, // 137: onebox.faas.vmmd.v1.ForwardTCPRequest.init:type_name -> onebox.faas.vmmd.v1.ForwardTCPRequestInit
-	170, // 138: onebox.faas.vmmd.v1.ForwardTCPResponse.init:type_name -> onebox.faas.vmmd.v1.ForwardTCPResponseInit
-	3,   // 139: onebox.faas.vmmd.v1.RestoreAppTaskRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
+	163, // 135: onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest.networks:type_name -> onebox.faas.vmmd.v1.PrivateNetworkRouterNetwork
+	164, // 136: onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest.routes:type_name -> onebox.faas.vmmd.v1.PrivateNetworkRouterRoute
+	169, // 137: onebox.faas.vmmd.v1.ForwardTCPRequest.init:type_name -> onebox.faas.vmmd.v1.ForwardTCPRequestInit
+	171, // 138: onebox.faas.vmmd.v1.ForwardTCPResponse.init:type_name -> onebox.faas.vmmd.v1.ForwardTCPResponseInit
+	4,   // 139: onebox.faas.vmmd.v1.RestoreAppTaskRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
 	0,   // 140: onebox.faas.vmmd.v1.RestoreAppTaskResponse.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
-	382, // 141: onebox.faas.vmmd.v1.ExecuteAppTaskResponse.exit_code:type_name -> google.protobuf.Int32Value
-	187, // 142: onebox.faas.vmmd.v1.ExecuteAppTaskEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteAppTaskOutputChunk
-	185, // 143: onebox.faas.vmmd.v1.ExecuteAppTaskEvent.terminal:type_name -> onebox.faas.vmmd.v1.ExecuteAppTaskResponse
-	189, // 144: onebox.faas.vmmd.v1.AttachAppTaskRequest.start:type_name -> onebox.faas.vmmd.v1.AttachAppTaskStart
-	190, // 145: onebox.faas.vmmd.v1.AttachAppTaskRequest.resize:type_name -> onebox.faas.vmmd.v1.AttachAppTaskResize
-	191, // 146: onebox.faas.vmmd.v1.AttachAppTaskRequest.stdin_close:type_name -> onebox.faas.vmmd.v1.AttachAppTaskStdinClose
-	193, // 147: onebox.faas.vmmd.v1.AttachAppTaskEvent.attached:type_name -> onebox.faas.vmmd.v1.AttachAppTaskAttached
-	187, // 148: onebox.faas.vmmd.v1.AttachAppTaskEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteAppTaskOutputChunk
-	185, // 149: onebox.faas.vmmd.v1.AttachAppTaskEvent.terminal:type_name -> onebox.faas.vmmd.v1.ExecuteAppTaskResponse
-	202, // 150: onebox.faas.vmmd.v1.RunSandboxRequest.start:type_name -> onebox.faas.vmmd.v1.RunSandboxStart
-	215, // 151: onebox.faas.vmmd.v1.RunSandboxRequest.freeze:type_name -> onebox.faas.vmmd.v1.RunSandboxFreeze
-	216, // 152: onebox.faas.vmmd.v1.RunSandboxRequest.close:type_name -> onebox.faas.vmmd.v1.RunSandboxClose
-	249, // 153: onebox.faas.vmmd.v1.RunSandboxRequest.persist_grant:type_name -> onebox.faas.vmmd.v1.RunSandboxPersistGrant
-	251, // 154: onebox.faas.vmmd.v1.RunSandboxRequest.persist_recorded:type_name -> onebox.faas.vmmd.v1.RunSandboxPersistRecorded
-	204, // 155: onebox.faas.vmmd.v1.RunSandboxRequest.action:type_name -> onebox.faas.vmmd.v1.RunSandboxAction
-	199, // 156: onebox.faas.vmmd.v1.RunSandboxRequest.pause:type_name -> onebox.faas.vmmd.v1.RunSandboxPause
-	198, // 157: onebox.faas.vmmd.v1.RunSandboxRequest.fork:type_name -> onebox.faas.vmmd.v1.RunSandboxFork
-	195, // 158: onebox.faas.vmmd.v1.RunSandboxRequest.volume_version:type_name -> onebox.faas.vmmd.v1.RunSandboxVolumeVersion
-	196, // 159: onebox.faas.vmmd.v1.RunSandboxRequest.network:type_name -> onebox.faas.vmmd.v1.RunSandboxNetwork
-	144, // 160: onebox.faas.vmmd.v1.RunSandboxStart.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
-	212, // 161: onebox.faas.vmmd.v1.RunSandboxStart.task:type_name -> onebox.faas.vmmd.v1.RunSandboxTask
-	245, // 162: onebox.faas.vmmd.v1.RunSandboxStart.browser_profile:type_name -> onebox.faas.vmmd.v1.RunSandboxBrowserProfile
-	246, // 163: onebox.faas.vmmd.v1.RunSandboxStart.recording:type_name -> onebox.faas.vmmd.v1.RunSandboxRecording
-	200, // 164: onebox.faas.vmmd.v1.RunSandboxStart.locale:type_name -> onebox.faas.vmmd.v1.RunSandboxLocale
-	201, // 165: onebox.faas.vmmd.v1.RunSandboxStart.device:type_name -> onebox.faas.vmmd.v1.RunSandboxDevice
-	203, // 166: onebox.faas.vmmd.v1.RunSandboxStart.named_volumes:type_name -> onebox.faas.vmmd.v1.RunSandboxNamedVolume
-	209, // 167: onebox.faas.vmmd.v1.RunSandboxAction.desktop:type_name -> onebox.faas.vmmd.v1.RunSandboxDesktopAction
-	208, // 168: onebox.faas.vmmd.v1.RunSandboxAction.capture:type_name -> onebox.faas.vmmd.v1.RunSandboxCaptureRead
-	206, // 169: onebox.faas.vmmd.v1.RunSandboxAction.dialog:type_name -> onebox.faas.vmmd.v1.RunSandboxDialogAnswer
-	205, // 170: onebox.faas.vmmd.v1.RunSandboxAction.storage_state:type_name -> onebox.faas.vmmd.v1.RunSandboxStorageState
-	207, // 171: onebox.faas.vmmd.v1.RunSandboxAction.exec:type_name -> onebox.faas.vmmd.v1.RunSandboxExecAction
-	370, // 172: onebox.faas.vmmd.v1.RunSandboxExecAction.env:type_name -> onebox.faas.vmmd.v1.RunSandboxExecAction.EnvEntry
-	210, // 173: onebox.faas.vmmd.v1.RunSandboxDesktopAction.steps:type_name -> onebox.faas.vmmd.v1.RunSandboxDesktopStep
-	209, // 174: onebox.faas.vmmd.v1.RunSandboxDesktopStep.desktop:type_name -> onebox.faas.vmmd.v1.RunSandboxDesktopAction
-	240, // 175: onebox.faas.vmmd.v1.RunSandboxEvent.booted:type_name -> onebox.faas.vmmd.v1.RunSandboxBooted
-	241, // 176: onebox.faas.vmmd.v1.RunSandboxEvent.activity:type_name -> onebox.faas.vmmd.v1.RunSandboxActivity
-	242, // 177: onebox.faas.vmmd.v1.RunSandboxEvent.frozen:type_name -> onebox.faas.vmmd.v1.RunSandboxFrozen
-	243, // 178: onebox.faas.vmmd.v1.RunSandboxEvent.freeze_refused:type_name -> onebox.faas.vmmd.v1.RunSandboxFreezeRefused
-	244, // 179: onebox.faas.vmmd.v1.RunSandboxEvent.thawed:type_name -> onebox.faas.vmmd.v1.RunSandboxThawed
-	247, // 180: onebox.faas.vmmd.v1.RunSandboxEvent.persist_requested:type_name -> onebox.faas.vmmd.v1.RunSandboxPersistRequested
-	250, // 181: onebox.faas.vmmd.v1.RunSandboxEvent.persist_done:type_name -> onebox.faas.vmmd.v1.RunSandboxPersistDone
-	150, // 182: onebox.faas.vmmd.v1.RunSandboxEvent.usage:type_name -> onebox.faas.vmmd.v1.AgentRunUsage
-	213, // 183: onebox.faas.vmmd.v1.RunSandboxEvent.task_done:type_name -> onebox.faas.vmmd.v1.RunSandboxTaskDone
-	211, // 184: onebox.faas.vmmd.v1.RunSandboxEvent.action_done:type_name -> onebox.faas.vmmd.v1.RunSandboxActionDone
-	238, // 185: onebox.faas.vmmd.v1.RunSandboxEvent.web_domains:type_name -> onebox.faas.vmmd.v1.RunSandboxWebDomains
-	236, // 186: onebox.faas.vmmd.v1.RunSandboxEvent.paused:type_name -> onebox.faas.vmmd.v1.RunSandboxPaused
-	237, // 187: onebox.faas.vmmd.v1.RunSandboxEvent.pause_refused:type_name -> onebox.faas.vmmd.v1.RunSandboxPauseRefused
-	225, // 188: onebox.faas.vmmd.v1.RunSandboxEvent.volume_backup:type_name -> onebox.faas.vmmd.v1.RunSandboxVolumeBackup
-	222, // 189: onebox.faas.vmmd.v1.RunSandboxEvent.forked:type_name -> onebox.faas.vmmd.v1.RunSandboxForked
-	224, // 190: onebox.faas.vmmd.v1.RunSandboxEvent.fork_refused:type_name -> onebox.faas.vmmd.v1.RunSandboxForkRefused
-	221, // 191: onebox.faas.vmmd.v1.RunSandboxEvent.evacuate:type_name -> onebox.faas.vmmd.v1.RunSandboxEvacuate
-	197, // 192: onebox.faas.vmmd.v1.RunSandboxEvent.network_applied:type_name -> onebox.faas.vmmd.v1.RunSandboxNetworkApplied
-	218, // 193: onebox.faas.vmmd.v1.RunSandboxEvent.traffic:type_name -> onebox.faas.vmmd.v1.RunSandboxTraffic
-	219, // 194: onebox.faas.vmmd.v1.RunSandboxTraffic.groups:type_name -> onebox.faas.vmmd.v1.RunSandboxTrafficGroup
-	220, // 195: onebox.faas.vmmd.v1.RunSandboxTraffic.refusals:type_name -> onebox.faas.vmmd.v1.RunSandboxTrafficRefusal
-	144, // 196: onebox.faas.vmmd.v1.RunSandboxForked.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
-	223, // 197: onebox.faas.vmmd.v1.RunSandboxForked.named_versions:type_name -> onebox.faas.vmmd.v1.RunSandboxForkVolumeVersion
-	203, // 198: onebox.faas.vmmd.v1.SandboxVolumeRoomRequest.named_volumes:type_name -> onebox.faas.vmmd.v1.RunSandboxNamedVolume
-	233, // 199: onebox.faas.vmmd.v1.WriteSandboxVolumeFilesRequest.files:type_name -> onebox.faas.vmmd.v1.SandboxVolumeFile
-	235, // 200: onebox.faas.vmmd.v1.WriteSandboxVolumeFilesResponse.failures:type_name -> onebox.faas.vmmd.v1.SandboxVolumeFileFailure
-	144, // 201: onebox.faas.vmmd.v1.RunSandboxPaused.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
-	239, // 202: onebox.faas.vmmd.v1.RunSandboxWebDomains.domains:type_name -> onebox.faas.vmmd.v1.RunSandboxWebDomain
-	0,   // 203: onebox.faas.vmmd.v1.RunSandboxBooted.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
-	248, // 204: onebox.faas.vmmd.v1.RunSandboxPersistRequested.segment:type_name -> onebox.faas.vmmd.v1.RunSandboxRecordingSegment
-	381, // 205: onebox.faas.vmmd.v1.SandboxStatsSample.at:type_name -> google.protobuf.Timestamp
-	255, // 206: onebox.faas.vmmd.v1.SandboxStatsResponse.samples:type_name -> onebox.faas.vmmd.v1.SandboxStatsSample
-	381, // 207: onebox.faas.vmmd.v1.SandboxStatsResponse.disk_at:type_name -> google.protobuf.Timestamp
-	260, // 208: onebox.faas.vmmd.v1.SandboxCallRequest.start:type_name -> onebox.faas.vmmd.v1.SandboxCallStart
-	261, // 209: onebox.faas.vmmd.v1.SandboxCallRequest.frame:type_name -> onebox.faas.vmmd.v1.SandboxFrame
-	261, // 210: onebox.faas.vmmd.v1.SandboxCallEvent.frame:type_name -> onebox.faas.vmmd.v1.SandboxFrame
-	272, // 211: onebox.faas.vmmd.v1.AdoptionReportResponse.adopted:type_name -> onebox.faas.vmmd.v1.AdoptionReportInstance
-	272, // 212: onebox.faas.vmmd.v1.AdoptionReportResponse.refused:type_name -> onebox.faas.vmmd.v1.AdoptionReportInstance
-	271, // 213: onebox.faas.vmmd.v1.AdoptionInventoryResponse.records:type_name -> onebox.faas.vmmd.v1.AdoptionInventoryRecord
-	273, // 214: onebox.faas.vmmd.v1.AdoptionReportInstance.admission:type_name -> onebox.faas.vmmd.v1.AdoptionReportAdmission
-	276, // 215: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
-	25,  // 216: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.cold_boot:type_name -> onebox.faas.vmmd.v1.CreateColdBootRequest
-	11,  // 217: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.restore:type_name -> onebox.faas.vmmd.v1.CreateFromSnapshotRequest
-	279, // 218: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.artifact_sources:type_name -> onebox.faas.vmmd.v1.RuntimeArtifactSource
-	278, // 219: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.snapshot_restore:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotRestoreEvidence
-	38,  // 220: onebox.faas.vmmd.v1.RuntimeSnapshotRestoreEvidence.capture:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotCapture
-	276, // 221: onebox.faas.vmmd.v1.RuntimeBootReceipt.binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
-	0,   // 222: onebox.faas.vmmd.v1.RuntimeBootReceipt.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
-	283, // 223: onebox.faas.vmmd.v1.RuntimeBootReceipt.artifact_consumption:type_name -> onebox.faas.vmmd.v1.RuntimeArtifactConsumption
-	281, // 224: onebox.faas.vmmd.v1.RuntimeBootReceipt.snapshot_consumption:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotConsumption
-	282, // 225: onebox.faas.vmmd.v1.RuntimeBootReceipt.snapshot_resume_evidence:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotResumeEvidence
-	37,  // 226: onebox.faas.vmmd.v1.RuntimeSnapshotConsumption.memory:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
-	37,  // 227: onebox.faas.vmmd.v1.RuntimeSnapshotConsumption.vmstate:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
-	37,  // 228: onebox.faas.vmmd.v1.RuntimeSnapshotConsumption.private_drive:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
-	276, // 229: onebox.faas.vmmd.v1.RuntimeSnapshotResumeEvidence.binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
-	276, // 230: onebox.faas.vmmd.v1.RuntimeSnapshotResumeEvidence.parent_binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
-	284, // 231: onebox.faas.vmmd.v1.RuntimeArtifactConsumption.drives:type_name -> onebox.faas.vmmd.v1.RuntimeConsumedDrive
-	279, // 232: onebox.faas.vmmd.v1.RuntimeConsumedDrive.source:type_name -> onebox.faas.vmmd.v1.RuntimeArtifactSource
-	10,  // 233: onebox.faas.vmmd.v1.CreateAdmittedRuntimeResponse.runtime:type_name -> onebox.faas.vmmd.v1.WakeResponse
-	280, // 234: onebox.faas.vmmd.v1.CreateAdmittedRuntimeResponse.receipt:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
-	276, // 235: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeRequest.binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
-	280, // 236: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeRequest.parent:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
-	280, // 237: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeResponse.receipt:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
-	288, // 238: onebox.faas.vmmd.v1.ForwardUDPRequest.init:type_name -> onebox.faas.vmmd.v1.ForwardUDPRequestInit
-	290, // 239: onebox.faas.vmmd.v1.ForwardUDPResponse.init:type_name -> onebox.faas.vmmd.v1.ForwardUDPResponseInit
-	275, // 240: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyRequest.identity:type_name -> onebox.faas.vmmd.v1.RuntimeAdmissionIdentityResponse
-	265, // 241: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyRequest.policy:type_name -> onebox.faas.vmmd.v1.UpdateAppEgressPolicyRequest
-	275, // 242: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyAck.identity:type_name -> onebox.faas.vmmd.v1.RuntimeAdmissionIdentityResponse
-	12,  // 243: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationRequest.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	3,   // 244: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
-	12,  // 245: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationResponse.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
-	10,  // 246: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationResponse.wake:type_name -> onebox.faas.vmmd.v1.WakeResponse
-	2,   // 247: onebox.faas.vmmd.v1.DatabaseArchiveHoldRequest.action:type_name -> onebox.faas.vmmd.v1.DatabaseArchiveHoldAction
-	381, // 248: onebox.faas.vmmd.v1.DatabaseArchiveHoldRequest.point_in_time:type_name -> google.protobuf.Timestamp
-	381, // 249: onebox.faas.vmmd.v1.DatabaseArchiveHoldResponse.point_in_time:type_name -> google.protobuf.Timestamp
-	381, // 250: onebox.faas.vmmd.v1.DatabaseArchiveHoldResponse.created_at:type_name -> google.protobuf.Timestamp
-	371, // 251: onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse.bytes:type_name -> onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse.BytesEntry
-	315, // 252: onebox.faas.vmmd.v1.ListDatabaseVolumesResponse.volumes:type_name -> onebox.faas.vmmd.v1.DatabaseVolume
-	381, // 253: onebox.faas.vmmd.v1.StartDatabaseRequest.restore_target:type_name -> google.protobuf.Timestamp
-	322, // 254: onebox.faas.vmmd.v1.DatabaseArchiveImportFrame.target:type_name -> onebox.faas.vmmd.v1.DatabaseArchiveImportTarget
-	381, // 255: onebox.faas.vmmd.v1.DatabaseControlRequest.after:type_name -> google.protobuf.Timestamp
-	327, // 256: onebox.faas.vmmd.v1.DatabaseControlRequest.import:type_name -> onebox.faas.vmmd.v1.DatabaseImport
-	326, // 257: onebox.faas.vmmd.v1.DatabaseControlRequest.activation:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationActivation
-	336, // 258: onebox.faas.vmmd.v1.DatabaseControlRequest.table_health_options:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthOptions
-	381, // 259: onebox.faas.vmmd.v1.DatabaseImportStatus.started_at:type_name -> google.protobuf.Timestamp
-	381, // 260: onebox.faas.vmmd.v1.DatabaseImportStatus.finished_at:type_name -> google.protobuf.Timestamp
-	340, // 261: onebox.faas.vmmd.v1.DatabaseImportStatus.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	372, // 262: onebox.faas.vmmd.v1.DatabaseMigrationPreparation.blockers:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationPreparation.Blocker
-	381, // 263: onebox.faas.vmmd.v1.DatabaseMigrationVerification.verified_at:type_name -> google.protobuf.Timestamp
-	329, // 264: onebox.faas.vmmd.v1.DatabaseMigrationProgress.preparation:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationPreparation
-	330, // 265: onebox.faas.vmmd.v1.DatabaseMigrationProgress.verification:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationVerification
-	381, // 266: onebox.faas.vmmd.v1.DatabaseActivitySample.sampled_at:type_name -> google.protobuf.Timestamp
-	373, // 267: onebox.faas.vmmd.v1.DatabaseActivitySample.blocked_sessions:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample.BlockedSession
-	374, // 268: onebox.faas.vmmd.v1.DatabaseActivitySample.blocker_sessions:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample.BlockerSession
-	381, // 269: onebox.faas.vmmd.v1.DatabaseSessionSample.sampled_at:type_name -> google.protobuf.Timestamp
-	375, // 270: onebox.faas.vmmd.v1.DatabaseSessionSample.sessions:type_name -> onebox.faas.vmmd.v1.DatabaseSessionSample.Session
-	381, // 271: onebox.faas.vmmd.v1.DatabaseTableHealthSample.sampled_at:type_name -> google.protobuf.Timestamp
-	376, // 272: onebox.faas.vmmd.v1.DatabaseTableHealthSample.tables:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthSample.Table
-	381, // 273: onebox.faas.vmmd.v1.DatabaseQuerySample.at:type_name -> google.protobuf.Timestamp
-	381, // 274: onebox.faas.vmmd.v1.DatabaseQuerySample.boot_at:type_name -> google.protobuf.Timestamp
-	381, // 275: onebox.faas.vmmd.v1.DatabaseQuerySample.reset_at:type_name -> google.protobuf.Timestamp
-	377, // 276: onebox.faas.vmmd.v1.DatabaseQuerySample.counters:type_name -> onebox.faas.vmmd.v1.DatabaseQuerySample.Counter
-	381, // 277: onebox.faas.vmmd.v1.DatabaseControlResponse.recovered_to:type_name -> google.protobuf.Timestamp
-	343, // 278: onebox.faas.vmmd.v1.DatabaseControlResponse.replication:type_name -> onebox.faas.vmmd.v1.DatabaseReplicationStatus
-	328, // 279: onebox.faas.vmmd.v1.DatabaseControlResponse.import:type_name -> onebox.faas.vmmd.v1.DatabaseImportStatus
-	342, // 280: onebox.faas.vmmd.v1.DatabaseControlResponse.storage:type_name -> onebox.faas.vmmd.v1.DatabaseStorage
-	381, // 281: onebox.faas.vmmd.v1.DatabaseControlResponse.marked_at:type_name -> google.protobuf.Timestamp
-	332, // 282: onebox.faas.vmmd.v1.DatabaseControlResponse.migration:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationCheck
-	331, // 283: onebox.faas.vmmd.v1.DatabaseControlResponse.migration_progress:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	333, // 284: onebox.faas.vmmd.v1.DatabaseControlResponse.activity:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample
-	338, // 285: onebox.faas.vmmd.v1.DatabaseControlResponse.query_sample:type_name -> onebox.faas.vmmd.v1.DatabaseQuerySample
-	341, // 286: onebox.faas.vmmd.v1.DatabaseControlResponse.extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionCatalog
-	337, // 287: onebox.faas.vmmd.v1.DatabaseControlResponse.table_health:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthSample
-	335, // 288: onebox.faas.vmmd.v1.DatabaseControlResponse.autovacuum:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
-	334, // 289: onebox.faas.vmmd.v1.DatabaseControlResponse.sessions:type_name -> onebox.faas.vmmd.v1.DatabaseSessionSample
-	340, // 290: onebox.faas.vmmd.v1.DatabaseExtensionCatalog.installed:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	340, // 291: onebox.faas.vmmd.v1.DatabaseExtensionCatalog.available:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	381, // 292: onebox.faas.vmmd.v1.ManagedPostgresDrainFrame.fenced_at:type_name -> google.protobuf.Timestamp
-	345, // 293: onebox.faas.vmmd.v1.RetireManagedPostgresDrainRequest.frame:type_name -> onebox.faas.vmmd.v1.ManagedPostgresDrainFrame
-	345, // 294: onebox.faas.vmmd.v1.RetireManagedPostgresDrainResponse.frame:type_name -> onebox.faas.vmmd.v1.ManagedPostgresDrainFrame
-	346, // 295: onebox.faas.vmmd.v1.RetireManagedPostgresDrainResponse.proof:type_name -> onebox.faas.vmmd.v1.ManagedPostgresDrainProof
-	381, // 296: onebox.faas.vmmd.v1.RetireDataRepairRehearsalResponse.retired_at:type_name -> google.protobuf.Timestamp
-	9,   // 297: onebox.faas.vmmd.v1.CaptureExecutionTemplateResponse.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotRef
-	381, // 298: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckRequest.point_in_time:type_name -> google.protobuf.Timestamp
-	381, // 299: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse.backup_completed_at:type_name -> google.protobuf.Timestamp
-	381, // 300: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse.wal_stop_at:type_name -> google.protobuf.Timestamp
-	381, // 301: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse.recovery_point:type_name -> google.protobuf.Timestamp
-	381, // 302: onebox.faas.vmmd.v1.DatabaseActivitySample.BlockerSession.backend_start:type_name -> google.protobuf.Timestamp
-	381, // 303: onebox.faas.vmmd.v1.DatabaseSessionSample.Session.backend_start:type_name -> google.protobuf.Timestamp
-	381, // 304: onebox.faas.vmmd.v1.DatabaseTableHealthSample.Table.last_vacuum_at:type_name -> google.protobuf.Timestamp
-	381, // 305: onebox.faas.vmmd.v1.DatabaseTableHealthSample.Table.last_analyze_at:type_name -> google.protobuf.Timestamp
-	351, // 306: onebox.faas.vmmd.v1.Vmmd.DataRepairRehearsalIdentity:input_type -> onebox.faas.vmmd.v1.DataRepairRehearsalIdentityRequest
-	353, // 307: onebox.faas.vmmd.v1.Vmmd.RunDataRepairRehearsal:input_type -> onebox.faas.vmmd.v1.DataRepairRehearsalChunk
-	355, // 308: onebox.faas.vmmd.v1.Vmmd.RetireDataRepairRehearsal:input_type -> onebox.faas.vmmd.v1.RetireDataRepairRehearsalRequest
-	25,  // 309: onebox.faas.vmmd.v1.Vmmd.CreateRehearsalColdBoot:input_type -> onebox.faas.vmmd.v1.CreateColdBootRequest
-	11,  // 310: onebox.faas.vmmd.v1.Vmmd.CreateRehearsalFromSnapshot:input_type -> onebox.faas.vmmd.v1.CreateFromSnapshotRequest
-	274, // 311: onebox.faas.vmmd.v1.Vmmd.RuntimeAdmissionIdentity:input_type -> onebox.faas.vmmd.v1.RuntimeAdmissionIdentityRequest
-	277, // 312: onebox.faas.vmmd.v1.Vmmd.CreateAdmittedRuntime:input_type -> onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest
-	286, // 313: onebox.faas.vmmd.v1.Vmmd.PromoteAdmittedRuntime:input_type -> onebox.faas.vmmd.v1.PromoteAdmittedRuntimeRequest
-	41,  // 314: onebox.faas.vmmd.v1.Vmmd.CaptureAdmittedRuntime:input_type -> onebox.faas.vmmd.v1.CaptureAdmittedRuntimeRequest
-	11,  // 315: onebox.faas.vmmd.v1.Vmmd.CreateFromSnapshot:input_type -> onebox.faas.vmmd.v1.CreateFromSnapshotRequest
-	25,  // 316: onebox.faas.vmmd.v1.Vmmd.CreateColdBoot:input_type -> onebox.faas.vmmd.v1.CreateColdBootRequest
-	14,  // 317: onebox.faas.vmmd.v1.Vmmd.CreateEnvironmentQualification:input_type -> onebox.faas.vmmd.v1.CreateEnvironmentQualificationRequest
-	294, // 318: onebox.faas.vmmd.v1.Vmmd.RestoreEnvironmentQualification:input_type -> onebox.faas.vmmd.v1.RestoreEnvironmentQualificationRequest
-	16,  // 319: onebox.faas.vmmd.v1.Vmmd.RetireEnvironmentQualification:input_type -> onebox.faas.vmmd.v1.RetireEnvironmentQualificationRequest
-	19,  // 320: onebox.faas.vmmd.v1.Vmmd.CaptureEnvironmentQualification:input_type -> onebox.faas.vmmd.v1.CaptureEnvironmentQualificationRequest
-	23,  // 321: onebox.faas.vmmd.v1.Vmmd.RetireEnvironmentQualificationArtifacts:input_type -> onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest
-	26,  // 322: onebox.faas.vmmd.v1.Vmmd.JobColdBoot:input_type -> onebox.faas.vmmd.v1.JobColdBootRequest
-	26,  // 323: onebox.faas.vmmd.v1.Vmmd.JobColdBootHeld:input_type -> onebox.faas.vmmd.v1.JobColdBootRequest
-	29,  // 324: onebox.faas.vmmd.v1.Vmmd.ReleaseJobStart:input_type -> onebox.faas.vmmd.v1.ReleaseJobStartRequest
-	135, // 325: onebox.faas.vmmd.v1.Vmmd.ExecuteExecution:input_type -> onebox.faas.vmmd.v1.ExecuteExecutionRequest
-	135, // 326: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionStream:input_type -> onebox.faas.vmmd.v1.ExecuteExecutionRequest
-	135, // 327: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionFiles:input_type -> onebox.faas.vmmd.v1.ExecuteExecutionRequest
-	154, // 328: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionBrokerStream:input_type -> onebox.faas.vmmd.v1.ExecuteExecutionBrokerRequest
-	158, // 329: onebox.faas.vmmd.v1.Vmmd.RestoreExecution:input_type -> onebox.faas.vmmd.v1.RestoreExecutionRequest
-	362, // 330: onebox.faas.vmmd.v1.Vmmd.CaptureExecutionTemplate:input_type -> onebox.faas.vmmd.v1.CaptureExecutionTemplateRequest
-	364, // 331: onebox.faas.vmmd.v1.Vmmd.DescribeExecutionBase:input_type -> onebox.faas.vmmd.v1.DescribeExecutionBaseRequest
-	141, // 332: onebox.faas.vmmd.v1.Vmmd.RunAgent:input_type -> onebox.faas.vmmd.v1.RunAgentRequest
-	145, // 333: onebox.faas.vmmd.v1.Vmmd.CaptureAgentSnapshot:input_type -> onebox.faas.vmmd.v1.CaptureAgentSnapshotRequest
-	214, // 334: onebox.faas.vmmd.v1.Vmmd.CaptureSandboxSnapshot:input_type -> onebox.faas.vmmd.v1.CaptureSandboxSnapshotRequest
-	182, // 335: onebox.faas.vmmd.v1.Vmmd.RestoreAppTask:input_type -> onebox.faas.vmmd.v1.RestoreAppTaskRequest
-	182, // 336: onebox.faas.vmmd.v1.Vmmd.RestoreRehearsalAppTask:input_type -> onebox.faas.vmmd.v1.RestoreAppTaskRequest
-	184, // 337: onebox.faas.vmmd.v1.Vmmd.ExecuteAppTask:input_type -> onebox.faas.vmmd.v1.ExecuteAppTaskRequest
-	184, // 338: onebox.faas.vmmd.v1.Vmmd.ExecForkCommand:input_type -> onebox.faas.vmmd.v1.ExecuteAppTaskRequest
-	184, // 339: onebox.faas.vmmd.v1.Vmmd.ExecuteAppTaskStream:input_type -> onebox.faas.vmmd.v1.ExecuteAppTaskRequest
-	188, // 340: onebox.faas.vmmd.v1.Vmmd.AttachAppTask:input_type -> onebox.faas.vmmd.v1.AttachAppTaskRequest
-	259, // 341: onebox.faas.vmmd.v1.Vmmd.SandboxCall:input_type -> onebox.faas.vmmd.v1.SandboxCallRequest
-	194, // 342: onebox.faas.vmmd.v1.Vmmd.RunSandbox:input_type -> onebox.faas.vmmd.v1.RunSandboxRequest
-	226, // 343: onebox.faas.vmmd.v1.Vmmd.DeleteSandboxVolume:input_type -> onebox.faas.vmmd.v1.DeleteSandboxVolumeRequest
-	228, // 344: onebox.faas.vmmd.v1.Vmmd.SandboxVolumeRoom:input_type -> onebox.faas.vmmd.v1.SandboxVolumeRoomRequest
-	232, // 345: onebox.faas.vmmd.v1.Vmmd.WriteSandboxVolumeFiles:input_type -> onebox.faas.vmmd.v1.WriteSandboxVolumeFilesRequest
-	230, // 346: onebox.faas.vmmd.v1.Vmmd.CopySandboxCapture:input_type -> onebox.faas.vmmd.v1.CopySandboxCaptureRequest
-	257, // 347: onebox.faas.vmmd.v1.Vmmd.PersistSandboxWorkspace:input_type -> onebox.faas.vmmd.v1.PersistSandboxWorkspaceRequest
-	252, // 348: onebox.faas.vmmd.v1.Vmmd.SaveSandboxBrowserProfile:input_type -> onebox.faas.vmmd.v1.SaveSandboxBrowserProfileRequest
-	254, // 349: onebox.faas.vmmd.v1.Vmmd.SandboxStats:input_type -> onebox.faas.vmmd.v1.SandboxStatsRequest
-	31,  // 350: onebox.faas.vmmd.v1.Vmmd.WaitJobExit:input_type -> onebox.faas.vmmd.v1.WaitJobExitRequest
-	35,  // 351: onebox.faas.vmmd.v1.Vmmd.PauseAndSnapshot:input_type -> onebox.faas.vmmd.v1.PauseAndSnapshotRequest
-	43,  // 352: onebox.faas.vmmd.v1.Vmmd.WarmSnapshot:input_type -> onebox.faas.vmmd.v1.WarmSnapshotRequest
-	174, // 353: onebox.faas.vmmd.v1.Vmmd.ResumeWarmInstance:input_type -> onebox.faas.vmmd.v1.ResumeWarmInstanceRequest
-	357, // 354: onebox.faas.vmmd.v1.Vmmd.RehearseSuspendResume:input_type -> onebox.faas.vmmd.v1.RehearseSuspendResumeRequest
-	176, // 355: onebox.faas.vmmd.v1.Vmmd.FreezeInstance:input_type -> onebox.faas.vmmd.v1.FreezeInstanceRequest
-	180, // 356: onebox.faas.vmmd.v1.Vmmd.ThawInstance:input_type -> onebox.faas.vmmd.v1.ThawInstanceRequest
-	177, // 357: onebox.faas.vmmd.v1.Vmmd.PrimeInstance:input_type -> onebox.faas.vmmd.v1.PrimeInstanceRequest
-	119, // 358: onebox.faas.vmmd.v1.Vmmd.WaitBuilderReady:input_type -> onebox.faas.vmmd.v1.WaitBuilderReadyRequest
-	121, // 359: onebox.faas.vmmd.v1.Vmmd.DeleteWarmSnapshot:input_type -> onebox.faas.vmmd.v1.DeleteWarmSnapshotRequest
-	131, // 360: onebox.faas.vmmd.v1.Vmmd.SnapshotBackingCurrent:input_type -> onebox.faas.vmmd.v1.SnapshotBackingCurrentRequest
-	124, // 361: onebox.faas.vmmd.v1.Vmmd.PrepareAppVolumes:input_type -> onebox.faas.vmmd.v1.PrepareAppVolumesRequest
-	127, // 362: onebox.faas.vmmd.v1.Vmmd.PublishJobVolume:input_type -> onebox.faas.vmmd.v1.PublishJobVolumeRequest
-	129, // 363: onebox.faas.vmmd.v1.Vmmd.DropJobVolume:input_type -> onebox.faas.vmmd.v1.DropJobVolumeRequest
-	133, // 364: onebox.faas.vmmd.v1.Vmmd.RetireNativeRuntimeSnapshotObject:input_type -> onebox.faas.vmmd.v1.RetireNativeRuntimeSnapshotObjectRequest
-	44,  // 365: onebox.faas.vmmd.v1.Vmmd.FrameworkReady:input_type -> onebox.faas.vmmd.v1.FrameworkReadyRequest
-	46,  // 366: onebox.faas.vmmd.v1.Vmmd.Destroy:input_type -> onebox.faas.vmmd.v1.DestroyRequest
-	47,  // 367: onebox.faas.vmmd.v1.Vmmd.GetOperatorRestartGeneration:input_type -> onebox.faas.vmmd.v1.GetOperatorRestartGenerationRequest
-	49,  // 368: onebox.faas.vmmd.v1.Vmmd.ExecuteOperatorRestartDestroy:input_type -> onebox.faas.vmmd.v1.ExecuteOperatorRestartDestroyRequest
-	51,  // 369: onebox.faas.vmmd.v1.Vmmd.ExecuteOperatorPark:input_type -> onebox.faas.vmmd.v1.ExecuteOperatorParkRequest
-	267, // 370: onebox.faas.vmmd.v1.Vmmd.AdoptionReport:input_type -> onebox.faas.vmmd.v1.AdoptionReportRequest
-	269, // 371: onebox.faas.vmmd.v1.Vmmd.AdoptionInventory:input_type -> onebox.faas.vmmd.v1.AdoptionInventoryRequest
-	54,  // 372: onebox.faas.vmmd.v1.Vmmd.StopInstance:input_type -> onebox.faas.vmmd.v1.StopInstanceRequest
-	56,  // 373: onebox.faas.vmmd.v1.Vmmd.Stats:input_type -> onebox.faas.vmmd.v1.StatsRequest
-	359, // 374: onebox.faas.vmmd.v1.Vmmd.InflightRequestTrace:input_type -> onebox.faas.vmmd.v1.InflightRequestTraceRequest
-	61,  // 375: onebox.faas.vmmd.v1.Vmmd.Ping:input_type -> onebox.faas.vmmd.v1.PingRequest
-	64,  // 376: onebox.faas.vmmd.v1.Vmmd.Heartbeat:input_type -> onebox.faas.vmmd.v1.HeartbeatRequest
-	66,  // 377: onebox.faas.vmmd.v1.Vmmd.UpdateEgressAllowlist:input_type -> onebox.faas.vmmd.v1.UpdateEgressAllowlistRequest
-	265, // 378: onebox.faas.vmmd.v1.Vmmd.UpdateAppEgressPolicy:input_type -> onebox.faas.vmmd.v1.UpdateAppEgressPolicyRequest
-	292, // 379: onebox.faas.vmmd.v1.Vmmd.UpdateAdmittedAppEgressPolicy:input_type -> onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyRequest
-	263, // 380: onebox.faas.vmmd.v1.Vmmd.AllowResolvedEgress:input_type -> onebox.faas.vmmd.v1.AllowResolvedEgressRequest
-	68,  // 381: onebox.faas.vmmd.v1.Vmmd.UpdateAppCPULimit:input_type -> onebox.faas.vmmd.v1.UpdateAppCPULimitRequest
-	70,  // 382: onebox.faas.vmmd.v1.Vmmd.CaptureProfile:input_type -> onebox.faas.vmmd.v1.CaptureProfileRequest
-	76,  // 383: onebox.faas.vmmd.v1.Vmmd.UpdateStaticEgressIP:input_type -> onebox.faas.vmmd.v1.UpdateStaticEgressIPRequest
-	73,  // 384: onebox.faas.vmmd.v1.Vmmd.UpdateEgressCircuit:input_type -> onebox.faas.vmmd.v1.UpdateEgressCircuitRequest
-	78,  // 385: onebox.faas.vmmd.v1.Vmmd.UpdatePrivateNetwork:input_type -> onebox.faas.vmmd.v1.UpdatePrivateNetworkRequest
-	160, // 386: onebox.faas.vmmd.v1.Vmmd.ReconcilePrivateNetworkFabric:input_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkFabricRequest
-	164, // 387: onebox.faas.vmmd.v1.Vmmd.ReconcilePrivateNetworkPeerings:input_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest
-	164, // 388: onebox.faas.vmmd.v1.Vmmd.RestrictPrivateNetworkPeerings:input_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest
-	166, // 389: onebox.faas.vmmd.v1.Vmmd.RemovePrivateNetworkFabric:input_type -> onebox.faas.vmmd.v1.RemovePrivateNetworkFabricRequest
-	80,  // 390: onebox.faas.vmmd.v1.Vmmd.SeccompStatus:input_type -> onebox.faas.vmmd.v1.SeccompStatusRequest
-	82,  // 391: onebox.faas.vmmd.v1.Vmmd.Logs:input_type -> onebox.faas.vmmd.v1.LogsRequest
-	100, // 392: onebox.faas.vmmd.v1.Vmmd.ForwardHTTPStream:input_type -> onebox.faas.vmmd.v1.ForwardHTTPStreamRequest
-	116, // 393: onebox.faas.vmmd.v1.Vmmd.ForwardRawStream:input_type -> onebox.faas.vmmd.v1.ForwardRawRequest
-	169, // 394: onebox.faas.vmmd.v1.Vmmd.ForwardTCPStream:input_type -> onebox.faas.vmmd.v1.ForwardTCPRequest
-	289, // 395: onebox.faas.vmmd.v1.Vmmd.ForwardUDPStream:input_type -> onebox.faas.vmmd.v1.ForwardUDPRequest
-	84,  // 396: onebox.faas.vmmd.v1.Vmmd.MountParentExt4ReadOnly:input_type -> onebox.faas.vmmd.v1.MountParentExt4ReadOnlyRequest
-	86,  // 397: onebox.faas.vmmd.v1.Vmmd.MaterializeParentExt4:input_type -> onebox.faas.vmmd.v1.MaterializeParentExt4Request
-	88,  // 398: onebox.faas.vmmd.v1.Vmmd.MaterializeVerifiedParentExt4:input_type -> onebox.faas.vmmd.v1.MaterializeVerifiedParentExt4Request
-	90,  // 399: onebox.faas.vmmd.v1.Vmmd.MaterializeRuntimeScan:input_type -> onebox.faas.vmmd.v1.MaterializeRuntimeScanRequest
-	94,  // 400: onebox.faas.vmmd.v1.Vmmd.UmountParentExt4:input_type -> onebox.faas.vmmd.v1.UmountParentExt4Request
-	96,  // 401: onebox.faas.vmmd.v1.Vmmd.MountOverlayParent:input_type -> onebox.faas.vmmd.v1.MountOverlayParentRequest
-	98,  // 402: onebox.faas.vmmd.v1.Vmmd.UmountOverlayParent:input_type -> onebox.faas.vmmd.v1.UmountOverlayParentRequest
-	105, // 403: onebox.faas.vmmd.v1.Vmmd.PrepareLiveMigration:input_type -> onebox.faas.vmmd.v1.PrepareLiveMigrationRequest
-	107, // 404: onebox.faas.vmmd.v1.Vmmd.AdoptMigratedInstance:input_type -> onebox.faas.vmmd.v1.AdoptMigratedInstanceRequest
-	108, // 405: onebox.faas.vmmd.v1.Vmmd.RetireMigrationAdoption:input_type -> onebox.faas.vmmd.v1.RetireMigrationAdoptionRequest
-	111, // 406: onebox.faas.vmmd.v1.Vmmd.AcknowledgeMigration:input_type -> onebox.faas.vmmd.v1.AcknowledgeMigrationRequest
-	113, // 407: onebox.faas.vmmd.v1.Vmmd.CancelLiveMigration:input_type -> onebox.faas.vmmd.v1.CancelLiveMigrationRequest
-	296, // 408: onebox.faas.vmmd.v1.Vmmd.CreateDatabaseVolume:input_type -> onebox.faas.vmmd.v1.CreateDatabaseVolumeRequest
-	298, // 409: onebox.faas.vmmd.v1.Vmmd.DeleteDatabaseVolume:input_type -> onebox.faas.vmmd.v1.DeleteDatabaseVolumeRequest
-	313, // 410: onebox.faas.vmmd.v1.Vmmd.ListDatabaseVolumes:input_type -> onebox.faas.vmmd.v1.ListDatabaseVolumesRequest
-	311, // 411: onebox.faas.vmmd.v1.Vmmd.GrowDatabaseVolume:input_type -> onebox.faas.vmmd.v1.GrowDatabaseVolumeRequest
-	300, // 412: onebox.faas.vmmd.v1.Vmmd.PruneDatabaseArchive:input_type -> onebox.faas.vmmd.v1.PruneDatabaseArchiveRequest
-	304, // 413: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveBytes:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveBytesRequest
-	302, // 414: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveHold:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveHoldRequest
-	366, // 415: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveRestoreCheck:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckRequest
-	306, // 416: onebox.faas.vmmd.v1.Vmmd.ExportDatabaseVolume:input_type -> onebox.faas.vmmd.v1.ExportDatabaseVolumeRequest
-	307, // 417: onebox.faas.vmmd.v1.Vmmd.ImportDatabaseVolume:input_type -> onebox.faas.vmmd.v1.DatabaseVolumeChunk
-	309, // 418: onebox.faas.vmmd.v1.Vmmd.SyncDatabaseArchive:input_type -> onebox.faas.vmmd.v1.SyncDatabaseArchiveRequest
-	316, // 419: onebox.faas.vmmd.v1.Vmmd.StartDatabase:input_type -> onebox.faas.vmmd.v1.StartDatabaseRequest
-	318, // 420: onebox.faas.vmmd.v1.Vmmd.StopDatabase:input_type -> onebox.faas.vmmd.v1.StopDatabaseRequest
-	325, // 421: onebox.faas.vmmd.v1.Vmmd.DatabaseControl:input_type -> onebox.faas.vmmd.v1.DatabaseControlRequest
-	320, // 422: onebox.faas.vmmd.v1.Vmmd.StreamDatabaseExport:input_type -> onebox.faas.vmmd.v1.DatabaseExportRequest
-	323, // 423: onebox.faas.vmmd.v1.Vmmd.StreamDatabaseArchiveImport:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
-	344, // 424: onebox.faas.vmmd.v1.Vmmd.DatabaseSession:input_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
-	344, // 425: onebox.faas.vmmd.v1.Vmmd.DatabaseReplicaSession:input_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
-	344, // 426: onebox.faas.vmmd.v1.Vmmd.DatabaseReplication:input_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
-	347, // 427: onebox.faas.vmmd.v1.Vmmd.RetireManagedPostgresDrain:input_type -> onebox.faas.vmmd.v1.RetireManagedPostgresDrainRequest
-	349, // 428: onebox.faas.vmmd.v1.Vmmd.ResolveServiceCaller:input_type -> onebox.faas.vmmd.v1.ResolveServiceCallerRequest
-	182, // 429: onebox.faas.vmmd.v1.Vmmd.RestoreManagedServiceProbe:input_type -> onebox.faas.vmmd.v1.RestoreAppTaskRequest
-	352, // 430: onebox.faas.vmmd.v1.Vmmd.DataRepairRehearsalIdentity:output_type -> onebox.faas.vmmd.v1.DataRepairRehearsalIdentityResponse
-	354, // 431: onebox.faas.vmmd.v1.Vmmd.RunDataRepairRehearsal:output_type -> onebox.faas.vmmd.v1.DataRepairRehearsalResult
-	356, // 432: onebox.faas.vmmd.v1.Vmmd.RetireDataRepairRehearsal:output_type -> onebox.faas.vmmd.v1.RetireDataRepairRehearsalResponse
-	10,  // 433: onebox.faas.vmmd.v1.Vmmd.CreateRehearsalColdBoot:output_type -> onebox.faas.vmmd.v1.WakeResponse
-	10,  // 434: onebox.faas.vmmd.v1.Vmmd.CreateRehearsalFromSnapshot:output_type -> onebox.faas.vmmd.v1.WakeResponse
-	275, // 435: onebox.faas.vmmd.v1.Vmmd.RuntimeAdmissionIdentity:output_type -> onebox.faas.vmmd.v1.RuntimeAdmissionIdentityResponse
-	285, // 436: onebox.faas.vmmd.v1.Vmmd.CreateAdmittedRuntime:output_type -> onebox.faas.vmmd.v1.CreateAdmittedRuntimeResponse
-	287, // 437: onebox.faas.vmmd.v1.Vmmd.PromoteAdmittedRuntime:output_type -> onebox.faas.vmmd.v1.PromoteAdmittedRuntimeResponse
-	42,  // 438: onebox.faas.vmmd.v1.Vmmd.CaptureAdmittedRuntime:output_type -> onebox.faas.vmmd.v1.CaptureAdmittedRuntimeResponse
-	10,  // 439: onebox.faas.vmmd.v1.Vmmd.CreateFromSnapshot:output_type -> onebox.faas.vmmd.v1.WakeResponse
-	10,  // 440: onebox.faas.vmmd.v1.Vmmd.CreateColdBoot:output_type -> onebox.faas.vmmd.v1.WakeResponse
-	15,  // 441: onebox.faas.vmmd.v1.Vmmd.CreateEnvironmentQualification:output_type -> onebox.faas.vmmd.v1.CreateEnvironmentQualificationResponse
-	295, // 442: onebox.faas.vmmd.v1.Vmmd.RestoreEnvironmentQualification:output_type -> onebox.faas.vmmd.v1.RestoreEnvironmentQualificationResponse
-	18,  // 443: onebox.faas.vmmd.v1.Vmmd.RetireEnvironmentQualification:output_type -> onebox.faas.vmmd.v1.RetireEnvironmentQualificationResponse
-	21,  // 444: onebox.faas.vmmd.v1.Vmmd.CaptureEnvironmentQualification:output_type -> onebox.faas.vmmd.v1.CaptureEnvironmentQualificationResponse
-	24,  // 445: onebox.faas.vmmd.v1.Vmmd.RetireEnvironmentQualificationArtifacts:output_type -> onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsResponse
-	28,  // 446: onebox.faas.vmmd.v1.Vmmd.JobColdBoot:output_type -> onebox.faas.vmmd.v1.JobColdBootResponse
-	28,  // 447: onebox.faas.vmmd.v1.Vmmd.JobColdBootHeld:output_type -> onebox.faas.vmmd.v1.JobColdBootResponse
-	30,  // 448: onebox.faas.vmmd.v1.Vmmd.ReleaseJobStart:output_type -> onebox.faas.vmmd.v1.ReleaseJobStartResponse
-	138, // 449: onebox.faas.vmmd.v1.Vmmd.ExecuteExecution:output_type -> onebox.faas.vmmd.v1.ExecuteExecutionResponse
-	139, // 450: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionStream:output_type -> onebox.faas.vmmd.v1.ExecuteExecutionEvent
-	139, // 451: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionFiles:output_type -> onebox.faas.vmmd.v1.ExecuteExecutionEvent
-	155, // 452: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionBrokerStream:output_type -> onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent
-	159, // 453: onebox.faas.vmmd.v1.Vmmd.RestoreExecution:output_type -> onebox.faas.vmmd.v1.RestoreExecutionResponse
-	363, // 454: onebox.faas.vmmd.v1.Vmmd.CaptureExecutionTemplate:output_type -> onebox.faas.vmmd.v1.CaptureExecutionTemplateResponse
-	365, // 455: onebox.faas.vmmd.v1.Vmmd.DescribeExecutionBase:output_type -> onebox.faas.vmmd.v1.DescribeExecutionBaseResponse
-	149, // 456: onebox.faas.vmmd.v1.Vmmd.RunAgent:output_type -> onebox.faas.vmmd.v1.RunAgentEvent
-	146, // 457: onebox.faas.vmmd.v1.Vmmd.CaptureAgentSnapshot:output_type -> onebox.faas.vmmd.v1.CaptureAgentSnapshotResponse
-	146, // 458: onebox.faas.vmmd.v1.Vmmd.CaptureSandboxSnapshot:output_type -> onebox.faas.vmmd.v1.CaptureAgentSnapshotResponse
-	183, // 459: onebox.faas.vmmd.v1.Vmmd.RestoreAppTask:output_type -> onebox.faas.vmmd.v1.RestoreAppTaskResponse
-	183, // 460: onebox.faas.vmmd.v1.Vmmd.RestoreRehearsalAppTask:output_type -> onebox.faas.vmmd.v1.RestoreAppTaskResponse
-	185, // 461: onebox.faas.vmmd.v1.Vmmd.ExecuteAppTask:output_type -> onebox.faas.vmmd.v1.ExecuteAppTaskResponse
-	185, // 462: onebox.faas.vmmd.v1.Vmmd.ExecForkCommand:output_type -> onebox.faas.vmmd.v1.ExecuteAppTaskResponse
-	186, // 463: onebox.faas.vmmd.v1.Vmmd.ExecuteAppTaskStream:output_type -> onebox.faas.vmmd.v1.ExecuteAppTaskEvent
-	192, // 464: onebox.faas.vmmd.v1.Vmmd.AttachAppTask:output_type -> onebox.faas.vmmd.v1.AttachAppTaskEvent
-	262, // 465: onebox.faas.vmmd.v1.Vmmd.SandboxCall:output_type -> onebox.faas.vmmd.v1.SandboxCallEvent
-	217, // 466: onebox.faas.vmmd.v1.Vmmd.RunSandbox:output_type -> onebox.faas.vmmd.v1.RunSandboxEvent
-	227, // 467: onebox.faas.vmmd.v1.Vmmd.DeleteSandboxVolume:output_type -> onebox.faas.vmmd.v1.DeleteSandboxVolumeResponse
-	229, // 468: onebox.faas.vmmd.v1.Vmmd.SandboxVolumeRoom:output_type -> onebox.faas.vmmd.v1.SandboxVolumeRoomResponse
-	234, // 469: onebox.faas.vmmd.v1.Vmmd.WriteSandboxVolumeFiles:output_type -> onebox.faas.vmmd.v1.WriteSandboxVolumeFilesResponse
-	231, // 470: onebox.faas.vmmd.v1.Vmmd.CopySandboxCapture:output_type -> onebox.faas.vmmd.v1.CopySandboxCaptureResponse
-	258, // 471: onebox.faas.vmmd.v1.Vmmd.PersistSandboxWorkspace:output_type -> onebox.faas.vmmd.v1.PersistSandboxWorkspaceResponse
-	253, // 472: onebox.faas.vmmd.v1.Vmmd.SaveSandboxBrowserProfile:output_type -> onebox.faas.vmmd.v1.SaveSandboxBrowserProfileResponse
-	256, // 473: onebox.faas.vmmd.v1.Vmmd.SandboxStats:output_type -> onebox.faas.vmmd.v1.SandboxStatsResponse
-	32,  // 474: onebox.faas.vmmd.v1.Vmmd.WaitJobExit:output_type -> onebox.faas.vmmd.v1.JobExitResponse
-	36,  // 475: onebox.faas.vmmd.v1.Vmmd.PauseAndSnapshot:output_type -> onebox.faas.vmmd.v1.SnapshotResponse
-	36,  // 476: onebox.faas.vmmd.v1.Vmmd.WarmSnapshot:output_type -> onebox.faas.vmmd.v1.SnapshotResponse
-	175, // 477: onebox.faas.vmmd.v1.Vmmd.ResumeWarmInstance:output_type -> onebox.faas.vmmd.v1.ResumeWarmInstanceResponse
-	358, // 478: onebox.faas.vmmd.v1.Vmmd.RehearseSuspendResume:output_type -> onebox.faas.vmmd.v1.RehearseSuspendResumeResponse
-	179, // 479: onebox.faas.vmmd.v1.Vmmd.FreezeInstance:output_type -> onebox.faas.vmmd.v1.FreezeInstanceResponse
-	181, // 480: onebox.faas.vmmd.v1.Vmmd.ThawInstance:output_type -> onebox.faas.vmmd.v1.ThawInstanceResponse
-	178, // 481: onebox.faas.vmmd.v1.Vmmd.PrimeInstance:output_type -> onebox.faas.vmmd.v1.PrimeInstanceResponse
-	120, // 482: onebox.faas.vmmd.v1.Vmmd.WaitBuilderReady:output_type -> onebox.faas.vmmd.v1.WaitBuilderReadyResponse
-	122, // 483: onebox.faas.vmmd.v1.Vmmd.DeleteWarmSnapshot:output_type -> onebox.faas.vmmd.v1.DeleteWarmSnapshotResponse
-	132, // 484: onebox.faas.vmmd.v1.Vmmd.SnapshotBackingCurrent:output_type -> onebox.faas.vmmd.v1.SnapshotBackingCurrentResponse
-	125, // 485: onebox.faas.vmmd.v1.Vmmd.PrepareAppVolumes:output_type -> onebox.faas.vmmd.v1.PrepareAppVolumesResponse
-	128, // 486: onebox.faas.vmmd.v1.Vmmd.PublishJobVolume:output_type -> onebox.faas.vmmd.v1.PublishJobVolumeResponse
-	130, // 487: onebox.faas.vmmd.v1.Vmmd.DropJobVolume:output_type -> onebox.faas.vmmd.v1.DropJobVolumeResponse
-	134, // 488: onebox.faas.vmmd.v1.Vmmd.RetireNativeRuntimeSnapshotObject:output_type -> onebox.faas.vmmd.v1.RetireNativeRuntimeSnapshotObjectResponse
-	45,  // 489: onebox.faas.vmmd.v1.Vmmd.FrameworkReady:output_type -> onebox.faas.vmmd.v1.FrameworkReadyResponse
-	53,  // 490: onebox.faas.vmmd.v1.Vmmd.Destroy:output_type -> onebox.faas.vmmd.v1.DestroyResponse
-	48,  // 491: onebox.faas.vmmd.v1.Vmmd.GetOperatorRestartGeneration:output_type -> onebox.faas.vmmd.v1.GetOperatorRestartGenerationResponse
-	50,  // 492: onebox.faas.vmmd.v1.Vmmd.ExecuteOperatorRestartDestroy:output_type -> onebox.faas.vmmd.v1.ExecuteOperatorRestartDestroyResponse
-	52,  // 493: onebox.faas.vmmd.v1.Vmmd.ExecuteOperatorPark:output_type -> onebox.faas.vmmd.v1.ExecuteOperatorParkResponse
-	268, // 494: onebox.faas.vmmd.v1.Vmmd.AdoptionReport:output_type -> onebox.faas.vmmd.v1.AdoptionReportResponse
-	270, // 495: onebox.faas.vmmd.v1.Vmmd.AdoptionInventory:output_type -> onebox.faas.vmmd.v1.AdoptionInventoryResponse
-	55,  // 496: onebox.faas.vmmd.v1.Vmmd.StopInstance:output_type -> onebox.faas.vmmd.v1.StopInstanceResponse
-	57,  // 497: onebox.faas.vmmd.v1.Vmmd.Stats:output_type -> onebox.faas.vmmd.v1.StatsResponse
-	360, // 498: onebox.faas.vmmd.v1.Vmmd.InflightRequestTrace:output_type -> onebox.faas.vmmd.v1.InflightRequestTraceResponse
-	62,  // 499: onebox.faas.vmmd.v1.Vmmd.Ping:output_type -> onebox.faas.vmmd.v1.PingResponse
-	65,  // 500: onebox.faas.vmmd.v1.Vmmd.Heartbeat:output_type -> onebox.faas.vmmd.v1.HeartbeatResponse
-	67,  // 501: onebox.faas.vmmd.v1.Vmmd.UpdateEgressAllowlist:output_type -> onebox.faas.vmmd.v1.UpdateEgressAllowlistAck
-	266, // 502: onebox.faas.vmmd.v1.Vmmd.UpdateAppEgressPolicy:output_type -> onebox.faas.vmmd.v1.UpdateAppEgressPolicyAck
-	293, // 503: onebox.faas.vmmd.v1.Vmmd.UpdateAdmittedAppEgressPolicy:output_type -> onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyAck
-	264, // 504: onebox.faas.vmmd.v1.Vmmd.AllowResolvedEgress:output_type -> onebox.faas.vmmd.v1.AllowResolvedEgressAck
-	69,  // 505: onebox.faas.vmmd.v1.Vmmd.UpdateAppCPULimit:output_type -> onebox.faas.vmmd.v1.UpdateAppCPULimitAck
-	72,  // 506: onebox.faas.vmmd.v1.Vmmd.CaptureProfile:output_type -> onebox.faas.vmmd.v1.CaptureProfileResponse
-	77,  // 507: onebox.faas.vmmd.v1.Vmmd.UpdateStaticEgressIP:output_type -> onebox.faas.vmmd.v1.UpdateStaticEgressIPAck
-	75,  // 508: onebox.faas.vmmd.v1.Vmmd.UpdateEgressCircuit:output_type -> onebox.faas.vmmd.v1.UpdateEgressCircuitAck
-	79,  // 509: onebox.faas.vmmd.v1.Vmmd.UpdatePrivateNetwork:output_type -> onebox.faas.vmmd.v1.UpdatePrivateNetworkAck
-	161, // 510: onebox.faas.vmmd.v1.Vmmd.ReconcilePrivateNetworkFabric:output_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkFabricAck
-	165, // 511: onebox.faas.vmmd.v1.Vmmd.ReconcilePrivateNetworkPeerings:output_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsAck
-	165, // 512: onebox.faas.vmmd.v1.Vmmd.RestrictPrivateNetworkPeerings:output_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsAck
-	167, // 513: onebox.faas.vmmd.v1.Vmmd.RemovePrivateNetworkFabric:output_type -> onebox.faas.vmmd.v1.RemovePrivateNetworkFabricAck
-	81,  // 514: onebox.faas.vmmd.v1.Vmmd.SeccompStatus:output_type -> onebox.faas.vmmd.v1.SeccompStatusResponse
-	83,  // 515: onebox.faas.vmmd.v1.Vmmd.Logs:output_type -> onebox.faas.vmmd.v1.LogsResponse
-	103, // 516: onebox.faas.vmmd.v1.Vmmd.ForwardHTTPStream:output_type -> onebox.faas.vmmd.v1.ForwardHTTPStreamResponse
-	118, // 517: onebox.faas.vmmd.v1.Vmmd.ForwardRawStream:output_type -> onebox.faas.vmmd.v1.ForwardRawResponse
-	171, // 518: onebox.faas.vmmd.v1.Vmmd.ForwardTCPStream:output_type -> onebox.faas.vmmd.v1.ForwardTCPResponse
-	291, // 519: onebox.faas.vmmd.v1.Vmmd.ForwardUDPStream:output_type -> onebox.faas.vmmd.v1.ForwardUDPResponse
-	85,  // 520: onebox.faas.vmmd.v1.Vmmd.MountParentExt4ReadOnly:output_type -> onebox.faas.vmmd.v1.MountParentExt4ReadOnlyResponse
-	87,  // 521: onebox.faas.vmmd.v1.Vmmd.MaterializeParentExt4:output_type -> onebox.faas.vmmd.v1.MaterializeParentExt4Response
-	89,  // 522: onebox.faas.vmmd.v1.Vmmd.MaterializeVerifiedParentExt4:output_type -> onebox.faas.vmmd.v1.MaterializeVerifiedParentExt4Response
-	93,  // 523: onebox.faas.vmmd.v1.Vmmd.MaterializeRuntimeScan:output_type -> onebox.faas.vmmd.v1.MaterializeRuntimeScanResponse
-	95,  // 524: onebox.faas.vmmd.v1.Vmmd.UmountParentExt4:output_type -> onebox.faas.vmmd.v1.UmountParentExt4Response
-	97,  // 525: onebox.faas.vmmd.v1.Vmmd.MountOverlayParent:output_type -> onebox.faas.vmmd.v1.MountOverlayParentResponse
-	99,  // 526: onebox.faas.vmmd.v1.Vmmd.UmountOverlayParent:output_type -> onebox.faas.vmmd.v1.UmountOverlayParentResponse
-	106, // 527: onebox.faas.vmmd.v1.Vmmd.PrepareLiveMigration:output_type -> onebox.faas.vmmd.v1.PrepareLiveMigrationResponse
-	110, // 528: onebox.faas.vmmd.v1.Vmmd.AdoptMigratedInstance:output_type -> onebox.faas.vmmd.v1.AdoptMigratedInstanceResponse
-	109, // 529: onebox.faas.vmmd.v1.Vmmd.RetireMigrationAdoption:output_type -> onebox.faas.vmmd.v1.RetireMigrationAdoptionResponse
-	112, // 530: onebox.faas.vmmd.v1.Vmmd.AcknowledgeMigration:output_type -> onebox.faas.vmmd.v1.AcknowledgeMigrationResponse
-	114, // 531: onebox.faas.vmmd.v1.Vmmd.CancelLiveMigration:output_type -> onebox.faas.vmmd.v1.CancelLiveMigrationResponse
-	297, // 532: onebox.faas.vmmd.v1.Vmmd.CreateDatabaseVolume:output_type -> onebox.faas.vmmd.v1.CreateDatabaseVolumeResponse
-	299, // 533: onebox.faas.vmmd.v1.Vmmd.DeleteDatabaseVolume:output_type -> onebox.faas.vmmd.v1.DeleteDatabaseVolumeResponse
-	314, // 534: onebox.faas.vmmd.v1.Vmmd.ListDatabaseVolumes:output_type -> onebox.faas.vmmd.v1.ListDatabaseVolumesResponse
-	312, // 535: onebox.faas.vmmd.v1.Vmmd.GrowDatabaseVolume:output_type -> onebox.faas.vmmd.v1.GrowDatabaseVolumeResponse
-	301, // 536: onebox.faas.vmmd.v1.Vmmd.PruneDatabaseArchive:output_type -> onebox.faas.vmmd.v1.PruneDatabaseArchiveResponse
-	305, // 537: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveBytes:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse
-	303, // 538: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveHold:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveHoldResponse
-	367, // 539: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveRestoreCheck:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse
-	307, // 540: onebox.faas.vmmd.v1.Vmmd.ExportDatabaseVolume:output_type -> onebox.faas.vmmd.v1.DatabaseVolumeChunk
-	308, // 541: onebox.faas.vmmd.v1.Vmmd.ImportDatabaseVolume:output_type -> onebox.faas.vmmd.v1.ImportDatabaseVolumeResponse
-	310, // 542: onebox.faas.vmmd.v1.Vmmd.SyncDatabaseArchive:output_type -> onebox.faas.vmmd.v1.SyncDatabaseArchiveResponse
-	317, // 543: onebox.faas.vmmd.v1.Vmmd.StartDatabase:output_type -> onebox.faas.vmmd.v1.StartDatabaseResponse
-	319, // 544: onebox.faas.vmmd.v1.Vmmd.StopDatabase:output_type -> onebox.faas.vmmd.v1.StopDatabaseResponse
-	339, // 545: onebox.faas.vmmd.v1.Vmmd.DatabaseControl:output_type -> onebox.faas.vmmd.v1.DatabaseControlResponse
-	321, // 546: onebox.faas.vmmd.v1.Vmmd.StreamDatabaseExport:output_type -> onebox.faas.vmmd.v1.DatabaseExportFrame
-	324, // 547: onebox.faas.vmmd.v1.Vmmd.StreamDatabaseArchiveImport:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
-	344, // 548: onebox.faas.vmmd.v1.Vmmd.DatabaseSession:output_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
-	344, // 549: onebox.faas.vmmd.v1.Vmmd.DatabaseReplicaSession:output_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
-	344, // 550: onebox.faas.vmmd.v1.Vmmd.DatabaseReplication:output_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
-	348, // 551: onebox.faas.vmmd.v1.Vmmd.RetireManagedPostgresDrain:output_type -> onebox.faas.vmmd.v1.RetireManagedPostgresDrainResponse
-	350, // 552: onebox.faas.vmmd.v1.Vmmd.ResolveServiceCaller:output_type -> onebox.faas.vmmd.v1.ResolveServiceCallerResponse
-	183, // 553: onebox.faas.vmmd.v1.Vmmd.RestoreManagedServiceProbe:output_type -> onebox.faas.vmmd.v1.RestoreAppTaskResponse
-	430, // [430:554] is the sub-list for method output_type
-	306, // [306:430] is the sub-list for method input_type
-	306, // [306:306] is the sub-list for extension type_name
-	306, // [306:306] is the sub-list for extension extendee
-	0,   // [0:306] is the sub-list for field type_name
+	394, // 141: onebox.faas.vmmd.v1.ExecuteAppTaskResponse.exit_code:type_name -> google.protobuf.Int32Value
+	188, // 142: onebox.faas.vmmd.v1.ExecuteAppTaskEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteAppTaskOutputChunk
+	186, // 143: onebox.faas.vmmd.v1.ExecuteAppTaskEvent.terminal:type_name -> onebox.faas.vmmd.v1.ExecuteAppTaskResponse
+	190, // 144: onebox.faas.vmmd.v1.AttachAppTaskRequest.start:type_name -> onebox.faas.vmmd.v1.AttachAppTaskStart
+	191, // 145: onebox.faas.vmmd.v1.AttachAppTaskRequest.resize:type_name -> onebox.faas.vmmd.v1.AttachAppTaskResize
+	192, // 146: onebox.faas.vmmd.v1.AttachAppTaskRequest.stdin_close:type_name -> onebox.faas.vmmd.v1.AttachAppTaskStdinClose
+	194, // 147: onebox.faas.vmmd.v1.AttachAppTaskEvent.attached:type_name -> onebox.faas.vmmd.v1.AttachAppTaskAttached
+	188, // 148: onebox.faas.vmmd.v1.AttachAppTaskEvent.output:type_name -> onebox.faas.vmmd.v1.ExecuteAppTaskOutputChunk
+	186, // 149: onebox.faas.vmmd.v1.AttachAppTaskEvent.terminal:type_name -> onebox.faas.vmmd.v1.ExecuteAppTaskResponse
+	203, // 150: onebox.faas.vmmd.v1.RunSandboxRequest.start:type_name -> onebox.faas.vmmd.v1.RunSandboxStart
+	216, // 151: onebox.faas.vmmd.v1.RunSandboxRequest.freeze:type_name -> onebox.faas.vmmd.v1.RunSandboxFreeze
+	217, // 152: onebox.faas.vmmd.v1.RunSandboxRequest.close:type_name -> onebox.faas.vmmd.v1.RunSandboxClose
+	261, // 153: onebox.faas.vmmd.v1.RunSandboxRequest.persist_grant:type_name -> onebox.faas.vmmd.v1.RunSandboxPersistGrant
+	263, // 154: onebox.faas.vmmd.v1.RunSandboxRequest.persist_recorded:type_name -> onebox.faas.vmmd.v1.RunSandboxPersistRecorded
+	205, // 155: onebox.faas.vmmd.v1.RunSandboxRequest.action:type_name -> onebox.faas.vmmd.v1.RunSandboxAction
+	200, // 156: onebox.faas.vmmd.v1.RunSandboxRequest.pause:type_name -> onebox.faas.vmmd.v1.RunSandboxPause
+	199, // 157: onebox.faas.vmmd.v1.RunSandboxRequest.fork:type_name -> onebox.faas.vmmd.v1.RunSandboxFork
+	196, // 158: onebox.faas.vmmd.v1.RunSandboxRequest.volume_version:type_name -> onebox.faas.vmmd.v1.RunSandboxVolumeVersion
+	197, // 159: onebox.faas.vmmd.v1.RunSandboxRequest.network:type_name -> onebox.faas.vmmd.v1.RunSandboxNetwork
+	145, // 160: onebox.faas.vmmd.v1.RunSandboxStart.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
+	213, // 161: onebox.faas.vmmd.v1.RunSandboxStart.task:type_name -> onebox.faas.vmmd.v1.RunSandboxTask
+	257, // 162: onebox.faas.vmmd.v1.RunSandboxStart.browser_profile:type_name -> onebox.faas.vmmd.v1.RunSandboxBrowserProfile
+	258, // 163: onebox.faas.vmmd.v1.RunSandboxStart.recording:type_name -> onebox.faas.vmmd.v1.RunSandboxRecording
+	201, // 164: onebox.faas.vmmd.v1.RunSandboxStart.locale:type_name -> onebox.faas.vmmd.v1.RunSandboxLocale
+	202, // 165: onebox.faas.vmmd.v1.RunSandboxStart.device:type_name -> onebox.faas.vmmd.v1.RunSandboxDevice
+	204, // 166: onebox.faas.vmmd.v1.RunSandboxStart.named_volumes:type_name -> onebox.faas.vmmd.v1.RunSandboxNamedVolume
+	210, // 167: onebox.faas.vmmd.v1.RunSandboxAction.desktop:type_name -> onebox.faas.vmmd.v1.RunSandboxDesktopAction
+	209, // 168: onebox.faas.vmmd.v1.RunSandboxAction.capture:type_name -> onebox.faas.vmmd.v1.RunSandboxCaptureRead
+	207, // 169: onebox.faas.vmmd.v1.RunSandboxAction.dialog:type_name -> onebox.faas.vmmd.v1.RunSandboxDialogAnswer
+	206, // 170: onebox.faas.vmmd.v1.RunSandboxAction.storage_state:type_name -> onebox.faas.vmmd.v1.RunSandboxStorageState
+	208, // 171: onebox.faas.vmmd.v1.RunSandboxAction.exec:type_name -> onebox.faas.vmmd.v1.RunSandboxExecAction
+	382, // 172: onebox.faas.vmmd.v1.RunSandboxExecAction.env:type_name -> onebox.faas.vmmd.v1.RunSandboxExecAction.EnvEntry
+	211, // 173: onebox.faas.vmmd.v1.RunSandboxDesktopAction.steps:type_name -> onebox.faas.vmmd.v1.RunSandboxDesktopStep
+	210, // 174: onebox.faas.vmmd.v1.RunSandboxDesktopStep.desktop:type_name -> onebox.faas.vmmd.v1.RunSandboxDesktopAction
+	252, // 175: onebox.faas.vmmd.v1.RunSandboxEvent.booted:type_name -> onebox.faas.vmmd.v1.RunSandboxBooted
+	253, // 176: onebox.faas.vmmd.v1.RunSandboxEvent.activity:type_name -> onebox.faas.vmmd.v1.RunSandboxActivity
+	254, // 177: onebox.faas.vmmd.v1.RunSandboxEvent.frozen:type_name -> onebox.faas.vmmd.v1.RunSandboxFrozen
+	255, // 178: onebox.faas.vmmd.v1.RunSandboxEvent.freeze_refused:type_name -> onebox.faas.vmmd.v1.RunSandboxFreezeRefused
+	256, // 179: onebox.faas.vmmd.v1.RunSandboxEvent.thawed:type_name -> onebox.faas.vmmd.v1.RunSandboxThawed
+	259, // 180: onebox.faas.vmmd.v1.RunSandboxEvent.persist_requested:type_name -> onebox.faas.vmmd.v1.RunSandboxPersistRequested
+	262, // 181: onebox.faas.vmmd.v1.RunSandboxEvent.persist_done:type_name -> onebox.faas.vmmd.v1.RunSandboxPersistDone
+	151, // 182: onebox.faas.vmmd.v1.RunSandboxEvent.usage:type_name -> onebox.faas.vmmd.v1.AgentRunUsage
+	214, // 183: onebox.faas.vmmd.v1.RunSandboxEvent.task_done:type_name -> onebox.faas.vmmd.v1.RunSandboxTaskDone
+	212, // 184: onebox.faas.vmmd.v1.RunSandboxEvent.action_done:type_name -> onebox.faas.vmmd.v1.RunSandboxActionDone
+	250, // 185: onebox.faas.vmmd.v1.RunSandboxEvent.web_domains:type_name -> onebox.faas.vmmd.v1.RunSandboxWebDomains
+	248, // 186: onebox.faas.vmmd.v1.RunSandboxEvent.paused:type_name -> onebox.faas.vmmd.v1.RunSandboxPaused
+	249, // 187: onebox.faas.vmmd.v1.RunSandboxEvent.pause_refused:type_name -> onebox.faas.vmmd.v1.RunSandboxPauseRefused
+	226, // 188: onebox.faas.vmmd.v1.RunSandboxEvent.volume_backup:type_name -> onebox.faas.vmmd.v1.RunSandboxVolumeBackup
+	223, // 189: onebox.faas.vmmd.v1.RunSandboxEvent.forked:type_name -> onebox.faas.vmmd.v1.RunSandboxForked
+	225, // 190: onebox.faas.vmmd.v1.RunSandboxEvent.fork_refused:type_name -> onebox.faas.vmmd.v1.RunSandboxForkRefused
+	222, // 191: onebox.faas.vmmd.v1.RunSandboxEvent.evacuate:type_name -> onebox.faas.vmmd.v1.RunSandboxEvacuate
+	198, // 192: onebox.faas.vmmd.v1.RunSandboxEvent.network_applied:type_name -> onebox.faas.vmmd.v1.RunSandboxNetworkApplied
+	219, // 193: onebox.faas.vmmd.v1.RunSandboxEvent.traffic:type_name -> onebox.faas.vmmd.v1.RunSandboxTraffic
+	220, // 194: onebox.faas.vmmd.v1.RunSandboxTraffic.groups:type_name -> onebox.faas.vmmd.v1.RunSandboxTrafficGroup
+	221, // 195: onebox.faas.vmmd.v1.RunSandboxTraffic.refusals:type_name -> onebox.faas.vmmd.v1.RunSandboxTrafficRefusal
+	145, // 196: onebox.faas.vmmd.v1.RunSandboxForked.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
+	224, // 197: onebox.faas.vmmd.v1.RunSandboxForked.named_versions:type_name -> onebox.faas.vmmd.v1.RunSandboxForkVolumeVersion
+	204, // 198: onebox.faas.vmmd.v1.SandboxVolumeRoomRequest.named_volumes:type_name -> onebox.faas.vmmd.v1.RunSandboxNamedVolume
+	2,   // 199: onebox.faas.vmmd.v1.ReadSandboxMoveRequest.object:type_name -> onebox.faas.vmmd.v1.SandboxMoveObject
+	241, // 200: onebox.faas.vmmd.v1.ReadSandboxMoveResponse.end:type_name -> onebox.faas.vmmd.v1.ReadSandboxMoveEnd
+	245, // 201: onebox.faas.vmmd.v1.WriteSandboxVolumeFilesRequest.files:type_name -> onebox.faas.vmmd.v1.SandboxVolumeFile
+	247, // 202: onebox.faas.vmmd.v1.WriteSandboxVolumeFilesResponse.failures:type_name -> onebox.faas.vmmd.v1.SandboxVolumeFileFailure
+	145, // 203: onebox.faas.vmmd.v1.RunSandboxPaused.snapshot:type_name -> onebox.faas.vmmd.v1.AgentRunSnapshot
+	251, // 204: onebox.faas.vmmd.v1.RunSandboxWebDomains.domains:type_name -> onebox.faas.vmmd.v1.RunSandboxWebDomain
+	0,   // 205: onebox.faas.vmmd.v1.RunSandboxBooted.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
+	260, // 206: onebox.faas.vmmd.v1.RunSandboxPersistRequested.segment:type_name -> onebox.faas.vmmd.v1.RunSandboxRecordingSegment
+	393, // 207: onebox.faas.vmmd.v1.SandboxStatsSample.at:type_name -> google.protobuf.Timestamp
+	267, // 208: onebox.faas.vmmd.v1.SandboxStatsResponse.samples:type_name -> onebox.faas.vmmd.v1.SandboxStatsSample
+	393, // 209: onebox.faas.vmmd.v1.SandboxStatsResponse.disk_at:type_name -> google.protobuf.Timestamp
+	272, // 210: onebox.faas.vmmd.v1.SandboxCallRequest.start:type_name -> onebox.faas.vmmd.v1.SandboxCallStart
+	273, // 211: onebox.faas.vmmd.v1.SandboxCallRequest.frame:type_name -> onebox.faas.vmmd.v1.SandboxFrame
+	273, // 212: onebox.faas.vmmd.v1.SandboxCallEvent.frame:type_name -> onebox.faas.vmmd.v1.SandboxFrame
+	284, // 213: onebox.faas.vmmd.v1.AdoptionReportResponse.adopted:type_name -> onebox.faas.vmmd.v1.AdoptionReportInstance
+	284, // 214: onebox.faas.vmmd.v1.AdoptionReportResponse.refused:type_name -> onebox.faas.vmmd.v1.AdoptionReportInstance
+	283, // 215: onebox.faas.vmmd.v1.AdoptionInventoryResponse.records:type_name -> onebox.faas.vmmd.v1.AdoptionInventoryRecord
+	285, // 216: onebox.faas.vmmd.v1.AdoptionReportInstance.admission:type_name -> onebox.faas.vmmd.v1.AdoptionReportAdmission
+	288, // 217: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
+	26,  // 218: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.cold_boot:type_name -> onebox.faas.vmmd.v1.CreateColdBootRequest
+	12,  // 219: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.restore:type_name -> onebox.faas.vmmd.v1.CreateFromSnapshotRequest
+	291, // 220: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.artifact_sources:type_name -> onebox.faas.vmmd.v1.RuntimeArtifactSource
+	290, // 221: onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest.snapshot_restore:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotRestoreEvidence
+	39,  // 222: onebox.faas.vmmd.v1.RuntimeSnapshotRestoreEvidence.capture:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotCapture
+	288, // 223: onebox.faas.vmmd.v1.RuntimeBootReceipt.binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
+	0,   // 224: onebox.faas.vmmd.v1.RuntimeBootReceipt.method:type_name -> onebox.faas.vmmd.v1.WakeMethod
+	295, // 225: onebox.faas.vmmd.v1.RuntimeBootReceipt.artifact_consumption:type_name -> onebox.faas.vmmd.v1.RuntimeArtifactConsumption
+	293, // 226: onebox.faas.vmmd.v1.RuntimeBootReceipt.snapshot_consumption:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotConsumption
+	294, // 227: onebox.faas.vmmd.v1.RuntimeBootReceipt.snapshot_resume_evidence:type_name -> onebox.faas.vmmd.v1.RuntimeSnapshotResumeEvidence
+	38,  // 228: onebox.faas.vmmd.v1.RuntimeSnapshotConsumption.memory:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
+	38,  // 229: onebox.faas.vmmd.v1.RuntimeSnapshotConsumption.vmstate:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
+	38,  // 230: onebox.faas.vmmd.v1.RuntimeSnapshotConsumption.private_drive:type_name -> onebox.faas.vmmd.v1.RuntimeCapturedArtifact
+	288, // 231: onebox.faas.vmmd.v1.RuntimeSnapshotResumeEvidence.binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
+	288, // 232: onebox.faas.vmmd.v1.RuntimeSnapshotResumeEvidence.parent_binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
+	296, // 233: onebox.faas.vmmd.v1.RuntimeArtifactConsumption.drives:type_name -> onebox.faas.vmmd.v1.RuntimeConsumedDrive
+	291, // 234: onebox.faas.vmmd.v1.RuntimeConsumedDrive.source:type_name -> onebox.faas.vmmd.v1.RuntimeArtifactSource
+	11,  // 235: onebox.faas.vmmd.v1.CreateAdmittedRuntimeResponse.runtime:type_name -> onebox.faas.vmmd.v1.WakeResponse
+	292, // 236: onebox.faas.vmmd.v1.CreateAdmittedRuntimeResponse.receipt:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
+	288, // 237: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeRequest.binding:type_name -> onebox.faas.vmmd.v1.RuntimeBootBinding
+	292, // 238: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeRequest.parent:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
+	292, // 239: onebox.faas.vmmd.v1.PromoteAdmittedRuntimeResponse.receipt:type_name -> onebox.faas.vmmd.v1.RuntimeBootReceipt
+	300, // 240: onebox.faas.vmmd.v1.ForwardUDPRequest.init:type_name -> onebox.faas.vmmd.v1.ForwardUDPRequestInit
+	302, // 241: onebox.faas.vmmd.v1.ForwardUDPResponse.init:type_name -> onebox.faas.vmmd.v1.ForwardUDPResponseInit
+	287, // 242: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyRequest.identity:type_name -> onebox.faas.vmmd.v1.RuntimeAdmissionIdentityResponse
+	277, // 243: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyRequest.policy:type_name -> onebox.faas.vmmd.v1.UpdateAppEgressPolicyRequest
+	287, // 244: onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyAck.identity:type_name -> onebox.faas.vmmd.v1.RuntimeAdmissionIdentityResponse
+	13,  // 245: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationRequest.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	4,   // 246: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationRequest.app:type_name -> onebox.faas.vmmd.v1.AppSpec
+	13,  // 247: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationResponse.execution:type_name -> onebox.faas.vmmd.v1.EnvironmentQualificationExecution
+	11,  // 248: onebox.faas.vmmd.v1.RestoreEnvironmentQualificationResponse.wake:type_name -> onebox.faas.vmmd.v1.WakeResponse
+	3,   // 249: onebox.faas.vmmd.v1.DatabaseArchiveHoldRequest.action:type_name -> onebox.faas.vmmd.v1.DatabaseArchiveHoldAction
+	393, // 250: onebox.faas.vmmd.v1.DatabaseArchiveHoldRequest.point_in_time:type_name -> google.protobuf.Timestamp
+	393, // 251: onebox.faas.vmmd.v1.DatabaseArchiveHoldResponse.point_in_time:type_name -> google.protobuf.Timestamp
+	393, // 252: onebox.faas.vmmd.v1.DatabaseArchiveHoldResponse.created_at:type_name -> google.protobuf.Timestamp
+	383, // 253: onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse.bytes:type_name -> onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse.BytesEntry
+	327, // 254: onebox.faas.vmmd.v1.ListDatabaseVolumesResponse.volumes:type_name -> onebox.faas.vmmd.v1.DatabaseVolume
+	393, // 255: onebox.faas.vmmd.v1.StartDatabaseRequest.restore_target:type_name -> google.protobuf.Timestamp
+	334, // 256: onebox.faas.vmmd.v1.DatabaseArchiveImportFrame.target:type_name -> onebox.faas.vmmd.v1.DatabaseArchiveImportTarget
+	393, // 257: onebox.faas.vmmd.v1.DatabaseControlRequest.after:type_name -> google.protobuf.Timestamp
+	339, // 258: onebox.faas.vmmd.v1.DatabaseControlRequest.import:type_name -> onebox.faas.vmmd.v1.DatabaseImport
+	338, // 259: onebox.faas.vmmd.v1.DatabaseControlRequest.activation:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationActivation
+	348, // 260: onebox.faas.vmmd.v1.DatabaseControlRequest.table_health_options:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthOptions
+	393, // 261: onebox.faas.vmmd.v1.DatabaseImportStatus.started_at:type_name -> google.protobuf.Timestamp
+	393, // 262: onebox.faas.vmmd.v1.DatabaseImportStatus.finished_at:type_name -> google.protobuf.Timestamp
+	352, // 263: onebox.faas.vmmd.v1.DatabaseImportStatus.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	384, // 264: onebox.faas.vmmd.v1.DatabaseMigrationPreparation.blockers:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationPreparation.Blocker
+	393, // 265: onebox.faas.vmmd.v1.DatabaseMigrationVerification.verified_at:type_name -> google.protobuf.Timestamp
+	341, // 266: onebox.faas.vmmd.v1.DatabaseMigrationProgress.preparation:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationPreparation
+	342, // 267: onebox.faas.vmmd.v1.DatabaseMigrationProgress.verification:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationVerification
+	393, // 268: onebox.faas.vmmd.v1.DatabaseActivitySample.sampled_at:type_name -> google.protobuf.Timestamp
+	385, // 269: onebox.faas.vmmd.v1.DatabaseActivitySample.blocked_sessions:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample.BlockedSession
+	386, // 270: onebox.faas.vmmd.v1.DatabaseActivitySample.blocker_sessions:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample.BlockerSession
+	393, // 271: onebox.faas.vmmd.v1.DatabaseSessionSample.sampled_at:type_name -> google.protobuf.Timestamp
+	387, // 272: onebox.faas.vmmd.v1.DatabaseSessionSample.sessions:type_name -> onebox.faas.vmmd.v1.DatabaseSessionSample.Session
+	393, // 273: onebox.faas.vmmd.v1.DatabaseTableHealthSample.sampled_at:type_name -> google.protobuf.Timestamp
+	388, // 274: onebox.faas.vmmd.v1.DatabaseTableHealthSample.tables:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthSample.Table
+	393, // 275: onebox.faas.vmmd.v1.DatabaseQuerySample.at:type_name -> google.protobuf.Timestamp
+	393, // 276: onebox.faas.vmmd.v1.DatabaseQuerySample.boot_at:type_name -> google.protobuf.Timestamp
+	393, // 277: onebox.faas.vmmd.v1.DatabaseQuerySample.reset_at:type_name -> google.protobuf.Timestamp
+	389, // 278: onebox.faas.vmmd.v1.DatabaseQuerySample.counters:type_name -> onebox.faas.vmmd.v1.DatabaseQuerySample.Counter
+	393, // 279: onebox.faas.vmmd.v1.DatabaseControlResponse.recovered_to:type_name -> google.protobuf.Timestamp
+	355, // 280: onebox.faas.vmmd.v1.DatabaseControlResponse.replication:type_name -> onebox.faas.vmmd.v1.DatabaseReplicationStatus
+	340, // 281: onebox.faas.vmmd.v1.DatabaseControlResponse.import:type_name -> onebox.faas.vmmd.v1.DatabaseImportStatus
+	354, // 282: onebox.faas.vmmd.v1.DatabaseControlResponse.storage:type_name -> onebox.faas.vmmd.v1.DatabaseStorage
+	393, // 283: onebox.faas.vmmd.v1.DatabaseControlResponse.marked_at:type_name -> google.protobuf.Timestamp
+	344, // 284: onebox.faas.vmmd.v1.DatabaseControlResponse.migration:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationCheck
+	343, // 285: onebox.faas.vmmd.v1.DatabaseControlResponse.migration_progress:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	345, // 286: onebox.faas.vmmd.v1.DatabaseControlResponse.activity:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample
+	350, // 287: onebox.faas.vmmd.v1.DatabaseControlResponse.query_sample:type_name -> onebox.faas.vmmd.v1.DatabaseQuerySample
+	353, // 288: onebox.faas.vmmd.v1.DatabaseControlResponse.extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionCatalog
+	349, // 289: onebox.faas.vmmd.v1.DatabaseControlResponse.table_health:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthSample
+	347, // 290: onebox.faas.vmmd.v1.DatabaseControlResponse.autovacuum:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
+	346, // 291: onebox.faas.vmmd.v1.DatabaseControlResponse.sessions:type_name -> onebox.faas.vmmd.v1.DatabaseSessionSample
+	352, // 292: onebox.faas.vmmd.v1.DatabaseExtensionCatalog.installed:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	352, // 293: onebox.faas.vmmd.v1.DatabaseExtensionCatalog.available:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	393, // 294: onebox.faas.vmmd.v1.ManagedPostgresDrainFrame.fenced_at:type_name -> google.protobuf.Timestamp
+	357, // 295: onebox.faas.vmmd.v1.RetireManagedPostgresDrainRequest.frame:type_name -> onebox.faas.vmmd.v1.ManagedPostgresDrainFrame
+	357, // 296: onebox.faas.vmmd.v1.RetireManagedPostgresDrainResponse.frame:type_name -> onebox.faas.vmmd.v1.ManagedPostgresDrainFrame
+	358, // 297: onebox.faas.vmmd.v1.RetireManagedPostgresDrainResponse.proof:type_name -> onebox.faas.vmmd.v1.ManagedPostgresDrainProof
+	393, // 298: onebox.faas.vmmd.v1.RetireDataRepairRehearsalResponse.retired_at:type_name -> google.protobuf.Timestamp
+	10,  // 299: onebox.faas.vmmd.v1.CaptureExecutionTemplateResponse.snapshot:type_name -> onebox.faas.vmmd.v1.SnapshotRef
+	393, // 300: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckRequest.point_in_time:type_name -> google.protobuf.Timestamp
+	393, // 301: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse.backup_completed_at:type_name -> google.protobuf.Timestamp
+	393, // 302: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse.wal_stop_at:type_name -> google.protobuf.Timestamp
+	393, // 303: onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse.recovery_point:type_name -> google.protobuf.Timestamp
+	393, // 304: onebox.faas.vmmd.v1.DatabaseActivitySample.BlockerSession.backend_start:type_name -> google.protobuf.Timestamp
+	393, // 305: onebox.faas.vmmd.v1.DatabaseSessionSample.Session.backend_start:type_name -> google.protobuf.Timestamp
+	393, // 306: onebox.faas.vmmd.v1.DatabaseTableHealthSample.Table.last_vacuum_at:type_name -> google.protobuf.Timestamp
+	393, // 307: onebox.faas.vmmd.v1.DatabaseTableHealthSample.Table.last_analyze_at:type_name -> google.protobuf.Timestamp
+	363, // 308: onebox.faas.vmmd.v1.Vmmd.DataRepairRehearsalIdentity:input_type -> onebox.faas.vmmd.v1.DataRepairRehearsalIdentityRequest
+	365, // 309: onebox.faas.vmmd.v1.Vmmd.RunDataRepairRehearsal:input_type -> onebox.faas.vmmd.v1.DataRepairRehearsalChunk
+	367, // 310: onebox.faas.vmmd.v1.Vmmd.RetireDataRepairRehearsal:input_type -> onebox.faas.vmmd.v1.RetireDataRepairRehearsalRequest
+	26,  // 311: onebox.faas.vmmd.v1.Vmmd.CreateRehearsalColdBoot:input_type -> onebox.faas.vmmd.v1.CreateColdBootRequest
+	12,  // 312: onebox.faas.vmmd.v1.Vmmd.CreateRehearsalFromSnapshot:input_type -> onebox.faas.vmmd.v1.CreateFromSnapshotRequest
+	286, // 313: onebox.faas.vmmd.v1.Vmmd.RuntimeAdmissionIdentity:input_type -> onebox.faas.vmmd.v1.RuntimeAdmissionIdentityRequest
+	289, // 314: onebox.faas.vmmd.v1.Vmmd.CreateAdmittedRuntime:input_type -> onebox.faas.vmmd.v1.CreateAdmittedRuntimeRequest
+	298, // 315: onebox.faas.vmmd.v1.Vmmd.PromoteAdmittedRuntime:input_type -> onebox.faas.vmmd.v1.PromoteAdmittedRuntimeRequest
+	42,  // 316: onebox.faas.vmmd.v1.Vmmd.CaptureAdmittedRuntime:input_type -> onebox.faas.vmmd.v1.CaptureAdmittedRuntimeRequest
+	12,  // 317: onebox.faas.vmmd.v1.Vmmd.CreateFromSnapshot:input_type -> onebox.faas.vmmd.v1.CreateFromSnapshotRequest
+	26,  // 318: onebox.faas.vmmd.v1.Vmmd.CreateColdBoot:input_type -> onebox.faas.vmmd.v1.CreateColdBootRequest
+	15,  // 319: onebox.faas.vmmd.v1.Vmmd.CreateEnvironmentQualification:input_type -> onebox.faas.vmmd.v1.CreateEnvironmentQualificationRequest
+	306, // 320: onebox.faas.vmmd.v1.Vmmd.RestoreEnvironmentQualification:input_type -> onebox.faas.vmmd.v1.RestoreEnvironmentQualificationRequest
+	17,  // 321: onebox.faas.vmmd.v1.Vmmd.RetireEnvironmentQualification:input_type -> onebox.faas.vmmd.v1.RetireEnvironmentQualificationRequest
+	20,  // 322: onebox.faas.vmmd.v1.Vmmd.CaptureEnvironmentQualification:input_type -> onebox.faas.vmmd.v1.CaptureEnvironmentQualificationRequest
+	24,  // 323: onebox.faas.vmmd.v1.Vmmd.RetireEnvironmentQualificationArtifacts:input_type -> onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsRequest
+	27,  // 324: onebox.faas.vmmd.v1.Vmmd.JobColdBoot:input_type -> onebox.faas.vmmd.v1.JobColdBootRequest
+	27,  // 325: onebox.faas.vmmd.v1.Vmmd.JobColdBootHeld:input_type -> onebox.faas.vmmd.v1.JobColdBootRequest
+	30,  // 326: onebox.faas.vmmd.v1.Vmmd.ReleaseJobStart:input_type -> onebox.faas.vmmd.v1.ReleaseJobStartRequest
+	136, // 327: onebox.faas.vmmd.v1.Vmmd.ExecuteExecution:input_type -> onebox.faas.vmmd.v1.ExecuteExecutionRequest
+	136, // 328: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionStream:input_type -> onebox.faas.vmmd.v1.ExecuteExecutionRequest
+	136, // 329: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionFiles:input_type -> onebox.faas.vmmd.v1.ExecuteExecutionRequest
+	155, // 330: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionBrokerStream:input_type -> onebox.faas.vmmd.v1.ExecuteExecutionBrokerRequest
+	159, // 331: onebox.faas.vmmd.v1.Vmmd.RestoreExecution:input_type -> onebox.faas.vmmd.v1.RestoreExecutionRequest
+	374, // 332: onebox.faas.vmmd.v1.Vmmd.CaptureExecutionTemplate:input_type -> onebox.faas.vmmd.v1.CaptureExecutionTemplateRequest
+	376, // 333: onebox.faas.vmmd.v1.Vmmd.DescribeExecutionBase:input_type -> onebox.faas.vmmd.v1.DescribeExecutionBaseRequest
+	142, // 334: onebox.faas.vmmd.v1.Vmmd.RunAgent:input_type -> onebox.faas.vmmd.v1.RunAgentRequest
+	146, // 335: onebox.faas.vmmd.v1.Vmmd.CaptureAgentSnapshot:input_type -> onebox.faas.vmmd.v1.CaptureAgentSnapshotRequest
+	215, // 336: onebox.faas.vmmd.v1.Vmmd.CaptureSandboxSnapshot:input_type -> onebox.faas.vmmd.v1.CaptureSandboxSnapshotRequest
+	183, // 337: onebox.faas.vmmd.v1.Vmmd.RestoreAppTask:input_type -> onebox.faas.vmmd.v1.RestoreAppTaskRequest
+	183, // 338: onebox.faas.vmmd.v1.Vmmd.RestoreRehearsalAppTask:input_type -> onebox.faas.vmmd.v1.RestoreAppTaskRequest
+	185, // 339: onebox.faas.vmmd.v1.Vmmd.ExecuteAppTask:input_type -> onebox.faas.vmmd.v1.ExecuteAppTaskRequest
+	185, // 340: onebox.faas.vmmd.v1.Vmmd.ExecForkCommand:input_type -> onebox.faas.vmmd.v1.ExecuteAppTaskRequest
+	185, // 341: onebox.faas.vmmd.v1.Vmmd.ExecuteAppTaskStream:input_type -> onebox.faas.vmmd.v1.ExecuteAppTaskRequest
+	189, // 342: onebox.faas.vmmd.v1.Vmmd.AttachAppTask:input_type -> onebox.faas.vmmd.v1.AttachAppTaskRequest
+	271, // 343: onebox.faas.vmmd.v1.Vmmd.SandboxCall:input_type -> onebox.faas.vmmd.v1.SandboxCallRequest
+	195, // 344: onebox.faas.vmmd.v1.Vmmd.RunSandbox:input_type -> onebox.faas.vmmd.v1.RunSandboxRequest
+	227, // 345: onebox.faas.vmmd.v1.Vmmd.DeleteSandboxVolume:input_type -> onebox.faas.vmmd.v1.DeleteSandboxVolumeRequest
+	229, // 346: onebox.faas.vmmd.v1.Vmmd.SandboxVolumeRoom:input_type -> onebox.faas.vmmd.v1.SandboxVolumeRoomRequest
+	244, // 347: onebox.faas.vmmd.v1.Vmmd.WriteSandboxVolumeFiles:input_type -> onebox.faas.vmmd.v1.WriteSandboxVolumeFilesRequest
+	231, // 348: onebox.faas.vmmd.v1.Vmmd.CopySandboxCapture:input_type -> onebox.faas.vmmd.v1.CopySandboxCaptureRequest
+	233, // 349: onebox.faas.vmmd.v1.Vmmd.CaptureSandboxMove:input_type -> onebox.faas.vmmd.v1.CaptureSandboxMoveRequest
+	235, // 350: onebox.faas.vmmd.v1.Vmmd.OfferSandboxMove:input_type -> onebox.faas.vmmd.v1.OfferSandboxMoveRequest
+	237, // 351: onebox.faas.vmmd.v1.Vmmd.PullSandboxMove:input_type -> onebox.faas.vmmd.v1.PullSandboxMoveRequest
+	239, // 352: onebox.faas.vmmd.v1.Vmmd.ReadSandboxMove:input_type -> onebox.faas.vmmd.v1.ReadSandboxMoveRequest
+	242, // 353: onebox.faas.vmmd.v1.Vmmd.DropSandboxMove:input_type -> onebox.faas.vmmd.v1.DropSandboxMoveRequest
+	269, // 354: onebox.faas.vmmd.v1.Vmmd.PersistSandboxWorkspace:input_type -> onebox.faas.vmmd.v1.PersistSandboxWorkspaceRequest
+	264, // 355: onebox.faas.vmmd.v1.Vmmd.SaveSandboxBrowserProfile:input_type -> onebox.faas.vmmd.v1.SaveSandboxBrowserProfileRequest
+	266, // 356: onebox.faas.vmmd.v1.Vmmd.SandboxStats:input_type -> onebox.faas.vmmd.v1.SandboxStatsRequest
+	32,  // 357: onebox.faas.vmmd.v1.Vmmd.WaitJobExit:input_type -> onebox.faas.vmmd.v1.WaitJobExitRequest
+	36,  // 358: onebox.faas.vmmd.v1.Vmmd.PauseAndSnapshot:input_type -> onebox.faas.vmmd.v1.PauseAndSnapshotRequest
+	44,  // 359: onebox.faas.vmmd.v1.Vmmd.WarmSnapshot:input_type -> onebox.faas.vmmd.v1.WarmSnapshotRequest
+	175, // 360: onebox.faas.vmmd.v1.Vmmd.ResumeWarmInstance:input_type -> onebox.faas.vmmd.v1.ResumeWarmInstanceRequest
+	369, // 361: onebox.faas.vmmd.v1.Vmmd.RehearseSuspendResume:input_type -> onebox.faas.vmmd.v1.RehearseSuspendResumeRequest
+	177, // 362: onebox.faas.vmmd.v1.Vmmd.FreezeInstance:input_type -> onebox.faas.vmmd.v1.FreezeInstanceRequest
+	181, // 363: onebox.faas.vmmd.v1.Vmmd.ThawInstance:input_type -> onebox.faas.vmmd.v1.ThawInstanceRequest
+	178, // 364: onebox.faas.vmmd.v1.Vmmd.PrimeInstance:input_type -> onebox.faas.vmmd.v1.PrimeInstanceRequest
+	120, // 365: onebox.faas.vmmd.v1.Vmmd.WaitBuilderReady:input_type -> onebox.faas.vmmd.v1.WaitBuilderReadyRequest
+	122, // 366: onebox.faas.vmmd.v1.Vmmd.DeleteWarmSnapshot:input_type -> onebox.faas.vmmd.v1.DeleteWarmSnapshotRequest
+	132, // 367: onebox.faas.vmmd.v1.Vmmd.SnapshotBackingCurrent:input_type -> onebox.faas.vmmd.v1.SnapshotBackingCurrentRequest
+	125, // 368: onebox.faas.vmmd.v1.Vmmd.PrepareAppVolumes:input_type -> onebox.faas.vmmd.v1.PrepareAppVolumesRequest
+	128, // 369: onebox.faas.vmmd.v1.Vmmd.PublishJobVolume:input_type -> onebox.faas.vmmd.v1.PublishJobVolumeRequest
+	130, // 370: onebox.faas.vmmd.v1.Vmmd.DropJobVolume:input_type -> onebox.faas.vmmd.v1.DropJobVolumeRequest
+	134, // 371: onebox.faas.vmmd.v1.Vmmd.RetireNativeRuntimeSnapshotObject:input_type -> onebox.faas.vmmd.v1.RetireNativeRuntimeSnapshotObjectRequest
+	45,  // 372: onebox.faas.vmmd.v1.Vmmd.FrameworkReady:input_type -> onebox.faas.vmmd.v1.FrameworkReadyRequest
+	47,  // 373: onebox.faas.vmmd.v1.Vmmd.Destroy:input_type -> onebox.faas.vmmd.v1.DestroyRequest
+	48,  // 374: onebox.faas.vmmd.v1.Vmmd.GetOperatorRestartGeneration:input_type -> onebox.faas.vmmd.v1.GetOperatorRestartGenerationRequest
+	50,  // 375: onebox.faas.vmmd.v1.Vmmd.ExecuteOperatorRestartDestroy:input_type -> onebox.faas.vmmd.v1.ExecuteOperatorRestartDestroyRequest
+	52,  // 376: onebox.faas.vmmd.v1.Vmmd.ExecuteOperatorPark:input_type -> onebox.faas.vmmd.v1.ExecuteOperatorParkRequest
+	279, // 377: onebox.faas.vmmd.v1.Vmmd.AdoptionReport:input_type -> onebox.faas.vmmd.v1.AdoptionReportRequest
+	281, // 378: onebox.faas.vmmd.v1.Vmmd.AdoptionInventory:input_type -> onebox.faas.vmmd.v1.AdoptionInventoryRequest
+	55,  // 379: onebox.faas.vmmd.v1.Vmmd.StopInstance:input_type -> onebox.faas.vmmd.v1.StopInstanceRequest
+	57,  // 380: onebox.faas.vmmd.v1.Vmmd.Stats:input_type -> onebox.faas.vmmd.v1.StatsRequest
+	371, // 381: onebox.faas.vmmd.v1.Vmmd.InflightRequestTrace:input_type -> onebox.faas.vmmd.v1.InflightRequestTraceRequest
+	62,  // 382: onebox.faas.vmmd.v1.Vmmd.Ping:input_type -> onebox.faas.vmmd.v1.PingRequest
+	65,  // 383: onebox.faas.vmmd.v1.Vmmd.Heartbeat:input_type -> onebox.faas.vmmd.v1.HeartbeatRequest
+	67,  // 384: onebox.faas.vmmd.v1.Vmmd.UpdateEgressAllowlist:input_type -> onebox.faas.vmmd.v1.UpdateEgressAllowlistRequest
+	277, // 385: onebox.faas.vmmd.v1.Vmmd.UpdateAppEgressPolicy:input_type -> onebox.faas.vmmd.v1.UpdateAppEgressPolicyRequest
+	304, // 386: onebox.faas.vmmd.v1.Vmmd.UpdateAdmittedAppEgressPolicy:input_type -> onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyRequest
+	275, // 387: onebox.faas.vmmd.v1.Vmmd.AllowResolvedEgress:input_type -> onebox.faas.vmmd.v1.AllowResolvedEgressRequest
+	69,  // 388: onebox.faas.vmmd.v1.Vmmd.UpdateAppCPULimit:input_type -> onebox.faas.vmmd.v1.UpdateAppCPULimitRequest
+	71,  // 389: onebox.faas.vmmd.v1.Vmmd.CaptureProfile:input_type -> onebox.faas.vmmd.v1.CaptureProfileRequest
+	77,  // 390: onebox.faas.vmmd.v1.Vmmd.UpdateStaticEgressIP:input_type -> onebox.faas.vmmd.v1.UpdateStaticEgressIPRequest
+	74,  // 391: onebox.faas.vmmd.v1.Vmmd.UpdateEgressCircuit:input_type -> onebox.faas.vmmd.v1.UpdateEgressCircuitRequest
+	79,  // 392: onebox.faas.vmmd.v1.Vmmd.UpdatePrivateNetwork:input_type -> onebox.faas.vmmd.v1.UpdatePrivateNetworkRequest
+	161, // 393: onebox.faas.vmmd.v1.Vmmd.ReconcilePrivateNetworkFabric:input_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkFabricRequest
+	165, // 394: onebox.faas.vmmd.v1.Vmmd.ReconcilePrivateNetworkPeerings:input_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest
+	165, // 395: onebox.faas.vmmd.v1.Vmmd.RestrictPrivateNetworkPeerings:input_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsRequest
+	167, // 396: onebox.faas.vmmd.v1.Vmmd.RemovePrivateNetworkFabric:input_type -> onebox.faas.vmmd.v1.RemovePrivateNetworkFabricRequest
+	81,  // 397: onebox.faas.vmmd.v1.Vmmd.SeccompStatus:input_type -> onebox.faas.vmmd.v1.SeccompStatusRequest
+	83,  // 398: onebox.faas.vmmd.v1.Vmmd.Logs:input_type -> onebox.faas.vmmd.v1.LogsRequest
+	101, // 399: onebox.faas.vmmd.v1.Vmmd.ForwardHTTPStream:input_type -> onebox.faas.vmmd.v1.ForwardHTTPStreamRequest
+	117, // 400: onebox.faas.vmmd.v1.Vmmd.ForwardRawStream:input_type -> onebox.faas.vmmd.v1.ForwardRawRequest
+	170, // 401: onebox.faas.vmmd.v1.Vmmd.ForwardTCPStream:input_type -> onebox.faas.vmmd.v1.ForwardTCPRequest
+	301, // 402: onebox.faas.vmmd.v1.Vmmd.ForwardUDPStream:input_type -> onebox.faas.vmmd.v1.ForwardUDPRequest
+	85,  // 403: onebox.faas.vmmd.v1.Vmmd.MountParentExt4ReadOnly:input_type -> onebox.faas.vmmd.v1.MountParentExt4ReadOnlyRequest
+	87,  // 404: onebox.faas.vmmd.v1.Vmmd.MaterializeParentExt4:input_type -> onebox.faas.vmmd.v1.MaterializeParentExt4Request
+	89,  // 405: onebox.faas.vmmd.v1.Vmmd.MaterializeVerifiedParentExt4:input_type -> onebox.faas.vmmd.v1.MaterializeVerifiedParentExt4Request
+	91,  // 406: onebox.faas.vmmd.v1.Vmmd.MaterializeRuntimeScan:input_type -> onebox.faas.vmmd.v1.MaterializeRuntimeScanRequest
+	95,  // 407: onebox.faas.vmmd.v1.Vmmd.UmountParentExt4:input_type -> onebox.faas.vmmd.v1.UmountParentExt4Request
+	97,  // 408: onebox.faas.vmmd.v1.Vmmd.MountOverlayParent:input_type -> onebox.faas.vmmd.v1.MountOverlayParentRequest
+	99,  // 409: onebox.faas.vmmd.v1.Vmmd.UmountOverlayParent:input_type -> onebox.faas.vmmd.v1.UmountOverlayParentRequest
+	106, // 410: onebox.faas.vmmd.v1.Vmmd.PrepareLiveMigration:input_type -> onebox.faas.vmmd.v1.PrepareLiveMigrationRequest
+	108, // 411: onebox.faas.vmmd.v1.Vmmd.AdoptMigratedInstance:input_type -> onebox.faas.vmmd.v1.AdoptMigratedInstanceRequest
+	109, // 412: onebox.faas.vmmd.v1.Vmmd.RetireMigrationAdoption:input_type -> onebox.faas.vmmd.v1.RetireMigrationAdoptionRequest
+	112, // 413: onebox.faas.vmmd.v1.Vmmd.AcknowledgeMigration:input_type -> onebox.faas.vmmd.v1.AcknowledgeMigrationRequest
+	114, // 414: onebox.faas.vmmd.v1.Vmmd.CancelLiveMigration:input_type -> onebox.faas.vmmd.v1.CancelLiveMigrationRequest
+	308, // 415: onebox.faas.vmmd.v1.Vmmd.CreateDatabaseVolume:input_type -> onebox.faas.vmmd.v1.CreateDatabaseVolumeRequest
+	310, // 416: onebox.faas.vmmd.v1.Vmmd.DeleteDatabaseVolume:input_type -> onebox.faas.vmmd.v1.DeleteDatabaseVolumeRequest
+	325, // 417: onebox.faas.vmmd.v1.Vmmd.ListDatabaseVolumes:input_type -> onebox.faas.vmmd.v1.ListDatabaseVolumesRequest
+	323, // 418: onebox.faas.vmmd.v1.Vmmd.GrowDatabaseVolume:input_type -> onebox.faas.vmmd.v1.GrowDatabaseVolumeRequest
+	312, // 419: onebox.faas.vmmd.v1.Vmmd.PruneDatabaseArchive:input_type -> onebox.faas.vmmd.v1.PruneDatabaseArchiveRequest
+	316, // 420: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveBytes:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveBytesRequest
+	314, // 421: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveHold:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveHoldRequest
+	378, // 422: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveRestoreCheck:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckRequest
+	318, // 423: onebox.faas.vmmd.v1.Vmmd.ExportDatabaseVolume:input_type -> onebox.faas.vmmd.v1.ExportDatabaseVolumeRequest
+	319, // 424: onebox.faas.vmmd.v1.Vmmd.ImportDatabaseVolume:input_type -> onebox.faas.vmmd.v1.DatabaseVolumeChunk
+	321, // 425: onebox.faas.vmmd.v1.Vmmd.SyncDatabaseArchive:input_type -> onebox.faas.vmmd.v1.SyncDatabaseArchiveRequest
+	328, // 426: onebox.faas.vmmd.v1.Vmmd.StartDatabase:input_type -> onebox.faas.vmmd.v1.StartDatabaseRequest
+	330, // 427: onebox.faas.vmmd.v1.Vmmd.StopDatabase:input_type -> onebox.faas.vmmd.v1.StopDatabaseRequest
+	337, // 428: onebox.faas.vmmd.v1.Vmmd.DatabaseControl:input_type -> onebox.faas.vmmd.v1.DatabaseControlRequest
+	332, // 429: onebox.faas.vmmd.v1.Vmmd.StreamDatabaseExport:input_type -> onebox.faas.vmmd.v1.DatabaseExportRequest
+	335, // 430: onebox.faas.vmmd.v1.Vmmd.StreamDatabaseArchiveImport:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
+	356, // 431: onebox.faas.vmmd.v1.Vmmd.DatabaseSession:input_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
+	356, // 432: onebox.faas.vmmd.v1.Vmmd.DatabaseReplicaSession:input_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
+	356, // 433: onebox.faas.vmmd.v1.Vmmd.DatabaseReplication:input_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
+	359, // 434: onebox.faas.vmmd.v1.Vmmd.RetireManagedPostgresDrain:input_type -> onebox.faas.vmmd.v1.RetireManagedPostgresDrainRequest
+	361, // 435: onebox.faas.vmmd.v1.Vmmd.ResolveServiceCaller:input_type -> onebox.faas.vmmd.v1.ResolveServiceCallerRequest
+	183, // 436: onebox.faas.vmmd.v1.Vmmd.RestoreManagedServiceProbe:input_type -> onebox.faas.vmmd.v1.RestoreAppTaskRequest
+	364, // 437: onebox.faas.vmmd.v1.Vmmd.DataRepairRehearsalIdentity:output_type -> onebox.faas.vmmd.v1.DataRepairRehearsalIdentityResponse
+	366, // 438: onebox.faas.vmmd.v1.Vmmd.RunDataRepairRehearsal:output_type -> onebox.faas.vmmd.v1.DataRepairRehearsalResult
+	368, // 439: onebox.faas.vmmd.v1.Vmmd.RetireDataRepairRehearsal:output_type -> onebox.faas.vmmd.v1.RetireDataRepairRehearsalResponse
+	11,  // 440: onebox.faas.vmmd.v1.Vmmd.CreateRehearsalColdBoot:output_type -> onebox.faas.vmmd.v1.WakeResponse
+	11,  // 441: onebox.faas.vmmd.v1.Vmmd.CreateRehearsalFromSnapshot:output_type -> onebox.faas.vmmd.v1.WakeResponse
+	287, // 442: onebox.faas.vmmd.v1.Vmmd.RuntimeAdmissionIdentity:output_type -> onebox.faas.vmmd.v1.RuntimeAdmissionIdentityResponse
+	297, // 443: onebox.faas.vmmd.v1.Vmmd.CreateAdmittedRuntime:output_type -> onebox.faas.vmmd.v1.CreateAdmittedRuntimeResponse
+	299, // 444: onebox.faas.vmmd.v1.Vmmd.PromoteAdmittedRuntime:output_type -> onebox.faas.vmmd.v1.PromoteAdmittedRuntimeResponse
+	43,  // 445: onebox.faas.vmmd.v1.Vmmd.CaptureAdmittedRuntime:output_type -> onebox.faas.vmmd.v1.CaptureAdmittedRuntimeResponse
+	11,  // 446: onebox.faas.vmmd.v1.Vmmd.CreateFromSnapshot:output_type -> onebox.faas.vmmd.v1.WakeResponse
+	11,  // 447: onebox.faas.vmmd.v1.Vmmd.CreateColdBoot:output_type -> onebox.faas.vmmd.v1.WakeResponse
+	16,  // 448: onebox.faas.vmmd.v1.Vmmd.CreateEnvironmentQualification:output_type -> onebox.faas.vmmd.v1.CreateEnvironmentQualificationResponse
+	307, // 449: onebox.faas.vmmd.v1.Vmmd.RestoreEnvironmentQualification:output_type -> onebox.faas.vmmd.v1.RestoreEnvironmentQualificationResponse
+	19,  // 450: onebox.faas.vmmd.v1.Vmmd.RetireEnvironmentQualification:output_type -> onebox.faas.vmmd.v1.RetireEnvironmentQualificationResponse
+	22,  // 451: onebox.faas.vmmd.v1.Vmmd.CaptureEnvironmentQualification:output_type -> onebox.faas.vmmd.v1.CaptureEnvironmentQualificationResponse
+	25,  // 452: onebox.faas.vmmd.v1.Vmmd.RetireEnvironmentQualificationArtifacts:output_type -> onebox.faas.vmmd.v1.RetireEnvironmentQualificationArtifactsResponse
+	29,  // 453: onebox.faas.vmmd.v1.Vmmd.JobColdBoot:output_type -> onebox.faas.vmmd.v1.JobColdBootResponse
+	29,  // 454: onebox.faas.vmmd.v1.Vmmd.JobColdBootHeld:output_type -> onebox.faas.vmmd.v1.JobColdBootResponse
+	31,  // 455: onebox.faas.vmmd.v1.Vmmd.ReleaseJobStart:output_type -> onebox.faas.vmmd.v1.ReleaseJobStartResponse
+	139, // 456: onebox.faas.vmmd.v1.Vmmd.ExecuteExecution:output_type -> onebox.faas.vmmd.v1.ExecuteExecutionResponse
+	140, // 457: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionStream:output_type -> onebox.faas.vmmd.v1.ExecuteExecutionEvent
+	140, // 458: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionFiles:output_type -> onebox.faas.vmmd.v1.ExecuteExecutionEvent
+	156, // 459: onebox.faas.vmmd.v1.Vmmd.ExecuteExecutionBrokerStream:output_type -> onebox.faas.vmmd.v1.ExecuteExecutionBrokerEvent
+	160, // 460: onebox.faas.vmmd.v1.Vmmd.RestoreExecution:output_type -> onebox.faas.vmmd.v1.RestoreExecutionResponse
+	375, // 461: onebox.faas.vmmd.v1.Vmmd.CaptureExecutionTemplate:output_type -> onebox.faas.vmmd.v1.CaptureExecutionTemplateResponse
+	377, // 462: onebox.faas.vmmd.v1.Vmmd.DescribeExecutionBase:output_type -> onebox.faas.vmmd.v1.DescribeExecutionBaseResponse
+	150, // 463: onebox.faas.vmmd.v1.Vmmd.RunAgent:output_type -> onebox.faas.vmmd.v1.RunAgentEvent
+	147, // 464: onebox.faas.vmmd.v1.Vmmd.CaptureAgentSnapshot:output_type -> onebox.faas.vmmd.v1.CaptureAgentSnapshotResponse
+	147, // 465: onebox.faas.vmmd.v1.Vmmd.CaptureSandboxSnapshot:output_type -> onebox.faas.vmmd.v1.CaptureAgentSnapshotResponse
+	184, // 466: onebox.faas.vmmd.v1.Vmmd.RestoreAppTask:output_type -> onebox.faas.vmmd.v1.RestoreAppTaskResponse
+	184, // 467: onebox.faas.vmmd.v1.Vmmd.RestoreRehearsalAppTask:output_type -> onebox.faas.vmmd.v1.RestoreAppTaskResponse
+	186, // 468: onebox.faas.vmmd.v1.Vmmd.ExecuteAppTask:output_type -> onebox.faas.vmmd.v1.ExecuteAppTaskResponse
+	186, // 469: onebox.faas.vmmd.v1.Vmmd.ExecForkCommand:output_type -> onebox.faas.vmmd.v1.ExecuteAppTaskResponse
+	187, // 470: onebox.faas.vmmd.v1.Vmmd.ExecuteAppTaskStream:output_type -> onebox.faas.vmmd.v1.ExecuteAppTaskEvent
+	193, // 471: onebox.faas.vmmd.v1.Vmmd.AttachAppTask:output_type -> onebox.faas.vmmd.v1.AttachAppTaskEvent
+	274, // 472: onebox.faas.vmmd.v1.Vmmd.SandboxCall:output_type -> onebox.faas.vmmd.v1.SandboxCallEvent
+	218, // 473: onebox.faas.vmmd.v1.Vmmd.RunSandbox:output_type -> onebox.faas.vmmd.v1.RunSandboxEvent
+	228, // 474: onebox.faas.vmmd.v1.Vmmd.DeleteSandboxVolume:output_type -> onebox.faas.vmmd.v1.DeleteSandboxVolumeResponse
+	230, // 475: onebox.faas.vmmd.v1.Vmmd.SandboxVolumeRoom:output_type -> onebox.faas.vmmd.v1.SandboxVolumeRoomResponse
+	246, // 476: onebox.faas.vmmd.v1.Vmmd.WriteSandboxVolumeFiles:output_type -> onebox.faas.vmmd.v1.WriteSandboxVolumeFilesResponse
+	232, // 477: onebox.faas.vmmd.v1.Vmmd.CopySandboxCapture:output_type -> onebox.faas.vmmd.v1.CopySandboxCaptureResponse
+	234, // 478: onebox.faas.vmmd.v1.Vmmd.CaptureSandboxMove:output_type -> onebox.faas.vmmd.v1.CaptureSandboxMoveResponse
+	236, // 479: onebox.faas.vmmd.v1.Vmmd.OfferSandboxMove:output_type -> onebox.faas.vmmd.v1.OfferSandboxMoveResponse
+	238, // 480: onebox.faas.vmmd.v1.Vmmd.PullSandboxMove:output_type -> onebox.faas.vmmd.v1.PullSandboxMoveResponse
+	240, // 481: onebox.faas.vmmd.v1.Vmmd.ReadSandboxMove:output_type -> onebox.faas.vmmd.v1.ReadSandboxMoveResponse
+	243, // 482: onebox.faas.vmmd.v1.Vmmd.DropSandboxMove:output_type -> onebox.faas.vmmd.v1.DropSandboxMoveResponse
+	270, // 483: onebox.faas.vmmd.v1.Vmmd.PersistSandboxWorkspace:output_type -> onebox.faas.vmmd.v1.PersistSandboxWorkspaceResponse
+	265, // 484: onebox.faas.vmmd.v1.Vmmd.SaveSandboxBrowserProfile:output_type -> onebox.faas.vmmd.v1.SaveSandboxBrowserProfileResponse
+	268, // 485: onebox.faas.vmmd.v1.Vmmd.SandboxStats:output_type -> onebox.faas.vmmd.v1.SandboxStatsResponse
+	33,  // 486: onebox.faas.vmmd.v1.Vmmd.WaitJobExit:output_type -> onebox.faas.vmmd.v1.JobExitResponse
+	37,  // 487: onebox.faas.vmmd.v1.Vmmd.PauseAndSnapshot:output_type -> onebox.faas.vmmd.v1.SnapshotResponse
+	37,  // 488: onebox.faas.vmmd.v1.Vmmd.WarmSnapshot:output_type -> onebox.faas.vmmd.v1.SnapshotResponse
+	176, // 489: onebox.faas.vmmd.v1.Vmmd.ResumeWarmInstance:output_type -> onebox.faas.vmmd.v1.ResumeWarmInstanceResponse
+	370, // 490: onebox.faas.vmmd.v1.Vmmd.RehearseSuspendResume:output_type -> onebox.faas.vmmd.v1.RehearseSuspendResumeResponse
+	180, // 491: onebox.faas.vmmd.v1.Vmmd.FreezeInstance:output_type -> onebox.faas.vmmd.v1.FreezeInstanceResponse
+	182, // 492: onebox.faas.vmmd.v1.Vmmd.ThawInstance:output_type -> onebox.faas.vmmd.v1.ThawInstanceResponse
+	179, // 493: onebox.faas.vmmd.v1.Vmmd.PrimeInstance:output_type -> onebox.faas.vmmd.v1.PrimeInstanceResponse
+	121, // 494: onebox.faas.vmmd.v1.Vmmd.WaitBuilderReady:output_type -> onebox.faas.vmmd.v1.WaitBuilderReadyResponse
+	123, // 495: onebox.faas.vmmd.v1.Vmmd.DeleteWarmSnapshot:output_type -> onebox.faas.vmmd.v1.DeleteWarmSnapshotResponse
+	133, // 496: onebox.faas.vmmd.v1.Vmmd.SnapshotBackingCurrent:output_type -> onebox.faas.vmmd.v1.SnapshotBackingCurrentResponse
+	126, // 497: onebox.faas.vmmd.v1.Vmmd.PrepareAppVolumes:output_type -> onebox.faas.vmmd.v1.PrepareAppVolumesResponse
+	129, // 498: onebox.faas.vmmd.v1.Vmmd.PublishJobVolume:output_type -> onebox.faas.vmmd.v1.PublishJobVolumeResponse
+	131, // 499: onebox.faas.vmmd.v1.Vmmd.DropJobVolume:output_type -> onebox.faas.vmmd.v1.DropJobVolumeResponse
+	135, // 500: onebox.faas.vmmd.v1.Vmmd.RetireNativeRuntimeSnapshotObject:output_type -> onebox.faas.vmmd.v1.RetireNativeRuntimeSnapshotObjectResponse
+	46,  // 501: onebox.faas.vmmd.v1.Vmmd.FrameworkReady:output_type -> onebox.faas.vmmd.v1.FrameworkReadyResponse
+	54,  // 502: onebox.faas.vmmd.v1.Vmmd.Destroy:output_type -> onebox.faas.vmmd.v1.DestroyResponse
+	49,  // 503: onebox.faas.vmmd.v1.Vmmd.GetOperatorRestartGeneration:output_type -> onebox.faas.vmmd.v1.GetOperatorRestartGenerationResponse
+	51,  // 504: onebox.faas.vmmd.v1.Vmmd.ExecuteOperatorRestartDestroy:output_type -> onebox.faas.vmmd.v1.ExecuteOperatorRestartDestroyResponse
+	53,  // 505: onebox.faas.vmmd.v1.Vmmd.ExecuteOperatorPark:output_type -> onebox.faas.vmmd.v1.ExecuteOperatorParkResponse
+	280, // 506: onebox.faas.vmmd.v1.Vmmd.AdoptionReport:output_type -> onebox.faas.vmmd.v1.AdoptionReportResponse
+	282, // 507: onebox.faas.vmmd.v1.Vmmd.AdoptionInventory:output_type -> onebox.faas.vmmd.v1.AdoptionInventoryResponse
+	56,  // 508: onebox.faas.vmmd.v1.Vmmd.StopInstance:output_type -> onebox.faas.vmmd.v1.StopInstanceResponse
+	58,  // 509: onebox.faas.vmmd.v1.Vmmd.Stats:output_type -> onebox.faas.vmmd.v1.StatsResponse
+	372, // 510: onebox.faas.vmmd.v1.Vmmd.InflightRequestTrace:output_type -> onebox.faas.vmmd.v1.InflightRequestTraceResponse
+	63,  // 511: onebox.faas.vmmd.v1.Vmmd.Ping:output_type -> onebox.faas.vmmd.v1.PingResponse
+	66,  // 512: onebox.faas.vmmd.v1.Vmmd.Heartbeat:output_type -> onebox.faas.vmmd.v1.HeartbeatResponse
+	68,  // 513: onebox.faas.vmmd.v1.Vmmd.UpdateEgressAllowlist:output_type -> onebox.faas.vmmd.v1.UpdateEgressAllowlistAck
+	278, // 514: onebox.faas.vmmd.v1.Vmmd.UpdateAppEgressPolicy:output_type -> onebox.faas.vmmd.v1.UpdateAppEgressPolicyAck
+	305, // 515: onebox.faas.vmmd.v1.Vmmd.UpdateAdmittedAppEgressPolicy:output_type -> onebox.faas.vmmd.v1.UpdateAdmittedAppEgressPolicyAck
+	276, // 516: onebox.faas.vmmd.v1.Vmmd.AllowResolvedEgress:output_type -> onebox.faas.vmmd.v1.AllowResolvedEgressAck
+	70,  // 517: onebox.faas.vmmd.v1.Vmmd.UpdateAppCPULimit:output_type -> onebox.faas.vmmd.v1.UpdateAppCPULimitAck
+	73,  // 518: onebox.faas.vmmd.v1.Vmmd.CaptureProfile:output_type -> onebox.faas.vmmd.v1.CaptureProfileResponse
+	78,  // 519: onebox.faas.vmmd.v1.Vmmd.UpdateStaticEgressIP:output_type -> onebox.faas.vmmd.v1.UpdateStaticEgressIPAck
+	76,  // 520: onebox.faas.vmmd.v1.Vmmd.UpdateEgressCircuit:output_type -> onebox.faas.vmmd.v1.UpdateEgressCircuitAck
+	80,  // 521: onebox.faas.vmmd.v1.Vmmd.UpdatePrivateNetwork:output_type -> onebox.faas.vmmd.v1.UpdatePrivateNetworkAck
+	162, // 522: onebox.faas.vmmd.v1.Vmmd.ReconcilePrivateNetworkFabric:output_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkFabricAck
+	166, // 523: onebox.faas.vmmd.v1.Vmmd.ReconcilePrivateNetworkPeerings:output_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsAck
+	166, // 524: onebox.faas.vmmd.v1.Vmmd.RestrictPrivateNetworkPeerings:output_type -> onebox.faas.vmmd.v1.ReconcilePrivateNetworkPeeringsAck
+	168, // 525: onebox.faas.vmmd.v1.Vmmd.RemovePrivateNetworkFabric:output_type -> onebox.faas.vmmd.v1.RemovePrivateNetworkFabricAck
+	82,  // 526: onebox.faas.vmmd.v1.Vmmd.SeccompStatus:output_type -> onebox.faas.vmmd.v1.SeccompStatusResponse
+	84,  // 527: onebox.faas.vmmd.v1.Vmmd.Logs:output_type -> onebox.faas.vmmd.v1.LogsResponse
+	104, // 528: onebox.faas.vmmd.v1.Vmmd.ForwardHTTPStream:output_type -> onebox.faas.vmmd.v1.ForwardHTTPStreamResponse
+	119, // 529: onebox.faas.vmmd.v1.Vmmd.ForwardRawStream:output_type -> onebox.faas.vmmd.v1.ForwardRawResponse
+	172, // 530: onebox.faas.vmmd.v1.Vmmd.ForwardTCPStream:output_type -> onebox.faas.vmmd.v1.ForwardTCPResponse
+	303, // 531: onebox.faas.vmmd.v1.Vmmd.ForwardUDPStream:output_type -> onebox.faas.vmmd.v1.ForwardUDPResponse
+	86,  // 532: onebox.faas.vmmd.v1.Vmmd.MountParentExt4ReadOnly:output_type -> onebox.faas.vmmd.v1.MountParentExt4ReadOnlyResponse
+	88,  // 533: onebox.faas.vmmd.v1.Vmmd.MaterializeParentExt4:output_type -> onebox.faas.vmmd.v1.MaterializeParentExt4Response
+	90,  // 534: onebox.faas.vmmd.v1.Vmmd.MaterializeVerifiedParentExt4:output_type -> onebox.faas.vmmd.v1.MaterializeVerifiedParentExt4Response
+	94,  // 535: onebox.faas.vmmd.v1.Vmmd.MaterializeRuntimeScan:output_type -> onebox.faas.vmmd.v1.MaterializeRuntimeScanResponse
+	96,  // 536: onebox.faas.vmmd.v1.Vmmd.UmountParentExt4:output_type -> onebox.faas.vmmd.v1.UmountParentExt4Response
+	98,  // 537: onebox.faas.vmmd.v1.Vmmd.MountOverlayParent:output_type -> onebox.faas.vmmd.v1.MountOverlayParentResponse
+	100, // 538: onebox.faas.vmmd.v1.Vmmd.UmountOverlayParent:output_type -> onebox.faas.vmmd.v1.UmountOverlayParentResponse
+	107, // 539: onebox.faas.vmmd.v1.Vmmd.PrepareLiveMigration:output_type -> onebox.faas.vmmd.v1.PrepareLiveMigrationResponse
+	111, // 540: onebox.faas.vmmd.v1.Vmmd.AdoptMigratedInstance:output_type -> onebox.faas.vmmd.v1.AdoptMigratedInstanceResponse
+	110, // 541: onebox.faas.vmmd.v1.Vmmd.RetireMigrationAdoption:output_type -> onebox.faas.vmmd.v1.RetireMigrationAdoptionResponse
+	113, // 542: onebox.faas.vmmd.v1.Vmmd.AcknowledgeMigration:output_type -> onebox.faas.vmmd.v1.AcknowledgeMigrationResponse
+	115, // 543: onebox.faas.vmmd.v1.Vmmd.CancelLiveMigration:output_type -> onebox.faas.vmmd.v1.CancelLiveMigrationResponse
+	309, // 544: onebox.faas.vmmd.v1.Vmmd.CreateDatabaseVolume:output_type -> onebox.faas.vmmd.v1.CreateDatabaseVolumeResponse
+	311, // 545: onebox.faas.vmmd.v1.Vmmd.DeleteDatabaseVolume:output_type -> onebox.faas.vmmd.v1.DeleteDatabaseVolumeResponse
+	326, // 546: onebox.faas.vmmd.v1.Vmmd.ListDatabaseVolumes:output_type -> onebox.faas.vmmd.v1.ListDatabaseVolumesResponse
+	324, // 547: onebox.faas.vmmd.v1.Vmmd.GrowDatabaseVolume:output_type -> onebox.faas.vmmd.v1.GrowDatabaseVolumeResponse
+	313, // 548: onebox.faas.vmmd.v1.Vmmd.PruneDatabaseArchive:output_type -> onebox.faas.vmmd.v1.PruneDatabaseArchiveResponse
+	317, // 549: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveBytes:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveBytesResponse
+	315, // 550: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveHold:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveHoldResponse
+	379, // 551: onebox.faas.vmmd.v1.Vmmd.DatabaseArchiveRestoreCheck:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveRestoreCheckResponse
+	319, // 552: onebox.faas.vmmd.v1.Vmmd.ExportDatabaseVolume:output_type -> onebox.faas.vmmd.v1.DatabaseVolumeChunk
+	320, // 553: onebox.faas.vmmd.v1.Vmmd.ImportDatabaseVolume:output_type -> onebox.faas.vmmd.v1.ImportDatabaseVolumeResponse
+	322, // 554: onebox.faas.vmmd.v1.Vmmd.SyncDatabaseArchive:output_type -> onebox.faas.vmmd.v1.SyncDatabaseArchiveResponse
+	329, // 555: onebox.faas.vmmd.v1.Vmmd.StartDatabase:output_type -> onebox.faas.vmmd.v1.StartDatabaseResponse
+	331, // 556: onebox.faas.vmmd.v1.Vmmd.StopDatabase:output_type -> onebox.faas.vmmd.v1.StopDatabaseResponse
+	351, // 557: onebox.faas.vmmd.v1.Vmmd.DatabaseControl:output_type -> onebox.faas.vmmd.v1.DatabaseControlResponse
+	333, // 558: onebox.faas.vmmd.v1.Vmmd.StreamDatabaseExport:output_type -> onebox.faas.vmmd.v1.DatabaseExportFrame
+	336, // 559: onebox.faas.vmmd.v1.Vmmd.StreamDatabaseArchiveImport:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
+	356, // 560: onebox.faas.vmmd.v1.Vmmd.DatabaseSession:output_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
+	356, // 561: onebox.faas.vmmd.v1.Vmmd.DatabaseReplicaSession:output_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
+	356, // 562: onebox.faas.vmmd.v1.Vmmd.DatabaseReplication:output_type -> onebox.faas.vmmd.v1.DatabaseSessionFrame
+	360, // 563: onebox.faas.vmmd.v1.Vmmd.RetireManagedPostgresDrain:output_type -> onebox.faas.vmmd.v1.RetireManagedPostgresDrainResponse
+	362, // 564: onebox.faas.vmmd.v1.Vmmd.ResolveServiceCaller:output_type -> onebox.faas.vmmd.v1.ResolveServiceCallerResponse
+	184, // 565: onebox.faas.vmmd.v1.Vmmd.RestoreManagedServiceProbe:output_type -> onebox.faas.vmmd.v1.RestoreAppTaskResponse
+	437, // [437:566] is the sub-list for method output_type
+	308, // [308:437] is the sub-list for method input_type
+	308, // [308:308] is the sub-list for extension type_name
+	308, // [308:308] is the sub-list for extension extendee
+	0,   // [0:308] is the sub-list for field type_name
 }
 
 func init() { file_onebox_faas_vmmd_v1_vmmd_proto_init() }
@@ -33931,40 +34845,40 @@ func file_onebox_faas_vmmd_v1_vmmd_proto_init() {
 		(*RunSandboxEvent_NetworkApplied)(nil),
 		(*RunSandboxEvent_Traffic)(nil),
 	}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[247].OneofWrappers = []any{}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[256].OneofWrappers = []any{
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[258].OneofWrappers = []any{}
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[267].OneofWrappers = []any{
 		(*SandboxCallRequest_Start)(nil),
 		(*SandboxCallRequest_Frame)(nil),
 	}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[274].OneofWrappers = []any{
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[285].OneofWrappers = []any{
 		(*CreateAdmittedRuntimeRequest_ColdBoot)(nil),
 		(*CreateAdmittedRuntimeRequest_Restore)(nil),
 	}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[286].OneofWrappers = []any{
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[297].OneofWrappers = []any{
 		(*ForwardUDPRequest_Init)(nil),
 		(*ForwardUDPRequest_Datagram)(nil),
 	}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[288].OneofWrappers = []any{
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[299].OneofWrappers = []any{
 		(*ForwardUDPResponse_Init)(nil),
 		(*ForwardUDPResponse_Datagram)(nil),
 	}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[318].OneofWrappers = []any{
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[329].OneofWrappers = []any{
 		(*DatabaseExportFrame_Dump)(nil),
 		(*DatabaseExportFrame_Source)(nil),
 	}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[320].OneofWrappers = []any{
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[331].OneofWrappers = []any{
 		(*DatabaseArchiveImportFrame_Target)(nil),
 		(*DatabaseArchiveImportFrame_Dump)(nil),
 	}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[340].OneofWrappers = []any{}
-	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[371].OneofWrappers = []any{}
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[351].OneofWrappers = []any{}
+	file_onebox_faas_vmmd_v1_vmmd_proto_msgTypes[382].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc), len(file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   375,
+			NumEnums:      4,
+			NumMessages:   386,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

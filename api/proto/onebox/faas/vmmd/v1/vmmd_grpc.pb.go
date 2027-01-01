@@ -65,6 +65,11 @@ const (
 	Vmmd_SandboxVolumeRoom_FullMethodName                       = "/onebox.faas.vmmd.v1.Vmmd/SandboxVolumeRoom"
 	Vmmd_WriteSandboxVolumeFiles_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/WriteSandboxVolumeFiles"
 	Vmmd_CopySandboxCapture_FullMethodName                      = "/onebox.faas.vmmd.v1.Vmmd/CopySandboxCapture"
+	Vmmd_CaptureSandboxMove_FullMethodName                      = "/onebox.faas.vmmd.v1.Vmmd/CaptureSandboxMove"
+	Vmmd_OfferSandboxMove_FullMethodName                        = "/onebox.faas.vmmd.v1.Vmmd/OfferSandboxMove"
+	Vmmd_PullSandboxMove_FullMethodName                         = "/onebox.faas.vmmd.v1.Vmmd/PullSandboxMove"
+	Vmmd_ReadSandboxMove_FullMethodName                         = "/onebox.faas.vmmd.v1.Vmmd/ReadSandboxMove"
+	Vmmd_DropSandboxMove_FullMethodName                         = "/onebox.faas.vmmd.v1.Vmmd/DropSandboxMove"
 	Vmmd_PersistSandboxWorkspace_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/PersistSandboxWorkspace"
 	Vmmd_SaveSandboxBrowserProfile_FullMethodName               = "/onebox.faas.vmmd.v1.Vmmd/SaveSandboxBrowserProfile"
 	Vmmd_SandboxStats_FullMethodName                            = "/onebox.faas.vmmd.v1.Vmmd/SandboxStats"
@@ -302,6 +307,27 @@ type VmmdClient interface {
 	// this node's cache, starting no VM, so a later start from it reads local
 	// files (ADR-20261218142233 §8). It waits while the node copies others.
 	CopySandboxCapture(ctx context.Context, in *CopySandboxCaptureRequest, opts ...grpc.CallOption) (*CopySandboxCaptureResponse, error)
+	// A live move (ADR-20270101150000) carries a running session to another
+	// node straight from this one. schedd drives it: CaptureSandboxMove takes a
+	// round on the session's node while it keeps running, PullSandboxMove has
+	// the next node fetch what changed since the round before, and once
+	// the session has paused OfferSandboxMove and a final pull carry its pause
+	// capture. A vmmd without them answers Unimplemented, and the session is
+	// evacuated through the shared store.
+	//
+	// CaptureSandboxMove captures a running session for target_node to pull.
+	// FailedPrecondition: this session cannot move live, or not now.
+	CaptureSandboxMove(ctx context.Context, in *CaptureSandboxMoveRequest, opts ...grpc.CallOption) (*CaptureSandboxMoveResponse, error)
+	// OfferSandboxMove lets target_node read one pause capture this node holds.
+	OfferSandboxMove(ctx context.Context, in *OfferSandboxMoveRequest, opts ...grpc.CallOption) (*OfferSandboxMoveResponse, error)
+	// PullSandboxMove fetches a round or a pause capture from source_node.
+	PullSandboxMove(ctx context.Context, in *PullSandboxMoveRequest, opts ...grpc.CallOption) (*PullSandboxMoveResponse, error)
+	// ReadSandboxMove serves one object of a round or an offered capture to the
+	// one node schedd named for it, by its certificate.
+	ReadSandboxMove(ctx context.Context, in *ReadSandboxMoveRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadSandboxMoveResponse], error)
+	// DropSandboxMove deletes a move's rounds and ends its offers. Rounds
+	// nobody drops are deleted after SandboxMoveRoundTTLSec.
+	DropSandboxMove(ctx context.Context, in *DropSandboxMoveRequest, opts ...grpc.CallOption) (*DropSandboxMoveResponse, error)
 	// PersistSandboxWorkspace archives a session's workspace to the artifact
 	// store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
 	// RunSandbox stream, for a reservation within the account's snapshot
@@ -1339,6 +1365,65 @@ func (c *vmmdClient) CopySandboxCapture(ctx context.Context, in *CopySandboxCapt
 	return out, nil
 }
 
+func (c *vmmdClient) CaptureSandboxMove(ctx context.Context, in *CaptureSandboxMoveRequest, opts ...grpc.CallOption) (*CaptureSandboxMoveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CaptureSandboxMoveResponse)
+	err := c.cc.Invoke(ctx, Vmmd_CaptureSandboxMove_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) OfferSandboxMove(ctx context.Context, in *OfferSandboxMoveRequest, opts ...grpc.CallOption) (*OfferSandboxMoveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OfferSandboxMoveResponse)
+	err := c.cc.Invoke(ctx, Vmmd_OfferSandboxMove_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) PullSandboxMove(ctx context.Context, in *PullSandboxMoveRequest, opts ...grpc.CallOption) (*PullSandboxMoveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PullSandboxMoveResponse)
+	err := c.cc.Invoke(ctx, Vmmd_PullSandboxMove_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) ReadSandboxMove(ctx context.Context, in *ReadSandboxMoveRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadSandboxMoveResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[9], Vmmd_ReadSandboxMove_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReadSandboxMoveRequest, ReadSandboxMoveResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Vmmd_ReadSandboxMoveClient = grpc.ServerStreamingClient[ReadSandboxMoveResponse]
+
+func (c *vmmdClient) DropSandboxMove(ctx context.Context, in *DropSandboxMoveRequest, opts ...grpc.CallOption) (*DropSandboxMoveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DropSandboxMoveResponse)
+	err := c.cc.Invoke(ctx, Vmmd_DropSandboxMove_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *vmmdClient) PersistSandboxWorkspace(ctx context.Context, in *PersistSandboxWorkspaceRequest, opts ...grpc.CallOption) (*PersistSandboxWorkspaceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PersistSandboxWorkspaceResponse)
@@ -1781,7 +1866,7 @@ func (c *vmmdClient) SeccompStatus(ctx context.Context, in *SeccompStatusRequest
 
 func (c *vmmdClient) Logs(ctx context.Context, in *LogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[LogsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[9], Vmmd_Logs_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[10], Vmmd_Logs_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1800,7 +1885,7 @@ type Vmmd_LogsClient = grpc.ServerStreamingClient[LogsResponse]
 
 func (c *vmmdClient) ForwardHTTPStream(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ForwardHTTPStreamRequest, ForwardHTTPStreamResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[10], Vmmd_ForwardHTTPStream_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[11], Vmmd_ForwardHTTPStream_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1813,7 +1898,7 @@ type Vmmd_ForwardHTTPStreamClient = grpc.BidiStreamingClient[ForwardHTTPStreamRe
 
 func (c *vmmdClient) ForwardRawStream(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ForwardRawRequest, ForwardRawResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[11], Vmmd_ForwardRawStream_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[12], Vmmd_ForwardRawStream_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1826,7 +1911,7 @@ type Vmmd_ForwardRawStreamClient = grpc.BidiStreamingClient[ForwardRawRequest, F
 
 func (c *vmmdClient) ForwardTCPStream(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ForwardTCPRequest, ForwardTCPResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[12], Vmmd_ForwardTCPStream_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[13], Vmmd_ForwardTCPStream_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1839,7 +1924,7 @@ type Vmmd_ForwardTCPStreamClient = grpc.BidiStreamingClient[ForwardTCPRequest, F
 
 func (c *vmmdClient) ForwardUDPStream(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ForwardUDPRequest, ForwardUDPResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[13], Vmmd_ForwardUDPStream_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[14], Vmmd_ForwardUDPStream_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2052,7 +2137,7 @@ func (c *vmmdClient) DatabaseArchiveRestoreCheck(ctx context.Context, in *Databa
 
 func (c *vmmdClient) ExportDatabaseVolume(ctx context.Context, in *ExportDatabaseVolumeRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DatabaseVolumeChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[14], Vmmd_ExportDatabaseVolume_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[15], Vmmd_ExportDatabaseVolume_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2071,7 +2156,7 @@ type Vmmd_ExportDatabaseVolumeClient = grpc.ServerStreamingClient[DatabaseVolume
 
 func (c *vmmdClient) ImportDatabaseVolume(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[DatabaseVolumeChunk, ImportDatabaseVolumeResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[15], Vmmd_ImportDatabaseVolume_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[16], Vmmd_ImportDatabaseVolume_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2124,7 +2209,7 @@ func (c *vmmdClient) DatabaseControl(ctx context.Context, in *DatabaseControlReq
 
 func (c *vmmdClient) StreamDatabaseExport(ctx context.Context, in *DatabaseExportRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DatabaseExportFrame], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[16], Vmmd_StreamDatabaseExport_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[17], Vmmd_StreamDatabaseExport_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2143,7 +2228,7 @@ type Vmmd_StreamDatabaseExportClient = grpc.ServerStreamingClient[DatabaseExport
 
 func (c *vmmdClient) StreamDatabaseArchiveImport(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DatabaseArchiveImportFrame, DatabaseArchiveImportProgress], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[17], Vmmd_StreamDatabaseArchiveImport_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[18], Vmmd_StreamDatabaseArchiveImport_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2156,7 +2241,7 @@ type Vmmd_StreamDatabaseArchiveImportClient = grpc.BidiStreamingClient[DatabaseA
 
 func (c *vmmdClient) DatabaseSession(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DatabaseSessionFrame, DatabaseSessionFrame], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[18], Vmmd_DatabaseSession_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[19], Vmmd_DatabaseSession_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2169,7 +2254,7 @@ type Vmmd_DatabaseSessionClient = grpc.BidiStreamingClient[DatabaseSessionFrame,
 
 func (c *vmmdClient) DatabaseReplicaSession(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DatabaseSessionFrame, DatabaseSessionFrame], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[19], Vmmd_DatabaseReplicaSession_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[20], Vmmd_DatabaseReplicaSession_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2182,7 +2267,7 @@ type Vmmd_DatabaseReplicaSessionClient = grpc.BidiStreamingClient[DatabaseSessio
 
 func (c *vmmdClient) DatabaseReplication(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DatabaseSessionFrame, DatabaseSessionFrame], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[20], Vmmd_DatabaseReplication_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[21], Vmmd_DatabaseReplication_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2375,6 +2460,27 @@ type VmmdServer interface {
 	// this node's cache, starting no VM, so a later start from it reads local
 	// files (ADR-20261218142233 §8). It waits while the node copies others.
 	CopySandboxCapture(context.Context, *CopySandboxCaptureRequest) (*CopySandboxCaptureResponse, error)
+	// A live move (ADR-20270101150000) carries a running session to another
+	// node straight from this one. schedd drives it: CaptureSandboxMove takes a
+	// round on the session's node while it keeps running, PullSandboxMove has
+	// the next node fetch what changed since the round before, and once
+	// the session has paused OfferSandboxMove and a final pull carry its pause
+	// capture. A vmmd without them answers Unimplemented, and the session is
+	// evacuated through the shared store.
+	//
+	// CaptureSandboxMove captures a running session for target_node to pull.
+	// FailedPrecondition: this session cannot move live, or not now.
+	CaptureSandboxMove(context.Context, *CaptureSandboxMoveRequest) (*CaptureSandboxMoveResponse, error)
+	// OfferSandboxMove lets target_node read one pause capture this node holds.
+	OfferSandboxMove(context.Context, *OfferSandboxMoveRequest) (*OfferSandboxMoveResponse, error)
+	// PullSandboxMove fetches a round or a pause capture from source_node.
+	PullSandboxMove(context.Context, *PullSandboxMoveRequest) (*PullSandboxMoveResponse, error)
+	// ReadSandboxMove serves one object of a round or an offered capture to the
+	// one node schedd named for it, by its certificate.
+	ReadSandboxMove(*ReadSandboxMoveRequest, grpc.ServerStreamingServer[ReadSandboxMoveResponse]) error
+	// DropSandboxMove deletes a move's rounds and ends its offers. Rounds
+	// nobody drops are deleted after SandboxMoveRoundTTLSec.
+	DropSandboxMove(context.Context, *DropSandboxMoveRequest) (*DropSandboxMoveResponse, error)
 	// PersistSandboxWorkspace archives a session's workspace to the artifact
 	// store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
 	// RunSandbox stream, for a reservation within the account's snapshot
@@ -3079,6 +3185,21 @@ func (UnimplementedVmmdServer) WriteSandboxVolumeFiles(context.Context, *WriteSa
 }
 func (UnimplementedVmmdServer) CopySandboxCapture(context.Context, *CopySandboxCaptureRequest) (*CopySandboxCaptureResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CopySandboxCapture not implemented")
+}
+func (UnimplementedVmmdServer) CaptureSandboxMove(context.Context, *CaptureSandboxMoveRequest) (*CaptureSandboxMoveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CaptureSandboxMove not implemented")
+}
+func (UnimplementedVmmdServer) OfferSandboxMove(context.Context, *OfferSandboxMoveRequest) (*OfferSandboxMoveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OfferSandboxMove not implemented")
+}
+func (UnimplementedVmmdServer) PullSandboxMove(context.Context, *PullSandboxMoveRequest) (*PullSandboxMoveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PullSandboxMove not implemented")
+}
+func (UnimplementedVmmdServer) ReadSandboxMove(*ReadSandboxMoveRequest, grpc.ServerStreamingServer[ReadSandboxMoveResponse]) error {
+	return status.Error(codes.Unimplemented, "method ReadSandboxMove not implemented")
+}
+func (UnimplementedVmmdServer) DropSandboxMove(context.Context, *DropSandboxMoveRequest) (*DropSandboxMoveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DropSandboxMove not implemented")
 }
 func (UnimplementedVmmdServer) PersistSandboxWorkspace(context.Context, *PersistSandboxWorkspaceRequest) (*PersistSandboxWorkspaceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PersistSandboxWorkspace not implemented")
@@ -3997,6 +4118,89 @@ func _Vmmd_CopySandboxCapture_Handler(srv interface{}, ctx context.Context, dec 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(VmmdServer).CopySandboxCapture(ctx, req.(*CopySandboxCaptureRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_CaptureSandboxMove_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CaptureSandboxMoveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).CaptureSandboxMove(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_CaptureSandboxMove_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).CaptureSandboxMove(ctx, req.(*CaptureSandboxMoveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_OfferSandboxMove_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OfferSandboxMoveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).OfferSandboxMove(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_OfferSandboxMove_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).OfferSandboxMove(ctx, req.(*OfferSandboxMoveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_PullSandboxMove_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PullSandboxMoveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).PullSandboxMove(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_PullSandboxMove_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).PullSandboxMove(ctx, req.(*PullSandboxMoveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_ReadSandboxMove_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ReadSandboxMoveRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(VmmdServer).ReadSandboxMove(m, &grpc.GenericServerStream[ReadSandboxMoveRequest, ReadSandboxMoveResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Vmmd_ReadSandboxMoveServer = grpc.ServerStreamingServer[ReadSandboxMoveResponse]
+
+func _Vmmd_DropSandboxMove_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DropSandboxMoveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).DropSandboxMove(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_DropSandboxMove_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).DropSandboxMove(ctx, req.(*DropSandboxMoveRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5511,6 +5715,22 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Vmmd_CopySandboxCapture_Handler,
 		},
 		{
+			MethodName: "CaptureSandboxMove",
+			Handler:    _Vmmd_CaptureSandboxMove_Handler,
+		},
+		{
+			MethodName: "OfferSandboxMove",
+			Handler:    _Vmmd_OfferSandboxMove_Handler,
+		},
+		{
+			MethodName: "PullSandboxMove",
+			Handler:    _Vmmd_PullSandboxMove_Handler,
+		},
+		{
+			MethodName: "DropSandboxMove",
+			Handler:    _Vmmd_DropSandboxMove_Handler,
+		},
+		{
 			MethodName: "PersistSandboxWorkspace",
 			Handler:    _Vmmd_PersistSandboxWorkspace_Handler,
 		},
@@ -5845,6 +6065,11 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _Vmmd_RunSandbox_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "ReadSandboxMove",
+			Handler:       _Vmmd_ReadSandboxMove_Handler,
+			ServerStreams: true,
 		},
 		{
 			StreamName:    "Logs",

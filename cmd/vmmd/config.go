@@ -173,6 +173,10 @@ type Config struct {
 	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
 	// TOML.
 	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
+	// SandboxLiveMove lets sandbox sessions move to and from this node while
+	// they run (ADR-20270101150000). Off by default (built dark);
+	// FAAS_SANDBOX_LIVE_MOVE=1 overrides TOML.
+	SandboxLiveMove bool `toml:"sandbox_live_move"`
 	// SandboxCaptureDeltas uploads a restored session's Diff pause capture
 	// memory as a delta against its previous capture (ADR-20261122132055
 	// memory delta amendment). Off by default (built dark); turn it on only
@@ -1432,6 +1436,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_DIFF_SNAPSHOTS must be a boolean (got %q)", v)
 		}
 		c.SandboxDiffSnapshots = enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_LIVE_MOVE"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_LIVE_MOVE must be a boolean (got %q)", v)
+		}
+		c.SandboxLiveMove = enabled
 	}
 	if v := os.Getenv("FAAS_SANDBOX_CAPTURE_DELTAS"); v != "" {
 		enabled, perr := strconv.ParseBool(v)

@@ -6720,7 +6720,11 @@ func (x *SandboxRunReattach) GetInstance() string {
 type SandboxRunEvacuate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// reason is node_draining or vmmd_stopping.
-	Reason        string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	Reason string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	// live_move: another node is ready to take the session over as soon as it
+	// pauses (ADR-20270101150000), so an ephemeral session may pause too
+	// rather than end.
+	LiveMove      bool `protobuf:"varint,2,opt,name=live_move,json=liveMove,proto3" json:"live_move,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6760,6 +6764,13 @@ func (x *SandboxRunEvacuate) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *SandboxRunEvacuate) GetLiveMove() bool {
+	if x != nil {
+		return x.LiveMove
+	}
+	return false
 }
 
 type SandboxRunForked struct {
@@ -7803,7 +7814,10 @@ type SandboxRunPaused struct {
 	DeltaBaseKey string `protobuf:"bytes,9,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
 	// disk_only: the capture holds the disk alone (ADR-20261224185300): its
 	// memory keys name no object and its sizes are zero.
-	DiskOnly      bool `protobuf:"varint,10,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	DiskOnly bool `protobuf:"varint,10,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	// held_node_id is the node that holds the capture when a live move carried
+	// it off the session's node (ADR-20270101150000); empty: that node does.
+	HeldNodeId    string `protobuf:"bytes,11,opt,name=held_node_id,json=heldNodeId,proto3" json:"held_node_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7906,6 +7920,13 @@ func (x *SandboxRunPaused) GetDiskOnly() bool {
 		return x.DiskOnly
 	}
 	return false
+}
+
+func (x *SandboxRunPaused) GetHeldNodeId() string {
+	if x != nil {
+		return x.HeldNodeId
+	}
+	return ""
 }
 
 type SandboxRunPauseRefused struct {
@@ -15307,9 +15328,10 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\bprotocol\x18\x05 \x01(\tR\bprotocol\"I\n" +
 	"\x12SandboxRunReattach\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1a\n" +
-	"\binstance\x18\x02 \x01(\tR\binstance\",\n" +
+	"\binstance\x18\x02 \x01(\tR\binstance\"I\n" +
 	"\x12SandboxRunEvacuate\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xb3\x03\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x1b\n" +
+	"\tlive_move\x18\x02 \x01(\bR\bliveMove\"\xb3\x03\n" +
 	"\x10SandboxRunForked\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -15402,7 +15424,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\bfailures\x18\x06 \x03(\v2/.onebox.faas.schedd.v1.SandboxVolumeFileFailureR\bfailures\"Q\n" +
 	"\x18SandboxVolumeFileFailure\x12\x1b\n" +
 	"\tupload_id\x18\x01 \x01(\tR\buploadId\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xed\x02\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x8f\x03\n" +
 	"\x10SandboxRunPaused\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -15417,7 +15439,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x10volume_backup_id\x18\b \x01(\tR\x0evolumeBackupId\x12$\n" +
 	"\x0edelta_base_key\x18\t \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
 	"\tdisk_only\x18\n" +
-	" \x01(\bR\bdiskOnly\"0\n" +
+	" \x01(\bR\bdiskOnly\x12 \n" +
+	"\fheld_node_id\x18\v \x01(\tR\n" +
+	"heldNodeId\"0\n" +
 	"\x16SandboxRunPauseRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\\\n" +
 	"\x14SandboxRunWebDomains\x12D\n" +

@@ -26000,6 +26000,31 @@ const (
 	SandboxResumeRetrySec           = 30
 )
 
+// Live sandbox moves (ADR-20270101150000): a session on a draining node is
+// captured in up to SandboxMoveRoundsMax rounds while it runs, each sending
+// what changed since the one before, until a round sends at most
+// SandboxMoveSettledBytes; then it pauses and resumes on the other node. A
+// round gets SandboxMoveRoundSec, the copy made during the pause
+// SandboxMoveFinalSec; past either, the session is evacuated through the
+// shared store. A session whose volume holds more than
+// SandboxMoveVolumeBytesMax is too. A node moves SandboxMovesPerNodeMax
+// sessions at a time and a session waits up to SandboxMoveWaitSec for its
+// turn. Rounds nobody collects are deleted after SandboxMoveRoundTTLSec, and
+// a receiving node leaves SandboxMoveDiskFloorBytes free. The node that took
+// a capture uploads it; the receiving node does after SandboxMoveSettleSec.
+const (
+	SandboxMoveRoundsMax            = 5
+	SandboxMoveSettledBytes   int64 = 32 << 20
+	SandboxMoveRoundSec             = 600
+	SandboxMoveFinalSec             = 60
+	SandboxMoveVolumeBytesMax int64 = 64 << 30
+	SandboxMovesPerNodeMax          = 4
+	SandboxMoveWaitSec              = 900
+	SandboxMoveRoundTTLSec          = 1800
+	SandboxMoveDiskFloorBytes int64 = 10 << 30
+	SandboxMoveSettleSec            = 300
+)
+
 // On-demand schema runs (ADR-20261201151132, `gregale postgres migrate`), on
 // every plan: the script is at most PostgresSchemaRunMaxBytes, and the task
 // runs PostgresSchemaRunDefaultTimeoutSeconds unless the caller asks for up

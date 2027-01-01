@@ -178,6 +178,27 @@ service Vmmd {
   // this node's cache, starting no VM, so a later start from it reads local
   // files (ADR-20261218142233 §8). It waits while the node copies others.
   rpc CopySandboxCapture(CopySandboxCaptureRequest) returns (CopySandboxCaptureResponse);
+  // A live move (ADR-20270101150000) carries a running session to another
+  // node straight from this one. schedd drives it: CaptureSandboxMove takes a
+  // round on the session's node while it keeps running, PullSandboxMove has
+  // the next node fetch what changed since the round before, and once
+  // the session has paused OfferSandboxMove and a final pull carry its pause
+  // capture. A vmmd without them answers Unimplemented, and the session is
+  // evacuated through the shared store.
+  //
+  // CaptureSandboxMove captures a running session for target_node to pull.
+  // FailedPrecondition: this session cannot move live, or not now.
+  rpc CaptureSandboxMove(CaptureSandboxMoveRequest) returns (CaptureSandboxMoveResponse);
+  // OfferSandboxMove lets target_node read one pause capture this node holds.
+  rpc OfferSandboxMove(OfferSandboxMoveRequest) returns (OfferSandboxMoveResponse);
+  // PullSandboxMove fetches a round or a pause capture from source_node.
+  rpc PullSandboxMove(PullSandboxMoveRequest) returns (PullSandboxMoveResponse);
+  // ReadSandboxMove serves one object of a round or an offered capture to the
+  // one node schedd named for it, by its certificate.
+  rpc ReadSandboxMove(ReadSandboxMoveRequest) returns (stream ReadSandboxMoveResponse);
+  // DropSandboxMove deletes a move's rounds and ends its offers. Rounds
+  // nobody drops are deleted after SandboxMoveRoundTTLSec.
+  rpc DropSandboxMove(DropSandboxMoveRequest) returns (DropSandboxMoveResponse);
 
   // PersistSandboxWorkspace archives a session's workspace to the artifact
   // store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
@@ -4497,6 +4518,107 @@ message CopySandboxCaptureResponse {
   // when it held them all.
   int32 fetched = 1;
 }
+
+message CaptureSandboxMoveRequest {
+  string account_id = 1;
+  string sandbox_id = 2;
+  string instance = 3;
+  // capture_id is the round's UUID.
+  string capture_id = 4;
+  // target_node is the name of the one node that may read the round.
+  string target_node = 5;
+}
+
+message CaptureSandboxMoveResponse {
+  // storage_key is the round's memory key on this node.
+  string storage_key = 1;
+  string fc_version = 2;
+  // mem_bytes is the guest's memory image, volume_bytes what the workspace
+  // volume holds (0: none).
+  int64 mem_bytes = 3;
+  int64 volume_bytes = 4;
+  // capture_ms is the whole capture; the guest is paused for a part of it.
+  int64 capture_ms = 5;
+}
+
+message OfferSandboxMoveRequest {
+  string account_id = 1;
+  string sandbox_id = 2;
+  // storage_key is the pause capture's memory key.
+  string storage_key = 3;
+  string target_node = 4;
+}
+
+message OfferSandboxMoveResponse {}
+
+message PullSandboxMoveRequest {
+  string account_id = 1;
+  string sandbox_id = 2;
+  string storage_key = 3;
+  // base_storage_key is a round both nodes hold; only what differs from it
+  // is sent. Empty sends everything.
+  string base_storage_key = 4;
+  string source_node = 5;
+  string source_target = 6;
+  // fc_version is the source's Firecracker; another refuses the move.
+  string fc_version = 7;
+  // final keeps storage_key as the session's pause capture on this node,
+  // which uploads it if the source does not.
+  bool final = 8;
+  // has_volume moves the session's workspace volume too; a final pull makes
+  // it this node's copy, as backup volume_backup_id.
+  bool has_volume = 9;
+  string volume_backup_id = 10;
+}
+
+message PullSandboxMoveResponse {
+  // sent_bytes is the data that crossed the network.
+  int64 sent_bytes = 1;
+  int64 pull_ms = 2;
+}
+
+enum SandboxMoveObject {
+  SANDBOX_MOVE_OBJECT_UNSPECIFIED = 0;
+  SANDBOX_MOVE_OBJECT_MEM = 1;
+  SANDBOX_MOVE_OBJECT_VMSTATE = 2;
+  SANDBOX_MOVE_OBJECT_DRIVE = 3;
+  SANDBOX_MOVE_OBJECT_BACKING = 4;
+  SANDBOX_MOVE_OBJECT_VOLUME = 5;
+}
+
+message ReadSandboxMoveRequest {
+  string account_id = 1;
+  string sandbox_id = 2;
+  string storage_key = 3;
+  string base_storage_key = 4;
+  SandboxMoveObject object = 5;
+}
+
+// ReadSandboxMoveResponse is a piece of the object, or its end.
+message ReadSandboxMoveResponse {
+  int64 offset = 1;
+  bytes data = 2;
+  // zeros: that many zero bytes at offset, in place of data.
+  int64 zeros = 3;
+  ReadSandboxMoveEnd end = 4;
+}
+
+message ReadSandboxMoveEnd {
+  int64 size = 1;
+  // sha256 covers every piece sent, with its place.
+  bytes sha256 = 2;
+  // missing: the capture has no such object (a capture without a backing).
+  bool missing = 3;
+}
+
+message DropSandboxMoveRequest {
+  string account_id = 1;
+  string sandbox_id = 2;
+  // storage_keys are the rounds to delete; offers of the session end too.
+  repeated string storage_keys = 3;
+}
+
+message DropSandboxMoveResponse {}
 
 message WriteSandboxVolumeFilesRequest {
   string account_id = 1;
