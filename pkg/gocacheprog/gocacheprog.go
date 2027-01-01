@@ -230,7 +230,7 @@ func (h *Helper) upload(ctx context.Context, action string, e entry) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, moveTimeout)
 		defer cancel()
-		f, err := os.Open(h.disk.object(e.output))
+		f, err := os.Open(h.disk.object(e.output)) //nolint:forbidigo // a file of our own cache, named by its SHA-256
 		if err != nil {
 			return // trimmed by another go command
 		}
