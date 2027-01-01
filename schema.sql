@@ -83419,6 +83419,35 @@ COMMENT ON COLUMN public.sandbox_named_volumes.fork_of_volume_id IS 'ADR-2026122
 
 
 --
+-- Name: sandbox_network_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_network_policies (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    allow_rules text[] DEFAULT '{}'::text[] NOT NULL,
+    deny_rules text[] DEFAULT '{}'::text[] NOT NULL,
+    enforcement text DEFAULT 'enforce'::text NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_network_policies_allow_rules_check CHECK ((cardinality(allow_rules) <= 100)),
+    CONSTRAINT sandbox_network_policies_deny_rules_check CHECK ((cardinality(deny_rules) <= 60)),
+    CONSTRAINT sandbox_network_policies_enforcement_check CHECK ((enforcement = ANY (ARRAY['enforce'::text, 'report'::text]))),
+    CONSTRAINT sandbox_network_policies_name_check CHECK (((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text) AND (name <> 'none'::text))),
+    CONSTRAINT sandbox_network_policies_revision_check CHECK ((revision > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_network_policies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_network_policies IS 'ADR-20261230143000 named egress policies for web sandbox sessions; apid is the only writer.';
+
+
+--
 -- Name: sandbox_pipeline_app_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -84156,6 +84185,11 @@ CREATE TABLE public.sandbox_sessions (
     paused_retention_sec bigint,
     egress_report_allow text[],
     egress_report_deny text[],
+    network_policy_id uuid,
+    network_policy_revision bigint DEFAULT 0 NOT NULL,
+    own_egress_allow text[],
+    own_egress_deny text[],
+    own_egress_report boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -84406,6 +84440,20 @@ COMMENT ON COLUMN public.sandbox_sessions.record_key_sealed IS 'ADR-202612010815
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.paused_retention_sec IS 'ADR-20261227171500: seconds a persistent session stays paused before it ends; NULL is the plan''s.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_policy_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_policy_id IS 'ADR-20261230143000 the named network policy the session uses; egress_allow and egress_deny are computed from it.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.own_egress_allow; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.own_egress_allow IS 'ADR-20261230143000 the allow rules the session gave itself, kept to compute its policy again when the named one changes.';
 
 
 --
@@ -107816,6 +107864,22 @@ ALTER TABLE ONLY public.sandbox_named_volume_versions
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_account_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_account_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_pkey PRIMARY KEY (id);
 
 
 --
@@ -160003,6 +160067,14 @@ ALTER TABLE ONLY public.sandbox_named_volumes
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_writer_session_id_fkey FOREIGN KEY (writer_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

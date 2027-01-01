@@ -487,6 +487,11 @@ CREATE TABLE sandbox_sessions (
  egress_deny text[],
  egress_report_allow text[],
  egress_report_deny text[],
+ network_policy_id uuid,
+ network_policy_revision bigint NOT NULL DEFAULT 0,
+ own_egress_allow text[],
+ own_egress_deny text[],
+ own_egress_report boolean NOT NULL DEFAULT false,
  browser boolean NOT NULL DEFAULT false,
  record boolean NOT NULL DEFAULT false,
  record_recipient text,
@@ -1186,6 +1191,18 @@ CREATE TABLE sandbox_browser_recording_segments (
  created_at timestamptz NOT NULL DEFAULT now(),
  sealed boolean NOT NULL DEFAULT false,
  PRIMARY KEY (recording_id, n)
+);
+CREATE TABLE sandbox_network_policies (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ allow_rules text[] NOT NULL DEFAULT '{}',
+ deny_rules text[] NOT NULL DEFAULT '{}',
+ enforcement text NOT NULL DEFAULT 'enforce',
+ revision bigint NOT NULL DEFAULT 1,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, name)
 );
 CREATE TABLE sandbox_egress_proxies (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

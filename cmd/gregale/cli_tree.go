@@ -267,6 +267,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261230143000: named network policies for web sessions.
+	{"sandbox network policy", "sandbox-network-policy"},
 	// ADR-20261226073706: connectors to the account's own network.
 	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.

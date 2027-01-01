@@ -6420,6 +6420,7 @@ var cliCommands = []cliCommand{
 				{Name: "volume", Short: "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)", Value: "SPEC"},
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
+				{Name: "policy", Short: "use this network policy (see sandbox network policy); uses web", Value: "NAME"},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
 				{Name: "static-egress", Short: "leave from a published address you can allowlist (see sandbox egress address list); uses web unless --network says registries", Value: "KIND",
 					ClosedSet: []string{api.SandboxStaticEgressSharedMode}},
@@ -6697,7 +6698,8 @@ var cliCommands = []cliCommand{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "report-only", Short: "do not enforce --allow and --deny: the traffic log marks what they would have refused; the account's policy stays enforced", Bool: true},
-				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
+				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy and its network policy", Bool: true},
+				{Name: "policy", Short: "use this network policy, or none to take the session off its policy; the session's own rules go unless --allow or --deny give them again", Value: "NAME"},
 				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "npm-credential", Short: "npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it",
@@ -7256,6 +7258,23 @@ var cliCommands = []cliCommand{
 			{Name: subList, Short: "List the addresses to put in an allowlist",
 				Notes:    []string{"A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers' sandboxes leave from them too: keep your own authentication in place."},
 				Examples: []string{"gregale sandbox egress address list", "gregale sandbox egress address list --json"}},
+		},
+	},
+	{
+		// ADR-20261230143000.
+		Name:    "sandbox-network-policy",
+		DocSlug: "sandbox-network-policy",
+		Short:   "Name egress rules once and give them to many web sessions",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List network policies and how many sandboxes use each"},
+			{Name: subGet, Short: "Show a network policy", Positionals: []string{"<name>"}},
+			{Name: "set", Short: "Create a network policy or replace its rules", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable)", Value: "RULE"},
+				{Name: "report-only", Short: "do not enforce the rules: the traffic log marks what they would have refused", Bool: true},
+			}, Notes: []string{"The rules replace the policy whole. Running sandboxes on the policy take them within seconds, which closes connections the new rules refuse; paused ones take them when they resume. The rules must stay inside the account's egress policy. Ports and address ranges need a paid plan."},
+				Examples: []string{"gregale sandbox network policy set ci --allow github.com --allow registry.npmjs.org", "gregale sandbox session create --policy ci"}},
+			{Name: subRm, Short: "Delete a network policy that no open sandbox uses", Positionals: []string{"<name>"}},
 		},
 	},
 	{
