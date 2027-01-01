@@ -1515,6 +1515,7 @@
       "account_id",
       "action",
       "agent_name",
+      "agent_score_name",
       "anomaly_checked_at",
       "anomaly_episode_channels",
       "app_id",
@@ -22191,10 +22192,15 @@
       "network_live_lease",
       "network_live_update",
       "network_mode",
+      "network_policy_id",
+      "network_policy_revision",
       "network_revision",
       "node_id",
       "outcome_code",
       "outcome_message",
+      "own_egress_allow",
+      "own_egress_deny",
+      "own_egress_report",
       "pause_disk_only",
       "pause_requested_at",
       "paused_at",
@@ -22489,6 +22495,67 @@
     "kind": "operational"
   },
   {
+    "table": "app_volume_attachments",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
+    "table": "deployment_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deployment_id",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "job_id",
+      "mode",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_run_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "mode",
+      "mount_path",
+      "output_manifest",
+      "position",
+      "published_version_id",
+      "publishing_instance_id",
+      "run_id",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_named_volumes",
     "columns": [
       "account_id",
@@ -22506,6 +22573,7 @@
       "unsaved_writes",
       "updated_at",
       "version_requested_at",
+      "writer_job_run_id",
       "writer_session_id"
     ],
     "kind": "operational"
@@ -22518,6 +22586,7 @@
       "data_chunks",
       "deleted_at",
       "id",
+      "job_run_id",
       "node_id",
       "reason",
       "session_id",
@@ -26697,6 +26766,7 @@
       "record_content",
       "result_schema",
       "rollout",
+      "scoring",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -27702,6 +27772,7 @@
       "finished_at",
       "from_version",
       "id",
+      "max_score_drop",
       "max_spend_increase",
       "next_check_at",
       "notice_at",
@@ -27710,6 +27781,7 @@
       "runs_admitted",
       "runs_new",
       "runs_wanted",
+      "settling_since",
       "share_percent",
       "started_at",
       "state",
@@ -28027,6 +28099,35 @@
       "output_truncated",
       "span_id",
       "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_gradings",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "attempts",
+      "claimed_at",
+      "claimed_until",
+      "created_at",
+      "finished_at",
+      "next_attempt_at",
+      "reason",
+      "rubric_version",
+      "run_id",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_scoring_days",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "day",
+      "graded",
+      "spent_millicents"
     ],
     "kind": "operational"
   },
@@ -28623,6 +28724,7 @@
       "held",
       "idle_parked_at",
       "idle_parked_from",
+      "idle_timeout_seconds",
       "last_active_at",
       "last_backup_at",
       "last_error",
@@ -30621,6 +30723,21 @@
       "kind",
       "observed_at",
       "payload"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_network_policies",
+    "columns": [
+      "account_id",
+      "allow_rules",
+      "created_at",
+      "deny_rules",
+      "enforcement",
+      "id",
+      "name",
+      "revision",
+      "updated_at"
     ],
     "kind": "operational"
   },

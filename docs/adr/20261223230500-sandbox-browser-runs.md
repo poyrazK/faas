@@ -178,3 +178,12 @@ table keeps its name.
   Request rules already let a caller block hosts or methods for real.
 - **Seeing the hand-back by retrying an action until it is not refused.** A
   person who takes over and hands back between two checks would be missed.
+
+## Amendment 2026-12-31: the text view can drag
+
+**Context.** In a test of 20 longer errands on practice sites, the text view asked a person for help with the one that needs a drag. It had no tool for it, and the two boxes are not controls, so they have no refs either. The screenshots view did the errand in two steps.
+
+- The text view gets `drag` (`x`, `y`, `to_x`, `to_y`), in pixels of its latest screenshot. agentd runs it as the screenshots view's `left_click_drag`: the same `desktop_drag` action on the viewport, with the same scaling and bounds check. Its answer is the page's text, as for the view's other tools. No new action kind, image or switch.
+- Points instead of refs, because most things a page lets a person drag are not controls. The cost is a screenshot, which the view already has.
+- A recipe (ADR-20261226090000) does not keep a drag: a point says nothing about what is there on another day. Saving a run that dragged is refused, as for the screenshots view.
+- An older agentd refuses the call as an unknown tool, and the model goes on without it.

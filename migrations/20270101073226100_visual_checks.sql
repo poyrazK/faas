@@ -1,4 +1,4 @@
--- filename: 20261231155548100_visual_checks.sql
+-- filename: 20270101073226100_visual_checks.sql
 -- migration-compat: expand
 
 -- ADR-20261229210000: compare pictures of an app's pages before and after a

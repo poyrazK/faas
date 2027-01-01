@@ -6289,6 +6289,7 @@ from .postgres_app_rehearsal_cleanup import PostgresAppRehearsalCleanup
 from .postgres_app_rehearsal_probe import PostgresAppRehearsalProbe
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
+from .postgres_changes_delivery_issue import PostgresChangesDeliveryIssue
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
 from .postgres_database_task import PostgresDatabaseTask
@@ -15607,6 +15608,7 @@ __all__ = (
     "PostgresAppRehearsalProbe",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
+    "PostgresChangesDeliveryIssue",
     "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
     "PostgresDatabaseTask",

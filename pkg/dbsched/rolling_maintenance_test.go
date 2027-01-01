@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,17 @@ type rollingMaintenanceVMM struct {
 	*fakeVMM
 	losePromotionReply atomic.Bool
 	splitImages        atomic.Bool
+	// holdSync, when set, delays the reply to an attach that made its
+	// standby synchronous; the primary reports it synchronous already.
+	holdSync chan struct{}
+}
+
+func (f *rollingMaintenanceVMM) Replication(ctx context.Context, node Node, id string, mode dbguest.ReplicationMode, standbyNode string) (dbguest.ReplicationStatus, error) {
+	status, err := f.fakeVMM.Replication(ctx, node, id, mode, standbyNode)
+	if mode == dbguest.ReplicationSync && status.Synchronous && f.holdSync != nil {
+		<-f.holdSync
+	}
+	return status, err
 }
 
 func (f *rollingMaintenanceVMM) Control(ctx context.Context, node Node, id string, req dbguest.Request) (dbguest.Response, error) {
@@ -217,6 +229,45 @@ func TestRollingMaintenanceResumesUnconfirmedHandoff(t *testing.T) {
 	if err != nil || after.NodeID != vm.StandbyNode || !after.StandbySynced || phase != restoringRedundancy ||
 		outcome != "succeeded" || reason != "" || vmm.callCount("promote") != 1 {
 		t.Fatalf("after recovery: %+v, %v, %s, %s, %s, events %s", after, err, phase, outcome, reason, vmm.nodeCalls())
+	}
+}
+
+// The primary reports a restarted standby synchronous before its attach has
+// ended. A handoff in between left that attach running into the new
+// primary's, whose own standby was then never attached.
+func TestRollingMaintenanceWaitsForTheStandbyAttach(t *testing.T) {
+	store, s, vmm, vm := rollingMaintenanceFixture(t)
+	ctx := t.Context()
+	vmm.holdSync = make(chan struct{})
+	release := sync.OnceFunc(func() { close(vmm.holdSync) })
+	t.Cleanup(release)
+	vmm.stale[vm.NodeID+"/"+vm.DatabaseID] = true
+	vmm.stale[vm.StandbyNode+"/"+vm.DatabaseID] = true
+	setRollingFixtureWindow(t, store, vm, -5*time.Minute)
+	if _, err := s.SampleStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !s.replicationHealthy(ctx, Node{ID: vm.NodeID}, vm.DatabaseID); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the standby did not come back: %s", vmm.nodeCalls())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.resumeRollingRefreshes(ctx, store)
+	phase, outcome, reason := rollingFixtureOutcome(t, store, vm)
+	if phase != refreshingStandby || outcome != "" || reason != "awaiting_synchronized_standby" || vmm.callCount("promote") != 0 {
+		t.Errorf("handed off during the attach: %s, %s, %s, %s", phase, outcome, reason, vmm.nodeCalls())
+	}
+
+	release()
+	s.standbyWG.Wait()
+	s.resumeRollingRefreshes(ctx, store)
+	s.standbyWG.Wait()
+	s.resumeRollingRefreshes(ctx, store)
+	phase, outcome, reason = rollingFixtureOutcome(t, store, vm)
+	after, err := store.Get(ctx, vm.DatabaseID)
+	if err != nil || after.NodeID != vm.StandbyNode || !after.StandbySynced || phase != restoringRedundancy || outcome != "succeeded" {
+		t.Fatalf("after the attach: %+v, %v, %s, %s, %s, %s", after, err, phase, outcome, reason, vmm.nodeCalls())
 	}
 }
 

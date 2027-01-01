@@ -2705,6 +2705,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		go srv.sandboxAPI.RunJobs(ctx)
 		go srv.sandboxAPI.RunBrowserBatches(ctx)
 		go srv.sandboxAPI.RunPreviewDomainChecks(ctx)
+		go srv.sandboxAPI.RunNetworkPolicySweep(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)

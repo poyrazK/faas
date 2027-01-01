@@ -273,3 +273,56 @@ func TestAppTaskAttachCarveOutPassesOtherPaths(t *testing.T) {
 		t.Fatalf("POST attach reached %q", reached)
 	}
 }
+
+// Prod hunt r154: a proxy held a vanished client's connection, so its session
+// kept the node's task slot for 16 minutes.
+func TestAppTaskAttachEndsWhenTheClientStopsAnswering(t *testing.T) {
+	const ping = 20 * time.Millisecond
+	for name, answers := range map[string]bool{"silent client": false, "idle client that reads": true} {
+		t.Run(name, func(t *testing.T) {
+			ended := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				ctx, cancel := context.WithCancel(r.Context())
+				defer cancel()
+				stream := &fakeAttachStream{ctx: ctx, events: make(chan *vmmdpb.AttachAppTaskEvent)}
+				(&AppTaskAttachHandler{PingInterval: ping}).relay(ctx, cancel, conn, stream)
+				close(ended)
+			}))
+			defer server.Close()
+			conn, handshake, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			if handshake != nil {
+				_ = handshake.Body.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if !answers {
+				select {
+				case <-ended:
+				case <-time.After(10 * time.Second):
+					t.Fatal("a client that answers no ping kept its session")
+				}
+				return
+			}
+			go func() {
+				for {
+					if _, _, err := conn.ReadMessage(); err != nil {
+						return
+					}
+				}
+			}()
+			select {
+			case <-ended:
+				t.Fatal("an idle client that answers pings lost its session")
+			case <-time.After(3 * appTaskAttachMissedPings * ping):
+			}
+		})
+	}
+}

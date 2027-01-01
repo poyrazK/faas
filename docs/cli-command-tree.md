@@ -73,6 +73,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents` | `gregale agent` |
 | `gregale alerts` | `gregale alert` |
 | `gregale analytics` | `gregale metric requests` |
+| `gregale app-volumes` | `gregale app volume` |
 | `gregale approvals` | `gregale release approval` |
 | `gregale apps` | `gregale app list` |
 | `gregale audit-events` | `gregale audit` |
@@ -149,6 +150,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-handoff` | `gregale sandbox handoff` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
+| `gregale sandbox-network-policy` | `gregale sandbox network policy` |
 | `gregale sandbox-preview-domains` | `gregale sandbox preview domain` |
 | `gregale sandbox-preview-policy` | `gregale sandbox preview policy` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
@@ -341,6 +343,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents score delete` | `gregale agent score delete` |
 | `gregale agents score list` | `gregale agent score list` |
 | `gregale agents score set` | `gregale agent score set` |
+| `gregale agents scoring get` | `gregale agent scoring get` |
 | `gregale agents stats` | `gregale agent stats` |
 | `gregale agents team list` | `gregale agent team list` |
 | `gregale agents team run` | `gregale agent team run` |
@@ -364,8 +367,7 @@ touch them. The tables below map each earlier name.
 | `gregale ai credit` | `gregale ai credit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit set` |
-| `gregale ai integrations` | `gregale ai integration delete` |
-| `gregale ai integrations` | `gregale ai integration list` |
+| `gregale ai integrations` | `gregale ai integration` |
 | `gregale ai models` | `gregale ai model list` |
 | `gregale ai quality-alerts` | `gregale ai quality-alert list` |
 | `gregale ai request-policy` | `gregale ai request-policy get` |

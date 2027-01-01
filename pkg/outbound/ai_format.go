@@ -227,6 +227,9 @@ type aiCallFacts struct {
 	// prompt, cached content or an uploaded file): its body does not show
 	// that input, so it reserves the model's context window.
 	storedContext bool
+	// background marks a Responses call the provider finishes even when the
+	// caller leaves (ADR-20261231150000).
+	background bool
 	// images is the image count an image call asks for; characters is the
 	// length of a speech call's input text (ADR-997).
 	images     int64
@@ -298,6 +301,7 @@ func readAICallFacts(endpoint aiEndpoint, body []byte) aiCallFacts {
 		facts.tools = readToolReserve(endpoint, facts.model, fields)
 		if endpoint.media == aiMediaNone {
 			facts.choices, facts.storedContext = readChoicesAndContext(endpoint, fields)
+			facts.background = string(bytes.TrimSpace(fields["background"])) == "true"
 		}
 	}
 	return facts

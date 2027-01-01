@@ -97,6 +97,8 @@ func (m *Manager) cleanup(ctx context.Context, lease Lease, nc netns.Config, wor
 		m.log.Warn("cleanup pending; retaining instance lease", "instance", lease.Instance, "err", err)
 		return err
 	}
+	// The VM is gone, and with it its reads.
+	m.volumeReads.Release(lease.Instance)
 	if v := m.nativeVMM(); v != nil {
 		if err := v.confirmNativeCleanup(ctx, lease, nativeLeaseNetwork(lease)); err != nil {
 			return err

@@ -348,6 +348,10 @@ HTTP 400 Bad Request · Invalid app visibility
 
 See [Networking](networking.md).
 
+### `app_volumes_unavailable`
+
+HTTP 403 Forbidden · App volumes unavailable; Job volumes unavailable
+
 ### `app_webhook_invalid`
 
 HTTP 400 Bad Request · Bad request; Invalid webhook
@@ -2391,6 +2395,10 @@ See [Jobs](jobs.md).
 ### `job_task_runtime_refused`
 
 HTTP 403 Forbidden · Task not live
+
+### `job_volume_one_task`
+
+HTTP 400 Bad Request · One task writes a volume
 
 ### `jobs_not_allowed`
 
@@ -6035,6 +6043,26 @@ Try again in a minute.
 HTTP 409 Conflict · Release waiting for its visual check
 
 See [See what looks different in a release](visual-checks.md).
+
+### `volume_no_version`
+
+HTTP 409 Conflict · Volume has no stored version
+
+### `volume_not_shared`
+
+HTTP 403 Forbidden · Volume is not shared
+
+### `volume_publish_failed`
+
+The response's `title` and `detail` describe the failure.
+
+### `volume_version_gone`
+
+HTTP 409 Conflict · Volume version is gone
+
+### `volumes_not_placed`
+
+HTTP 503 Service Unavailable · Volumes could not be placed
 
 ## W
 

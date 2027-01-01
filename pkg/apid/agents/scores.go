@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,8 +37,6 @@ type ScoreStore interface {
 	ScoreTokenByHash(ctx context.Context, hash []byte) (agentstore.ScoreToken, error)
 	RevokeScoreTokens(ctx context.Context, accountID, runID string) error
 }
-
-var scoreName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // scoresOff refuses scoring while it is not released to the account.
 func (h *Handler) scoresOff(acct state.Account) *api.Problem {
@@ -83,7 +80,7 @@ func (h *Handler) PutScore(w http.ResponseWriter, r *http.Request, acct state.Ac
 func scoreRequest(name string, in api.PutAgentRunScoreRequest) (agentstore.Score, *api.Problem) {
 	out := agentstore.Score{Name: name, Rater: in.Rater}
 	switch {
-	case !scoreName.MatchString(name):
+	case !api.ValidAgentRunScoreName(name):
 		return out, api.ErrValidation("a score's name is 1-64 lowercase letters, digits, dashes and underscores, starting with a letter or digit")
 	case name == api.AgentRatingScoreName:
 		return out, api.ErrValidation("only a customer of a sold agent gives the score " + api.AgentRatingScoreName + "; use another name")
@@ -341,7 +338,7 @@ func scoreFilter(name, below string, f *agentstore.RunFilter) *api.Problem {
 		return nil
 	}
 	value, err := strconv.ParseFloat(below, 64)
-	if err != nil || !(value >= 0 && value <= 1) || name != "" && !scoreName.MatchString(name) {
+	if err != nil || !(value >= 0 && value <= 1) || name != "" && !api.ValidAgentRunScoreName(name) {
 		return api.ErrValidation("score_below must be a number from 0 to 1, and score the name of a score")
 	}
 	f.ScoreBelow, f.ScoreName = &value, name
