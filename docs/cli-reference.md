@@ -21989,6 +21989,67 @@ Examples:
 gregale insight setting set --request-events on
 ```
 
+### insight import
+
+create · list · delete
+
+#### insight import create
+
+Import the events of one or more files
+
+`gregale insight import create [--project <slug>] [--env <slug>] [--dry-run] [--format <FORMAT>] [--from <TIME>] [--until <TIME>] [--event <NAME>]... [--map <SOURCE=NAME>]... [--property <SOURCE[=KEY]>]... [--customer-property <KEY>] [--value-property <KEY>] [--time-zone <ZONE>] <file> [<file>...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--dry-run` | show what would be imported and stop |  |
+| `--format <FORMAT>` | posthog, mixpanel, gregale or csv (default: detected) |  |
+| `--from <TIME>` | import events from this RFC 3339 time or duration ago such as 30d (default: as far as the plan keeps events) |  |
+| `--until <TIME>` | import events before this time; set it to when live events started (default now) |  |
+| `--event <NAME>` | import only this event, by its name in the file (repeatable) |  |
+| `--map <SOURCE=NAME>` | import an event under another name (repeatable) |  |
+| `--property <SOURCE[=KEY]>` | keep this property (repeatable; path, referrer and utm_ properties of PostHog and Mixpanel are always kept) |  |
+| `--customer-property <KEY>` | property that holds the customer&#39;s external reference |  |
+| `--value-property <KEY>` | property whose whole number becomes the event&#39;s value |  |
+| `--time-zone <ZONE>` | time zone of times that do not name one (default UTC); Mixpanel projects created before 2023 export their project&#39;s |  |
+
+Examples:
+
+```sh
+gregale insight import create events.jsonl.gz --until 2026-12-20T00:00:00Z --dry-run
+gregale insight import create export/*.jsonl --event 'Sign Up' --event '$pageview' --property plan
+gregale insight import create events.csv --map 'Order Completed=order' --value-property cents
+```
+
+Reads PostHog batch exports (JSON lines), Mixpanel raw exports, and JSON lines or CSV with an event, a timestamp and a user. Files may be gzipped. Several files make one import.
+
+An import that stopped goes on when you run the same command again, and the same files are never imported twice.
+
+Names become snake case: Sign Up is imported as sign_up, and a page view as page_viewed. The tool&#39;s own events ($identify and the like) are left out.
+
+#### insight import list
+
+List the environment&#39;s imports and what is left of the allowance
+
+`gregale insight import list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight import delete
+
+Undo an import: delete all its events
+
+`gregale insight import delete [--project <slug>] [--env <slug>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
 ### insight destination
 
 list · create · delete
@@ -22285,6 +22346,71 @@ gregale insight export --from 2026-12-01T00:00:00Z --output events.ndjson
 ```
 
 Pages of 10,000 events are fetched until the range is done; one JSON object per line with id, name, at, customer_id, subject_hash, value, properties, flags and source. The range stays within the plan&#39;s analytics retention.
+
+### insight imports
+
+Import past events from PostHog, Mixpanel or a file
+
+Imported events count in series, funnels, retention and paths. They never reach experiments, cohorts or export destinations.
+
+Imports have a monthly allowance of their own, as large as the plan&#39;s event quota, and go back as far as the plan keeps events, at most 90 days.
+
+#### insight imports create
+
+Import the events of one or more files
+
+`gregale insight imports create [--project <slug>] [--env <slug>] [--dry-run] [--format <FORMAT>] [--from <TIME>] [--until <TIME>] [--event <NAME>]... [--map <SOURCE=NAME>]... [--property <SOURCE[=KEY]>]... [--customer-property <KEY>] [--value-property <KEY>] [--time-zone <ZONE>] <file> [<file>...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--dry-run` | show what would be imported and stop |  |
+| `--format <FORMAT>` | posthog, mixpanel, gregale or csv (default: detected) |  |
+| `--from <TIME>` | import events from this RFC 3339 time or duration ago such as 30d (default: as far as the plan keeps events) |  |
+| `--until <TIME>` | import events before this time; set it to when live events started (default now) |  |
+| `--event <NAME>` | import only this event, by its name in the file (repeatable) |  |
+| `--map <SOURCE=NAME>` | import an event under another name (repeatable) |  |
+| `--property <SOURCE[=KEY]>` | keep this property (repeatable; path, referrer and utm_ properties of PostHog and Mixpanel are always kept) |  |
+| `--customer-property <KEY>` | property that holds the customer&#39;s external reference |  |
+| `--value-property <KEY>` | property whose whole number becomes the event&#39;s value |  |
+| `--time-zone <ZONE>` | time zone of times that do not name one (default UTC); Mixpanel projects created before 2023 export their project&#39;s |  |
+
+Examples:
+
+```sh
+gregale insight import create events.jsonl.gz --until 2026-12-20T00:00:00Z --dry-run
+gregale insight import create export/*.jsonl --event 'Sign Up' --event '$pageview' --property plan
+gregale insight import create events.csv --map 'Order Completed=order' --value-property cents
+```
+
+Reads PostHog batch exports (JSON lines), Mixpanel raw exports, and JSON lines or CSV with an event, a timestamp and a user. Files may be gzipped. Several files make one import.
+
+An import that stopped goes on when you run the same command again, and the same files are never imported twice.
+
+Names become snake case: Sign Up is imported as sign_up, and a page view as page_viewed. The tool&#39;s own events ($identify and the like) are left out.
+
+#### insight imports list
+
+List the environment&#39;s imports and what is left of the allowance
+
+`gregale insight imports list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight imports delete
+
+Undo an import: delete all its events
+
+`gregale insight imports delete [--project <slug>] [--env <slug>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
 
 ### insight destinations
 
@@ -25445,10 +25571,11 @@ If it stops halfway, run the same command again.
 
 Bring an agent&#39;s files up to the newest starter and keep your changes
 
-`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+`gregale agent update [--app <NAME>] [--path <DIR>] [--dry-run] [--replace-changed]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--app <NAME>` | an agent that Gregale deployed itself |  |
 | `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
 | `--dry-run` | show what would change and change nothing |  |
 | `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
@@ -25461,6 +25588,8 @@ gregale agent update --path ./support
 ```
 
 Works on files only. Deploy the agent afterwards.
+
+An agent that Gregale deployed itself, made from a website&#39;s address, has no files here. Name it with --app, and Gregale deploys the newest starter to it.
 
 agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
 
