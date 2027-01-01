@@ -12271,6 +12271,26 @@ func (q *Queries) CountOtherAgentRunScores(ctx context.Context, db DBTX, arg Cou
 	return n, err
 }
 
+const countOtherAgentScripts = `-- name: CountOtherAgentScripts :one
+SELECT count(*)::integer AS n FROM agent_scripts s JOIN agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
+ WHERE s.account_id=$1::text::uuid AND NOT (s.agent_id=$2::text::uuid AND s.name=$3::text)
+`
+
+type CountOtherAgentScriptsParams struct {
+	AccountID string
+	AgentID   string
+	Name      string
+}
+
+// The account's scripts besides the one that is written. Those of a deleted
+// agent, whose row stays for its runs, do not count.
+func (q *Queries) CountOtherAgentScripts(ctx context.Context, db DBTX, arg CountOtherAgentScriptsParams) (int32, error) {
+	row := db.QueryRow(ctx, countOtherAgentScripts, arg.AccountID, arg.AgentID, arg.Name)
+	var n int32
+	err := row.Scan(&n)
+	return n, err
+}
+
 const countOtherSandboxNetworkPolicies = `-- name: CountOtherSandboxNetworkPolicies :one
 SELECT count(*) FILTER (WHERE name <> $1::text)::bigint AS others,
        (count(*) FILTER (WHERE name = $1::text) > 0)::boolean AS present
@@ -13650,6 +13670,25 @@ DELETE FROM agent_run_workspaces WHERE run_id=$1::text::uuid
 func (q *Queries) DeleteAgentRunWorkspace(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, deleteAgentRunWorkspace, runID)
 	return err
+}
+
+const deleteAgentScript = `-- name: DeleteAgentScript :execrows
+DELETE FROM agent_scripts
+ WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND name=$3::text
+`
+
+type DeleteAgentScriptParams struct {
+	AgentID   string
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) DeleteAgentScript(ctx context.Context, db DBTX, arg DeleteAgentScriptParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAgentScript, arg.AgentID, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteAgentTrace = `-- name: DeleteAgentTrace :execrows
@@ -19202,6 +19241,30 @@ func (q *Queries) GetAgentRunScoreToken(ctx context.Context, db DBTX, tokenHash 
 	return i, err
 }
 
+const getAgentRunScript = `-- name: GetAgentRunScript :one
+SELECT name, revision, source, coalesce(stopped_at_step, '')::text AS stopped_at_step
+ FROM agent_run_scripts WHERE run_id=$1::text::uuid
+`
+
+type GetAgentRunScriptRow struct {
+	Name          string
+	Revision      int32
+	Source        string
+	StoppedAtStep string
+}
+
+func (q *Queries) GetAgentRunScript(ctx context.Context, db DBTX, runID string) (GetAgentRunScriptRow, error) {
+	row := db.QueryRow(ctx, getAgentRunScript, runID)
+	var i GetAgentRunScriptRow
+	err := row.Scan(
+		&i.Name,
+		&i.Revision,
+		&i.Source,
+		&i.StoppedAtStep,
+	)
+	return i, err
+}
+
 const getAgentRunTotals = `-- name: GetAgentRunTotals :one
 SELECT coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(s.calls, 0)::bigint AS model_calls,
   coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents, coalesce(c.tool_calls, 0)::integer AS tool_calls,
@@ -19281,6 +19344,38 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 		&i.BillableMbMs,
 		&i.PeakPrivateMb,
 		&i.ColdBoot,
+	)
+	return i, err
+}
+
+const getAgentScript = `-- name: GetAgentScript :one
+SELECT name, revision, source, created_at, updated_at FROM agent_scripts
+ WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND name=$3::text
+`
+
+type GetAgentScriptParams struct {
+	AgentID   string
+	AccountID string
+	Name      string
+}
+
+type GetAgentScriptRow struct {
+	Name      string
+	Revision  int32
+	Source    string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetAgentScript(ctx context.Context, db DBTX, arg GetAgentScriptParams) (GetAgentScriptRow, error) {
+	row := db.QueryRow(ctx, getAgentScript, arg.AgentID, arg.AccountID, arg.Name)
+	var i GetAgentScriptRow
+	err := row.Scan(
+		&i.Name,
+		&i.Revision,
+		&i.Source,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -24644,6 +24739,26 @@ func (q *Queries) InsertAgentRunScoreToken(ctx context.Context, db DBTX, arg Ins
 	return expires_at, err
 }
 
+const insertAgentRunScript = `-- name: InsertAgentRunScript :execrows
+INSERT INTO agent_run_scripts (run_id, account_id, name, revision, source)
+SELECT r.id, r.account_id, s.name, s.revision, s.source
+  FROM agent_runs r JOIN agent_scripts s ON s.agent_id=r.agent_id AND s.account_id=r.account_id
+ WHERE r.id=$1::text::uuid AND s.name=$2::text
+`
+
+type InsertAgentRunScriptParams struct {
+	RunID string
+	Name  string
+}
+
+func (q *Queries) InsertAgentRunScript(ctx context.Context, db DBTX, arg InsertAgentRunScriptParams) (int64, error) {
+	result, err := db.Exec(ctx, insertAgentRunScript, arg.RunID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertAgentSignupLink = `-- name: InsertAgentSignupLink :one
 INSERT INTO agent_signup_links (account_id,email,subject_sha256,mailbox_sha256,new_customer,emailed,link_sha256,expires_at)
  VALUES ($1::text::uuid,$2::text,$3::text,$4::text,$5::boolean,$6::boolean,
@@ -27182,7 +27297,8 @@ const keepAgentRunWorkspace = `-- name: KeepAgentRunWorkspace :one
 UPDATE agent_run_workspaces SET status='kept',
   expires_at=CASE WHEN conversation_id IS NULL THEN expires_at
     ELSE now()+make_interval(days=>$1::integer) END, sha256=$2::text, size_bytes=$3::bigint,
-  has_session=$4::boolean AND (
+  -- A script's model calls are no conversation of the harness.
+  has_session=$4::boolean AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=$5::text::uuid) AND (
     EXISTS (SELECT 1 FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
       WHERE s.run_id=$5::text::uuid AND s.calls > 0 AND (r.attempt=1 OR s.updated_at >= r.running_at))
     OR EXISTS (SELECT 1 FROM agent_run_continuations c
@@ -29269,6 +29385,50 @@ func (q *Queries) ListAgentRunsOfTrace(ctx context.Context, db DBTX, arg ListAge
 			&i.QueuedAt,
 			&i.FinishedAt,
 			&i.Started,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentScripts = `-- name: ListAgentScripts :many
+SELECT name, revision, source, created_at, updated_at FROM agent_scripts
+ WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid ORDER BY name
+`
+
+type ListAgentScriptsParams struct {
+	AgentID   string
+	AccountID string
+}
+
+type ListAgentScriptsRow struct {
+	Name      string
+	Revision  int32
+	Source    string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListAgentScripts(ctx context.Context, db DBTX, arg ListAgentScriptsParams) ([]ListAgentScriptsRow, error) {
+	rows, err := db.Query(ctx, listAgentScripts, arg.AgentID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentScriptsRow{}
+	for rows.Next() {
+		var i ListAgentScriptsRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Revision,
+			&i.Source,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -39350,6 +39510,49 @@ func (q *Queries) PutAgentRunScore(ctx context.Context, db DBTX, arg PutAgentRun
 	return i, err
 }
 
+const putAgentScript = `-- name: PutAgentScript :one
+INSERT INTO agent_scripts (agent_id, name, account_id, source)
+VALUES ($1::text::uuid, $2::text, $3::text::uuid, $4::text)
+ON CONFLICT (agent_id, name) DO UPDATE SET source=excluded.source,
+  revision=agent_scripts.revision + (agent_scripts.source <> excluded.source)::integer,
+  updated_at=CASE WHEN agent_scripts.source <> excluded.source THEN now() ELSE agent_scripts.updated_at END
+RETURNING name, revision, source, created_at, updated_at
+`
+
+type PutAgentScriptParams struct {
+	AgentID   string
+	Name      string
+	AccountID string
+	Source    string
+}
+
+type PutAgentScriptRow struct {
+	Name      string
+	Revision  int32
+	Source    string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+// The same source again is no new revision.
+func (q *Queries) PutAgentScript(ctx context.Context, db DBTX, arg PutAgentScriptParams) (PutAgentScriptRow, error) {
+	row := db.QueryRow(ctx, putAgentScript,
+		arg.AgentID,
+		arg.Name,
+		arg.AccountID,
+		arg.Source,
+	)
+	var i PutAgentScriptRow
+	err := row.Scan(
+		&i.Name,
+		&i.Revision,
+		&i.Source,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const putAgentWidget = `-- name: PutAgentWidget :exec
 INSERT INTO agent_widgets (account_id,widget_key,sites,visitor_messages,visitor_messages_per_day,visitor_tenant_id)
  VALUES ($1::text::uuid,$2::text,$3::text[],$4::integer,
@@ -49151,6 +49354,20 @@ func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSan
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const stopAgentRunScript = `-- name: StopAgentRunScript :exec
+UPDATE agent_run_scripts SET stopped_at_step=$1::text WHERE run_id=$2::text::uuid
+`
+
+type StopAgentRunScriptParams struct {
+	Step  string
+	RunID string
+}
+
+func (q *Queries) StopAgentRunScript(ctx context.Context, db DBTX, arg StopAgentRunScriptParams) error {
+	_, err := db.Exec(ctx, stopAgentRunScript, arg.Step, arg.RunID)
+	return err
 }
 
 const stopCustomerEmail = `-- name: StopCustomerEmail :one

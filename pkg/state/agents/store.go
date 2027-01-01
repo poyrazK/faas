@@ -262,8 +262,10 @@ type Run struct {
 	GitHub   *GitHubTarget
 	// Fanout is set on a run that fans out, and Member on the runs it
 	// started; only Run reads them.
-	Fanout            *Fanout
-	Member            *api.AgentRunFanoutMember
+	Fanout *Fanout
+	Member *api.AgentRunFanoutMember
+	// Script is the script it follows; only Run reads it.
+	Script            *RunScript
 	State             string
 	RAMMB             int
 	TimeoutSec        int
@@ -358,6 +360,9 @@ type Admission struct {
 	// Fanout replaces the version's fan-out, or extends it; a count of 1
 	// runs once.
 	Fanout *api.AgentFanout
+	// Script names the script of the agent the run follows in place of the
+	// version's harness (ADR-20270101112736).
+	Script string
 	// member is the fan-out this run belongs to; only AdmitRun and
 	// AdvanceFanouts set it.
 	member *fanoutMember
@@ -881,6 +886,9 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err != nil {
 		return "", err
 	}
+	if err := checkScript(a, version); err != nil {
+		return "", err
+	}
 	fanout, err := s.admissionFanout(ctx, tx, a, version, offer)
 	if err != nil {
 		return "", err
@@ -927,7 +935,7 @@ func (s *Store) insertLinkedRun(ctx context.Context, tx pgx.Tx, a Admission, age
 	if err != nil {
 		return "", err
 	}
-	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback, s.linkMissionTask, s.linkFanout} {
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback, s.linkMissionTask, s.linkFanout, s.linkScript} {
 		if err := link(ctx, tx, a, id); err != nil {
 			return "", err
 		}
@@ -1164,7 +1172,10 @@ func (s *Store) Run(ctx context.Context, accountID, id string) (Run, error) {
 	if run.Fanout, err = s.readFanout(ctx, s.pool, accountID, id); err != nil {
 		return Run{}, err
 	}
-	run.Member, err = s.member(ctx, s.pool, id)
+	if run.Member, err = s.member(ctx, s.pool, id); err != nil {
+		return Run{}, err
+	}
+	run.Script, err = s.runScript(ctx, s.pool, id)
 	return run, err
 }
 

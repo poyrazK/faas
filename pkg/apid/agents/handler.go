@@ -96,6 +96,10 @@ type Handler struct {
 	// ConversationFilesEnabled (conversation_files.go).
 	ConversationFiles        ConversationFileStore
 	ConversationFilesEnabled func(acct state.Account) bool
+	// Scripts holds the scripts of agents (scripts.go), and ScriptsEnabled
+	// says whether an account may use them.
+	Scripts        ScriptStore
+	ScriptsEnabled func(acct state.Account) bool
 	// Scores holds the scores of runs and visitors' tokens (scores.go), and
 	// ScoresEnabled says whether an account may use them. ScoreAccount reads
 	// the account a visitor's token belongs to.
@@ -512,7 +516,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	admission.AccountID, admission.Agent = acct.ID, r.PathValue("agent")
 	admission.Limits, admission.Caller = agentstore.PlanLimits(acct.Plan), callerTrace(r.Context(), r.Header)
-	if prob := h.runFanout(acct, body.Fanout, &admission); prob != nil {
+	if prob := firstProblem(h.runScript(acct, body, &admission), h.runFanout(acct, body.Fanout, &admission)); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -788,7 +792,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	var integration *agentstore.IntegrationError
 	var spendCap *agentstore.SpendCapError
 	var fanout *agentstore.FanoutError
-	if p := firstProblem(deployProblem(err), conversationProblem(err)); p != nil {
+	if p := firstProblem(deployProblem(err), conversationProblem(err), scriptProblem(err)); p != nil {
 		return p
 	}
 	switch {

@@ -675,6 +675,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/pipelines/{id}":                              true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                                   true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":           true,
+	"GET /v1/agents/{agent}/scripts":                                  true,
+	"GET /v1/agents/{agent}/scripts/{name}":                           true,
+	"PUT /v1/agents/{agent}/scripts/{name}":                           true,
+	"DELETE /v1/agents/{agent}/scripts/{name}":                        true,
 	"GET /v1/agent-runs/{id}/scores":                                  true,
 	"PUT /v1/agent-runs/{id}/scores/{name}":                           true,
 	"DELETE /v1/agent-runs/{id}/scores/{name}":                        true,

@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/agentscripts"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -60,6 +61,9 @@ func overridden(claim agentstore.Claim) agentstore.Claim {
 	}
 	if o.TestCommand != "" {
 		claim.Harness.Run, claim.Integrations = []string{"/bin/sh", "-c", testCommandScript}, nil
+	}
+	if claim.Script != nil {
+		claim.Harness.Run = agentscripts.Command()
 	}
 	return claim
 }

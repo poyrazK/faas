@@ -86,6 +86,7 @@ func runJSON(r agentstore.Run) api.AgentRun {
 	out.OutcomeCheckStatus = r.CheckStatus
 	out.ContinuedFrom, out.Workspace = r.ContinuedFrom, workspaceJSON(r.Workspace, time.Now())
 	out.Fanout, out.FanoutMember = fanoutJSON(r.Fanout), r.Member
+	out.Script = runScriptJSON(r)
 	return out
 }
 

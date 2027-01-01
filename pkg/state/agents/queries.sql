@@ -10608,7 +10608,8 @@ ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at
 UPDATE agent_run_workspaces SET status='kept',
   expires_at=CASE WHEN conversation_id IS NULL THEN expires_at
     ELSE now()+make_interval(days=>sqlc.arg(conversation_retention_days)::integer) END, sha256=sqlc.arg(sha256)::text, size_bytes=sqlc.arg(size_bytes)::bigint,
-  has_session=sqlc.arg(has_session)::boolean AND (
+  -- A script's model calls are no conversation of the harness.
+  has_session=sqlc.arg(has_session)::boolean AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=sqlc.arg(run_id)::text::uuid) AND (
     EXISTS (SELECT 1 FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
       WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.calls > 0 AND (r.attempt=1 OR s.updated_at >= r.running_at))
     OR EXISTS (SELECT 1 FROM agent_run_continuations c
@@ -13482,3 +13483,43 @@ SELECT s.id::text AS id, s.account_id::text AS account_id
 UPDATE sandbox_sessions SET network_policy_revision=sqlc.arg(policy_revision)::bigint, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
    AND network_revision=sqlc.arg(expected_revision)::bigint AND network_policy_id=sqlc.arg(policy_id)::text::uuid;
+
+-- name: PutAgentScript :one
+-- The same source again is no new revision.
+INSERT INTO agent_scripts (agent_id, name, account_id, source)
+VALUES (sqlc.arg(agent_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(account_id)::text::uuid, sqlc.arg(source)::text)
+ON CONFLICT (agent_id, name) DO UPDATE SET source=excluded.source,
+  revision=agent_scripts.revision + (agent_scripts.source <> excluded.source)::integer,
+  updated_at=CASE WHEN agent_scripts.source <> excluded.source THEN now() ELSE agent_scripts.updated_at END
+RETURNING name, revision, source, created_at, updated_at;
+
+-- name: CountOtherAgentScripts :one
+-- The account's scripts besides the one that is written. Those of a deleted
+-- agent, whose row stays for its runs, do not count.
+SELECT count(*)::integer AS n FROM agent_scripts s JOIN agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
+ WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND NOT (s.agent_id=sqlc.arg(agent_id)::text::uuid AND s.name=sqlc.arg(name)::text);
+
+-- name: ListAgentScripts :many
+SELECT name, revision, source, created_at, updated_at FROM agent_scripts
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid ORDER BY name;
+
+-- name: GetAgentScript :one
+SELECT name, revision, source, created_at, updated_at FROM agent_scripts
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: DeleteAgentScript :execrows
+DELETE FROM agent_scripts
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: InsertAgentRunScript :execrows
+INSERT INTO agent_run_scripts (run_id, account_id, name, revision, source)
+SELECT r.id, r.account_id, s.name, s.revision, s.source
+  FROM agent_runs r JOIN agent_scripts s ON s.agent_id=r.agent_id AND s.account_id=r.account_id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND s.name=sqlc.arg(name)::text;
+
+-- name: GetAgentRunScript :one
+SELECT name, revision, source, coalesce(stopped_at_step, '')::text AS stopped_at_step
+ FROM agent_run_scripts WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: StopAgentRunScript :exec
+UPDATE agent_run_scripts SET stopped_at_step=sqlc.arg(step)::text WHERE run_id=sqlc.arg(run_id)::text::uuid;

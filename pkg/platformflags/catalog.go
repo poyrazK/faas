@@ -68,6 +68,10 @@ const (
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
 	AgentMemory = "agent_memory"
+	// AgentRunScripts lets agent runs follow a script in place of their
+	// harness (ADR-20270101112736). Off until every agentd runs a release that
+	// knows scripts: an older one has the agent do the work.
+	AgentRunScripts = "agent_run_scripts"
 	// AgentAutoScoring lets a model grade a sample of an agent's runs
 	// (ADR-20261222121500 amendment 8). Off until outboundd grades them.
 	AgentAutoScoring = "agent_auto_scoring"
@@ -416,6 +420,15 @@ var catalog = []Spec{
 			"runs a release with agent memory, and outboundd has FAAS_OUTBOUND_AGENT_MEMORY=1: otherwise nothing is remembered.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224201500",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentRunScripts,
+		Label: "Agent scripts",
+		Description: "Let agents have scripts, and runs follow one without the agent's model. Turn it on only after every agentd runs a release with " +
+			"agent scripts: an older one ignores the script and has the agent do the work.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20270101112736",
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{

@@ -28162,6 +28162,31 @@
     "kind": "operational"
   },
   {
+    "table": "agent_scripts",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "created_at",
+      "name",
+      "revision",
+      "source",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_scripts",
+    "columns": [
+      "account_id",
+      "name",
+      "revision",
+      "run_id",
+      "source",
+      "stopped_at_step"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_scores",
     "columns": [
       "account_id",

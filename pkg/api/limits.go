@@ -14879,6 +14879,9 @@ var (
 	// and its users may follow at once on one apid.
 	AgentConversationStreamsPerAccount = [4]int{0, 25, 100, 300}
 
+	// AgentScriptsMax is how many scripts an account's agents have in all
+	// (ADR-20270101112736).
+	AgentScriptsMax = [4]int{0, 10, 50, 200}
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}
 
@@ -15202,6 +15205,8 @@ const (
 	// agentd deletes in one transaction.
 	AgentRunTimelineEventsMax  = 50_000
 	AgentRunTimelinePruneBatch = 5_000
+	// AgentScriptMaxBytes bounds a script's source (ADR-20270101112736).
+	AgentScriptMaxBytes = 64 << 10
 	// Scores of a run (ADR-20261222121500 amendment 7): AgentRunScoresMax of
 	// them, each with a comment of AgentRunScoreCommentMaxBytes and a rater
 	// of AgentRunScoreRaterMaxLen characters. AgentStatsScoresMax bounds the

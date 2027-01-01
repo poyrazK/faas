@@ -91,6 +91,9 @@ type Claim struct {
 	// Override is what a member of a fan-out does differently from its
 	// version (ADR-20261224162000).
 	Override RunOverride
+	// Script is what the run follows in place of its version's harness
+	// (ADR-20270101112736).
+	Script *RunScript
 	// EarlierTries are the candidates of an escalation that did not pass
 	// before this one started (ADR-20261224162000 amendment 5).
 	EarlierTries []agentfanout.EarlierTry
@@ -184,6 +187,13 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				}
 				if claim.Override, err = s.override(ctx, tx, runID); err != nil {
 					return err
+				}
+				if claim.Script, err = s.runScript(ctx, tx, runID); err != nil {
+					return err
+				}
+				if claim.Script != nil {
+					// It has no conversation to recall facts in, or to go back to.
+					claim.Checkpoints, claim.Memory = false, false
 				}
 				if claim.Override.TestCommand != "" || claim.Override.ModelsOnly {
 					// A test and a judge leave nothing to go on from and
@@ -478,6 +488,9 @@ type OutputFile struct {
 
 // Finish is a run's terminal record.
 type Finish struct {
+	// ScriptStep is the step at which the run's script stopped, with the
+	// outcome script_stopped.
+	ScriptStep     string
 	State          string
 	OutcomeCode    string
 	OutcomeMessage string
@@ -549,6 +562,9 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),
 			OutcomeMessage: optText(truncateMessage(f.OutcomeMessage)), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
 		if err := fenced(n, err, "finish run"); err != nil {
+			return err
+		}
+		if err := s.recordScriptStop(ctx, tx, runID, f); err != nil {
 			return err
 		}
 		if err := s.saveReply(ctx, tx, runID, f.Reply); err != nil {

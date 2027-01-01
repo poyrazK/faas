@@ -74,7 +74,10 @@ class ScriptTest(unittest.TestCase):
             },
         )
         result = os.path.join(out, "result.json")
-        value = json.load(open(result)) if os.path.exists(result) else None
+        value = None
+        if os.path.exists(result):
+            with open(result) as f:
+                value = json.load(f)
         last = done.stderr.rstrip("\n").rsplit("\n", 1)[-1]
         stopped = json.loads(last[len(MARK) :]) if last.startswith(MARK) else None
         return done, value, stopped

@@ -381,6 +381,8 @@ type fakeSchedd struct {
 	// result and files, when set, replace those of a run that succeeds.
 	result json.RawMessage
 	files  []agentrunproto.OutputFile
+	// fails, when set, is what a harness prints before it exits with 1.
+	fails string
 }
 
 type fakeStep struct {
@@ -463,6 +465,10 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	}
 	if f.files != nil {
 		result.Files = f.files
+	}
+	if f.fails != "" {
+		_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: &scheddpb.AgentRunOutput{Stream: "stderr", Chunk: []byte(f.fails)}}})
+		result = agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 1}
 	}
 	if run.Command[0] == "partial" {
 		result.Status, result.ExitCode = agentrunproto.StatusTimedOut, 143

@@ -4899,6 +4899,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-runs/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentRun))))
 	// ADR-20261222121500 amendment 7: scores. A visitor's token authorizes
 	// /v1/agent-score.
+	mux.HandleFunc("GET /v1/agents/{agent}/scripts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentScript((*agents.Handler).ListScripts)))))
+	mux.HandleFunc("GET /v1/agents/{agent}/scripts/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentScript((*agents.Handler).GetScript)))))
+	mux.HandleFunc("PUT /v1/agents/{agent}/scripts/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentScript((*agents.Handler).PutScript)))))
+	mux.HandleFunc("DELETE /v1/agents/{agent}/scripts/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentScript((*agents.Handler).DeleteScript)))))
 	mux.HandleFunc("GET /v1/agent-runs/{id}/scores", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentScore((*agents.Handler).ListScores)))))
 	mux.HandleFunc("PUT /v1/agent-runs/{id}/scores/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentScore((*agents.Handler).PutScore)))))
 	mux.HandleFunc("DELETE /v1/agent-runs/{id}/scores/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentScore((*agents.Handler).DeleteScore)))))
