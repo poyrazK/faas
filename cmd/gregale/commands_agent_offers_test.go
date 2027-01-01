@@ -104,6 +104,8 @@ func TestAgentOfferCommands(t *testing.T) {
 			_, _ = w.Write([]byte(`{"starts_paused":true,"monthly_spend_millicents":7,"effective":{}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-offers/sold":
 			_, _ = w.Write([]byte(`{"title":"Sold","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"github","scopes":["repo"]}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/account/agent-widget":
+			_, _ = w.Write([]byte(`{"key":"wgt_a","sites":["https://acme.example"],"visitor_messages":2,"visitor_messages_per_day":50}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/account/agent-page":
 			_, _ = w.Write([]byte(`{"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8"}`))
 		case r.Method == http.MethodDelete, strings.HasSuffix(r.URL.Path, "/agent-page/logo"):
@@ -162,6 +164,11 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"ratings triage", "GET /v1/agent-offers/triage/ratings"},
 		{"page-set --public-name acme --signup-plan team --show-ratings", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8","public":{"slug":"acme","signup_plan_id":"p1","show_ratings":true}}`},
 		{"signups --standing trial", "GET /v1/account/agent-signups?standing=trial"},
+		{"widget", "GET /v1/account/agent-widget"},
+		{"widget-set", ""},
+		{"widget-set --site https://a.example --site https://b.example", `PUT /v1/account/agent-widget {"sites":["https://a.example","https://b.example"],"visitor_messages":2,"visitor_messages_per_day":50}`},
+		{"widget-set --visitor-messages 0", `PUT /v1/account/agent-widget {"sites":["https://acme.example"],"visitor_messages_per_day":50}`},
+		{"widget-delete", "DELETE /v1/account/agent-widget"},
 		{"signup-approve " + tenant, "PUT /v1/account/platform-tenants/" + tenant + `/agent-standing {"standing":"approved"}`},
 		{"signup-hold " + tenant, "PUT /v1/account/platform-tenants/" + tenant + `/agent-standing {"standing":"held"}`},
 		{"schedules --tenant " + tenant, "GET /v1/account/platform-tenants/" + tenant + "/agent-schedules"},

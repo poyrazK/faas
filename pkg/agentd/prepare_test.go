@@ -10,6 +10,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -326,10 +327,20 @@ func TestPrepareFanoutMembers(t *testing.T) {
 		t.Fatalf("variant %+v %v", req, err)
 	}
 
+	// A variant runs in the agent's own image too, from the shared base.
+	variant.Harness.Image = agentimage.Ref(strings.Repeat("a", 64))
+	if _, req, err := prepare(overridden(variant)); err != nil || req.PresetBase != "claude-code" {
+		t.Fatalf("variant in the agent's image %+v %v", req, err)
+	}
+	if req.PresetBase != "" {
+		t.Fatal("a preset without an image asks for the base")
+	}
+
 	test := claim
 	test.Override.TestCommand = `echo "{prompt}" && npm test`
+	test.Harness.Image = agentimage.Ref(strings.Repeat("a", 64))
 	_, req, err = prepare(overridden(test))
-	if err != nil || req.Command[0] != "/bin/sh" || req.Env["GREGALE_TEST_COMMAND"] != test.Override.TestCommand || req.Env[codex.Models["openai"]] != "" {
+	if err != nil || req.PresetBase != "" || req.Command[0] != "/bin/sh" || req.Env["GREGALE_TEST_COMMAND"] != test.Override.TestCommand || req.Env[codex.Models["openai"]] != "" {
 		t.Fatalf("test %+v %v", req, err)
 	}
 	for _, arg := range req.Command {
@@ -340,6 +351,10 @@ func TestPrepareFanoutMembers(t *testing.T) {
 
 	judge := claim
 	judge.Override.Preset, judge.Override.ModelsOnly = "codex", true
+	judge.Harness.Image, judge.ImageKey = agentimage.Ref(strings.Repeat("a", 64)), "images/a"
+	if o := overridden(judge); o.Harness.Image != "" || o.ImageKey != "" {
+		t.Errorf("the judge runs in the agent's image: %+v", o.Harness)
+	}
 	if _, req, err = prepare(overridden(judge)); err != nil || string(req.Files[0].Content) != prompt || req.Env[codex.Models["openai"]] == "" {
 		t.Fatalf("judge %+v %v", req, err)
 	}

@@ -175,3 +175,34 @@ func TestResolveDeploymentOffer(t *testing.T) {
 		t.Fatalf("a refused offer was stored: %+v", prob)
 	}
 }
+
+// adr: 20261231150500 §2 — a preset runs in the agent's own image, once every
+// agent node supports it.
+func TestResolveDeploymentPresetInOwnImage(t *testing.T) {
+	store, on := &fakeStore{}, false
+	h := newHandler(store)
+	h.EnvironmentsEnabled = func(state.Account) bool { return on }
+	m := manifestWithPrompt(t, "agents:\n  - { name: plain, harness: { build: agents/plain, preset: codex }, prompt: p.md }\n")
+	digest := strings.Repeat("a", 64)
+	if err := m.ResolveAgentBuilds(map[string]string{"agents/plain": digest}); err != nil {
+		t.Fatal(err)
+	}
+	acct := state.Account{ID: "acct", Plan: api.PlanPro}
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob == nil || prob.Code != api.CodeAgentEnvironmentsUnavailable || !strings.Contains(prob.Detail, "agents.plain") {
+		t.Fatalf("before the release: %+v", prob)
+	}
+	on = true
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil {
+		t.Fatalf("problem %+v", prob)
+	}
+	if got := store.declared[0].Spec.Harness; got.Preset != "codex" || !strings.Contains(got.Image, digest) || len(got.Run) == 0 || got.Models["openai"] == "" {
+		t.Fatalf("harness %+v", got)
+	}
+
+	// An image with its own command needs no release.
+	on = false
+	m.Agents[0].Harness.Preset, m.Agents[0].Harness.Run = "", []string{"node", "agent.mjs"}
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil {
+		t.Fatalf("an image without a preset: %+v", prob)
+	}
+}

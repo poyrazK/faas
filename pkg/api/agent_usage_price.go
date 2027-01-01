@@ -69,6 +69,7 @@ var agentRunOutcomes = map[string]bool{
 	"checkout_too_large":        false,
 	"context_unavailable":       false,
 	"image_unavailable":         false,
+	"agent_image_unsupported":   false, // its own image cannot run the preset (ADR-20261231150500)
 	"invalid_run":               false,
 	"no_candidate_passed":       false, // every try of a fan-out failed (ADR-20261224162000)
 	"delivery_failed":           false,
@@ -115,11 +116,12 @@ func AgentRunJudgingOutcomes() []string {
 
 // AgentRunPromptOutcomes are the judging outcomes that another prompt can
 // change (ADR-20261227160000 §3). A replay delivers nothing, tries once and
-// has no mission, so it would always seem to fix the ones left out.
+// has no mission, so it would always seem to fix most of those left out; an
+// image that cannot run the preset fails whatever the prompt.
 func AgentRunPromptOutcomes() []string {
 	return slices.DeleteFunc(AgentRunJudgingOutcomes(), func(code string) bool {
 		switch code {
-		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed:
+		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed, "agent_image_unsupported":
 			return true
 		}
 		return false

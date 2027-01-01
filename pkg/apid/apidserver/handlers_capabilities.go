@@ -164,6 +164,7 @@ const (
 	sandboxCheckpointsCapability     = "sandbox-checkpoints"
 	sandboxNamedVolumesCapability    = "sandbox-named-volumes"
 	sandboxCodeInterpreterCapability = "sandbox-code-interpreter"
+	sandboxUbuntuCapability          = "sandbox-ubuntu"
 	desktopRunsCapability            = "desktop-runs"
 	browserRunsCapability            = "browser-runs"
 	sandboxToolsCapability           = "sandbox-tools"
@@ -186,6 +187,10 @@ func (s *server) sandboxSwitchesHidden() []string {
 	// ADR-20261027090013 step 14: the preset needs its published image.
 	if h == nil || h.CodeInterpreterImage == "" {
 		hidden = append(hidden, sandboxCodeInterpreterCapability)
+	}
+	// ADR-20261128180407 amendment 8: so does Ubuntu, unless it is a platform base.
+	if h == nil || !h.UbuntuBase && h.UbuntuImage == "" {
+		hidden = append(hidden, sandboxUbuntuCapability)
 	}
 	// ADR-20261225075804 amendment 2: one flag for the three kinds of access,
 	// each with its own switch.
