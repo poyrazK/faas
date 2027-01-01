@@ -1,4 +1,4 @@
-package alerts
+package alerts_test
 
 // adr: 20261228150000 — amendment 1: rules about agents that run elsewhere.
 
@@ -42,7 +42,7 @@ func TestEvaluatorOutsideAgents(t *testing.T) {
 		want      int
 		note      string
 	}{
-		"failures":              {state.AlertMetricAgentTraceFailures, 0, 1, 1, false, nil, 1, "Agent Support Bot trace t1 failed " + at("11:30").Format(failureNoteTime) + " with 2 failed step(s)"},
+		"failures":              {state.AlertMetricAgentTraceFailures, 0, 1, 1, false, nil, 1, "Agent Support Bot trace t1 failed " + at("11:30").Format("2006-01-02 15:04 UTC") + " with 2 failed step(s)"},
 		"no failures":           {state.AlertMetricAgentTraceFailures, 0, 0, 0, false, nil, 0, ""},
 		"loops":                 {state.AlertMetricAgentTraceLoops, 0, 1, 1, false, nil, 1, "Agent Support Bot trace t1 made the same call to search 6 times in a row"},
 		"cost":                  {state.AlertMetricAgentTraceCost, 2, 2.5 * dollar, 0, false, nil, 1, "Agent Support Bot trace t1 cost about $1.00 at list price"},

@@ -34,7 +34,7 @@ func addOutside(t *testing.T, s *agents.Store, spans ...intake.Span) {
 }
 
 // settle lets every trace be quiet for long enough and settles them all.
-func settle(t *testing.T, pool *pgxpool.Pool, s *agents.Store) int {
+func settleTraces(t *testing.T, pool *pgxpool.Pool, s *agents.Store) int {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `UPDATE agent_traces SET unsettled_since=now()-interval '1 hour' WHERE unsettled_since IS NOT NULL`); err != nil {
@@ -66,7 +66,7 @@ func TestExternalTraceLoops(t *testing.T) {
 	if n, err := s.SettleExternalTraces(ctx); err != nil || n != 0 {
 		t.Fatalf("%d traces settled while they may still grow, %v", n, err)
 	}
-	if got := settle(t, pool, s); got != 3 {
+	if got := settleTraces(t, pool, s); got != 3 {
 		t.Fatalf("settled %d traces, want 3", got)
 	}
 	for trace, want := range map[string]string{trace1: fmt.Sprintf("search %d 1", n), trace2: " 0 0", trace3: " 0 0"} {
@@ -75,11 +75,11 @@ func TestExternalTraceLoops(t *testing.T) {
 			t.Errorf("trace %s: loop %q, %v, want %q", trace, loop, err, want)
 		}
 	}
-	if got := settle(t, pool, s); got != 0 {
+	if got := settleTraces(t, pool, s); got != 0 {
 		t.Errorf("settled %d traces again", got)
 	}
 	addOutside(t, s, toolSpan(trace1, 99, second(99), "search", `{"q":"a"}`, "nothing found in 5 ms"))
-	if got := settle(t, pool, s); got != 1 {
+	if got := settleTraces(t, pool, s); got != 1 {
 		t.Errorf("a trace that grew was settled %d times", got)
 	}
 	if got, _, err := s.ExternalTrace(ctx, account, trace1); err != nil || got.Loop.Repeats != n+1 {
@@ -165,7 +165,7 @@ func TestExternalTraceSearch(t *testing.T) {
 	for i := range api.AgentRunLoopRepeatsMin {
 		addOutside(t, s, toolSpan(trace3, i+1, at.Add(time.Duration(i)*time.Millisecond), "poll", "x", "y"))
 	}
-	settle(t, pool, s)
+	settleTraces(t, pool, s)
 	if _, err := s.PutExternalScore(ctx, account, trace1, agents.Score{Name: "solved", Source: "api", Value: 0.2}); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestExternalScoring(t *testing.T) {
 	}
 	at := time.Now().UTC().Add(-time.Minute)
 	addOutside(t, s, toolSpan(trace1, 1, at, "search", "a", "b"), toolSpan(trace2, 1, at, "search", "a", "b"), outsideSpan(trace3, 1, "", at, nil))
-	settle(t, pool, s)
+	settleTraces(t, pool, s)
 	queued := func() (n int) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_trace_gradings WHERE agent='triage' AND state='pending'`).Scan(&n); err != nil {
@@ -268,7 +268,7 @@ func TestExternalScoring(t *testing.T) {
 	}
 
 	addOutside(t, s, toolSpan("4bf92f3577b34da6a3ce929d0e0e4799", 1, at, "search", "a", "b"))
-	settle(t, pool, s)
+	settleTraces(t, pool, s)
 	if got := queued(); got != 1 {
 		t.Fatalf("%d traces wait for grades, want 1", got)
 	}
