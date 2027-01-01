@@ -2087,6 +2087,10 @@ var SaveStoredWorkflowLiveSuite = saveStoredWorkflowLiveSuite
 var SaveStoredWorkflowResponsePlan = saveStoredWorkflowResponsePlan
 var SaveBucketUploadCheckpoint = saveBucketUploadCheckpoint
 var SaveCLIConfig = saveCLIConfig
+var CurrentProfile = currentProfile
+var LoadCLIConfig = loadCLIConfig
+var PinActiveProfile = pinActiveProfile
+var WarnIgnoredFunctionConfig = warnIgnoredFunctionConfig
 var SaveDeployIssueSourceMapsRecovery = saveDeployIssueSourceMapsRecovery
 var SaveExecutionArtifacts = saveExecutionArtifacts
 var SaveMCPNativeState = saveMCPNativeState
@@ -3980,6 +3984,14 @@ func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffR
 func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
 	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
 	return terminal != nil, err
+}
+
+// SetWebAgentTestPollForTest makes `agent checks run` look sooner, and returns
+// what undoes that.
+func SetWebAgentTestPollForTest(every time.Duration) func() {
+	before := webAgentTestPoll
+	webAgentTestPoll = every
+	return func() { webAgentTestPoll = before }
 }
 
 // ParseSandboxSSH answers id|editor|folder|command.

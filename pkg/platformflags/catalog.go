@@ -75,6 +75,10 @@ const (
 	// model call and runs go back to one (ADR-20261224211500). Off until every
 	// agentd, schedd, vmmd and agent guest runs a release that takes them.
 	AgentRunCheckpoints = "agent_run_checkpoints"
+	// AgentEnvironments lets a harness preset run in the agent's own image
+	// (ADR-20261231150500). Off until every agentd, schedd, vmmd and agent
+	// guest runs a release that supports it.
+	AgentEnvironments = "agent_environments"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
@@ -235,6 +239,9 @@ const (
 	// FunnelDeploymentComparison releases before-and-after funnels around an
 	// ordinary deploy (ADR-20261225220000). It needs SavedInsights as well.
 	FunnelDeploymentComparison = "funnel_deployment_comparison"
+	// FunnelDeploymentMonitor lets the funnel release monitor check ordinary
+	// deploys (ADR-20261225220000 amendment 1).
+	FunnelDeploymentMonitor = "funnel_deployment_monitor"
 
 	// RouteResourcePeaks keeps each app instance's per-minute memory and CPU
 	// and its route activity, and serves which routes the app's peaks come
@@ -431,6 +438,15 @@ var catalog = []Spec{
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224211500",
 		Parent:    AgentRunWorkspaces,
+	},
+	{
+		Key:   AgentEnvironments,
+		Label: "Agent environments",
+		Description: "Let an agent use a harness preset in an image built from its own Dockerfile. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with agent environments: otherwise these runs fail.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261231150500",
+		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
 		Key:   AgentConversationTurns,
@@ -1076,10 +1092,22 @@ var catalog = []Spec{
 		Description: "List a project environment's recent deploys and compare a saved funnel before and after one of them, without a project release set. " +
 			"Off, those routes refuse; comparisons that were already saved stay readable.",
 		ADR:        "ADR-20261225220000",
-		Consumers:  []string{"apid"},
+		Consumers:  []string{"apid", "meterd"},
 		Attributes: []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:   "2027-06-30",
 		Parent:     "saved_insights",
+	},
+	{
+		Key:   FunnelDeploymentMonitor,
+		Label: "Funnel monitor checks deploys",
+		Description: "Let the production funnel release monitor check ordinary deploys as well as project releases, and alert on a drop. " +
+			"Turn it on only once meterd will not roll back past the release that added it: an older meterd crashes on a queued deploy alert. " +
+			"Off, the monitor checks only project releases.",
+		ADR:        "ADR-20261225220000",
+		Consumers:  []string{"meterd"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     FunnelDeploymentComparison,
 	},
 	{
 		Key:        SavedInsights,

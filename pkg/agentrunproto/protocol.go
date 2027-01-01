@@ -139,6 +139,8 @@ const (
 	// FailureWorkspace: the workspace the run continues from could not be
 	// restored.
 	FailureWorkspace = "workspace"
+	// FailureImageUnsupported: the agent's own image cannot run its preset.
+	FailureImageUnsupported = "agent_image_unsupported"
 )
 
 var (
@@ -190,6 +192,12 @@ type Request struct {
 	// Repair and Changes (ADR-20261224190100) are sent behind a switch too.
 	Repair  *Repair  `json:"repair,omitempty"`
 	Changes *Changes `json:"changes,omitempty"`
+	// PresetBase names the preset the command uses when the VM's root is an
+	// image of the agent's own: guest-init lends it from the shared base
+	// (ADR-20261231150500 §2). An older guest refuses the field, but an older
+	// schedd or vmmd drops it; versions that need it are admitted behind the
+	// platform flag agent_environments.
+	PresetBase string `json:"preset_base,omitempty"`
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.
@@ -412,6 +420,9 @@ type Result struct {
 	// SaveWorkspace is set by a guest handler: Serve calls it after the
 	// handler returns, streams the archive it writes, and fills Workspace.
 	SaveWorkspace func(io.Writer) (session bool, err error) `json:"-"`
+	// SavedFromCheckout: SaveWorkspace writes only what changed since the
+	// checkout.
+	SavedFromCheckout bool `json:"-"`
 }
 
 // Validate checks a result against the request it answers.
@@ -625,6 +636,7 @@ func Serve(ctx context.Context, conn net.Conn, handler Handler) error {
 		if result.Workspace, err = sendWorkspace(ctx, w, *req.KeepWorkspace, result.SaveWorkspace); err != nil {
 			return err
 		}
+		result.Workspace.FromCheckout = result.SavedFromCheckout && result.Workspace.Reason == ""
 	}
 	if err := result.Validate(req); err != nil {
 		_ = w.writeError(ctx, "invalid_result", "")

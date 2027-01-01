@@ -688,7 +688,11 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 	if err != nil {
 		return requeued, failed, expired, fmt.Errorf("fail sessions without their image: %w", err)
 	}
-	return requeued, failed + unavailable, expired, nil
+	failed += unavailable
+	if err := s.endActionsOfEndedSessions(ctx); err != nil {
+		return requeued, failed, expired, err
+	}
+	return requeued, failed, expired, nil
 }
 
 // plansWithoutPersistent are the plans that run no persistent sessions.

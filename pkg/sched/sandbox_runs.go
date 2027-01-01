@@ -914,7 +914,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if err != nil {
 		return err
 	}
-	placement, release, err := r.admit(ctx, req)
+	placement, release, err := r.admitWithVolumes(ctx, a, req)
 	if err != nil {
 		return err
 	}

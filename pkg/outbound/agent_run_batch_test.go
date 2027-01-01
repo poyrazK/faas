@@ -16,8 +16,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// agentRunBatchHandler serves a run's Anthropic batches at catalog prices
-// under a USD 2 cap, Pro's default.
+// agentRunBatchHandler serves a run's Anthropic batches under a USD 2 cap,
+// Pro's default, at a price of its own so a catalog refresh cannot change
+// how many fit.
 func agentRunBatchHandler(t *testing.T, status int) (*Handler, *agentRunLedgerStub, *atomic.Int32) {
 	t.Helper()
 	var created atomic.Int32
@@ -37,6 +38,8 @@ func agentRunBatchHandler(t *testing.T, status int) (*Handler, *agentRunLedgerSt
 	integration.ProviderAuthMode, integration.CredentialSource = ProviderAuthManaged, CredentialSourceCustomerSealed
 	integration.AllowedMethods, integration.AllowedPathPrefixes = []string{http.MethodPost}, []string{"/v1"}
 	integration.AIProvider = api.OutboundAIProviderAnthropic
+	integration.AIPrices = ResolveAIPrices([]api.OutboundAIPriceEntry{{ModelPrefix: "claude-opus-5-6",
+		InputMillicentsPerMTok: 500_000, OutputMillicentsPerMTok: 2_500_000}})
 	resolver, err := NewStaticResolver([]Integration{integration})
 	if err != nil {
 		t.Fatal(err)

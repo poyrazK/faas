@@ -46,7 +46,7 @@ func TestMetalSandboxDockerBeforeCommands(t *testing.T) {
 	startCmd := `{ docker info --format 'driver={{.Driver}}'; docker pull -q gregale-test/hello:1; } > /tmp/docker-at-start 2>&1; echo done >> /tmp/docker-at-start; exec sleep 3600`
 	if _, err := m.WakeSandbox(context.Background(), SandboxWakeRequest{Instance: instance, SandboxID: sandboxID, AccountID: "acct-sandbox",
 		Plan: api.PlanPro, BaseKey: base, LayerKey: sandboxRootLayer(t), ImageKey: image, VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000,
-		Network: api.SandboxNetworkNone, Docker: true, StartCmd: startCmd, ReadyCmd: "grep -q done /tmp/docker-at-start", ReadyTimeout: 60 * time.Second}); err != nil {
+		Network: api.SandboxNetworkRegistries, Docker: true, StartCmd: startCmd, ReadyCmd: "grep -q done /tmp/docker-at-start", ReadyTimeout: 60 * time.Second}); err != nil {
 		t.Fatalf("wake with docker and commands: %v", err)
 	}
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), instance) })

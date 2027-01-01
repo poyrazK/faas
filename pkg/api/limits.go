@@ -4368,10 +4368,18 @@ const (
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
 	OutboundAIUnknownModelOutputReserveTokens int64 = 32_768
 	OutboundAIReserveBytesPerToken            int64 = 4
-	// OutboundAIAnswerBytesPerToken estimates the output tokens of an answer
-	// whose stream was cut before its usage (ADR-20261231150000). English
-	// prose has about four bytes a token, code and other scripts fewer.
-	OutboundAIAnswerBytesPerToken int64 = 3
+	// These estimate the output tokens of an answer whose stream was cut
+	// before its usage (ADR-20261231150000 am. 1), in bytes per 100 tokens of
+	// English letters and spaces, of digits and symbols, and of non-ASCII
+	// text. Claude also bills tokens around each tool call. Measured on billed
+	// Claude answers and with OpenAI's public tokenizers.
+	OutboundAIAnswerLetterBytesPer100Tokens       int64 = 500
+	OutboundAIAnswerSymbolBytesPer100Tokens       int64 = 150
+	OutboundAIAnswerWideBytesPer100Tokens         int64 = 300
+	OutboundAIClaudeAnswerLetterBytesPer100Tokens int64 = 300
+	OutboundAIClaudeAnswerSymbolBytesPer100Tokens int64 = 150
+	OutboundAIClaudeAnswerWideBytesPer100Tokens   int64 = 200
+	OutboundAIClaudeAnswerTokensPerToolCall       int64 = 100
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
@@ -14854,15 +14862,16 @@ var (
 	AgentImageLayerMaxMB = [4]int{0, 512, 1024, 2048}
 
 	// AgentRunWorkspaceMaxBytes caps a run's kept workspace, compressed
-	// (ADR-20261223080000); a larger one is not kept. Unpacked it is bounded
-	// like a checkout.
+	// (ADR-20261223080000); a larger one is not kept. Only what changed since
+	// the run's commit counts. Unpacked it is bounded like a checkout.
 	AgentRunWorkspaceMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 	// AgentRunWorkspacesKept is how many kept workspaces an account may
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 	// AgentRunCheckpointsMaxBytes caps all of one run's checkpoints together,
 	// compressed (ADR-20261224211500); past it the run takes no more. They
-	// must fit one input drive. An account keeps those of its newest
+	// must fit one input drive, together with the run's commit, which does not
+	// count. An account keeps those of its newest
 	// AgentRunWorkspacesKept runs.
 	AgentRunCheckpointsMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 
@@ -26722,4 +26731,14 @@ const (
 	// The caps of a new agent's AI integration unless the request names others.
 	WebAgentDailyCostDefaultMillicents = 500_000 // $5
 	WebAgentVisitorDailyTokensDefault  = 200_000
+	// Tests of an agent (decision 16). Each question costs its owner two or
+	// more model calls, so the questions and the runs are few.
+	WebAgentTestsMax          = 20
+	WebAgentTestTextMaxBytes  = 2_000 // one question, or what is expected
+	WebAgentTestAnswerMaxSize = 8_000 // what is kept of an answer
+	WebAgentTestRunsPerHour   = 20    // for an account
+	WebAgentTestRunsKept      = 30    // for an agent
+	// WebAgentTestRunTimeout ends a run whose agent reported nothing for this
+	// long. One question may take 3 minutes.
+	WebAgentTestRunTimeout = 10 * time.Minute
 )

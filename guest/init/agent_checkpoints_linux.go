@@ -43,13 +43,16 @@ type agentCheckpoints struct {
 	// not.
 	session *sessionResults
 
-	mu      sync.Mutex
-	state   *agentrunproto.WorkspaceState
-	step    int      // model calls so far
-	main    []string // names the main conversation, once a model was called
-	taken   int
-	used    int64
-	stopped string // why no further checkpoint is taken
+	mu    sync.Mutex
+	state *agentrunproto.WorkspaceState
+	// fromCheckout: the first checkpoint holds only what changed since the
+	// checkout.
+	fromCheckout bool
+	step         int      // model calls so far
+	main         []string // names the main conversation, once a model was called
+	taken        int
+	used         int64
+	stopped      string // why no further checkpoint is taken
 
 	ready  chan spooledCheckpoint
 	unsent string // why some taken were not sent; read once sent is closed
@@ -63,11 +66,12 @@ type spooledCheckpoint struct {
 }
 
 // startAgentCheckpoints takes the first checkpoint, which the harness must
-// not have started for. A failure costs the run its checkpoints only.
-func startAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunproto.Request, dirs agentrunproto.WorkspaceDirs, spool string,
+// not have started for: with checkout, only what changed since that state. A
+// failure costs the run its checkpoints only.
+func startAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunproto.Request, dirs agentrunproto.WorkspaceDirs, checkout *agentrunproto.WorkspaceState, spool string,
 	freeze func(time.Time) (func(), error)) *agentCheckpoints {
 	ctx, stop := context.WithCancel(ctx)
-	c := &agentCheckpoints{log: log, asked: *req.Checkpoints, keep: *req.KeepWorkspace, dirs: dirs, send: req.SendCheckpoint, spool: spool, freeze: freeze,
+	c := &agentCheckpoints{log: log, asked: *req.Checkpoints, keep: *req.KeepWorkspace, dirs: dirs, send: req.SendCheckpoint, spool: spool, freeze: freeze, state: checkout, fromCheckout: checkout != nil,
 		ready: make(chan spooledCheckpoint, req.Checkpoints.MaxSteps+1), sent: make(chan struct{}), stop: stop}
 	if key := req.Checkpoints.SessionResultKey; key != "" {
 		c.session = newSessionResults(key, dirs.Home, req.KeepWorkspace.HomePaths)
@@ -77,6 +81,9 @@ func startAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunpr
 		c.halt(0, err)
 		return c
 	}
+	// The checkout was written just now. Files that new count as changed at
+	// the next scan too, which would store the whole tree a second time.
+	time.Sleep(agentrunproto.FreshWindow)
 	if err := c.archive(0, time.Now().Add(api.AgentRunWorkspaceSaveSec*time.Second)); err != nil {
 		c.halt(0, err)
 	}
@@ -173,7 +180,7 @@ func (c *agentCheckpoints) archive(step int, deadline time.Time) error {
 	c.taken++
 	c.used += out.n
 	c.ready <- spooledCheckpoint{file: f, Checkpoint: agentrunproto.Checkpoint{Step: step, SHA256: hex.EncodeToString(hash.Sum(nil)),
-		Bytes: out.n, Session: state.Session()}} // never blocks: the buffer holds every checkpoint
+		Bytes: out.n, Session: state.Session(), FromCheckout: step == 0 && c.fromCheckout}} // never blocks: the buffer holds every checkpoint
 	return nil
 }
 
