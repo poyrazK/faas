@@ -47,7 +47,12 @@ const (
 func overridden(claim agentstore.Claim) agentstore.Claim {
 	o := claim.Override
 	if preset, ok := agentpresets.Lookup(o.Preset); ok {
-		claim.Harness = agentstore.Harness{Preset: preset.Name, Run: preset.Run, Models: preset.Models}
+		claim.Harness = agentstore.Harness{Preset: preset.Name, Image: claim.Harness.Image, Run: preset.Run, Models: preset.Models}
+		if o.ModelsOnly {
+			// The judge only compares files. Its preset may need what the
+			// agent's image lacks, so it runs in the shared base.
+			claim.Harness.Image, claim.ImageKey = "", ""
+		}
 	}
 	if o.Preset != "" || o.ModelsOnly || o.TestCommand != "" {
 		// Another program than the version's code gets none of its access.

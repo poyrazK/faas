@@ -76,6 +76,10 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := h.environmentProblem(acct, declared.Spec.Harness); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := h.devImage(r.Context(), acct, declared.Spec, body); prob != nil {
 		api.WriteProblem(w, prob)
 		return

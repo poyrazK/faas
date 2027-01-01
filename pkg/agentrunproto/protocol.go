@@ -139,6 +139,8 @@ const (
 	// FailureWorkspace: the workspace the run continues from could not be
 	// restored.
 	FailureWorkspace = "workspace"
+	// FailureImageUnsupported: the agent's own image cannot run its preset.
+	FailureImageUnsupported = "agent_image_unsupported"
 )
 
 var (
@@ -196,6 +198,12 @@ type Request struct {
 	// SecretEnv holds the secrets the agent's code exposes to itself, by
 	// variable. vmmd sets it too. Env wins over it.
 	SecretEnv map[string]string `json:"secret_env,omitempty"`
+	// PresetBase names the preset the command uses when the VM's root is an
+	// image of the agent's own: guest-init lends it from the shared base
+	// (ADR-20261231150500 §2). An older guest refuses the field, but an older
+	// schedd or vmmd drops it; versions that need it are admitted behind the
+	// platform flag agent_environments.
+	PresetBase string `json:"preset_base,omitempty"`
 }
 
 // EgressTrust lets the run's requests carry secrets it never sees: the run
