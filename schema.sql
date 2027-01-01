@@ -81292,6 +81292,58 @@ CREATE TABLE public.route_splits (
 
 
 --
+-- Name: run_summaries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.run_summaries (
+    account_id uuid NOT NULL,
+    kind text NOT NULL,
+    source_id uuid NOT NULL,
+    tenant_id uuid,
+    agent_id uuid,
+    parent_run_id uuid,
+    name text DEFAULT ''::text NOT NULL,
+    agent_version integer,
+    harness text DEFAULT ''::text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone NOT NULL,
+    result text NOT NULL,
+    failure_reason text,
+    end_code text DEFAULT ''::text NOT NULL,
+    exit_code integer,
+    ram_mb integer,
+    peak_memory_mb bigint,
+    measured_ms bigint,
+    paused_ms bigint,
+    boot_ms integer,
+    model_calls bigint,
+    tool_calls integer,
+    ai_spend_millicents bigint,
+    input_tokens bigint,
+    output_tokens bigint,
+    hosts text[] DEFAULT '{}'::text[] NOT NULL,
+    hosts_reached integer,
+    hosts_refused integer,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT run_summaries_check CHECK (((result = 'failed'::text) = (failure_reason IS NOT NULL))),
+    CONSTRAINT run_summaries_end_code_check CHECK ((octet_length(end_code) <= 128)),
+    CONSTRAINT run_summaries_failure_reason_check CHECK ((failure_reason = ANY (ARRAY['timeout'::text, 'out_of_memory'::text, 'missing_dependency'::text, 'command'::text, 'setup'::text, 'check'::text, 'limit'::text, 'platform'::text, 'other'::text]))),
+    CONSTRAINT run_summaries_harness_check CHECK ((octet_length(harness) <= 256)),
+    CONSTRAINT run_summaries_hosts_check CHECK ((cardinality(hosts) <= 100)),
+    CONSTRAINT run_summaries_kind_check CHECK ((kind = ANY (ARRAY['agent_run'::text, 'sandbox'::text, 'sandbox_job'::text, 'agent_trace'::text]))),
+    CONSTRAINT run_summaries_name_check CHECK ((octet_length(name) <= 256)),
+    CONSTRAINT run_summaries_result_check CHECK ((result = ANY (ARRAY['succeeded'::text, 'failed'::text, 'stopped'::text, 'unknown'::text])))
+);
+
+
+--
+-- Name: TABLE run_summaries; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.run_summaries IS 'ADR-20270101112000: one row per ended run, without prompts, commands or output. Kept for the plan''s log retention. Never read for another account.';
+
+
+--
 -- Name: runtime_artifact_bindings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -107152,6 +107204,14 @@ ALTER TABLE ONLY public.route_splits
 
 
 --
+-- Name: run_summaries run_summaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.run_summaries
+    ADD CONSTRAINT run_summaries_pkey PRIMARY KEY (account_id, kind, source_id);
+
+
+--
 -- Name: runtime_artifact_bindings runtime_artifact_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112474,6 +112534,13 @@ CREATE INDEX agent_runs_customer_finished_idx ON public.agent_runs USING btree (
 --
 
 CREATE UNIQUE INDEX agent_runs_dedupe_idx ON public.agent_runs USING btree (agent_id, tenant_id, dedupe_key) NULLS NOT DISTINCT WHERE (dedupe_key IS NOT NULL);
+
+
+--
+-- Name: agent_runs_finished_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_finished_idx ON public.agent_runs USING btree (finished_at) WHERE (finished_at IS NOT NULL);
 
 
 --
@@ -125865,6 +125932,34 @@ CREATE UNIQUE INDEX route_splits_one_active ON public.route_splits USING btree (
 
 
 --
+-- Name: run_summaries_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX run_summaries_agent_idx ON public.run_summaries USING btree (account_id, agent_id) WHERE (agent_id IS NOT NULL);
+
+
+--
+-- Name: run_summaries_ended_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX run_summaries_ended_idx ON public.run_summaries USING btree (ended_at);
+
+
+--
+-- Name: run_summaries_list_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX run_summaries_list_idx ON public.run_summaries USING btree (account_id, ended_at DESC, source_id DESC);
+
+
+--
+-- Name: run_summaries_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX run_summaries_tenant_idx ON public.run_summaries USING btree (account_id, tenant_id) WHERE (tenant_id IS NOT NULL);
+
+
+--
 -- Name: runtime_config_entries_scope_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -126397,6 +126492,13 @@ CREATE INDEX sandbox_job_waiters_deadline_idx ON public.sandbox_job_waiters USIN
 
 
 --
+-- Name: sandbox_jobs_ended_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_jobs_ended_idx ON public.sandbox_jobs USING btree (updated_at) WHERE (state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text]));
+
+
+--
 -- Name: sandbox_jobs_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -126625,6 +126727,13 @@ CREATE INDEX sandbox_sessions_checkpoint_recent ON public.sandbox_sessions USING
 --
 
 CREATE INDEX sandbox_sessions_claim_idx ON public.sandbox_sessions USING btree (account_id, created_at, id) WHERE ((state = 'queued'::text) OR ((state = 'paused'::text) AND (resume_requested_at IS NOT NULL)));
+
+
+--
+-- Name: sandbox_sessions_closed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_closed_idx ON public.sandbox_sessions USING btree (closed_at) WHERE (closed_at IS NOT NULL);
 
 
 --
@@ -159479,6 +159588,30 @@ ALTER TABLE ONLY public.route_splits
 
 ALTER TABLE ONLY public.route_splits
     ADD CONSTRAINT route_splits_target_app_id_fkey FOREIGN KEY (target_app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
+
+
+--
+-- Name: run_summaries run_summaries_account_id_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.run_summaries
+    ADD CONSTRAINT run_summaries_account_id_agent_id_fkey FOREIGN KEY (account_id, agent_id) REFERENCES public.agents(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: run_summaries run_summaries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.run_summaries
+    ADD CONSTRAINT run_summaries_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: run_summaries run_summaries_account_id_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.run_summaries
+    ADD CONSTRAINT run_summaries_account_id_tenant_id_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
 
 
 --
