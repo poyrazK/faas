@@ -332,7 +332,8 @@ type Handler struct {
 	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
 	// the agents capability, so a create from a checkpoint or with named
 	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes, and
-	// preset code-interpreter for sandbox-code-interpreter.
+	// preset code-interpreter for sandbox-code-interpreter. private.apps,
+	// callers and group ask it for sandbox-private-networking.
 	CapabilityOn func(r *http.Request, acct state.Account, capability string) bool
 	// SDKArchive is the signed release's sandbox-sdk.tar beside apid: the
 	// SDK package files GET /v1/sandbox-sdk serves. Missing, the routes
@@ -442,7 +443,9 @@ type Handler struct {
 	// volumeReceives counts the uploads being received.
 	volumeReceives   volumeUses
 	captureSlotsOnce sync.Once
-	captureSlots     chan struct{}
+	// creates paces each account's new sessions.
+	creates      createPacer
+	captureSlots chan struct{}
 
 	// toolCallWake wakes an idle call worker for a call just queued.
 	toolCallWakeOnce sync.Once
@@ -513,12 +516,18 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
+	if prob == nil {
+		prob = h.createPace(acct, 1)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	admission.Name = body.Name
 	sb, err := h.Store.CreateSandbox(r.Context(), admission)
+	if err != nil {
+		h.unpace(acct, 1)
+	}
 	if errors.Is(err, agentstore.ErrSandboxNameTaken) {
 		// Another create took the name after the lookup.
 		if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
@@ -607,7 +616,7 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	if prob := h.desktop(body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
-	if prob := h.privateOff(body.Private); prob != nil {
+	if prob := h.privateOff(r, acct, body.Private); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
 	admission, prob := h.admission(ctx, acct, *body)

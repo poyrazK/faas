@@ -104,6 +104,17 @@ func TestAppVolumeCommands(t *testing.T) {
 	if out := run("app", "volume", "refresh", "api", "--force", "--no-wait"); !strings.Contains(out, "dep-2") || !refresh.Force {
 		t.Fatalf("forced refresh: %q", out)
 	}
+	wasJSON := *main.JsonOutput
+	t.Cleanup(func() { *main.JsonOutput = wasJSON })
+	list := []string{"--json", "app", "volume", "list", "api"}
+	if out := run(list...); strings.Count(out, "\n") != 2 || !strings.HasPrefix(out, `{`) || !strings.Contains(out, `"models"`) {
+		t.Fatalf("list as JSON: %q", out)
+	}
+	var refreshed api.RefreshAppVolumesResponse
+	again := []string{"--json", "app", "volume", "refresh", "api", "--no-wait"}
+	if out := run(again...); json.Unmarshal([]byte(out), &refreshed) != nil || refreshed.Deployment == nil || refreshed.Deployment.ID != "dep-2" {
+		t.Fatalf("refresh as JSON: %q", out)
+	}
 }
 
 func TestAppVolumeCommandsJSON(t *testing.T) {
