@@ -290,6 +290,7 @@
     {"path": "deploy-spring-boot", "source": "docs/deploy-spring-boot.md"},
     {"path": "add-agent-to-site", "source": "docs/add-agent-to-site.md"},
     {"path": "web-agent-settings", "source": "docs/web-agent-settings.md", "unpublished": "internal capability web-agents; published when it is released"},
+    {"path": "web-agent-tests", "source": "docs/web-agent-tests.md", "unpublished": "internal capability web-agents; published when it is released"},
     {"path": "deploy-ai-agent", "source": "docs/deploy-ai-agent.md"},
     {"path": "deployments", "source": "docs/deploys.md"},
     {"path": "deploys", "source": "docs/deploys.md"},

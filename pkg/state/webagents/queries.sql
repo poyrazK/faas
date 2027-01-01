@@ -55,3 +55,56 @@ WHERE app_id = $1;
 -- name: Seen :exec
 UPDATE web_agents SET seen_revision = $2, seen_at = now()
 WHERE app_id = $1 AND (seen_revision IS DISTINCT FROM $2 OR seen_at IS NULL OR seen_at < now() - interval '1 minute');
+
+-- name: SetTests :exec
+UPDATE web_agents SET tests = $2 WHERE app_id = $1;
+
+-- name: Tests :one
+SELECT tests FROM web_agents WHERE app_id = $1;
+
+-- name: EndStaleRuns :exec
+UPDATE web_agent_test_runs SET state = 'error', detail = sqlc.arg(detail), finished_at = now()
+WHERE app_id = $1 AND state IN ('queued', 'running') AND active_at < sqlc.arg(before)::timestamptz;
+
+-- name: ActiveRuns :one
+SELECT count(*) FROM web_agent_test_runs WHERE app_id = $1 AND state IN ('queued', 'running');
+
+-- name: LockAccountRuns :exec
+SELECT pg_advisory_xact_lock(hashtextextended('web-agent-test-runs:' || sqlc.arg(account_id)::text, 0));
+
+-- name: AccountRuns :one
+SELECT count(*) FROM web_agent_test_runs r JOIN apps a ON a.id = r.app_id
+WHERE a.account_id = $1 AND r.created_at > sqlc.arg(since)::timestamptz;
+
+-- name: AddRun :one
+INSERT INTO web_agent_test_runs (app_id, revision, settings, tests, url, publish) VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING *;
+
+-- name: DropOldRuns :exec
+DELETE FROM web_agent_test_runs r WHERE r.app_id = $1 AND r.created_at < sqlc.arg(before)::timestamptz AND r.id NOT IN (
+    SELECT k.id FROM web_agent_test_runs k WHERE k.app_id = $1 ORDER BY k.created_at DESC LIMIT sqlc.arg(kept));
+
+-- name: SetRunInvocation :exec
+UPDATE web_agent_test_runs SET invocation_id = $3 WHERE app_id = $1 AND id = $2;
+
+-- name: Run :one
+SELECT * FROM web_agent_test_runs WHERE app_id = $1 AND id = $2;
+
+-- name: LockRun :one
+SELECT * FROM web_agent_test_runs WHERE app_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: Runs :many
+SELECT * FROM web_agent_test_runs WHERE app_id = $1 ORDER BY created_at DESC LIMIT sqlc.arg(kept);
+
+-- name: ClaimRun :one
+UPDATE web_agent_test_runs SET state = 'running', active_at = now() WHERE app_id = $1 AND id = $2 AND state = 'queued' RETURNING *;
+
+-- name: SetRunResults :exec
+UPDATE web_agent_test_runs SET results = $3, active_at = now() WHERE app_id = $1 AND id = $2;
+
+-- name: FinishRun :exec
+UPDATE web_agent_test_runs SET state = $3, published_revision = $4, detail = $5, finished_at = now() WHERE app_id = $1 AND id = $2;
+
+-- name: EndRun :exec
+UPDATE web_agent_test_runs SET state = 'error', detail = $3, finished_at = now()
+WHERE app_id = $1 AND id = $2 AND state = 'queued';
