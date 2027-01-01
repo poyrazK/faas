@@ -86,10 +86,11 @@ func TestRunDoctorChecks_HardCodedPortIsAdvisory(t *testing.T) {
 		name   string
 		file   string
 		source string
+		port   string
 	}{
-		{name: "node", file: "server.js", source: "app.listen(3000, '0.0.0.0');\n"},
-		{name: "python", file: "app.py", source: "app.run(host='0.0.0.0', port=5000)\n"},
-		{name: "go", file: "main.go", source: `http.ListenAndServe(":8080", mux)` + "\n"},
+		{name: "node", file: "server.js", source: "app.listen(3000, '0.0.0.0');\n", port: "3000"},
+		{name: "python", file: "app.py", source: "app.run(host='0.0.0.0', port=5000)\n", port: "5000"},
+		{name: "go", file: "main.go", source: `http.ListenAndServe(":8080", mux)` + "\n", port: "8080"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,7 +111,7 @@ func TestRunDoctorChecks_HardCodedPortIsAdvisory(t *testing.T) {
 			if portCheck.Status != "warn" || portCheck.Code != "hard_coded_port" {
 				t.Fatalf("port-bind = %+v, want advisory hard_coded_port warning", portCheck)
 			}
-			if !strings.Contains(portCheck.Hint, "numeric listener port") || !strings.Contains(portCheck.Fix, "PORT") {
+			if !strings.Contains(portCheck.Hint, "fixed port "+tc.port) || !strings.Contains(portCheck.Fix, "PORT") || !strings.Contains(portCheck.Fix, "hosting.port: "+tc.port) {
 				t.Fatalf("port-bind hint/fix = %+v, want explanation and PORT remediation", portCheck)
 			}
 			if len(portCheck.Sources) != 1 || !strings.HasSuffix(portCheck.Sources[0], tc.file+":1") {

@@ -49,6 +49,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -165,6 +166,8 @@ var actionableProfileWarnings = map[string]bool{
 	"missing_start_command": true,
 	// A raw TCP server built from source fails readiness every time.
 	"non_http_service": true,
+	// A Flask or FastAPI app without its server exits at start every time.
+	"python_server_missing": true,
 	// hosting.health: / hides the home page behind the edge's health answer.
 	"health_path_root": true,
 }
@@ -410,12 +413,14 @@ var hardCodedPortBindRegex = regexp.MustCompile(`(?:\b(?:app|application|server|
 func doctorCheckPortBind(path string) doctorCheck {
 	sources := scanSourceExtensions(path, hardCodedPortBindRegex, 5, ".js", ".ts", ".py", ".go")
 	if len(sources) > 0 {
+		port := hardCodedPort(sources[0])
 		return doctorCheck{
-			Name:    "port-bind",
-			Status:  "warn",
-			Code:    "hard_coded_port",
-			Hint:    "Static source inspection found a numeric listener port; runtime binding is unverified and the literal may drift from the deployment profile.",
-			Fix:     "Read PORT when starting the server, keeping a local fallback if needed, or set hosting.port in gregale.yaml to match the listener.",
+			Name:   "port-bind",
+			Status: "warn",
+			Code:   "hard_coded_port",
+			Hint: fmt.Sprintf("The source listens on the fixed port %s, but Gregale sends requests to the port in $PORT. "+
+				"Unless they match, the deploy fails.", port),
+			Fix:     fmt.Sprintf("Read PORT when starting the server, with %s as the local fallback, or set `hosting.port: %s` in gregale.yaml.", port, port),
 			Sources: sources,
 		}
 	}
@@ -425,6 +430,34 @@ func doctorCheckPortBind(path string) doctorCheck {
 		Reason: "requires a deployed app listener probe",
 	}
 }
+
+// hardCodedPort is the port of the listener scanSourceExtensions reported as
+// "file:line". A file that changed since reads as "in the source".
+func hardCodedPort(source string) string {
+	const unknown = "in the source"
+	cut := strings.LastIndexByte(source, ':')
+	if cut < 0 {
+		return unknown
+	}
+	line, err := strconv.Atoi(source[cut+1:])
+	if err != nil {
+		return unknown
+	}
+	body, err := os.ReadFile(source[:cut]) //nolint:forbidigo // the scan already opened this file of the customer's own source
+	if err != nil {
+		return unknown
+	}
+	lines := strings.Split(string(body), "\n")
+	if line < 1 || line > len(lines) {
+		return unknown
+	}
+	if digits := listenerPortDigits.FindAllString(hardCodedPortBindRegex.FindString(lines[line-1]), -1); len(digits) > 0 {
+		return digits[len(digits)-1]
+	}
+	return unknown
+}
+
+var listenerPortDigits = regexp.MustCompile(`[0-9]{1,5}`)
 
 // loopbackBindRegex matches a listener call whose host argument is a
 // loopback literal: `<any>.listen(..., '127.0.0.1')` (Express, Node's

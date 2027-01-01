@@ -550,7 +550,7 @@ func inspectUnavailable(in inspectSummaryInputs) []string {
 		name string
 		err  error
 	}{{"deployment", in.DeploymentErr}, {"openapi", in.OpenAPIErr}, {"upstreams", in.UpstreamsErr}, {"alerts", in.AlertsErr}, {"operational", in.OperationalErr}} {
-		if row.err != nil && !routeNotOffered(row.err) {
+		if row.err != nil && !routeNotOffered(row.err) && !alertsNotInPlan(row.err) {
 			out = append(out, row.name)
 		}
 	}
@@ -570,6 +570,14 @@ const noSuchRouteDetail = "no such API route"
 func routeNotOffered(err error) bool {
 	var ae *api.APIError
 	return errors.As(err, &ae) && ae.Problem.Status == http.StatusNotFound && ae.Problem.Detail == noSuchRouteDetail
+}
+
+// alertsNotInPlan reports a plan without alert rules. There is nothing to
+// read, so it says nothing about the app's health: every Free app read
+// "Incomplete information" (fresh onboarding test 2027-01-01).
+func alertsNotInPlan(err error) bool {
+	var ae *api.APIError
+	return errors.As(err, &ae) && ae.Problem.Code == api.CodePlanAlertRulesNotAllowed
 }
 
 // inspectDeploymentInFlight reports a selected deployment that has not

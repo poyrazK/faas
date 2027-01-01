@@ -93,7 +93,16 @@ func VersionFromTarball(path string, fw Framework) string {
 // Unlike VersionFromTarballAtRoot it keeps bare majors ("22"), ranges and
 // aliases ("lts/jod"), which callers that pick a runtime major must see.
 func NodeVersionSpecAtRoot(path, sourceRoot string) string {
-	if nvmrc := strings.TrimSpace(stripLines(readTarballFileAtRoot(path, ".nvmrc", sourceRoot))); nvmrc != "" {
+	return nodeVersionSpec(func(name string) string { return readTarballFileAtRoot(path, name, sourceRoot) })
+}
+
+// NodeVersionSpecFS is NodeVersionSpecAtRoot for a source directory.
+func NodeVersionSpecFS(fsys fs.FS) string {
+	return nodeVersionSpec(func(name string) string { return readFSFile(fsys, name) })
+}
+
+func nodeVersionSpec(read func(name string) string) string {
+	if nvmrc := strings.TrimSpace(stripLines(read(".nvmrc"))); nvmrc != "" {
 		return nvmrc
 	}
 	var pkg struct {
@@ -101,7 +110,7 @@ func NodeVersionSpecAtRoot(path, sourceRoot string) string {
 			Node json.RawMessage `json:"node"`
 		} `json:"engines"`
 	}
-	if err := json.Unmarshal([]byte(readTarballFileAtRoot(path, "package.json", sourceRoot)), &pkg); err != nil || len(pkg.Engines.Node) == 0 {
+	if err := json.Unmarshal([]byte(read("package.json")), &pkg); err != nil || len(pkg.Engines.Node) == 0 {
 		return ""
 	}
 	var spec string

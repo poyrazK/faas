@@ -3077,6 +3077,7 @@ func ErrPlanLimitApps(l Limits, observed int) *Problem {
 		fmt.Sprintf("%s plan allows %d deployed app(s); you have %d.", l.Plan, l.DeployedApps, observed)).
 		WithLimit(int64(l.DeployedApps), int64(observed)).
 		WithPlanUpgrade(l.Plan, PlanFitsApps(observed+1)).
+		WithHint("An app counts from its first deploy, even one that failed. List yours with `gregale app list` and free a slot with `gregale app delete <slug>`.").
 		WithDocs(docsBase + "/plans#at-a-glance")
 }
 

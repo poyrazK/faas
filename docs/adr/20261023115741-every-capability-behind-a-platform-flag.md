@@ -137,9 +137,11 @@ off everywhere, at runtime and without a deploy.
     The CLI keeps it in the credential-bound completion cache for an hour.
     Help, completion, man pages and suggestions leave out hidden commands and
     verbs; logged out, or before the first read, they follow the tier
-    defaults. Running a command is refused as an unknown command only when
+    defaults. Running a command is refused only when
     the cached view hides it and a fresh read agrees; an offline or logged-out
-    CLI runs it and apid answers. Hiding is discovery, not enforcement: an
+    CLI runs it and apid answers. The refusal names a generally available or
+    beta capability, its maturity and its plans, because its docs are public;
+    a preview or internal one is an unknown command (2027-01-01). Hiding is discovery, not enforcement: an
     older CLI shows everything, and apid still refuses the API calls. The
     generated CLI reference keeps every released command.
     `TestEveryCustomerCommandHasACapability` fails when a customer command has

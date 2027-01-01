@@ -363,9 +363,8 @@ func cmdDev(args []string) int {
 		PrintUsage(osStderr, devUsage, "dev")
 		return 1
 	}
-	if dir, ok := sourceDirPositional(fs); ok {
-		return printErr("Invalid arguments", fmt.Errorf(
-			"gregale dev takes the source directory with --path. Did you mean `gregale dev --path %s`?", dir))
+	if err := acceptSourceDirArgument(fs); err != nil {
+		return 1 // newFlagSet rendered it
 	}
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1

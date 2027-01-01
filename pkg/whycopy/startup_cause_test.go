@@ -62,14 +62,15 @@ func TestStartupCrashCauseNamesTheCause(t *testing.T) {
 			fix: "`gregale env set --app <slug> STRIPE_LIVE=<value>`"},
 		"environment": {output: "STRIPE_KEY must be set", crash: whycopy.StartupCrash{Scope: "staging"}, why: "in its staging environment",
 			fix: "`gregale env set --app <slug> --env staging STRIPE_KEY=<value>`"},
-		"nginx":          {output: "nginx: [emerg] mkdir() \"/var/cache/nginx/client_temp\" failed (13: Permission denied)", why: "/var/cache/nginx/client_temp"},
-		"sh create":      {output: "/app/entrypoint.sh: line 12: can't create config.json: Permission denied", why: "config.json"},
-		"busybox mkdir":  {output: "mkdir: can't create directory '/etc/xray': Permission denied", why: "/etc/xray"},
-		"not executable": {output: "guest-init: app restart (restart 1/3 policy=on-failure): run [/app/entrypoint.sh]: fork/exec /app/entrypoint.sh: permission denied", why: "not marked executable", fix: "chmod +x /app/entrypoint.sh"},
-		"python module":  {output: "ModuleNotFoundError: No module named 'guest_generator'", why: `"guest_generator"`, fix: "requirements.txt"},
-		"node module":    {output: "Error: Cannot find module 'express'\nRequire stack:\n- /app/server.js", why: `"express"`, fix: "trace_dependencies: false"},
-		"clean exit":     {output: "guest-init: app exited cleanly (status 0, policy=on-failure); a clean exit is not restarted; " + api.StartupCleanExitMarker, why: "nothing crashed", fix: "execution_mode: worker"},
-		"schema denied":  {output: "error: permission denied for schema public", why: "refused a schema change", fix: "MIGRATION_DATABASE_URL"},
+		"nginx":             {output: "nginx: [emerg] mkdir() \"/var/cache/nginx/client_temp\" failed (13: Permission denied)", why: "/var/cache/nginx/client_temp"},
+		"sh create":         {output: "/app/entrypoint.sh: line 12: can't create config.json: Permission denied", why: "config.json"},
+		"busybox mkdir":     {output: "mkdir: can't create directory '/etc/xray': Permission denied", why: "/etc/xray"},
+		"not executable":    {output: "guest-init: app restart (restart 1/3 policy=on-failure): run [/app/entrypoint.sh]: fork/exec /app/entrypoint.sh: permission denied", why: "not marked executable", fix: "chmod +x /app/entrypoint.sh"},
+		"python module":     {output: "ModuleNotFoundError: No module named 'guest_generator'", why: `"guest_generator"`, fix: "requirements.txt"},
+		"node module":       {output: "Error: Cannot find module 'express'\nRequire stack:\n- /app/server.js", why: `"express"`, fix: "trace_dependencies: false"},
+		"clean exit":        {output: "guest-init: app exited cleanly (status 0, policy=on-failure); a clean exit is not restarted; " + api.StartupCleanExitMarker, why: "nothing crashed", fix: "execution_mode: worker"},
+		"clean exit python": {output: "guest-init: " + api.StartupCleanExitMarker, why: "nothing crashed", fix: "add gunicorn (Flask) or uvicorn (FastAPI)"},
+		"schema denied":     {output: "error: permission denied for schema public", why: "refused a schema change", fix: "MIGRATION_DATABASE_URL"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.crash.Output = crashPrefix + tc.output + loop

@@ -213,6 +213,12 @@ func (r *startRunner) useAccount(client *Client, account api.AccountResponse) in
 	}
 	r.client, r.account = client, account
 	PrintOK(osStdout, "%s · %s plan", account.Email, account.Plan)
+	if emailUnverified(account) {
+		// Say it before the source questions: the submission at the end is
+		// refused, after a review that read "Ready to launch".
+		PrintWarn(osStdout, "Verify your email before you deploy; the launch is refused until then.")
+		printVerifyEmailSteps(osStdout, account.Email)
+	}
 	return 0
 }
 

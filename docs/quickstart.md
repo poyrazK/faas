@@ -25,6 +25,10 @@ curl -fsSL https://get.gregale.dev | sh
 gregale start ./my-api
 ```
 
+New accounts verify their email before the first deploy. Open the link we send
+you, or paste it: `gregale account email verify 'LINK'`. Run the command without
+a link to get a new email.
+
 Run `gregale start` inside your project, or pass its directory as shown above.
 An unambiguous app is selected automatically; multiple candidates offer a picker.
 When the directory holds two or more services (a Compose file or a workspace),
@@ -42,7 +46,8 @@ through `gregale logs`.
 After you finish, Start remembers the app in the selected source directory.
 From there, `gregale logs --follow`, `gregale metrics`, `gregale inspect`, and
 `gregale deploy` reuse that target. Use `gregale config context get` to see or change your
-defaults. For an isolated edit-and-reload loop, run `gregale dev`; see
+defaults. Where your account has the `gregale dev` preview, it gives an isolated
+edit-and-reload loop; see
 [reusable development setup](gregale-dev.md#save-setup-for-the-next-session-or-a-teammate).
 
 Start checks server compatibility before review and again before remote changes.

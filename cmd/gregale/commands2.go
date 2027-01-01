@@ -2648,11 +2648,15 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		// problem. A second usage message would corrupt structured stderr.
 		return 1
 	}
-	// Deploy has no positional arguments. Go's flag parser stops at the
-	// first positional token, so accepting one also silently ignores every
-	// later flag. Reject the complete remainder before validation, auth, or
+	// Deploy takes one positional argument, the source directory. Go's flag
+	// parser stops at the first positional token, so acceptSourceDirArgument
+	// parses the flags after it too. Any other positional would silently
+	// drop every later flag. Reject the complete remainder before validation, auth, or
 	// source I/O; this prevents a stray token from bypassing --dry-run or
 	// changing the target app.
+	if err := acceptSourceDirArgument(fs); err != nil {
+		return 1 // newFlagSet rendered it
+	}
 	if fs.NArg() != 0 {
 		// Every other command names the app with --app <slug>; here --app is
 		// the shape selector, so `deploy --app my-app` left the slug behind as
@@ -4238,6 +4242,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 					err = errStaticOnlySource
 				}
 				return printErr("No deployable source found in "+filepath.Base(sourceDir), err)
+			}
+			if detected != shapeFunction && !dockerfileSource(sourceDir) {
+				if warning := sourceCap.nodeToolchainWarning(os.DirFS(sourceDir)); warning != "" {
+					PrintWarn(osStderr, "%s", warning)
+				}
 			}
 			switch detected {
 			case shapeFunction:

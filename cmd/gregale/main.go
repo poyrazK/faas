@@ -304,7 +304,7 @@ func run(args []string) (status int) {
 					return 1
 				}
 			}
-			return unknownCommand(path)
+			return unavailableCommand(path, commandCapabilityPath(args))
 		}
 	}
 	// Help is always local and comes from the same manifest as completion and
@@ -1026,6 +1026,24 @@ func run(args []string) (status int) {
 	default:
 		return unknownCommand(args[0])
 	}
+}
+
+// unavailableCommand answers a command whose capability the account lacks.
+// name is what the user typed and path its manifest path. A generally
+// available or beta capability is in the public docs, so "unknown command"
+// only sent a new user looking for a typo; it is named instead. Preview and
+// internal capabilities stay unknown commands.
+func unavailableCommand(name, path string) int {
+	capability, ok := publicCapability(cliPathCapability(path))
+	if !ok {
+		return unknownCommand(name)
+	}
+	message := fmt.Sprintf("gregale %s is part of %s, which is not available on this account", name, capability.Name)
+	if len(capability.Plans) > 0 {
+		message += fmt.Sprintf(" (%s; plans: %s)", capability.Maturity, strings.Join(capability.Plans, ", "))
+	}
+	message += ". See what your account has: gregale feature list"
+	return printErr("Command not available", commandDiagnosticError(message, cliUnknownCommand, strings.Fields(name)))
 }
 
 func unknownCommand(name string) int {

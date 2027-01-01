@@ -282,21 +282,36 @@ func (tx *trafficPolicyMutationTx) Rollback(ctx context.Context) error {
 const trafficAnalysisTimeoutAttempts = 3
 
 // retryTrafficAnalysisTimeout reruns op, a complete transaction, when its
-// traffic policy analysis exceeded a time budget. Any other error, including
-// a policy the analysis rejected, returns at once.
+// traffic policy analysis exceeded a time budget or PostgreSQL rolled it back
+// for a concurrent writer. Any other error, including a policy the analysis
+// rejected, returns at once.
 func retryTrafficAnalysisTimeout(ctx context.Context, op func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := op()
 		var analysis *TrafficPolicyAnalysisError
-		if !errors.As(err, &analysis) || analysis.Scope != "time" && analysis.Scope != "database_time" || attempt == trafficAnalysisTimeoutAttempts {
+		timedOut := errors.As(err, &analysis) && (analysis.Scope == "time" || analysis.Scope == "database_time")
+		conflicted := trafficMutationConflict(err)
+		if !timedOut && !conflicted || attempt == trafficAnalysisTimeoutAttempts {
 			return err
+		}
+		backoff := 500 * time.Millisecond
+		if conflicted {
+			backoff = 50 * time.Millisecond // the other writer has already committed
 		}
 		select {
 		case <-ctx.Done():
 			return err
-		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+		case <-time.After(time.Duration(attempt) * backoff):
 		}
 	}
+}
+
+// trafficMutationConflict reports a transaction PostgreSQL rolled back in full
+// because of a concurrent one. An app delete just after its rollout finished
+// answered "Briefly at capacity" for it (prod 2027-01-01 18:15).
+func trafficMutationConflict(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
 }
 
 func boundedTrafficPolicyAnalysis(ctx context.Context, analyze func(context.Context) error) error {

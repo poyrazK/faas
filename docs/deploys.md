@@ -4,7 +4,7 @@ The normal deploy path is source-first and wait-by-default:
 
 ```bash
 gregale deploy
-gregale deploy --path services/api
+gregale deploy services/api          # same as --path services/api
 gregale deploy --tarball build/source.tar.gz
 gregale deploy --image ghcr.io/acme/api@sha256:...
 ```

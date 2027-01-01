@@ -3,14 +3,19 @@ package state
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // An app delete failed outright when its traffic policy analysis ran past
 // its 2 s budget during a database stall (prod 2026-11-09). Only the time
-// budgets are retried, and only a bounded number of times.
+// budgets and PostgreSQL's own rollbacks for a concurrent writer are retried,
+// and only a bounded number of times.
 func TestRetryTrafficAnalysisTimeout(t *testing.T) {
 	timeout := &TrafficPolicyAnalysisError{Scope: "time", Unit: "milliseconds", Limit: 2000, Observed: 2001}
+	unique := &pgconn.PgError{Code: "23505"}
 	for _, tc := range []struct {
 		name      string
 		errs      []error
@@ -21,6 +26,9 @@ func TestRetryTrafficAnalysisTimeout(t *testing.T) {
 		{"database time also retries", []error{&TrafficPolicyAnalysisError{Scope: "database_time"}, nil}, 2, nil},
 		{"bounded", []error{timeout, timeout, timeout, nil}, trafficAnalysisTimeoutAttempts, timeout},
 		{"policy rejection is final", []error{&TrafficPolicyAnalysisError{Scope: "states"}}, 1, nil},
+		{"concurrent update retries", []error{fmt.Errorf("commit: %w", &pgconn.PgError{Code: "40001"}), nil}, 2, nil},
+		{"deadlock retries", []error{&pgconn.PgError{Code: "40P01"}, nil}, 2, nil},
+		{"unique violation is final", []error{unique}, 1, unique},
 		{"other errors are final", []error{ErrConflict}, 1, ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

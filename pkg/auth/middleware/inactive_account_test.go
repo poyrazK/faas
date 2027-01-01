@@ -51,6 +51,11 @@ func TestInactiveAccountMayReach(t *testing.T) {
 		{deleting, "DELETE", "/v1/account", true},
 		{deleting, "GET", "/v1/billing/portal", true},
 		{deleting, "GET", "/v1/apps", false},
+		{deleting, "DELETE", "/v1/keys/key-1", true},
+		{deleting, "GET", "/v1/keys/key-1", false},
+		{deleting, "POST", "/v1/keys", false},
+		{deleting, "DELETE", "/v1/keys/key-1/other", false},
+		{suspended, "DELETE", "/v1/keys/key-1", false},
 		{state.Account{Status: "unknown"}, "GET", "/v1/billing/portal", false},
 	}
 	for _, tc := range cases {
@@ -165,5 +170,15 @@ func TestSuspendedRefusalNamesTheQuotaStop(t *testing.T) {
 				t.Fatalf("body %s, want title %q and text %q", body, tc.wantTitle, tc.wantText)
 			}
 		})
+	}
+}
+
+// An account awaiting deletion was told to "resolve billing" although it owes
+// nothing (fresh onboarding test 2027-01-01).
+func TestPendingDeletionProblemNamesRestore(t *testing.T) {
+	t.Parallel()
+	p := middleware.PendingDeletionProblem()
+	if p.Status != http.StatusPaymentRequired || p.Code != api.CodeBillingPastDue || !strings.Contains(p.Detail, "gregale account restore") || strings.Contains(p.Detail, "resolve billing") {
+		t.Fatalf("problem = %+v", p)
 	}
 }

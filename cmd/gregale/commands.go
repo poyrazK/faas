@@ -271,10 +271,33 @@ func finalizeLogin(ctx context.Context, c *Client, plaintext, managedKeyID strin
 	// issues.
 	if apps, err := NewClient(c.BaseURL(), plaintext).ListApps(ctx); err == nil && len(apps) == 0 {
 		_, _ = fmt.Fprintln(osStdout, "")
-		_, _ = fmt.Fprintln(osStdout, "You're in. Next step — deploy your first app:")
+		// Deploys need a verified address. A fresh signup was told only to
+		// deploy, and learned of the email from the refusal (fresh
+		// onboarding test 2027-01-01).
+		if current, err := NewClient(c.BaseURL(), plaintext).Whoami(ctx); err == nil && emailUnverified(current) {
+			_, _ = fmt.Fprintln(osStdout, "You're in. Verify your email first; deploys need a verified address:")
+			printVerifyEmailSteps(osStdout, current.Email)
+			_, _ = fmt.Fprintln(osStdout, "Then deploy your first app:")
+		} else {
+			_, _ = fmt.Fprintln(osStdout, "You're in. Next step — deploy your first app:")
+		}
 		_, _ = fmt.Fprintf(osStdout, "  %s start\n", recoveryCLI())
 	}
 	return 0
+}
+
+// emailUnverified reports an account whose deploys are refused until its
+// address is verified. The deadline is set only for those accounts, so a
+// server that does not send email_verified is not read as "unverified".
+func emailUnverified(account api.AccountResponse) bool {
+	return !account.EmailVerified && account.EmailVerificationGraceEndsAt != nil
+}
+
+// printVerifyEmailSteps says how to verify an address, with or without the
+// browser the account is signed in to.
+func printVerifyEmailSteps(w io.Writer, email string) {
+	_, _ = fmt.Fprintf(w, "  Open the link we sent to %s, or pass it to %s account email verify 'LINK'\n", email, recoveryCLI())
+	_, _ = fmt.Fprintf(w, "  No email? Send a new one: %s account email verify\n", recoveryCLI())
 }
 
 func cmdLogout() int {
@@ -671,6 +694,7 @@ func submitsDeployments(path string) bool {
 // in human and JSON output. Keeping this client-local avoids pretending the
 // server returned a Problem when the request never reached it.
 func transportProblem(err error) api.Problem {
+	title := "Could not reach Gregale"
 	detail := "The Gregale API could not be reached."
 	hint := "Check your network connection and " + envAPIName() + " endpoint; run gregale config profile check."
 	canceledHint := "Canceling the CLI request does not guarantee the server stopped it; check the result before retrying a change."
@@ -688,6 +712,8 @@ func transportProblem(err error) api.Problem {
 	case errors.Is(err, context.DeadlineExceeded):
 		detail = "The request timed out before the Gregale API responded."
 	case errors.Is(err, context.Canceled):
+		// Ctrl-C is not an outage.
+		title = "Canceled"
 		detail = "The request was canceled before the Gregale API responded."
 		hint = canceledHint
 	case errors.As(err, &network) && network.Timeout():
@@ -717,7 +743,7 @@ func transportProblem(err error) api.Problem {
 	return api.Problem{
 		Status: http.StatusServiceUnavailable,
 		Code:   transportErrorCode,
-		Title:  "Could not reach Gregale",
+		Title:  title,
 		Detail: detail,
 		Hint:   hint,
 	}

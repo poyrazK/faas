@@ -244,15 +244,15 @@ func TestAccountViewHidesCommandsAndRereadsBeforeRefusing(t *testing.T) {
 	}
 
 	code, _, stderr := runCLI(t, "crons", "list", "my-app")
-	if code == 0 || !strings.Contains(stderr, `unknown command "crons list"`) {
-		t.Fatalf("hidden command = %d %q, want unknown command", code, stderr)
+	if code == 0 || !strings.Contains(stderr, "gregale crons list is part of Crons, which is not available on this account (ga; plans: hobby, pro, scale)") || strings.Contains(stderr, "unknown command") {
+		t.Fatalf("hidden command = %d %q, want its capability named", code, stderr)
 	}
 	if got := api.reads.Load(); got != 2 {
 		t.Fatalf("capability reads = %d, want a fresh read before refusing", got)
 	}
 
 	api.setHidden()
-	if _, _, stderr := runCLI(t, "crons", "list", "my-app"); strings.Contains(stderr, "unknown command") {
+	if _, _, stderr := runCLI(t, "crons", "list", "my-app"); strings.Contains(stderr, "not available on this account") {
 		t.Fatalf("a capability released since the cached view must run: %q", stderr)
 	}
 }
@@ -270,11 +270,11 @@ func TestLocalCommandsRunWhileTheirCapabilityIsHidden(t *testing.T) {
 		t.Fatal("a hidden capability stays out of help")
 	}
 	// The local development server never calls the platform.
-	if _, _, stderr := runCLI(t, "data-api", "dev", "--no-such-flag"); strings.Contains(stderr, "unknown command") {
+	if _, _, stderr := runCLI(t, "data-api", "dev", "--no-such-flag"); strings.Contains(stderr, "not available on this account") {
 		t.Fatalf("data-api dev was refused: %q", stderr)
 	}
-	if code, _, stderr := runCLI(t, "data-api", "types", "notes"); code == 0 || !strings.Contains(stderr, `unknown command "data-api types"`) {
-		t.Fatalf("a platform command of a hidden capability = %d %q, want unknown command", code, stderr)
+	if code, _, stderr := runCLI(t, "data-api", "types", "notes"); code == 0 || !strings.Contains(stderr, "gregale data-api types is part of Data API, which is not available on this account") {
+		t.Fatalf("a platform command of a hidden capability = %d %q, want its capability named", code, stderr)
 	}
 }
 
@@ -299,11 +299,11 @@ func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 		!strings.Contains(help, "  coverage ") || !strings.Contains(help, "  investigate ") {
 		t.Fatalf("debug --help with the debugger hidden:\n%s", help)
 	}
-	if code, _, stderr := runCLI(t, "debug", "requests", "list", "my-app"); code == 0 || !strings.Contains(stderr, `unknown command "debug requests list"`) {
-		t.Fatalf("hidden debug requests = %d %q, want unknown command", code, stderr)
+	if code, _, stderr := runCLI(t, "debug", "requests", "list", "my-app"); code == 0 || !strings.Contains(stderr, "gregale debug requests list is part of Production debugger") {
+		t.Fatalf("hidden debug requests = %d %q, want its capability named", code, stderr)
 	}
-	if code, _, stderr := runCLI(t, "debug", "bundle", "my-app", "sample"); code == 0 || !strings.Contains(stderr, `unknown command "debug bundle"`) {
-		t.Fatalf("hidden exact-request bundle = %d %q, want unknown command", code, stderr)
+	if code, _, stderr := runCLI(t, "debug", "bundle", "my-app", "sample"); code == 0 || !strings.Contains(stderr, "gregale debug bundle is part of Production debugger") {
+		t.Fatalf("hidden exact-request bundle = %d %q, want its capability named", code, stderr)
 	}
 	if code, _, stderr := runCLI(t, "app", "my-app", "security"); code == 0 || !strings.Contains(stderr, `unknown command "app security"`) {
 		t.Fatalf("hidden app security = %d %q, want unknown command", code, stderr)

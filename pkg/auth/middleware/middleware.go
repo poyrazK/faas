@@ -1349,6 +1349,13 @@ func isAccountScopedPath(p string) bool {
 	return false
 }
 
+// isKeyRevocation reports DELETE /v1/keys/{id}. Signing in again replaces the
+// CLI's key, and a key must stay revocable while the account awaits deletion.
+func isKeyRevocation(method, path string) bool {
+	id, ok := strings.CutPrefix(path, "/v1/keys/")
+	return ok && method == http.MethodDelete && id != "" && !strings.Contains(id, "/")
+}
+
 // InactiveAccountMayReach reports whether an account that is not Active()
 // may still use the route. Everything else answers 402.
 //
@@ -1362,7 +1369,7 @@ func isAccountScopedPath(p string) bool {
 func InactiveAccountMayReach(acct state.Account, method, path string) bool {
 	switch acct.Status {
 	case state.AccountDeletedPending:
-		return isAccountScopedPath(path) || isBillingRecoveryRoute(method, path)
+		return isAccountScopedPath(path) || isBillingRecoveryRoute(method, path) || isKeyRevocation(method, path)
 	case state.AccountSuspended:
 		return isBillingRecoveryRoute(method, path)
 	}
@@ -1409,6 +1416,15 @@ func SuspendedProblem() *api.Problem {
 		"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL)
 }
 
+// PendingDeletionProblem is the 402 for an account scheduled for deletion,
+// which owes nothing. The code stays billing_past_due, as for
+// QuotaStoppedProblem.
+func PendingDeletionProblem() *api.Problem {
+	return api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
+		"Account scheduled for deletion",
+		"This account is scheduled for deletion, so only its account routes work. Cancel the deletion with `gregale account restore`.")
+}
+
 // QuotaSuspensionReader reports a suspension that is only the plan's monthly
 // quota stop (state.PgStore.QuotaSuspended).
 type QuotaSuspensionReader interface {
@@ -1450,6 +1466,9 @@ func QuotaStopProblemFor(ctx context.Context, store any, acct state.Account) *ap
 func (m *Middleware) inactiveProblem(r *http.Request, acct state.Account) *api.Problem {
 	if p := QuotaStopProblemFor(r.Context(), m.Authn, acct); p != nil {
 		return p
+	}
+	if acct.Status == state.AccountDeletedPending {
+		return PendingDeletionProblem()
 	}
 	return SuspendedProblem()
 }

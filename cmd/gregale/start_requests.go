@@ -68,11 +68,16 @@ func (r *startRunner) suggestedRequestPath() string {
 	if startTemplateAllowed(r.session.Template) || r.session.Template == templates.PrivateNode {
 		return "/"
 	}
-	if validStartRequestPath(r.session.HealthPath) {
+	// The edge answers the platform health path itself, so a check there can
+	// never reach the app.
+	if validStartRequestPath(r.session.HealthPath) && r.session.HealthPath != platformHealthPath {
 		return r.session.HealthPath
 	}
 	return "/"
 }
+
+// platformHealthPath is the health path an app gets when it declares none.
+const platformHealthPath = "/healthz"
 
 func (r *startRunner) sendTestRequest(path, expectedGreeting string) int {
 	r.lastRequest, r.requestFailure = nil, &startRequestFailure{}
@@ -98,7 +103,7 @@ func (r *startRunner) sendTestRequest(path, expectedGreeting string) int {
 	if !internal && !app.RequireAuthn && (app.PublicAuth.Mode == "" || app.PublicAuth.Mode == api.AppPublicAuthModeOpen) {
 		result, err = r.requestPublic(app, path)
 		if err == nil && !result.edgeHealth && result.httpStatus >= 200 && result.httpStatus < 300 && result.servedDeployment == "" {
-			PrintProgress(osStdout, "The public response did not identify its deployment. Checking the selected deployment through your account...")
+			PrintProgress(osStdout, "The public URL answered. Confirming through your account which deployment is serving...")
 			result, err = r.requestPrivate(app, path)
 			result.publicDeploymentCheck = true
 		}
@@ -258,7 +263,11 @@ func (r *startRunner) renderRequestDetails(result startRequestResult, verified b
 			label = "App"
 		}
 		_, _ = fmt.Fprintf(osStdout, "  %-13s %s\n  Deployment    %s\n  Request       GET %s · HTTP %d · %s · owner-authorized check\n", label, startResponseText(target), result.servedDeployment, result.path, result.httpStatus, result.elapsed.Round(time.Millisecond))
-		PrintProgress(osStdout, "Public access has not been verified. Account credentials were not forwarded to the app.")
+		if result.publicDeploymentCheck {
+			PrintProgress(osStdout, "The public URL answered without credentials, but did not name its deployment; this check through your account did.")
+		} else {
+			PrintProgress(osStdout, "Public access has not been verified. Account credentials were not forwarded to the app.")
+		}
 		if result.internal {
 			PrintProgress(osStdout, "Internal apps have no public endpoint. This check uses your Gregale account.")
 		} else if !result.publicDeploymentCheck {

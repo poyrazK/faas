@@ -84,6 +84,27 @@ func cliPathCapability(path string) string {
 	return ""
 }
 
+// publicCapability returns a released catalog capability: generally available
+// or beta, with its ancestors. Previews and internal capabilities are not
+// announced to an account that lacks them.
+func publicCapability(id string) (productcap.Capability, bool) {
+	catalog, err := productcap.Load()
+	if err != nil || id == "" {
+		return productcap.Capability{}, false
+	}
+	byID := make(map[string]productcap.Capability, len(catalog.Capabilities))
+	for _, capability := range catalog.Capabilities {
+		byID[capability.ID] = capability
+	}
+	for at, depth := id, 0; at != "" && depth < 8; at, depth = byID[at].Parent, depth+1 {
+		if m := byID[at].Maturity; m != productcap.MaturityGA && m != productcap.MaturityBeta {
+			return productcap.Capability{}, false
+		}
+	}
+	capability, ok := byID[id]
+	return capability, ok
+}
+
 // capabilityView decides which capabilities are hidden. A view with all set
 // hides nothing; otherwise hidden decides, falling back to tier defaults
 // when tier is set.

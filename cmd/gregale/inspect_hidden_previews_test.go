@@ -24,4 +24,10 @@ func TestInspectHiddenPreviewsAreNotReadFailures(t *testing.T) {
 	if got := main.InspectUnavailable(main.InspectSummaryInputs{OpenAPIErr: hidden, OperationalErr: hidden, UpstreamsErr: hidden}); len(got) != 0 {
 		t.Fatalf("unavailable = %v, want none for hidden previews", got)
 	}
+	// A plan without alert rules has nothing to read: every Free app read
+	// "Incomplete information" (fresh onboarding test 2027-01-01).
+	noAlerts := &main.APIError{Problem: api.Problem{Status: http.StatusForbidden, Code: api.CodePlanAlertRulesNotAllowed}}
+	if got := main.InspectUnavailable(main.InspectSummaryInputs{AlertsErr: noAlerts}); len(got) != 0 {
+		t.Fatalf("unavailable = %v, want none when the plan has no alert rules", got)
+	}
 }

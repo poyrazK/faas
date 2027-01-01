@@ -138,6 +138,34 @@ func sourceDirPositional(fs *flag.FlagSet) (string, bool) {
 	return fs.Arg(0), err == nil && info.IsDir()
 }
 
+// acceptSourceDirArgument takes the source directory of a command with --path
+// as its first argument too, like `start ./my-app`, and parses the flags after
+// it. It leaves fs alone when the argument is not a directory or a flag already
+// names the source, so the caller's refusal still answers those.
+func acceptSourceDirArgument(fs *flag.FlagSet) error {
+	if fs.NArg() == 0 {
+		return nil
+	}
+	sourceNamed := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "path", "image", "tarball", "template", "repo":
+			sourceNamed = true
+		}
+	})
+	dir, rest := fs.Arg(0), fs.Args()[1:]
+	if info, err := os.Stat(dir); sourceNamed || err != nil || !info.IsDir() {
+		return nil
+	}
+	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		return nil
+	}
+	if err := fs.Set("path", dir); err != nil {
+		return err
+	}
+	return fs.Parse(rest)
+}
+
 // flagSetCommandName turns a hyphenated flag-set name such as
 // "workflows-list" into the command a customer types ("workflows list").
 // Hyphens inside a real command name ("wake-timeline", "edge-rules") stay:

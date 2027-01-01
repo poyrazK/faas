@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/markers"
+	"github.com/onebox-faas/faas/pkg/sharedruntime"
 )
 
 // sourceUploadCap is the per-plan source upload cap a deploy packs against
@@ -14,7 +17,10 @@ import (
 // and the cap is the smallest plan's, a local fallback only: apid enforces
 // the account's real cap on upload either way.
 type sourceUploadCap struct {
-	mb       int
+	mb int
+	// layerMB is the plan's app filesystem; 0 when the plan was not read.
+	layerMB  int
+	plan     string
 	verified bool
 	lookup   error
 }
@@ -33,7 +39,7 @@ func resolveSourceUploadCap(ctx context.Context, client *Client) sourceUploadCap
 		cancel()
 		if err == nil {
 			if limits, ok := api.LimitsFor(api.Plan(acct.Plan)); ok {
-				return sourceUploadCap{mb: limits.SourceTarballMaxMB, verified: true}
+				return sourceUploadCap{mb: limits.SourceTarballMaxMB, layerMB: limits.AppLayerMaxMB, plan: acct.Plan, verified: true}
 			}
 			lookupErr = fmt.Errorf("unknown plan %q", acct.Plan)
 			break
@@ -69,4 +75,28 @@ func (c sourceUploadCap) explain(err error) error {
 		return err
 	}
 	return fmt.Errorf("packed source is over %d MB, the smallest plan's limit, used because the account's plan could not be read (%w). Run the command again once the account lookup succeeds; your plan's own limit may be higher", c.mb, c.lookup)
+}
+
+// nodeOwnToolchainLayerMB is what an app layer needs before any dependency
+// when the app declares a Node version without a shared source base: the layer
+// carries the whole toolchain. A dependency-free Node 22 server took 343 MB on
+// production (2027-01-01).
+const nodeOwnToolchainLayerMB = 340
+
+// nodeToolchainWarning says before the upload that the declared Node version
+// cannot fit the plan's app filesystem; empty when it fits or is not known.
+// The build used to be the first to say so, after spending a deploy.
+func (c sourceUploadCap) nodeToolchainWarning(source fs.FS) string {
+	if c.layerMB == 0 || c.layerMB >= nodeOwnToolchainLayerMB {
+		return ""
+	}
+	spec := markers.NodeVersionSpecFS(source)
+	if spec == "" {
+		return ""
+	}
+	if runtime := sharedruntime.NodeRuntimeForSpec(spec); runtime != "" && !sharedruntime.MuslRunner(runtime) {
+		return ""
+	}
+	return fmt.Sprintf("This app declares Node %q, so its image carries a whole Node toolchain (about %d MB) and does not fit the %s plan's %d MB app filesystem. Declare Node 24 (\"engines\": {\"node\": \"24\"}, or 24 in .nvmrc) to build on the shared runtime.",
+		spec, nodeOwnToolchainLayerMB, c.plan, c.layerMB)
 }
