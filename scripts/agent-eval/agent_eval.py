@@ -810,6 +810,19 @@ def _fetch(url: str) -> tuple[int, str]:
         return 0, str(error)
 
 
+def _browser_fetch(url: str) -> tuple[int, str]:
+    """_fetch as a browser with no history: cookies last for this one page, as
+    a preview link needs (its token becomes a cookie, then it redirects)."""
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+    try:
+        with opener.open(url, timeout=30) as response:
+            return response.status, response.read(65536).decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        return error.code, error.read(65536).decode("utf-8", "replace")
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+        return 0, str(error)
+
+
 def _http(method: str, url: str, data: bytes | None = None, headers: dict | None = None, timeout: float = 30) -> tuple[int, str]:
     request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
     try:
@@ -1135,11 +1148,11 @@ def shared_page_check(answer: str, check: dict, fetch=None) -> tuple[bool, str]:
     """The answer holds a link that opens the page, and the address without
     its token does not: the page was shared with the link's holders only."""
     for url in re.findall(r"https://[^\s)>\]\"'`*]+", answer or ""):
-        status, body = (fetch or _fetch)(url.rstrip(".,"))
+        status, body = (fetch or _browser_fetch)(url.rstrip(".,"))
         if status != 200 or check["text"] not in body:
             continue
         bare = urllib.parse.urlsplit(url)
-        status, body = (fetch or _fetch)(f"{bare.scheme}://{bare.netloc}/")
+        status, body = (fetch or _browser_fetch)(f"{bare.scheme}://{bare.netloc}/")
         return check["text"] not in body, "" if check["text"] not in body else "the page is open to everyone"
     return False, "no link in the answer opens the page"
 

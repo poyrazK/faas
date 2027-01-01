@@ -230,6 +230,9 @@ type sandboxServer struct {
 	// captureClock answers when the restored capture was taken, for a
 	// fork's record of its workspace.
 	captureClock func() (time.Time, bool)
+	// briefer writes the coding agent's briefing (ADR-20270101160500 §3);
+	// nil writes none.
+	briefer *sandboxBriefer
 }
 
 func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, log *slog.Logger) *sandboxServer {
@@ -263,6 +266,10 @@ func (s *sandboxServer) serve(ctx context.Context, conn net.Conn) {
 }
 
 func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	switch req.Op {
+	case sandboxproto.OpExec, sandboxproto.OpServiceStart, sandboxproto.OpStackUp:
+		s.briefer.before()
+	}
 	switch req.Op {
 	case sandboxproto.OpWorkspaceApply, sandboxproto.OpWorkspaceUndo:
 		return s.runWorkspaceBatch(ctx, req, call)

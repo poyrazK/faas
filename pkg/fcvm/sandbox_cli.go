@@ -24,6 +24,7 @@ type sandboxCLIBindings interface {
 	SandboxCLIBinding(ctx context.Context, accountID, sandboxID, nodeID, instance string) (agentstore.SandboxCLIApp, error)
 	SandboxIdentityBinding(ctx context.Context, accountID, sandboxID, nodeID, instance string) (string, error)
 	SandboxSigningAllowed(ctx context.Context, accountID, sandboxID, nodeID, instance string) (bool, error)
+	SandboxInfo(ctx context.Context, accountID, sandboxID, nodeID, instance string) (agentstore.SandboxInfo, error)
 }
 
 type sandboxCLIDeployments interface {
@@ -116,6 +117,13 @@ func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string
 	if req.Command == sandboxproto.CLISignRequest {
 		return m.signSandboxRequest(ctx, lease, nodeID, bindings, req.Authority)
 	}
+	if req.Command == sandboxproto.CLIInfo {
+		info, err := bindings.SandboxInfo(ctx, lease.AccountID, id, nodeID, lease.Instance)
+		if err != nil || !m.ownsSandboxCLILease(lease) {
+			return refused
+		}
+		return sandboxproto.CLIReply{SandboxID: id, Session: sandboxCLISession(info)}
+	}
 	app, err := bindings.SandboxCLIBinding(ctx, lease.AccountID, id, nodeID, lease.Instance)
 	if err != nil || !m.ownsSandboxCLILease(lease) {
 		return refused
@@ -188,6 +196,13 @@ func readSandboxCLIApp(ctx context.Context, store sandboxCLIDeployments, appID s
 		return fmt.Errorf("unknown sandbox CLI command")
 	}
 	return nil
+}
+
+func sandboxCLISession(i agentstore.SandboxInfo) *sandboxproto.CLISession {
+	return &sandboxproto.CLISession{Kind: i.Kind, Preset: i.Preset, RAMMB: i.RAMMB, VCPU: i.VCPU, VolumeGB: i.VolumeGB, Docker: i.Docker,
+		Network: i.NetworkMode, EgressAllow: i.EgressAllow, EgressDeny: i.EgressDeny, ExpiresAt: i.ExpiresAt.UTC(), IdleTimeoutS: i.IdleTimeoutSec,
+		PrivatePorts: i.PrivatePorts, PublicPorts: i.PublicPorts, MCPServers: i.MCPServers, SelfService: i.SelfService,
+		RefusedHosts: i.RefusedDomains, Briefing: i.Briefing}
 }
 
 func sandboxCLIDeployment(d state.Deployment) sandboxproto.CLIDeployment {

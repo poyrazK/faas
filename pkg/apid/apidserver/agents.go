@@ -985,6 +985,16 @@ func (s *server) agentRunScreenshot(w http.ResponseWriter, r *http.Request) {
 	s.agentAPI.RunScreenshot(w, r)
 }
 
+// sandboxSelfAction serves the capability gateway what a sandbox session
+// does to itself (ADR-20270101160500 §5).
+func (s *server) sandboxSelfAction(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.sandboxAPI.SelfAction(w, r)
+}
+
 func (s *server) closeAgentToolThread(w http.ResponseWriter, r *http.Request) {
 	if s.agentAPI == nil {
 		http.NotFound(w, r)

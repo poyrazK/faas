@@ -177,6 +177,11 @@ type Handler struct {
 	// MCP is FAAS_SANDBOX_MCP: sessions may name the account's MCP servers
 	// (ADR-20261231093237).
 	MCP bool
+	// Briefing is FAAS_SANDBOX_AGENT_BRIEFING and SelfService
+	// FAAS_SANDBOX_SELF_SERVICE (ADR-20270101160500 §3, §5). RelayVerifier
+	// reads the assertion a session's own actions arrive with.
+	Briefing, SelfService bool
+	RelayVerifier         SandboxRelayVerifier
 	// Connectors is FAAS_SANDBOX_CONNECTORS: sessions may reach services of the
 	// account's own network through a connector (ADR-20261226073706).
 	// ConnectorStatus asks bridged which connectors run.
@@ -655,6 +660,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	if prob == nil {
 		prob = h.mcpAccess(r, acct, body.MCP, &admission)
 	}
+	if prob == nil {
+		prob = h.agentAccess(r, body.CreateSandboxRequest, &admission)
+	}
 	if prob == nil && body.Template != "" {
 		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
 		prob = templateProblem
@@ -1114,6 +1122,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Docker = sb.Docker
 	out.Private = privateView(sb.Private)
 	out.MCP = mcpView(sb.MCP)
+	out.Briefing, out.SelfService = sb.Briefing, sb.SelfService
 	out.Record, out.MaxActions = sb.Record, sb.MaxActions
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name

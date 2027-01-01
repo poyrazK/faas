@@ -8,6 +8,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
@@ -70,10 +71,14 @@ func relaySandboxFromContext(ctx context.Context) (SandboxIdentity, bool) {
 	return *principal.sandbox, true
 }
 
-// serveSandbox answers a session's relay request: the MCP gateway where it is
-// on, and 404 for every other path, so a session reaches no integration,
+// serveSandbox answers a session's relay request: the MCP gateway and the
+// session's own actions where they are on, and 404 for every other path, so a session reaches no integration,
 // model or route of the account through the relay.
 func (h *Handler) serveSandbox(w http.ResponseWriter, r *http.Request) {
+	if h.SandboxSelf != nil && r.URL.EscapedPath() == api.SandboxSelfPath {
+		h.SandboxSelf.ServeHTTP(w, r)
+		return
+	}
 	if h.SandboxMCP == nil || r.URL.EscapedPath() != CapabilityMCPPath {
 		writeProblem(w, http.StatusNotFound, "outbound_integration_not_found", "Outbound integration not found", "")
 		return

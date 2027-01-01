@@ -23,7 +23,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|events|service|stack|workspace|doctor|attach|import|export|folder|sync|undo|list|get|usage|stats|update|pause|resume|fork|transfer|compare|network|port-forward|ssh|remote-control|preview-token|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent [--paused-retention DURATION]] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-caller APP[@ENV]]... [--connector NAME:SERVICE[,SERVICE]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--policy NAME] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent [--paused-retention DURATION]] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-caller APP[@ENV]]... [--connector NAME:SERVICE[,SERVICE]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--policy NAME] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--briefing=false] [--self-service ACTIONS] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N] | --name NAME"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--mode full|filesystem] [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--accept-older-volume-versions] [--no-wait] [--wait-timeout D]"
@@ -101,6 +101,8 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionNetworkSuggest(args[1:])
 	case "traffic":
 		return cmdSandboxSessionTraffic(args[1:])
+	case "expose":
+		return cmdSandboxSessionExpose(args[1:])
 	case "port-forward":
 		return cmdSandboxSessionPortForward(args[1:])
 	case "ssh":
@@ -122,7 +124,7 @@ func cmdSandboxSessions(args []string) int {
 
 // sandboxSessionIDVerbs take a session as their first argument.
 var sandboxSessionIDVerbs = []string{"exec", "logs", "events", "doctor", "attach", "import", "export", subGet, "usage", "stats",
-	"update", "pause", "resume", "fork", "ssh", "port-forward", "traffic", "watch", subRm}
+	"update", "pause", "resume", "fork", "ssh", "expose", "port-forward", "traffic", "watch", subRm}
 
 // resolveSandboxSessionName lets those verbs take the name given at create in
 // place of the ID (prod hunt r172). Only an argument right after the verb is
@@ -163,7 +165,7 @@ func resolveSandboxSessionName(args []string) ([]string, int) {
 // cmdSandboxSessionCreate queues sessions alike: one create, or with
 // --count above 1 one batch that is admitted whole or not at all.
 func cmdSandboxSessionCreate(args []string) int {
-	flags, positional := splitArgsForFlags(args, "browser", "record", "mobile", "capture-bodies", "allow-payment-frames", "get-or-create")
+	flags, positional := splitArgsForFlags(args, "browser", "record", "mobile", "capture-bodies", "allow-payment-frames", "get-or-create", "briefing")
 	fs := newFlagSet("sandbox session create", flag.ContinueOnError)
 	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxBatchCreateMax")
 	preset := fs.String("preset", "", "the harness preset (default codex)")
@@ -205,6 +207,8 @@ func cmdSandboxSessionCreate(args []string) int {
 	requestRules := fs.String("request-rules", "", "the browser's request rules from its first page: a JSON file (see sandbox browser rules)")
 	blockTypes := fs.String("block", "", "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)")
 	docker := fs.Bool("docker", false, "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)")
+	briefing := fs.Bool("briefing", true, "tell the preset's coding agent about its sandbox (--briefing=false leaves it out)")
+	selfService := fs.String("self-service", "", "what the sandbox may do to itself, comma-separated: checkpoint, extend, ports")
 	registryCredentials := fs.String("registry-credentials", "", "with --docker: docker pull with the project's stored registry credentials, brokered: PROJECT=REGISTRY[,REGISTRY]")
 	storageState := fs.String("storage-state", "", "load these logins (a Playwright storageState file) into the browser once it runs")
 	checkpoint := fs.String("checkpoint", "", "start from this checkpoint's memory and disk; it fixes the session's shape")
@@ -308,7 +312,10 @@ func cmdSandboxSessionCreate(args []string) int {
 		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second),
 		Locale: *locale, Timezone: *timezone, Geolocation: geo, Device: *device, Viewport: vp, UserAgent: *userAgent,
 		CaptureBodies: *captureBodies, AllowPaymentFrames: *paymentFrames, Dialogs: *dialogs, Credentials: creds, Docker: *docker, RegistryCredentials: registryCreds,
-		RequestRules: rules.RequestRules, BlockResourceTypes: rules.BlockResourceTypes}
+		RequestRules: rules.RequestRules, BlockResourceTypes: rules.BlockResourceTypes, SelfService: splitCommaList(*selfService)}
+	if !*briefing {
+		req.Briefing = briefing
+	}
 	if *pausedRetention != "" {
 		if req.PausedRetentionS, err = sandboxPausedRetentionFlag(*pausedRetention); err != nil {
 			printCommandValidation(os.Stderr, "%v\n", err)

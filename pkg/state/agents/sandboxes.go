@@ -173,6 +173,11 @@ type Sandbox struct {
 	// MCP is what the session may call through its MCP gateway (ADR-20261231093237),
 	// nil for nothing. A list leaves it out.
 	MCP *api.SandboxMCP
+	// Briefing says the session's coding agent is told about its sandbox, and
+	// SelfService what the session may do to itself (ADR-20270101160500). A
+	// list leaves them out.
+	Briefing    bool
+	SelfService []string
 	// Record says the browser session is recorded (ADR-20261201081510 §2).
 	Record bool
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
@@ -212,6 +217,12 @@ type SandboxAdmission struct {
 	// MCP is the session's MCP servers (ADR-20261231093237). They follow CLIApp's
 	// rules, CLIAppIssuerKeyID included.
 	MCP *api.SandboxMCP
+	// Briefing and SelfService are ADR-20270101160500 §3 and §5.
+	// SelfServiceIssuerKeyID is the API key that allowed the actions; empty
+	// denotes an authenticated account session.
+	Briefing               bool
+	SelfService            []string
+	SelfServiceIssuerKeyID string
 	// AppReadAllowed is the control plane's authorization for protected workspace data.
 	AppReadAllowed bool
 	// ReadableOrgApps are the ids of the organizations' apps in Private that the
@@ -644,6 +655,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.insertSandboxMCP(ctx, tx, a, id); err != nil {
 		return "", err
 	}
+	if err := s.insertSandboxAgentAccess(ctx, tx, a, id); err != nil {
+		return "", err
+	}
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
 			return "", err
@@ -721,7 +735,10 @@ func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id strin
 	if sb.Private, err = s.sandboxPrivate(ctx, db, id); err != nil {
 		return Sandbox{}, err
 	}
-	sb.MCP, err = s.sandboxMCP(ctx, db, id)
+	if sb.MCP, err = s.sandboxMCP(ctx, db, id); err != nil {
+		return Sandbox{}, err
+	}
+	sb.Briefing, sb.SelfService, err = s.sandboxAgentAccess(ctx, db, id)
 	return sb, err
 }
 

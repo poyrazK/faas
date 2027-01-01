@@ -50,6 +50,14 @@ func (s *sandboxCLITestStore) SandboxSigningAllowed(_ context.Context, accountID
 	return s.signs && !s.revoked && accountID == "account" && sandboxID == "sandbox" && nodeID == "node" && instance == "instance", nil
 }
 
+func (s *sandboxCLITestStore) SandboxInfo(_ context.Context, accountID, sandboxID, nodeID, instance string) (agentstore.SandboxInfo, error) {
+	if s.revoked || accountID != "account" || sandboxID != "sandbox" || nodeID != "node" || instance != "instance" {
+		return agentstore.SandboxInfo{}, agentstore.ErrNotFound
+	}
+	return agentstore.SandboxInfo{Kind: "ephemeral", Preset: "codex", RAMMB: 1024, NetworkMode: "registries", Briefing: true,
+		SelfService: []string{"checkpoint"}, PrivatePorts: []int32{8000}, RefusedDomains: []string{"example.org"}}, nil
+}
+
 func (s *sandboxCLITestStore) LiveDeploymentForScope(_ context.Context, id, scope string) (state.Deployment, error) {
 	if id != s.app.ID || scope != api.DefaultEnvScope {
 		return state.Deployment{}, errors.New("unexpected app or environment")
@@ -115,6 +123,10 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	m.live[lease.Instance] = &Instance{Lease: lease, SandboxID: "sandbox"}
 	if got := call(lease, `{"command":"status"}`); got.Error == "" {
 		t.Fatalf("unlinked session read status: %+v", got)
+	}
+	if got := call(lease, `{"command":"info"}`); got.Error != "" || got.Session == nil || got.Session.RAMMB != 1024 || !got.Session.Briefing ||
+		got.Session.Network != "registries" || len(got.Session.SelfService) != 1 || len(got.Session.PrivatePorts) != 1 || len(got.Session.RefusedHosts) != 1 {
+		t.Fatalf("info: %+v", got)
 	}
 	store.app = agentstore.SandboxCLIApp{ID: "app-id", Slug: "app", Status: "active"}
 	if got := call(lease, `{"command":"status"}`); got.App == nil || got.App.Environment != api.DefaultEnvScope ||
@@ -228,6 +240,9 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	if got := call(lease, `{"command":"status"}`); got.Error == "" {
 		t.Fatalf("accepted revoked binding: %+v", got)
 	}
+	if got := call(lease, `{"command":"info"}`); got.Error == "" || got.Session != nil {
+		t.Fatalf("described a revoked session: %+v", got)
+	}
 }
 
 type sandboxCLIBindingFunc func(context.Context) (agentstore.SandboxCLIApp, error)
@@ -238,6 +253,10 @@ func (f sandboxCLIBindingFunc) SandboxCLIBinding(ctx context.Context, _, _, _, _
 
 func (f sandboxCLIBindingFunc) SandboxIdentityBinding(context.Context, string, string, string, string) (string, error) {
 	return "", agentstore.ErrNotFound
+}
+
+func (f sandboxCLIBindingFunc) SandboxInfo(context.Context, string, string, string, string) (agentstore.SandboxInfo, error) {
+	return agentstore.SandboxInfo{}, agentstore.ErrNotFound
 }
 
 func (f sandboxCLIBindingFunc) SandboxSigningAllowed(context.Context, string, string, string, string) (bool, error) {

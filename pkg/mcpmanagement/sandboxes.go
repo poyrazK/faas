@@ -1077,6 +1077,13 @@ func (m *management) runSandboxCommand(ctx context.Context, a runSandboxCommandA
 		return nil, invalid("invalid_response", "the session answered an unreadable command result")
 	}
 	out["sandbox_id"] = a.SandboxID
+	var end api.SandboxForegroundExecResult
+	if json.Unmarshal(raw, &end) == nil {
+		if hint := api.SandboxCommandHint(api.SandboxCommandEnd{SandboxCommandTermination: end.SandboxCommandTermination,
+			ExitCode: end.ExitCode, TimedOut: end.TimedOut, Stdout: end.Stdout, Stderr: end.Stderr}); hint != "" {
+			out["hint"] = hint
+		}
+	}
 	return out, nil
 }
 

@@ -59,6 +59,8 @@ type SandboxResult struct {
 	// of each stream, from its middle, here or in the sandbox.
 	StdoutDropped int64 `json:"stdout_dropped,omitempty"`
 	StderrDropped int64 `json:"stderr_dropped,omitempty"`
+	// Hint is the platform's next step after a failure (api.SandboxCommandHint).
+	Hint string `json:"hint,omitempty"`
 	// read_file's and write_file's
 	Path     string `json:"path,omitempty"`
 	Bytes    *int64 `json:"bytes,omitempty"`
@@ -153,6 +155,7 @@ func readSandboxEnd(kind string, output []byte, result *SandboxResult) bool {
 		code := r.ExitCode
 		result.ExitCode, result.Signal, result.TimedOut, result.WallTimeMillis = &code, r.Signal, r.TimedOut, r.WallTimeMillis
 		result.Stdout, result.Stderr, result.StdoutDropped, result.StderrDropped = r.Stdout, r.Stderr, r.StdoutDropped, r.StderrDropped
+		result.Hint = r.Hint
 	case api.SandboxExecActionFileRead:
 		var r api.SandboxExecFileRead
 		if json.Unmarshal(output, &r) != nil {

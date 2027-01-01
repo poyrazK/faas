@@ -553,6 +553,14 @@ type CreateSandboxRequest struct {
 	// MCP lets the session call tools of the account's own MCP servers at
 	// SandboxMCPURL, without their credentials (ADR-20261231093237).
 	MCP *SandboxMCP `json:"mcp,omitempty"`
+	// Briefing tells the preset's coding agent about its sandbox through the
+	// agent's own system instruction file (ADR-20270101160500 §3). Left out,
+	// a session of an agent preset gets it; false turns it off.
+	Briefing *bool `json:"briefing,omitempty"`
+	// SelfService is what a process in the session may do to the session
+	// itself: checkpoint, extend and ports (ADR-20270101160500 §5). Left out,
+	// nothing.
+	SelfService []string `json:"self_service,omitempty"`
 	// RegistryCredentials brokers a project's stored private-registry
 	// credentials to the session's Docker Engine (ADR-20261207161113 §12):
 	// docker pull authenticates with placeholders the egress proxy swaps.
@@ -1451,6 +1459,11 @@ type Sandbox struct {
 	// MCP is what the session may call at its URL, for a session created
 	// with mcp (ADR-20261231093237). Lists leave it out.
 	MCP *SandboxMCP `json:"mcp,omitempty"`
+	// Briefing says the session's coding agent is told about its sandbox, and
+	// SelfService is what the session may do to itself (ADR-20270101160500).
+	// Lists leave them out.
+	Briefing    bool     `json:"briefing,omitempty"`
+	SelfService []string `json:"self_service,omitempty"`
 	// Record says the browser session is recorded (ADR-20261201081510 §2),
 	// and MaxActions is its own action cap (ADR-20261203195815 §4), absent
 	// for the plan's.

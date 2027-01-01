@@ -21597,6 +21597,17 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_agent_access",
+    "columns": [
+      "briefing",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id",
+      "self_service"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_mcp_grants",
     "columns": [
       "calls_count",

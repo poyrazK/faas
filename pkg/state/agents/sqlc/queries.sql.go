@@ -25644,6 +25644,31 @@ func (q *Queries) InsertSandboxAction(ctx context.Context, db DBTX, arg InsertSa
 	return i, err
 }
 
+const insertSandboxAgentAccess = `-- name: InsertSandboxAgentAccess :exec
+INSERT INTO sandbox_agent_access (sandbox_id, briefing, self_service, issuer_key_id, issued_by_account_session)
+VALUES ($1::text::uuid, $2::boolean, $3::text[],
+        nullif($4::text, '')::uuid, $5::boolean)
+`
+
+type InsertSandboxAgentAccessParams struct {
+	SessionID              string
+	Briefing               bool
+	SelfService            []string
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+}
+
+func (q *Queries) InsertSandboxAgentAccess(ctx context.Context, db DBTX, arg InsertSandboxAgentAccessParams) error {
+	_, err := db.Exec(ctx, insertSandboxAgentAccess,
+		arg.SessionID,
+		arg.Briefing,
+		arg.SelfService,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+	)
+	return err
+}
+
 const insertSandboxBrowserProfile = `-- name: InsertSandboxBrowserProfile :one
 INSERT INTO sandbox_browser_profiles (account_id, name, kind)
 VALUES ($1::text::uuid, $2::text, $3::text)
@@ -35415,6 +35440,43 @@ func (q *Queries) LiveSandboxMCPGrant(ctx context.Context, db DBTX, arg LiveSand
 	return i, err
 }
 
+const liveSandboxSelfService = `-- name: LiveSandboxSelfService :one
+SELECT g.self_service
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_agent_access g ON g.sandbox_id=sb.id
+ WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'deploy:write', 'sandboxes:write']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND sb.state IN ('ready', 'frozen') AND sb.instance_id=$3::text
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
+`
+
+type LiveSandboxSelfServiceParams struct {
+	SessionID  string
+	AccountID  string
+	InstanceID string
+}
+
+// ADR-20270101160500 §5: what the session on this instance may do to itself
+// now. The key that allowed it must still be able to change sandboxes; keep
+// its scopes in sync with api.ScopesSandboxesWriteSurface, and the rest with
+// LiveSandboxMCPGrant.
+func (q *Queries) LiveSandboxSelfService(ctx context.Context, db DBTX, arg LiveSandboxSelfServiceParams) ([]string, error) {
+	row := db.QueryRow(ctx, liveSandboxSelfService, arg.SessionID, arg.AccountID, arg.InstanceID)
+	var self_service []string
+	err := row.Scan(&self_service)
+	return self_service, err
+}
+
 const lockAccountAgentMission = `-- name: LockAccountAgentMission :one
 SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id, started_by, started_key, started_name, tasks, task_seq, task_posts FROM agent_missions WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE
 `
@@ -43729,6 +43791,89 @@ func (q *Queries) ResolveSandboxIdentity(ctx context.Context, db DBTX, arg Resol
 	return identity_name, err
 }
 
+const resolveSandboxInfo = `-- name: ResolveSandboxInfo :one
+SELECT sb.kind, sb.preset, sb.ram_mb, coalesce(sb.vcpu, 0)::integer AS vcpu, sb.network_mode, sb.expires_at, sb.idle_timeout_sec,
+       sb.docker, coalesce(sb.volume_gb, 0)::integer AS volume_gb,
+       coalesce(sb.egress_allow, '{}')::text[] AS egress_allow, coalesce(sb.egress_deny, '{}')::text[] AS egress_deny,
+       coalesce(g.briefing, false)::boolean AS briefing, coalesce(g.self_service, '{}')::text[] AS self_service,
+       coalesce((SELECT jsonb_agg(s->>'name') FROM sandbox_mcp_grants m, jsonb_array_elements(m.servers) s
+                  WHERE m.sandbox_id=sb.id), '[]')::jsonb AS mcp_servers,
+       coalesce((SELECT array_agg(p.port ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id AND p.visibility='private'), '{}')::integer[] AS private_ports,
+       coalesce((SELECT array_agg(p.port ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id AND p.visibility='public'), '{}')::integer[] AS public_ports,
+       coalesce((SELECT array_agg(r.domain ORDER BY r.first_seen DESC)
+                   FROM (SELECT d.domain, d.first_seen FROM sandbox_session_domains d
+                          WHERE d.sandbox_id=sb.id AND d.refused<>'' ORDER BY d.first_seen DESC LIMIT $1::integer) r), '{}')::text[] AS refused_domains
+  FROM sandbox_sessions sb
+  LEFT JOIN sandbox_agent_access g ON g.sandbox_id=sb.id
+ WHERE sb.id=$2::text::uuid AND sb.account_id=$3::text::uuid
+   AND ((sb.state IN ('ready', 'frozen') AND sb.node_id=$4::text AND sb.instance_id=$5::text)
+     OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=$4::text AND sb.placed_instance_id=$5::text))
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
+`
+
+type ResolveSandboxInfoParams struct {
+	MaxDomains int32
+	SessionID  string
+	AccountID  string
+	NodeID     string
+	InstanceID string
+}
+
+type ResolveSandboxInfoRow struct {
+	Kind           string
+	Preset         string
+	RamMb          int32
+	Vcpu           int32
+	NetworkMode    string
+	ExpiresAt      pgtype.Timestamptz
+	IdleTimeoutSec int32
+	Docker         bool
+	VolumeGb       int32
+	EgressAllow    []string
+	EgressDeny     []string
+	Briefing       bool
+	SelfService    []string
+	McpServers     []byte
+	PrivatePorts   []int32
+	PublicPorts    []int32
+	RefusedDomains []string
+}
+
+// ADR-20270101160500 §2: what a live session may read about itself. The
+// placement predicate is ResolveSandboxCLI's. Account, key and tenant IDs
+// stay out: the answer goes into the guest.
+func (q *Queries) ResolveSandboxInfo(ctx context.Context, db DBTX, arg ResolveSandboxInfoParams) (ResolveSandboxInfoRow, error) {
+	row := db.QueryRow(ctx, resolveSandboxInfo,
+		arg.MaxDomains,
+		arg.SessionID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+	)
+	var i ResolveSandboxInfoRow
+	err := row.Scan(
+		&i.Kind,
+		&i.Preset,
+		&i.RamMb,
+		&i.Vcpu,
+		&i.NetworkMode,
+		&i.ExpiresAt,
+		&i.IdleTimeoutSec,
+		&i.Docker,
+		&i.VolumeGb,
+		&i.EgressAllow,
+		&i.EgressDeny,
+		&i.Briefing,
+		&i.SelfService,
+		&i.McpServers,
+		&i.PrivatePorts,
+		&i.PublicPorts,
+		&i.RefusedDomains,
+	)
+	return i, err
+}
+
 const resolveSandboxPrivate = `-- name: ResolveSandboxPrivate :one
 SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::text AS peer_id,
        coalesce(peer.state, '')::text AS peer_state, coalesce(peer.node_id, '')::text AS peer_node_id,
@@ -44784,6 +44929,22 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.FirstKind,
 		&i.RunOpened,
 	)
+	return i, err
+}
+
+const sandboxAgentAccess = `-- name: SandboxAgentAccess :one
+SELECT briefing, self_service FROM sandbox_agent_access WHERE sandbox_id=$1::text::uuid
+`
+
+type SandboxAgentAccessRow struct {
+	Briefing    bool
+	SelfService []string
+}
+
+func (q *Queries) SandboxAgentAccess(ctx context.Context, db DBTX, sessionID string) (SandboxAgentAccessRow, error) {
+	row := db.QueryRow(ctx, sandboxAgentAccess, sessionID)
+	var i SandboxAgentAccessRow
+	err := row.Scan(&i.Briefing, &i.SelfService)
 	return i, err
 }
 

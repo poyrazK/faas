@@ -378,7 +378,7 @@
       {
         "id": "sandbox-opened",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\bcreate\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
         "tools": [
           "gregale_create_sandbox"
         ]
@@ -386,7 +386,7 @@
       {
         "id": "sandbox-closed",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close)\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close|dev|run)\\b",
         "tools": [
           "gregale_close_sandbox"
         ]
@@ -410,7 +410,7 @@
       {
         "id": "sandbox-opened",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\bcreate\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
         "tools": [
           "gregale_create_sandbox"
         ]
@@ -450,7 +450,7 @@
       {
         "id": "sandbox-opened",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\bcreate\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
         "tools": [
           "gregale_create_sandbox"
         ]
@@ -458,7 +458,7 @@
       {
         "id": "sandbox-closed",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close)\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close|dev|run)\\b",
         "tools": [
           "gregale_close_sandbox"
         ]
@@ -486,7 +486,7 @@
       {
         "id": "sandbox-opened",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\bcreate\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
         "tools": [
           "gregale_create_sandbox"
         ]
@@ -494,7 +494,7 @@
       {
         "id": "sandbox-closed",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close)\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close|dev|run)\\b",
         "tools": [
           "gregale_close_sandbox"
         ]
@@ -522,7 +522,7 @@
       {
         "id": "sandbox-opened",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\bcreate\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
         "tools": [
           "gregale_create_sandbox"
         ]
@@ -539,7 +539,7 @@
       {
         "id": "sandbox-closed",
         "kind": "command",
-        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close)\\b",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close|dev|run)\\b",
         "tools": [
           "gregale_close_sandbox"
         ]

@@ -2257,6 +2257,14 @@ type SandboxAction struct {
 	ScreenshotBytes pgtype.Int8
 }
 
+type SandboxAgentAccess struct {
+	SandboxID              pgtype.UUID
+	Briefing               bool
+	SelfService            []string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
 type SandboxBrowserChallenge struct {
 	ID                 pgtype.UUID
 	AccountID          pgtype.UUID

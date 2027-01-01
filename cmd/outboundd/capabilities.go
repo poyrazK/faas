@@ -59,11 +59,7 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 	sandbox := &outbound.AgentToolSandbox{On: on("FAAS_OUTBOUND_AGENT_TOOL_SANDBOX")}
 	desktop := &outbound.AgentToolDesktop{On: on("FAAS_OUTBOUND_AGENT_TOOL_DESKTOP")}
 	if browse.On || browser.On || sandbox.On || desktop.On {
-		base := strings.TrimSpace(getenv("FAAS_OUTBOUND_APID_URL"))
-		if base == "" {
-			base = apidLoopbackDefault
-		}
-		apid, err := outbound.NewApidAgentTools(base)
+		apid, err := outbound.NewApidAgentTools(outboundApidURL(getenv))
 		if err != nil {
 			return nil, fmt.Errorf("outboundd: FAAS_OUTBOUND_APID_URL: %w", err)
 		}
@@ -151,6 +147,20 @@ func agentCallerToolsEnabled() bool {
 // lists gregale_search_memory (ADR-20261224201500).
 func agentMemoryEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_MEMORY")) == "1"
+}
+
+// sandboxSelfServiceEnabled passes sessions' actions on themselves to apid
+// (ADR-20270101160500 §5).
+func sandboxSelfServiceEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_SANDBOX_SELF_SERVICE")) == "1"
+}
+
+// outboundApidURL is apid's address for the gateway's host-to-host calls.
+func outboundApidURL(getenv func(string) string) string {
+	if base := strings.TrimSpace(getenv("FAAS_OUTBOUND_APID_URL")); base != "" {
+		return base
+	}
+	return apidLoopbackDefault
 }
 
 // sandboxMCPEnabled lets sandbox sessions call the account's MCP servers they
