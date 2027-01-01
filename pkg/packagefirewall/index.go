@@ -57,7 +57,14 @@ func (f *Firewall) rewrite(resp *http.Response, eco Ecosystem, name string, edit
 		out, refused, err = edit(raw)
 	}
 	if err != nil {
-		refused = f.refuse(Event{Ecosystem: eco, Package: name, Reason: ReasonUnreadable})
+		e := Event{Ecosystem: eco, Package: name, Reason: ReasonUnreadable}
+		if resp.Request != nil && resp.Request.Context().Err() != nil {
+			// The VM hung up, as npm does when it stops its update check:
+			// nobody gets the answer, and nothing was refused.
+			refused = refusal(e)
+		} else {
+			refused = f.refuse(e)
+		}
 	}
 	if refused != nil {
 		replace(resp, refused)
@@ -145,7 +152,7 @@ func (f *Firewall) npmIndex(resp *http.Response, name string, ages bool) {
 		}
 		f.record(hidden)
 		if len(hidden) == len(versions) {
-			return nil, allHidden(hidden), nil
+			return nil, f.allHidden(hidden), nil
 		}
 		for v := range hidden {
 			delete(versions, v)
@@ -211,12 +218,14 @@ func (f *Firewall) record(hidden map[string]Event) {
 		}
 	}
 	for _, r := range slices.Sorted(maps.Keys(top)) {
-		f.onHit(top[r])
+		e := top[r]
+		e.Hidden = true
+		f.onHit(e)
 	}
 }
 
 // allHidden is the refusal of a package with no version left.
-func allHidden(hidden map[string]Event) *Refusal {
+func (f *Firewall) allHidden(hidden map[string]Event) *Refusal {
 	e := hidden[slices.Sorted(maps.Keys(hidden))[0]]
 	for _, h := range hidden {
 		if h.Reason == ReasonMalware {
@@ -225,7 +234,7 @@ func allHidden(hidden map[string]Event) *Refusal {
 		}
 	}
 	e.Version = ""
-	return refusal(e)
+	return f.refuse(e)
 }
 
 func notice(name string, hidden map[string]Event) string {
@@ -307,7 +316,7 @@ func (f *Firewall) pypiIndex(resp *http.Response, name string, asJSON bool) {
 		if len(hidden) > 0 {
 			f.record(hidden)
 			if len(kept) == 0 {
-				return nil, allHidden(hidden), nil
+				return nil, f.allHidden(hidden), nil
 			}
 		}
 		if !asJSON {

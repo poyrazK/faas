@@ -34,7 +34,9 @@ An agent in a sandbox installs packages nobody looked at. Most attacks on npm an
 - **The age of a download** is the time the session's own index request gave, or else the file's `Last-Modified`. In 56 files sampled on 2027-01-01 it was never earlier than the publish time, and equal to it for recent ones. Registries sometimes store old files again, which makes one look new. A lockfile install can then be refused for `min_age_days` after that; an exception or an install that reads the index gets past it.
 - PyPI's index is always asked for as JSON, since its HTML has no upload times. A client that asked for HTML gets the HTML page made from it.
 - A request whose package cannot be told (a path the registry could read in two ways, an unknown file type) is refused when a rule can refuse anything.
+- A hidden version is recorded apart from a stopped install: one install of `vite` under the age rule hid versions of over 40 packages and stopped nothing.
 - Only `GET` and `HEAD` are checked. Publishing and `npm audit` are not touched.
+- The age rule needs npm's full index instead of the short one, which for the largest packages is tens of MB (26 MB and 3 s for `npm` itself).
 - An index is read and changed only when the age rule is on or a rule names the package. All others stream through.
 
 ### 4. The malware list
@@ -68,4 +70,4 @@ An agent in a sandbox installs packages nobody looked at. Most attacks on npm an
 
 ## Verification
 
-Unit tests cover names, versions, indexes, downloads and the list sync. Before step 4: `test-metal` with npm, pnpm, yarn, bun, pip, uv and poetry, each with and without a lockfile.
+Unit tests cover names, versions, indexes, downloads and the list sync. On 2027-01-01 npm 11 and pip ran against the live registries and the live list through a local proxy (plain HTTP, not `agentproxyd`): `flatmap-stream` was refused with the reason in npm's output; with a 30-day rule `npm install vite` and `pip download boto3` took older versions, and the file of a newer `postcss` was refused. The first sync took 54 s, the next 3 s, and the process used 386 MB after both, the archive read included. Before step 4: `test-metal` with npm, pnpm, yarn, bun, pip, uv and poetry, each with and without a lockfile.

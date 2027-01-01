@@ -37,6 +37,9 @@ type Event struct {
 	// Advisory is the malware report's ID.
 	Advisory string
 	Blocked  bool
+	// Hidden is a version left out of an index. Nobody need have asked for
+	// it: an index lists every version, so it is not a stopped install.
+	Hidden bool
 }
 
 // publishedMax bounds the publish times one firewall remembers.

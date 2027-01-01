@@ -186,6 +186,12 @@ func TestNPMIndexHidesVersions(t *testing.T) {
 		t.Errorf("length %d of %d", resp.ContentLength, len(body))
 	}
 
+	for _, h := range *hits {
+		if !h.Hidden {
+			t.Errorf("a hidden version was recorded as a stopped install: %+v", h)
+		}
+	}
+
 	// Without an age rule the short document npm asked for is kept.
 	f, _ = newTest(t, Policy{Malware: Block})
 	_, body, req = ask(t, f, npmHost+"/good", "application/vnd.npm.install-v1+json", nil, npmDoc)
@@ -204,6 +210,16 @@ func TestUnreadableAndEmptiedIndexes(t *testing.T) {
 	f, _ := newTest(t, Policy{Malware: Off, MinAgeDays: 3})
 	if resp, body, _ := ask(t, f, npmHost+"/other", "", nil, "not json"); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("unreadable index: %d %s", resp.StatusCode, body)
+	}
+	// A client that hung up was not refused anything.
+	f, hits := newTest(t, Policy{Malware: Off, MinAgeDays: 3})
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodGet, npmHost+"/npm", nil).WithContext(ctx)
+	check, _ := f.Request(req, "registry.npmjs.org")
+	cancel()
+	check(&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{")), Request: req})
+	if len(*hits) != 0 {
+		t.Errorf("a hang-up was recorded: %+v", *hits)
 	}
 	young := `{"versions":{"1.0.0":{}},"time":{"1.0.0":"2027-01-10T00:00:00Z"}}`
 	if resp, body, _ := ask(t, f, npmHost+"/other", "", nil, young); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "recently") {
