@@ -31,6 +31,15 @@ type runSessions struct {
 	err   error
 }
 
+func (f *fakeStore) RunToolSessionRoom(_ context.Context, _ string, _ agentstore.RunToolCall, _ int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if errors.Is(f.runs.err, agentstore.ErrRunToolSessionsFull) {
+		return f.runs.err
+	}
+	return nil
+}
+
 func (f *fakeStore) CreateRunActionSession(ctx context.Context, a agentstore.SandboxAdmission, kind string, args agentstore.SandboxActionArgs,
 	call agentstore.RunToolCall, maxSessions int) (agentstore.Sandbox, bool, error) {
 	f.mu.Lock()
