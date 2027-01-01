@@ -105,8 +105,7 @@ type sandboxMove struct {
 	from    state.ComputeNode
 	release func()
 	// round is the newest round both nodes hold, "" before the first.
-	round     string
-	fcVersion string
+	round string
 }
 
 // newSandboxMove is the session's move, or nil when it cannot move live.
@@ -200,7 +199,8 @@ func (m *sandboxMove) takeRound(ctx context.Context) (sent int64, err error) {
 		return 0, fmt.Errorf("pull: %w", err)
 	}
 	m.drop(ctx, m.round)
-	m.round, m.fcVersion = key, captured.GetFcVersion()
+	m.round = key
+	m.r.cfg.SandboxMoveMetrics.round(pulled.GetSentBytes())
 	return pulled.GetSentBytes(), nil
 }
 
@@ -244,7 +244,7 @@ func (m *sandboxMove) during(ctx context.Context, f func(ctx context.Context) er
 func (m *sandboxMove) prepare(ctx context.Context) bool {
 	leave, err := m.r.moveTurn(ctx, m.source)
 	if err != nil {
-		m.r.observeMove(SandboxMoveFailed)
+		m.r.cfg.SandboxMoveMetrics.ended(SandboxMoveFailed)
 		return false
 	}
 	defer leave()
@@ -279,7 +279,7 @@ func (m *sandboxMove) prepare(ctx context.Context) bool {
 	})
 	if err != nil {
 		if ctx.Err() == nil {
-			m.r.observeMove(outcome)
+			m.r.cfg.SandboxMoveMetrics.ended(outcome)
 			slog.Default().Info("sched: sandbox not moved live", "sandbox_id", m.a.SandboxID, "node", m.source, "outcome", outcome, "err", err)
 		}
 		m.end(ctx)
@@ -325,12 +325,13 @@ func (m *sandboxMove) handOver(ctx context.Context, p SandboxPaused) string {
 	started := time.Now()
 	sent, err := m.pullPause(ctx, p, wait)
 	if err != nil {
-		m.r.observeMove(SandboxMoveFailed)
+		m.r.cfg.SandboxMoveMetrics.ended(SandboxMoveFailed)
 		slog.Default().Warn("sched: sandbox hand-over failed; it resumes once its capture is uploaded",
 			"sandbox_id", m.a.SandboxID, "from", m.source, "to", m.target.ID, "err", err)
 		return ""
 	}
-	m.r.observeMove(SandboxMoveDone)
+	m.r.cfg.SandboxMoveMetrics.ended(SandboxMoveDone)
+	m.r.cfg.SandboxMoveMetrics.handedOver(sent, time.Since(started))
 	slog.Default().Info("sched: sandbox moved", "sandbox_id", m.a.SandboxID, "from", m.source, "to", m.target.ID,
 		"sent_bytes", sent, "pause_ms", p.PauseMs, "hand_over_ms", time.Since(started).Milliseconds())
 	return m.target.ID
@@ -404,11 +405,5 @@ func (r *AgentRunner) moveTurn(ctx context.Context, node string) (leave func(), 
 		return func() { <-turns }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	}
-}
-
-func (r *AgentRunner) observeMove(outcome string) {
-	if r.cfg.ObserveSandboxMove != nil {
-		r.cfg.ObserveSandboxMove(outcome)
 	}
 }

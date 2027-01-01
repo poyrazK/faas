@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/onebox-faas/faas/pkg/sched"
 )
 
@@ -16,12 +18,15 @@ const agentRunArch = "amd64"
 // agent_runs switch is on. Off (the default) returns nil; on with an
 // incomplete configuration is a startup error, so a half-configured node
 // never admits runs it cannot boot.
-func agentRunnerFromEnv(engine *sched.Engine, router *sched.VMMRouter, snapshots sched.SandboxSnapshotStore, getenv func(string) string) (*sched.AgentRunner, error) {
+func agentRunnerFromEnv(engine *sched.Engine, router *sched.VMMRouter, snapshots sched.SandboxSnapshotStore, reg prometheus.Registerer, getenv func(string) string) (*sched.AgentRunner, error) {
 	if strings.TrimSpace(getenv("FAAS_SCHEDD_AGENT_RUNS")) != "1" {
 		return nil, nil
 	}
 	cfg := agentRunConfigFromEnv(getenv)
 	cfg.SandboxSnapshotStore = snapshots
+	if cfg.SandboxLiveMove && reg != nil {
+		cfg.SandboxMoveMetrics = sched.NewSandboxMoveMetrics(reg)
+	}
 	runner, err := sched.NewAgentRunner(engine, router, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("schedd: FAAS_SCHEDD_AGENT_RUNS=1 needs FAAS_SCHEDD_AGENT_RUN_NODES: %w", err)

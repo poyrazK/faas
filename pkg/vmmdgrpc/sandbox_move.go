@@ -36,6 +36,7 @@ type sandboxMover interface {
 	SandboxMoveObject(moves *fcvm.SandboxMoves, accountID, sandboxID, memKey, object string) (string, error)
 	InstallSandboxMove(ctx context.Context, moves *fcvm.SandboxMoves, accountID, sandboxID, memKey string) error
 	SettleSandboxMove(ctx context.Context, memKey string) (bool, error)
+	FirecrackerVersion() string
 }
 
 var _ sandboxMover = (*fcvm.Manager)(nil)
@@ -313,7 +314,7 @@ func (s *Server) PullSandboxMove(ctx context.Context, req *vmmdpb.PullSandboxMov
 		return nil, status.Error(codes.InvalidArgument, "source_node and source_target must name the session's node")
 	case req.GetVolumeBackupId() != "" && uuid.Validate(req.GetVolumeBackupId()) != nil:
 		return nil, status.Error(codes.InvalidArgument, "volume_backup_id must be a UUID")
-	case req.GetFcVersion() != s.fcVersion:
+	case req.GetFcVersion() != mover.FirecrackerVersion():
 		return nil, status.Error(codes.FailedPrecondition, "this node runs another Firecracker")
 	case req.GetHasVolume() && s.sandboxVolumes == nil:
 		return nil, status.Error(codes.FailedPrecondition, "this node keeps no sandbox volumes")

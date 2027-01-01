@@ -68,9 +68,9 @@ type AgentRunConfig struct {
 	// SandboxLiveMove copies a session off a draining node while it runs
 	// (ADR-20270101150000; FAAS_SCHEDD_SANDBOX_LIVE_MOVE). Off: it is paused
 	// and resumes once the shared store holds its capture.
-	// ObserveSandboxMove, if set, counts each move by its outcome.
+	// SandboxMoveMetrics, if set, counts the moves.
 	SandboxLiveMove    bool
-	ObserveSandboxMove func(outcome string)
+	SandboxMoveMetrics *SandboxMoveMetrics
 	// LargeNodes are the agent-pool nodes, by ID or name, that declare large
 	// session shapes (ADR-20261122132055 §5): a session above
 	// api.SandboxLargeShapeRAMMB or api.SandboxLargeShapeVCPU runs only on

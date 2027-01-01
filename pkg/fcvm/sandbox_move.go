@@ -341,6 +341,14 @@ func (m *Manager) CaptureSandboxMove(ctx context.Context, r SandboxMoveRound) (o
 	return out, nil
 }
 
+// FirecrackerVersion is the Firecracker this node restores captures of.
+func (m *Manager) FirecrackerVersion() string {
+	if m == nil {
+		return ""
+	}
+	return m.fcVersion
+}
+
 // SandboxMoveObject is the file of one object this node holds of a move.
 func (m *Manager) SandboxMoveObject(moves *SandboxMoves, accountID, sandboxID, memKey, object string) (string, error) {
 	if m == nil {

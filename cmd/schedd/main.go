@@ -2201,7 +2201,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAppOwnership(engine.OwnsApp).
 		WithForeignReportRelay(engine)
 	// ADR-20261027090010 §1: agent runs stay off unless this schedd opts in.
-	agentRunner, err := agentRunnerFromEnv(engine, vmmRouter, agentstore.New(pool), os.Getenv)
+	agentRunner, err := agentRunnerFromEnv(engine, vmmRouter, agentstore.New(pool), ops.Registry(), os.Getenv)
 	if err != nil {
 		return err
 	}
