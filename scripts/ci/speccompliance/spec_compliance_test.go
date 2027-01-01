@@ -3625,6 +3625,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "agentsessions", "store.go"),
 		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
 		filepath.Join(root, "pkg", "api", "agents.go"),
+		filepath.Join(root, "pkg", "api", "agent_setup.go"),
 		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 		filepath.Join(root, "pkg", "api", "agent_outcome_checks.go"),
 		filepath.Join(root, "pkg", "api", "agent_charge_disputes.go"),
