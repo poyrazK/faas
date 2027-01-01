@@ -476,6 +476,9 @@ type Request struct {
 	// session's platform base (ADR-20261128180407 amendment 2); nil: no
 	// further restriction.
 	basePool map[string]bool
+	// captureNodeID further restricts it to the only node that holds the
+	// capture the session restores; "": no further restriction.
+	captureNodeID string
 }
 
 func (r Request) admissionMB() int {

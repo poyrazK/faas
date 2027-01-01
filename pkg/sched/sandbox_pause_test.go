@@ -184,6 +184,41 @@ func TestSandboxRunnerPinnedForkStaysOnItsCapturesNode(t *testing.T) {
 	}
 }
 
+// adr: 20261122132055 §2, §3 — a session only one node can restore starts
+// there while it has room, however idle the other nodes are. A burst of forks
+// books most of its node's CPU; placement would prefer an idle node by then.
+func TestSandboxRunnerPinnedSessionIgnoresIdlerNodes(t *testing.T) {
+	for name, fork := range map[string]bool{"fork": true, "resume": false} {
+		t.Run(name, func(t *testing.T) {
+			runner, router, ledger, busy := sandboxRunnerPoolFixture(t, "base/sandbox-layer-v1-amd64.ext4", "agents-1", "agents-2")
+			// More than half of the node's 160 cores of CPU budget.
+			if err := ledger.Admit(sched.Request{Instance: "forks", NodeID: busy, NodeCeilingMB: 47600, Plan: api.PlanScale, RAMMB: 1024,
+				CPUMillicores: 100_000, CPUBudgetMillicores: 160_000}); err != nil {
+				t.Fatal(err)
+			}
+			a := sandboxAdmission()
+			a.Persistent = !fork
+			a.Resume = &sched.SandboxResume{NodeID: busy, RequireNode: true, Fork: fork,
+				Snapshot: sched.AgentRunSnapshot{StorageKey: sessionCapture, FCVersion: "1.10.0", MemBytes: 1}}
+			run := func() error {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				router.nodeID = ""
+				booted := func(context.Context, sched.SandboxBooted) error { cancel(); return nil }
+				return runner.RunSandbox(ctx, a, nil, sched.SandboxHooks{Booted: booted}, nil)
+			}
+			if err := run(); router.nodeID != busy {
+				t.Fatalf("pinned session placed on %q (%v), want %q", router.nodeID, err, busy)
+			}
+			// One any node can restore goes to the idle node.
+			a.Resume.RequireNode = false
+			if err := run(); router.nodeID == busy || router.nodeID == "" {
+				t.Fatalf("free session placed on %q (%v), want the idle node", router.nodeID, err)
+			}
+		})
+	}
+}
+
 // adr: 20261122132055 §2 — a capture only its node holds resumes there or
 // not at all: schedd answers no capacity before it records a placement, and
 // agentd tries again. A node that is draining or restarting still holds the

@@ -5628,6 +5628,9 @@ func (e *Engine) loadPlacementSnapshotFresh(ctx context.Context, r Request) (pla
 		if r.basePool != nil {
 			nodes = agentPoolNodes(nodes, r.basePool)
 		}
+		if r.captureNodeID != "" {
+			nodes = agentPoolNodes(nodes, map[string]bool{r.captureNodeID: true})
+		}
 	}
 	// ADR-20261029085904: a node this scheduler's boots keep failing on is
 	// placed like a degraded one.
