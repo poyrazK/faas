@@ -1,3 +1,4 @@
+//nolint:bodyclose // every response here is a recorder's
 package packagefirewall
 
 // adr: 20270101150000

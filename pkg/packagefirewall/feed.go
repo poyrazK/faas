@@ -66,7 +66,7 @@ func (f *Feed) List() *List { return f.current.Load() }
 
 // Load reads the list kept on disk. A missing file is not an error.
 func (f *Feed) Load() error {
-	file, err := os.Open(f.Path)
+	file, err := os.Open(f.Path) //nolint:forbidigo // the daemon's own state file, from its configuration
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

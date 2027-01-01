@@ -185,7 +185,7 @@ func (f *Firewall) Request(req *http.Request, host string) (check func(*http.Res
 		}
 		return nil, f.refuse(e)
 	case index:
-		return f.index(req, t)
+		return f.index(req, t) //nolint:bodyclose // the proxy that got the response closes it
 	case manifest:
 		if e, ok := f.named(t.eco, t.name, ""); ok && e.Blocked {
 			return nil, f.refuse(e)
@@ -196,7 +196,7 @@ func (f *Firewall) Request(req *http.Request, host string) (check func(*http.Res
 		plainRead(req)
 		return func(resp *http.Response) { f.manifest(resp, t) }, nil
 	case download:
-		return f.download(req, t)
+		return f.download(req, t) //nolint:bodyclose // the proxy that got the response closes it
 	}
 	return nil, nil
 }
