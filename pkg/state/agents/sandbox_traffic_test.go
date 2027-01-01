@@ -17,6 +17,11 @@ import (
 func TestSandboxTraffic(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
+	// The fixture has no event bus: the refusals event publishes nothing.
+	if _, err := pool.Exec(ctx, `CREATE OR REPLACE FUNCTION publish_sandbox_event(p_account uuid, p_type text, p_data jsonb) RETURNS void
+		LANGUAGE sql AS $$ SELECT $$`); err != nil {
+		t.Fatal(err)
+	}
 	sb := admitSandbox(t, s, agents.SandboxAdmission{NetworkMode: "web"})
 	if _, _, err := s.ClaimSandbox(ctx, "agentd", "tok-a", ttl, maxLive(5)); err != nil {
 		t.Fatal(err)

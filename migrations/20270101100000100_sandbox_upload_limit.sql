@@ -15,9 +15,15 @@ COMMENT ON COLUMN sandbox_sessions.upload_limit_mb IS
     'ADR-20270101090000 the most the session may send to the internet, in MiB; null is no limit.';
 ALTER TABLE sandbox_network_policies
     ADD COLUMN IF NOT EXISTS upload_limit_mb integer;
-ALTER TABLE sandbox_network_policies DROP CONSTRAINT IF EXISTS sandbox_network_policies_upload_limit_mb_check;
-ALTER TABLE sandbox_network_policies
-    ADD CONSTRAINT sandbox_network_policies_upload_limit_mb_check CHECK (upload_limit_mb > 0) NOT VALID;
+-- The next but one migration validates it.
+-- +goose StatementBegin
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_network_policies'::regclass AND conname = 'sandbox_network_policies_upload_limit_mb_check') THEN
+        ALTER TABLE sandbox_network_policies
+            ADD CONSTRAINT sandbox_network_policies_upload_limit_mb_check CHECK (upload_limit_mb > 0) NOT VALID;
+    END IF;
+END $$;
+-- +goose StatementEnd
 
 -- The account's choice of when to hear of a session's refused connections;
 -- no row is the default. apid is the only writer.
