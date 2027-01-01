@@ -198,8 +198,16 @@ func (l *connectorLog) state(connected bool, err error) {
 func (l *connectorLog) event(e sandboxconnector.Event) {
 	switch {
 	case e.Err != nil:
-		l.print("refused sandbox=%s service=%q: %v", e.SandboxID, e.Service, e.Err)
+		l.print("refused %s service=%q: %v", connectorCaller(e), e.Service, e.Err)
 	case !l.quiet:
-		l.print("closed sandbox=%s service=%s after=%s", e.SandboxID, e.Service, e.Duration.Round(time.Millisecond))
+		l.print("closed %s service=%s after=%s", connectorCaller(e), e.Service, e.Duration.Round(time.Millisecond))
 	}
+}
+
+// connectorCaller names the session or the agent run that asked for e.
+func connectorCaller(e sandboxconnector.Event) string {
+	if e.AgentRunID != "" {
+		return "agent_run=" + e.AgentRunID
+	}
+	return "sandbox=" + e.SandboxID
 }
