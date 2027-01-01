@@ -1471,6 +1471,7 @@ var dtoExclude = map[string]bool{
 	"GitHubPushRunSelection":            true, // Client-side query options.
 	"PreviewBrowserFixRequest":          true, // Path and query parameters of the browser comparison.
 	"PreviewBuildLogCursor":             true, // Client-side query options.
+	"PreviewCommentDraft":               true, // What the comment page on a preview sends to the edge.
 	"PreviewReleaseSelector":            true, // Client-side query options.
 	"PreviewRequestURLLookup":           true, // Client-side query options.
 	"PreviewRouteComparisonLookup":      true, // Embedded request selectors.

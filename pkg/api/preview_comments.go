@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/safetext"
@@ -105,9 +106,19 @@ type PreviewCommentDraft struct {
 	ViewportWidth int     `json:"viewport_width"`
 }
 
+// printable drops what could drive a reader's terminal; text keeps its lines.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, safetext.Clean(s))
+}
+
 // Normalize checks d and cuts what the page said about itself.
 func (d *PreviewCommentDraft) Normalize() error {
-	d.Body, d.Author = strings.TrimSpace(safetext.Clean(d.Body)), strings.Join(strings.Fields(safetext.Clean(d.Author)), " ")
+	d.Body, d.Author = strings.TrimSpace(printable(d.Body)), strings.Join(strings.Fields(printable(d.Author)), " ")
 	// The query and fragment of a page can hold a visitor's tokens.
 	d.Page, _, _ = strings.Cut(d.Page, "#")
 	d.Page, _, _ = strings.Cut(d.Page, "?")
@@ -116,13 +127,13 @@ func (d *PreviewCommentDraft) Normalize() error {
 		return fmt.Errorf("a comment must have 1 to %d characters", PreviewCommentMaxChars)
 	case utf8.RuneCountInString(d.Author) > PreviewCommentAuthorMaxChars:
 		return fmt.Errorf("a name may have at most %d characters", PreviewCommentAuthorMaxChars)
-	case !strings.HasPrefix(d.Page, "/") || strings.HasPrefix(d.Page, "//") || strings.Contains(d.Page, `\`) || len(d.Page) > 2000 || safetext.Clean(d.Page) != d.Page:
+	case !strings.HasPrefix(d.Page, "/") || strings.HasPrefix(d.Page, "//") || strings.Contains(d.Page, `\`) || len(d.Page) > 2000 || printable(d.Page) != d.Page:
 		return errors.New("page must be a path on the preview")
 	case !(d.XPercent >= 0 && d.XPercent <= 100 && d.YPercent >= 0 && d.YPercent <= 100) || d.ViewportWidth < 1 || d.ViewportWidth > 20000:
 		return errors.New("the place on the page is not valid")
 	}
-	d.Selector = safetext.TruncateRunes(strings.Join(strings.Fields(safetext.Clean(d.Selector)), " "), 1000)
-	d.ElementText = safetext.TruncateRunes(strings.Join(strings.Fields(safetext.Clean(d.ElementText)), " "), 200)
+	d.Selector = safetext.TruncateRunes(strings.Join(strings.Fields(printable(d.Selector)), " "), 1000)
+	d.ElementText = safetext.TruncateRunes(strings.Join(strings.Fields(printable(d.ElementText)), " "), 200)
 	return nil
 }
 
