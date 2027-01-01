@@ -6415,10 +6415,10 @@ SELECT coalesce(NULLIF(sqlc.arg(session_id)::text, '')::uuid, gen_random_uuid())
   -- calls, a grantee's too, must not run with the publisher's, even ones added
   -- to the source after the publish was checked. A set that holds package rules
   -- and no credential (ADR-20270101150000) is passed on.
-  CASE WHEN k.tool_version_id IS NULL OR coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials_sealed END,
-  CASE WHEN k.tool_version_id IS NULL OR coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials_set END,
-  CASE WHEN k.tool_version_id IS NULL OR coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials END,
-  CASE WHEN k.tool_version_id IS NULL OR coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.packages END,sqlc.narg(created_by_key_id)::text::uuid,
+  CASE WHEN k.tool_version_id IS NULL OR src.packages IS NOT NULL AND coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials_sealed END,
+  CASE WHEN k.tool_version_id IS NULL OR src.packages IS NOT NULL AND coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials_set END,
+  CASE WHEN k.tool_version_id IS NULL OR src.packages IS NOT NULL AND coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials END,
+  CASE WHEN k.tool_version_id IS NULL OR src.packages IS NOT NULL AND coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.packages END,sqlc.narg(created_by_key_id)::text::uuid,
   sqlc.narg(created_by_run_token_id)::text::uuid, sqlc.arg(disk_only)::boolean,
   CASE WHEN sqlc.arg(kind)::text='persistent' THEN src.paused_retention_sec END, sqlc.narg(name)::text
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=sqlc.arg(checkpoint_id)::text::uuid AND k.source_session_id=src.id
