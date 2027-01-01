@@ -337,7 +337,7 @@ func TestConvertRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ workflow, job, want string }{
 		"not yaml":          {"a: [", "", "read the workflow"},
 		"no jobs":           {"on: push", "", "no jobs"},
-		"several jobs":      {"jobs: {a: {}, b: {}}", "", "--job: a, b"},
+		"several jobs":      {"jobs: {a: {}, b: {}}", "", "--all: a, b"},
 		"unknown job":       {"jobs: {a: {}}", "b", `no job "b"`},
 		"another workflow":  {"jobs: {a: {uses: ./x.yml}}", "", "import that file"},
 		"windows":           {"jobs: {a: {runs-on: windows-latest, steps: [{run: dir}]}}", "", "only Linux"},

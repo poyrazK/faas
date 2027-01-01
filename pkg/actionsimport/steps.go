@@ -224,6 +224,8 @@ func (c *converter) convertAction(i int, label string, s step) {
 		if s.With["restore-keys"] != "" {
 			c.note("%s: restore-keys is not converted. Only an exact key restores the cache", label)
 		}
+	case "actions/download-artifact":
+		c.note("%s is left out. A saved job starts with the files of the commit, and not with those of another job. Make them again in a step, or start the stage with \"artifact\" instead of the repository", label)
 	case "actions/upload-artifact":
 		if err := c.refused[i]; err != nil { // readSteps converted it.
 			c.note("%s is left out: %v", label, err)

@@ -51,7 +51,7 @@ required status check in the repository's branch rules.
 ## Start from a GitHub Actions workflow
 
 `import` turns one job of a workflow into a job file and prints the commands that
-save it and set its trigger. It reads and writes local files only:
+save it and set its trigger. It changes nothing on Gregale itself:
 
 ```sh
 gregale sandbox job definition import ci --file .github/workflows/ci.yml \
@@ -91,7 +91,34 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
   sets it, so a step that needs it fails when you run the job by hand.
 - **Time:** a job may run for 5 minutes on Free and Hobby, 30 on Pro and 60 on Scale.
   GitHub allows 6 hours, so split a longer job.
-- Each job of a workflow becomes its own saved job. Import them one by one.
+- **Files of other jobs:** a job starts with the files of the commit. `download-artifact`
+  is left out.
+
+### Import every job at once
+
+`--all` converts the whole workflow into a new directory:
+
+```sh
+gregale sandbox job definition import ci --file .github/workflows/ci.yml \
+  --all --repo acme/api --app billing
+```
+
+- **Jobs that stand alone** each become a saved job with its own trigger and Check, such
+  as `Gregale / ci-lint`.
+- **Jobs that need each other** become one [pipeline](#run-a-pipeline), in an order in which
+  every job follows what it `needs`. The pipeline has one Check and belongs to an app that is
+  live: name it with `--app`. Without `needs` you can leave `--app` out.
+- **One after another:** the stages never run side by side, and the first failure ends the
+  pipeline. So it can take longer than on GitHub.
+- **Matrix:** in a pipeline each combination is a stage of its own, such as `ci-test-20`. A
+  pipeline holds 16 stages.
+- **Left out:** a job that a sandbox cannot run, one whose condition is not supported, and
+  every job that needs one of these. The command says why.
+- **Secrets:** if one stage uses a secret, pull requests do not start the pipeline. To test
+  them, import the jobs without secrets a second time under another name, with `--job`.
+
+Run the printed commands in order. They save the definitions, publish the pipeline and set
+what starts it.
 
 Keep the workflow on GitHub until the new Check gives the same results.
 

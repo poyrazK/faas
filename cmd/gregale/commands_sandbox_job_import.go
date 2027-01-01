@@ -23,22 +23,27 @@ type sandboxJobImport struct {
 }
 
 // cmdSandboxJobImport converts a GitHub Actions job into a job file
-// (ADR-20261223224611). It sends nothing: the person reviews the file and the
-// notes, and then saves the job with the printed commands.
+// (ADR-20261223224611). It changes nothing on the server: the person reviews
+// the file and the notes, and then saves the job with the printed commands.
 func cmdSandboxJobImport(args []string) int {
-	const usage = "usage: gregale sandbox job definition import <name> --file WORKFLOW [--job ID] [--repo OWNER/REPO] [--secrets PROJECT/ENVIRONMENT] [--out PATH]"
+	const usage = "usage: gregale sandbox job definition import <name> --file WORKFLOW [--job ID | --all [--app SLUG]] [--repo OWNER/REPO] [--secrets PROJECT/ENVIRONMENT] [--out PATH]"
 	flags := newFlagSet("sandbox job definition import", flag.ContinueOnError)
 	file := flags.String("file", "", "GitHub Actions workflow file")
 	job := flags.String("job", "", "job to convert (default the only one)")
 	repo := flags.String("repo", "", "GitHub repository for the printed trigger command")
 	secrets := flags.String("secrets", "", "keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT")
-	out := flags.String("out", "sandbox-job.json", "new job file to write")
-	name, code, ok := parseSavedJobArgs(flags, args, usage)
+	out := flags.String("out", "", "new job file to write (default sandbox-job.json), or with --all a new directory (default sandbox-jobs)")
+	all := flags.Bool("all", false, "convert every job, and jobs that need each other into a pipeline")
+	app := flags.String("app", "", "with --all: app that the pipeline belongs to")
+	name, code, ok := parseSavedJobArgs(flags, args, usage, "all")
 	if !ok {
 		return code
 	}
 	if *file == "" {
 		return printErr("Could not import the workflow", errors.New("give a GitHub Actions workflow with --file"))
+	}
+	if *all && *job != "" || !*all && *app != "" {
+		return printErr("Could not import the workflow", errors.New("give either --job, or --all with an optional --app"))
 	}
 	if *repo != "" {
 		if prob := (api.SandboxCheckoutRequest{Repository: *repo}).Validate(); prob != nil {
@@ -55,6 +60,12 @@ func cmdSandboxJobImport(args []string) int {
 	}
 	if err != nil {
 		return printErr("Could not read the workflow", err)
+	}
+	if *all {
+		return importSandboxWorkflow(raw, actionsimport.Target{Name: name, Secrets: *secrets, Repository: *repo}, *app, *out)
+	}
+	if *out == "" {
+		*out = "sandbox-job.json"
 	}
 	result, err := actionsimport.Convert(raw, *job, *secrets)
 	if err != nil {
@@ -77,6 +88,10 @@ func cmdSandboxJobImport(args []string) int {
 
 // writeSandboxJobFile never replaces a file: it may hold a person's edits.
 func writeSandboxJobFile(path string, definition sandboxJobDefinition) error {
+	return writeNewJSONFile(path, definition)
+}
+
+func writeNewJSONFile(path string, value any) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s exists already: choose another path with --out", path)
@@ -87,7 +102,7 @@ func writeSandboxJobFile(path string, definition sandboxJobDefinition) error {
 	encoder := json.NewEncoder(file)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
-	return errors.Join(encoder.Encode(definition), file.Close())
+	return errors.Join(encoder.Encode(value), file.Close())
 }
 
 func sandboxJobImportCommands(name, repo, out string, result actionsimport.Result) []string {
@@ -116,6 +131,9 @@ func sandboxJobTriggerFlags(t api.SandboxJobTrigger) []string {
 		for _, value := range values {
 			flags = append(flags, name, value)
 		}
+	}
+	if t.Workflow != "" {
+		flags = append(flags, "--workflow", t.Workflow)
 	}
 	repeat("--base", t.BaseBranches)
 	repeat("--push", t.PushBranches)

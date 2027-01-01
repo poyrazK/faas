@@ -13,9 +13,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// scheduleBranch stands for the default branch, which the workflow file does
+// defaultBranch stands for the default branch, which the workflow file does
 // not name.
-const scheduleBranch = "main"
+const defaultBranch = "main"
 
 // Result is a converted job. Notes lists, in the workflow's order, what the
 // job no longer does or needs a person to check.
@@ -122,14 +122,25 @@ func Convert(raw []byte, name, secrets string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	c, matrix, err := convertJob(raw, &w, name, node, secrets, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	c.convertTrigger(&w.On, matrix)
+	return c.Result, nil
+}
+
+// convertJob converts all of a job except what starts it, and returns its
+// matrix. A stage is the job's place in a pipeline, or nil.
+func convertJob(raw []byte, w *workflow, name string, node *yaml.Node, secrets string, in *stage) (*converter, api.SandboxJobMatrix, error) {
 	var j job
 	if err := node.Decode(&j); err != nil {
-		return Result{}, fmt.Errorf("read job %s: %w", name, err)
+		return nil, nil, fmt.Errorf("read job %s: %w", name, err)
 	}
 	if j.Uses != "" {
-		return Result{}, fmt.Errorf("job %s calls the workflow %s: import that file instead", name, j.Uses)
+		return nil, nil, fmt.Errorf("job %s calls the workflow %s: import that file instead", name, j.Uses)
 	}
-	c := converter{Result: Result{Job: name, Notes: []string{}}, defaults: j.Defaults, jobCondition: fixed(true)}
+	c := &converter{Result: Result{Job: name, Notes: []string{}}, defaults: j.Defaults, jobCondition: fixed(true), stage: in}
 	if c.defaults.Run.Shell == "" {
 		c.defaults.Run.Shell = w.Defaults.Run.Shell
 	}
@@ -137,11 +148,11 @@ func Convert(raw []byte, name, secrets string) (Result, error) {
 		c.defaults.Run.WorkingDirectory = w.Defaults.Run.WorkingDirectory
 	}
 	if err := c.readSecrets(raw, secrets); err != nil {
-		return Result{}, err
+		return nil, nil, err
 	}
 	matrix := c.convertMatrix(&j.Strategy.Matrix)
 	if err := c.convertRunner(&j); err != nil {
-		return Result{}, err
+		return nil, nil, err
 	}
 	if !w.Concurrency.IsZero() || !j.Concurrency.IsZero() {
 		c.note("concurrency is not converted. To run one job at a time, set \"concurrency\" in the file")
@@ -149,26 +160,25 @@ func Convert(raw []byte, name, secrets string) (Result, error) {
 	c.addEnv("the workflow's env", w.Env)
 	c.addEnv("the job's env", j.Env)
 	if err := c.convertJobCondition(string(j.If)); err != nil {
-		return Result{}, err
+		return nil, nil, err
 	}
 	c.readSteps(j.Steps)
 	for i, s := range j.Steps {
 		c.convertStep(i, s)
 	}
 	if !slices.ContainsFunc(c.Spec.Steps, func(s api.SandboxJobStep) bool { return s.If != api.SandboxJobIfFailure }) {
-		return Result{}, fmt.Errorf("job %s has no step that a sandbox can run:\n- %s", name, strings.Join(c.Notes, "\n- "))
+		return nil, nil, fmt.Errorf("job %s has no step that a sandbox can run:\n- %s", name, strings.Join(c.Notes, "\n- "))
 	}
 	if n := len(c.Spec.Steps); n > api.SandboxJobStepsMax {
-		return Result{}, fmt.Errorf("job %s has %d steps, and a sandbox job holds %d. Join some steps, or split the job, and import it again", name, n, api.SandboxJobStepsMax)
+		return nil, nil, fmt.Errorf("job %s has %d steps, and a sandbox job holds %d. Join some steps, or split the job, and import it again", name, n, api.SandboxJobStepsMax)
 	}
 	if len(j.Needs) > 0 && slices.ContainsFunc(c.Spec.Steps, func(s api.SandboxJobStep) bool { return namesEvent(s.Command[len(s.Command)-1]) }) {
 		c.note("Steps use the event or the branch. As a stage of a pipeline they have these only when GitHub or a schedule starts it, and not with reuse")
 	}
 	if err := c.addSecrets(); err != nil {
-		return Result{}, err
+		return nil, nil, err
 	}
-	c.convertTrigger(&w.On, matrix)
-	return c.Result, nil
+	return c, matrix, nil
 }
 
 func pickJob(jobs yaml.Node, name string) (string, *yaml.Node, error) {
@@ -184,7 +194,7 @@ func pickJob(jobs yaml.Node, name string) (string, *yaml.Node, error) {
 		names = append(names, id)
 	}
 	if name == "" {
-		return "", nil, fmt.Errorf("the workflow has %d jobs, and each becomes its own saved job. Choose one with --job: %s", len(names), strings.Join(names, ", "))
+		return "", nil, fmt.Errorf("the workflow has %d jobs, and each becomes its own saved job. Choose one with --job, or import all with --all: %s", len(names), strings.Join(names, ", "))
 	}
 	return "", nil, fmt.Errorf("the workflow has no job %q. Its jobs: %s", name, strings.Join(names, ", "))
 }
@@ -220,6 +230,8 @@ type converter struct {
 	// envFile and pathFile say that an earlier step writes GITHUB_ENV or
 	// GITHUB_PATH.
 	envFile, pathFile bool
+	// stage is set for a job that runs in a pipeline.
+	stage *stage
 	// loose has the variables that only such a file can set.
 	loose map[string]bool
 }
@@ -235,8 +247,8 @@ func (c *converter) convertRunner(j *job) error {
 	if strings.HasPrefix(lower, "windows") || strings.HasPrefix(lower, "macos") {
 		return fmt.Errorf("job %s runs on %s, and sandboxes run only Linux", c.Job, runner)
 	}
-	if len(j.Needs) > 0 {
-		c.note("The job needs %s first. A saved job runs on its own. To keep the order, run the saved jobs as a pipeline", strings.Join(j.Needs, ", "))
+	if len(j.Needs) > 0 && c.stage == nil {
+		c.note("The job needs %s first. A saved job runs on its own. To keep the order, import the whole workflow with --all", strings.Join(j.Needs, ", "))
 	}
 	if !j.Environment.IsZero() {
 		c.note("The job's GitHub environment is not converted. Its approvals, wait time and branch rules do not apply to the saved job, which starts without them")
@@ -257,6 +269,15 @@ func (c *converter) convertRunner(j *job) error {
 // convertJobCondition makes the job's condition a part of each step's.
 func (c *converter) convertJobCondition(text string) error {
 	status, condition, err := c.condition(text)
+	if c.stage != nil && (err != nil || status == api.SandboxJobIfFailure) {
+		if err == nil {
+			err = fmt.Errorf("it runs only after a failure, and a pipeline ends there")
+		}
+		return err // A deploy must not start because its condition is lost.
+	}
+	if c.stage != nil && status == api.SandboxJobIfAlways {
+		c.note("The job runs also after a failure in GitHub Actions. A pipeline ends at the first failure, and this stage then does not run")
+	}
 	if err != nil {
 		c.note("The job's condition is not converted, so the job always runs: %v", err)
 		condition = fixed(true)

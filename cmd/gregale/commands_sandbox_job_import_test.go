@@ -122,3 +122,61 @@ jobs:
 		}
 	}
 }
+
+func TestSandboxJobImportAll(t *testing.T) {
+	var sent []string
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.Method+" "+r.URL.Path)
+		_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "0b8f5d3e-4c5a-4c57-9a65-0f3f4c6f2f11", Slug: "billing"})
+	})
+	dir := t.TempDir()
+	workflow, out := filepath.Join(dir, "ci.yml"), filepath.Join(dir, "jobs")
+	if err := os.WriteFile(workflow, []byte(`
+on: {push: {branches: [main]}}
+jobs:
+  test: {steps: [{run: make test}]}
+  deploy: {needs: test, steps: [{run: "./deploy ${{ secrets.TOKEN }}"}]}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) int {
+		stdout.Reset()
+		stderr.Reset()
+		sent = nil
+		return main.Run(append([]string{"sandbox", "job", "definition", "import", "ci", "--file", workflow, "--secrets", "acme/ci", "--out", out}, args...))
+	}
+	for _, args := range [][]string{{"--all"}, {"--all", "--repo", "acme/api"}, {"--all", "--job", "test"}, {"--job", "test", "--app", "billing"}} {
+		if code := run(args...); code == 0 || len(sent) != 0 {
+			t.Errorf("%v: exit %d, sent %v", args, code, sent)
+		}
+	}
+	if code := run("--all", "--repo", "acme/api", "--app", "billing"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, stdout, stderr)
+	}
+	if len(sent) != 1 || sent[0] != "GET /v1/apps/billing" {
+		t.Errorf("sent %v", sent)
+	}
+	want := "  gregale sandbox job secret set acme/ci/TOKEN --from-stdin\n" +
+		"  gregale sandbox job definition set ci-test --file " + filepath.Join(out, "ci-test.json") + "\n" +
+		"  gregale sandbox job definition set ci-deploy --file " + filepath.Join(out, "ci-deploy.json") + "\n" +
+		"  gregale workflow stored apply --app billing --file " + filepath.Join(out, "ci.pipeline.json") + " --expected-version 0\n" +
+		"  gregale workflow stored publish --app billing --name ci --expected-version VERSION\n" +
+		"  gregale sandbox job trigger set ci-test --repo acme/api --workflow ci --push main --no-pull-requests --allow-secrets\n"
+	if !strings.HasSuffix(stdout.String(), want) {
+		t.Errorf("commands:\n%s\nwant:\n%s", stdout, want)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "ci.pipeline.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pipeline api.WorkflowSpec
+	if err := json.Unmarshal(raw, &pipeline); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.ValidateSandboxPipeline(pipeline); err != nil || len(pipeline.Steps) != 2 || pipeline.Steps[1].Sandbox.Definition != "ci-deploy" {
+		t.Errorf("pipeline %v:\n%s", err, raw)
+	}
+	if code := run("--all", "--repo", "acme/api", "--app", "billing"); code == 0 || !strings.Contains(stderr.String()+stdout.String(), "exists already") {
+		t.Errorf("a second import: exit %d: %s%s", code, stdout, stderr)
+	}
+}

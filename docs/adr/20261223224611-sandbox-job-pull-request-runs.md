@@ -646,3 +646,23 @@ job then tested the wrong version, or failed because Alpine's Python refuses `pi
 Not chosen: opening `registries` to nodejs.org and its unofficial Alpine builds. That changes the
 network of every sandbox for the sake of one step. A template stays the faster way, because it
 installs the version once.
+
+## Amendment 14 (2027-01-01): import a whole workflow
+
+Importing jobs one by one lost their order: a deploy no longer waited for the tests.
+`import --all` converts every job of a workflow.
+
+- **Jobs connected by `needs` become one pipeline.** Pipelines are a chain (ADR-20261206154100),
+  so the jobs run in one order that respects every `needs`. Jobs that GitHub runs side by side
+  then run one after another. Jobs that nothing connects stay separate, each with its own
+  trigger, matrix and Check, and still run side by side.
+- **A matrix inside a pipeline becomes one stage per combination**, with its values fixed in
+  the script, because a trigger takes a matrix or a pipeline and not both.
+- **A job that cannot be converted takes the jobs that need it with it.** In a single import, an
+  unsupported job condition only gives a note and the job always runs. In `--all` such a job
+  is left out, because nobody reviews each of many jobs as closely and it may be a deploy.
+- **It still changes nothing on the server.** It writes a directory of files and prints the
+  commands. It asks the server only for the ID of the app that owns the pipeline.
+
+Not chosen: stages that run side by side. This needs a change to pipelines themselves: their
+budgets, handoffs and receipts assume one stage at a time.
