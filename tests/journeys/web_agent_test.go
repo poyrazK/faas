@@ -315,8 +315,8 @@ func (j *webAgentJourney) liveSettings(t *testing.T) {
 // which connect mcp turned on and which needs no key.
 func (j *webAgentJourney) service(t *testing.T) {
 	j.released(t)
-	address := strings.TrimRight(j.url, "/") + "/mcp"
-	offer := object(t, j.tg.ok(t, time.Minute, "agent", "tools", "inspect", "--mcp", address, "--path", j.dir).stdout)
+	address := j.base + "/mcp"
+	offer := object(t, j.tg.ok(t, time.Minute, "agent", "tools", "get", "--mcp", address, "--path", j.dir).stdout)
 	if len(items(offer, "actions")) == 0 {
 		t.Fatalf("the MCP server offers nothing: %v", offer)
 	}

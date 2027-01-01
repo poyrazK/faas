@@ -181,7 +181,7 @@ deploy.
 ## Connect a service without code
 
 ```sh
-gregale agent tools inspect --mcp https://mcp.example.com/mcp
+gregale agent tools get --mcp https://mcp.example.com/mcp
 gregale agent tools connect calendar --mcp https://mcp.example.com/mcp --allow free_slots --allow book
 ```
 

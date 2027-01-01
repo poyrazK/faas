@@ -7,8 +7,8 @@ no code, and visitors get it within seconds.
 ## See what a service can do
 
 ```bash
-gregale agent tools inspect --mcp https://mcp.example.com/mcp
-gregale agent tools inspect --openapi ./openapi.yaml
+gregale agent tools get --mcp https://mcp.example.com/mcp
+gregale agent tools get --openapi ./openapi.yaml
 ```
 
 This lists the actions and says which of them change something. It calls none of

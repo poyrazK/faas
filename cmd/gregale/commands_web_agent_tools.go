@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	webAgentToolsUsage        = "usage: gregale agent tools <list|inspect|connect|disconnect> [args]"
-	webAgentToolsInspectUsage = "usage: gregale agent tools inspect --mcp URL|--openapi FILE|URL [--server URL] [--key-env NAME|--key-stdin|--key-file PATH] [--app NAME|--path DIR]"
+	webAgentToolsUsage        = "usage: gregale agent tools <list|get|connect|disconnect> [args]"
+	webAgentToolsInspectUsage = "usage: gregale agent tools get --mcp URL|--openapi FILE|URL [--server URL] [--key-env NAME|--key-stdin|--key-file PATH] [--app NAME|--path DIR]"
 	webAgentToolsConnectUsage = "usage: gregale agent tools connect <name> --mcp URL|--openapi FILE|URL [--server URL] --allow ACTION...|--allow-reads " +
 		"[--read-only ACTION]... [--ask ACTION]... [--signed-in ACTION]... [--user-field INPUT=user.id]... [--key-env NAME|--key-stdin|--key-file PATH|--integration ID] [--app NAME|--path DIR]"
 )
@@ -60,7 +60,7 @@ func cmdWebAgentToolsList(args []string) int {
 		return jsonOut(writeJSON(map[string]any{"services": append([]api.WebAgentService{}, agent.Services...)}))
 	}
 	if len(agent.Services) == 0 {
-		_, _ = fmt.Fprintln(osStdout, "No services yet. See what one can do: gregale agent tools inspect --mcp https://mcp.example.com/mcp")
+		_, _ = fmt.Fprintln(osStdout, "No services yet. See what one can do: gregale agent tools get --mcp https://mcp.example.com/mcp")
 	}
 	for _, service := range agent.Services {
 		printWebAgentService(osStdout, service)
@@ -153,11 +153,11 @@ func cmdWebAgentToolsInspect(args []string) int {
 	fs := newFlagSet("web-agents tools inspect", flag.ContinueOnError)
 	target, from := webAgentTargetFlags(fs), newWebAgentSourceFlags(fs)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 0 {
-		return printErr("Invalid agent tools inspect arguments", errors.New(webAgentToolsInspectUsage))
+		return printErr("Invalid agent tools get arguments", errors.New(webAgentToolsInspectUsage))
 	}
 	source, err := from.source()
 	if err != nil {
-		return printErr("Invalid agent tools inspect arguments", err)
+		return printErr("Invalid agent tools get arguments", err)
 	}
 	slug, client, err := target.client()
 	if err != nil {

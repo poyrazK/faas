@@ -7868,7 +7868,7 @@ var cliCommands = []cliCommand{
 						{Name: "app", Short: "the agent's app", Value: "NAME"},
 						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					},
-					Examples: []string{"gregale agent tools inspect --mcp https://mcp.example.com/mcp", "gregale agent tools inspect --openapi ./openapi.yaml"}},
+					Examples: []string{"gregale agent tools get --mcp https://mcp.example.com/mcp", "gregale agent tools get --openapi ./openapi.yaml"}},
 				{Name: "connect", Short: "Let the agent use the actions you name", Positionals: []string{"<name>"},
 					Notes: []string{
 						"Visitors get it within seconds, without a deploy. Running it again with the same name replaces what was connected.",
