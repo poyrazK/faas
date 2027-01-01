@@ -57,6 +57,9 @@ type PurchaseStore interface {
 	Release(ctx context.Context, id uuid.UUID, now time.Time) (purchases.Purchase, error)
 	RecordSigned(ctx context.Context, id uuid.UUID, sig purchases.Signed, now time.Time) (purchases.Purchase, error)
 	RecordPaid(ctx context.Context, id uuid.UUID, transaction string, delivered bool, now time.Time) (purchases.Purchase, error)
+	ApplyAnswer(ctx context.Context, id uuid.UUID, now time.Time) (purchases.Purchase, bool, error)
+	LinkApproval(ctx context.Context, p purchases.Purchase, approval uuid.UUID, until, now time.Time) error
+	Limits(ctx context.Context, p purchases.Purchase, now time.Time) ([]purchases.Limit, error)
 }
 
 // WalletSigner asks a wallet's provider to sign one transfer. Gregale holds no
@@ -76,6 +79,14 @@ type PaymentSealer interface {
 
 func (p *PaidFetch) Name() string  { return api.AgentCapabilityPaidFetch }
 func (p *PaidFetch) Enabled() bool { return p != nil && p.On }
+
+func (p *PaidFetch) asksItself() {}
+
+// CallTimeout leaves time for a person to decide and for the requests before
+// and after that.
+func (p *PaidFetch) CallTimeout(api.Plan) time.Duration {
+	return api.AgentRunApprovalTimeoutSec*time.Second + approvalGrace + paidFetchRounds*api.AgentPurchaseAskTimeout + api.AgentPurchaseSignTimeout + api.AgentPurchasePayTimeout
+}
 
 func (p *PaidFetch) Description() string {
 	return "Request an https URL and, if its seller asks for payment (HTTP 402, x402 with USDC), pay for it from the customer's wallet and return what was bought. " +
@@ -173,62 +184,175 @@ func (p *PaidFetch) Call(ctx context.Context, run AgentRunIdentity, raw json.Raw
 	return text, isErr, err
 }
 
+// paidFetchRounds is how often one call asks a seller for its price: once,
+// and again after each of at most two answers of a person, because by then the
+// offer may have changed.
+const paidFetchRounds = 3
+
 func (p *PaidFetch) call(ctx context.Context, run AgentRunIdentity, raw json.RawMessage) (string, bool, error) {
 	req, err := parsePaidRequest(raw)
 	if err != nil {
 		return err.Error(), true, nil
 	}
+	for round := 1; ; round++ {
+		again, text, isErr, err := p.round(ctx, run, req, round == paidFetchRounds)
+		if !again || err != nil {
+			return text, isErr, err
+		}
+	}
+}
+
+// round asks the seller once, and buys if nobody has to decide first. It
+// reports again once a person approved: the seller's offer and the run are
+// read anew, and only the same terms still have the approval.
+func (p *PaidFetch) round(ctx context.Context, run AgentRunIdentity, req paidRequest, last bool) (again bool, text string, isErr bool, err error) {
 	buyer, account, err := p.buyer(ctx, run)
 	if errors.Is(err, purchases.ErrNotFound) {
-		return "this run can buy nothing", true, nil
+		return false, "this run can buy nothing", true, nil
 	}
 	if err != nil {
-		return "", false, err
+		return false, "", false, err
 	}
 	if why := mayAsk(buyer, req); why != "" {
-		return why, true, nil
+		return false, why, true, nil
 	}
 	askCtx, cancel := context.WithTimeout(ctx, api.AgentPurchaseAskTimeout)
 	defer cancel()
 	resp, err := p.send(askCtx, req, "", api.AgentPurchaseAskTimeout)
 	if err != nil {
-		return paidFetchFailure(err), true, nil
+		return false, paidFetchFailure(err), true, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusPaymentRequired {
-		return p.unpaid(resp)
+		text, isErr, err = p.unpaid(resp)
+		return false, text, isErr, err
 	}
 	challenge, err := x402.ParseChallenge(resp.Header.Get(x402.HeaderRequired))
 	if err != nil {
-		return "the seller asks for a payment that is not supported: " + err.Error(), true, nil
+		return false, "the seller asks for a payment that is not supported: " + err.Error(), true, nil
 	}
 	wallet, offer, why := choose(buyer, challenge, req)
 	if why != "" {
-		return why, true, nil
+		return false, why, true, nil
 	}
-	thing, err := purchase.NewOffer(req.method, req.url.String(), []byte(req.body), offer.Recipient, offer.Token.Network, offer.Token.Asset, offer.MicroUSD)
-	if err != nil {
-		return err.Error(), true, nil
-	}
-	now := p.now()
-	bought, _, err := p.Purchases.Request(ctx, purchases.Request{Account: account, Org: buyer.Org, Agent: buyer.Agent, Connection: wallet.ID,
-		Run: uuid.MustParse(run.RunID), Lineage: buyer.Lineage, Tenant: buyer.Tenant, Offer: thing, Purpose: req.reason,
-		Circumstances: purchase.Circumstances{OutsideContent: buyer.OutsideContent, Again: req.again}}, now)
-	if errors.Is(err, purchases.ErrConnection) {
-		return walletGone, true, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("request purchase: %w", err)
+	bought, why, err := p.request(ctx, run, req, buyer, account, wallet, offer)
+	if err != nil || why != "" {
+		return false, why, true, err
 	}
 	switch purchase.State(bought.State) {
 	case purchase.Approved:
-		return p.buy(ctx, req, challenge, offer, wallet, bought)
+		text, isErr, err = p.buy(ctx, req, challenge, offer, wallet, bought)
+		return false, text, isErr, err
 	case purchase.Signed:
-		if now.Before(bought.ExpiresAt) {
-			return p.payAgain(ctx, req, bought)
+		if p.now().Before(bought.ExpiresAt) {
+			text, isErr, err = p.payAgain(ctx, req, bought)
+			return false, text, isErr, err
 		}
+	case purchase.Awaiting:
+		if last {
+			return false, "the seller keeps changing its offer while a person decides; nothing was paid", true, nil
+		}
+		_ = resp.Body.Close()
+		approved, text, err := p.askPerson(ctx, bought)
+		return approved, text, true, err
 	}
-	return standing(bought), true, nil
+	return false, standing(bought), true, nil
+}
+
+func (p *PaidFetch) request(ctx context.Context, run AgentRunIdentity, req paidRequest, buyer purchases.Buyer, account uuid.UUID, wallet purchases.Connection, offer x402.Offer) (purchases.Purchase, string, error) {
+	thing, err := purchase.NewOffer(req.method, req.url.String(), []byte(req.body), offer.Recipient, offer.Token.Network, offer.Token.Asset, offer.MicroUSD)
+	if err != nil {
+		return purchases.Purchase{}, err.Error(), nil
+	}
+	asker, _ := ctx.Value(personAskerKey{}).(personAsker)
+	bought, _, err := p.Purchases.Request(ctx, purchases.Request{Account: account, Org: buyer.Org, Agent: buyer.Agent, Connection: wallet.ID,
+		Run: uuid.MustParse(run.RunID), Lineage: buyer.Lineage, Tenant: buyer.Tenant, Offer: thing, Purpose: req.reason,
+		Circumstances: purchase.Circumstances{OutsideContent: buyer.OutsideContent, Again: req.again, Approve: asker.always}}, p.now())
+	if errors.Is(err, purchases.ErrConnection) {
+		return bought, walletGone, nil
+	}
+	if err != nil {
+		return bought, "", fmt.Errorf("request purchase: %w", err)
+	}
+	return bought, "", nil
+}
+
+// askPerson waits until a person decides the purchase, and reports whether
+// they approved it. An answer that an earlier call did not stay for counts.
+func (p *PaidFetch) askPerson(ctx context.Context, bought purchases.Purchase) (bool, string, error) {
+	asker, ok := ctx.Value(personAskerKey{}).(personAsker)
+	if !ok {
+		return false, standing(bought), nil
+	}
+	now, open, err := p.Purchases.ApplyAnswer(ctx, bought.ID, p.now())
+	if err != nil {
+		return false, "", fmt.Errorf("read purchase approval: %w", err)
+	}
+	if open {
+		return false, fmt.Sprintf("another call is waiting for a person to approve paying %s to %s (purchase %s)", purchase.FormatUSD(now.PriceMicrousd), now.Seller, now.ID), nil
+	}
+	if now.State != string(purchase.Awaiting) {
+		return now.State == string(purchase.Approved), standing(now), nil
+	}
+	detail, err := p.question(ctx, now)
+	if err != nil {
+		return false, "", err
+	}
+	outcome, approval, err := asker.ask(ctx, api.AgentRunApprovalReasonPurchase, detail, func(a ToolApproval) error {
+		id, err := uuid.Parse(a.ID)
+		if err != nil {
+			return fmt.Errorf("read approval id: %w", err)
+		}
+		return p.Purchases.LinkApproval(ctx, now, id, a.ExpiresAt.Add(time.Minute), p.now())
+	})
+	if errors.Is(err, purchases.ErrState) {
+		return false, "another call changed this purchase; nothing was paid by this one. Try again shortly", nil
+	}
+	if err != nil {
+		return false, "", fmt.Errorf("ask about purchase: %w", err)
+	}
+	if outcome != ApprovalApproved && outcome != ApprovalDenied {
+		return false, unapproved(p.Name(), outcome, approval) + "; nothing was paid", nil
+	}
+	now, _, err = p.Purchases.ApplyAnswer(ctx, bought.ID, p.now())
+	if err != nil {
+		return false, "", fmt.Errorf("apply purchase approval: %w", err)
+	}
+	return now.State == string(purchase.Approved), standing(now), nil
+}
+
+// question is what the person reads beside the call's arguments. All of it is
+// ours or checked, so nothing in it can pose as Gregale: the agent's reason
+// stays in the arguments.
+func (p *PaidFetch) question(ctx context.Context, bought purchases.Purchase) (string, error) {
+	limits, err := p.Purchases.Limits(ctx, bought, p.now())
+	if err != nil {
+		return "", fmt.Errorf("read purchase limits: %w", err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Pay %s to %s", purchase.FormatUSD(bought.PriceMicrousd), bought.Seller)
+	if !bought.Livemode {
+		b.WriteString(" on a test network, without real money")
+	}
+	fmt.Fprintf(&b, ". Asked because: %s.", strings.ReplaceAll(bought.Reason, "_", " "))
+	for _, l := range limits {
+		whose := "organization"
+		switch {
+		case l.Agent && l.Tenant:
+			whose = "agent and customer"
+		case l.Agent:
+			whose = "agent"
+		case l.Tenant:
+			whose = "customer"
+		}
+		period := "today"
+		if l.Reason == purchase.ReasonMonth {
+			period = "this month"
+		}
+		fmt.Fprintf(&b, " Left %s for the %s: %s of %s.", period, whose, purchase.FormatUSD(max(l.Max-l.Used, 0)), purchase.FormatUSD(l.Max))
+	}
+	fmt.Fprintf(&b, " Purchase %s.", bought.ID)
+	return b.String(), nil
 }
 
 const walletGone = "the wallet was paused, removed or changed; nothing was paid"
@@ -471,7 +595,9 @@ func standing(p purchases.Purchase) string {
 	price := purchase.FormatUSD(p.PriceMicrousd)
 	switch purchase.State(p.State) {
 	case purchase.Awaiting:
-		return fmt.Sprintf("a person has to approve paying %s to %s first (purchase %s); nothing was paid. Make the same call once it is approved", price, p.Seller, p.ID)
+		return fmt.Sprintf("a person has to approve paying %s to %s first (purchase %s); nothing was paid. Make the same call again to ask them", price, p.Seller, p.ID)
+	case purchase.Denied:
+		return fmt.Sprintf("a person said no to this purchase from %s (purchase %s), and that holds for this run and the runs it continues; nothing was paid. Do not ask again", p.Seller, p.ID)
 	case purchase.Refused:
 		return fmt.Sprintf("the customer's policy refuses paying %s to %s: %s; nothing was paid", price, p.Seller, p.Reason)
 	case purchase.Reserved:

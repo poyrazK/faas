@@ -92,6 +92,8 @@ type CatalogCapabilityTool interface {
 // that names no tool the gateway has.
 func capabilitySource(tool CapabilityTool) string {
 	switch tool.(type) {
+	case *PaidFetch: // sets its own timeout, because a person may decide
+		return capabilitySourceBuiltin
 	case *callerTool: // sets its own timeout, as a catalog tool does
 		return capabilitySourceCaller
 	case CatalogCapabilityTool:
@@ -447,7 +449,8 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			g.Metrics.observe(source, CapabilityDenied, time.Now())
 			return g.refuse(ctx, cr, tool.Name(), decision.CallDecision), nil
 		}
-		if decision.Mode == api.AgentCapabilityApprove {
+		ctx, holds := g.withPersonAsker(ctx, cr, tool, decision.CallDecision, req.Params.Arguments)
+		if holds {
 			if checked {
 				if err := g.available(ctx, cr, preflight); err != nil {
 					return g.chargeFailedCall(ctx, cr, tool.Name(), time.Now(), err)

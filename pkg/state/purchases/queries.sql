@@ -31,6 +31,10 @@ UPDATE agent_purchase_policies SET cleared_at=now(), updated_at=now()
  WHERE org_id=sqlc.arg(org_id) AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)::uuid
    AND platform_tenant_id IS NOT DISTINCT FROM sqlc.narg(platform_tenant_id)::uuid AND cleared_at IS NULL;
 
+-- name: ClearPolicyByID :execrows
+UPDATE agent_purchase_policies SET cleared_at=now(), updated_at=now()
+ WHERE id=sqlc.arg(id) AND org_id=sqlc.arg(org_id) AND cleared_at IS NULL;
+
 -- name: PoliciesFor :many
 -- Every policy that covers a purchase, in one order, so that reservations
 -- lock their totals in the same order. The lock makes a policy change wait
@@ -53,6 +57,17 @@ ON CONFLICT DO NOTHING RETURNING *;
 SELECT * FROM agent_purchases WHERE lineage_id=sqlc.arg(lineage_id) AND fingerprint=sqlc.arg(fingerprint) AND NOT again
    AND state IN ('awaiting_approval','approved','reserved','signed','unknown','paid') FOR UPDATE;
 
+-- name: LockOpenAgain :one
+-- A second purchase of the same thing that nobody has paid for yet. A retry
+-- goes on with it instead of asking a person once more.
+SELECT * FROM agent_purchases WHERE lineage_id=sqlc.arg(lineage_id) AND fingerprint=sqlc.arg(fingerprint) AND again
+   AND state IN ('awaiting_approval','approved') ORDER BY created_at DESC, id LIMIT 1 FOR UPDATE;
+
+-- name: DeniedPurchase :one
+-- The last answer of a person to this line of runs, if it was no.
+SELECT * FROM agent_purchases WHERE lineage_id=sqlc.arg(lineage_id) AND fingerprint=sqlc.arg(fingerprint) AND state='denied'
+ ORDER BY created_at DESC, id LIMIT 1;
+
 -- name: LockPurchase :one
 SELECT * FROM agent_purchases WHERE id=sqlc.arg(id) FOR UPDATE;
 
@@ -63,12 +78,26 @@ SELECT * FROM agent_purchases WHERE id=sqlc.arg(id) AND org_id=sqlc.arg(org_id);
 -- A new price or recipient is a new question; an earlier answer is dropped.
 UPDATE agent_purchases SET connection_id=sqlc.arg(connection_id), livemode=sqlc.arg(livemode), recipient=sqlc.arg(recipient), network=sqlc.arg(network), asset=sqlc.arg(asset),
   price_microusd=sqlc.arg(price), outside_content=sqlc.arg(outside_content), run_id=sqlc.arg(run_id), state=sqlc.arg(state), reason=sqlc.arg(reason),
-  expires_at=sqlc.arg(expires_at), decided_by=NULL, decided_at=NULL, updated_at=sqlc.arg(as_of)
+  expires_at=sqlc.arg(expires_at), approval_id=NULL, decided_by=NULL, decided_at=NULL, updated_at=sqlc.arg(as_of)
  WHERE id=sqlc.arg(id) RETURNING *;
 
 -- name: SetState :one
 UPDATE agent_purchases SET state=sqlc.arg(state), reason=sqlc.arg(reason), expires_at=sqlc.arg(expires_at), updated_at=sqlc.arg(as_of)
  WHERE id=sqlc.arg(id) RETURNING *;
+
+-- name: LinkApproval :one
+-- Only while the purchase is still what the approval describes.
+UPDATE agent_purchases SET approval_id=sqlc.arg(approval_id)::uuid, expires_at=sqlc.arg(expires_at), updated_at=sqlc.arg(as_of)
+ WHERE id=sqlc.arg(id) AND state='awaiting_approval' AND updated_at=sqlc.arg(seen) RETURNING *;
+
+-- name: ApprovalAnswer :one
+-- What became of a purchase's approval. It is open while the call that asked
+-- still waits, because only then a decision is accepted.
+SELECT COALESCE(d.decision,'')::text AS decision, d.account_id AS decided_by,
+       (a.released_at IS NULL AND a.expires_at>clock_timestamp() AND run.state='running' AND run.cancel_requested_at IS NULL)::boolean AS open
+  FROM agent_run_approvals a JOIN agent_runs run ON run.id=a.run_id
+  LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
+ WHERE a.id=sqlc.arg(id);
 
 -- name: DecidePurchase :one
 UPDATE agent_purchases SET state=sqlc.arg(state), decided_by=sqlc.arg(decided_by), decided_at=sqlc.arg(as_of)::timestamptz, expires_at=sqlc.arg(expires_at), updated_at=sqlc.arg(as_of)::timestamptz
@@ -114,6 +143,69 @@ UPDATE agent_purchases SET state=sqlc.arg(state), delivered=sqlc.narg(delivered)
 -- name: DuePurchases :many
 SELECT id FROM agent_purchases WHERE state IN ('awaiting_approval','approved','reserved','signed') AND expires_at<=sqlc.arg(as_of)
  ORDER BY expires_at LIMIT sqlc.arg(max_rows);
+
+-- name: ClaimUnknown :many
+-- Payments that may have been settled, the longest unchecked first. Claiming
+-- one keeps another worker and the next rounds off it for a while.
+UPDATE agent_purchases p SET checked_at=sqlc.arg(as_of)::timestamptz FROM agent_payment_connections c
+ WHERE c.id=p.connection_id AND p.id IN (SELECT u.id FROM agent_purchases u WHERE u.state='unknown' AND u.network=ANY(sqlc.arg(networks)::text[])
+     AND u.expires_at<sqlc.arg(as_of)::timestamptz AND (u.checked_at IS NULL OR u.checked_at<sqlc.arg(checked_before)::timestamptz)
+   ORDER BY u.checked_at NULLS FIRST LIMIT sqlc.arg(max_rows) FOR UPDATE SKIP LOCKED)
+RETURNING p.id, p.network, p.asset, p.nonce, p.expires_at, c.wallet_address;
+
+-- name: QueueWebhook :exec
+-- One pending delivery per account receiver that named the event (ADR-224).
+INSERT INTO app_webhook_deliveries (webhook_id,app_id,account_id,event,payload,source_event_id)
+SELECT w.id, NULL, w.account_id, sqlc.arg(event)::text, sqlc.arg(payload)::jsonb, sqlc.arg(purchase_id)::uuid
+  FROM app_webhooks w WHERE w.account_id=sqlc.arg(account_id) AND w.scope='account' AND w.enabled AND sqlc.arg(event)::text=ANY(w.event_filter);
+
+-- name: Connections :many
+SELECT * FROM agent_payment_connections WHERE org_id=sqlc.arg(org_id) AND state<>'removed' ORDER BY created_at, id LIMIT sqlc.arg(max_rows);
+
+-- name: Connection :one
+SELECT * FROM agent_payment_connections WHERE id=sqlc.arg(id) AND org_id=sqlc.arg(org_id);
+
+-- name: ResumeConnection :execrows
+-- A wallet whose check has not finished is not resumed.
+UPDATE agent_payment_connections SET state='active', updated_at=now()
+ WHERE id=sqlc.arg(id) AND org_id=sqlc.arg(org_id) AND state IN ('paused','active');
+
+-- name: CountConnections :one
+SELECT count(*) FROM agent_payment_connections WHERE org_id=sqlc.arg(org_id) AND state<>'removed';
+
+-- name: Policies :many
+SELECT * FROM agent_purchase_policies WHERE org_id=sqlc.arg(org_id) AND cleared_at IS NULL
+ ORDER BY agent_id NULLS FIRST, platform_tenant_id NULLS FIRST LIMIT sqlc.arg(max_rows);
+
+-- name: CountPolicies :one
+SELECT count(*) FROM agent_purchase_policies WHERE org_id=sqlc.arg(org_id) AND cleared_at IS NULL;
+
+-- name: TotalsNow :many
+-- What the policies' purchases hold and spent in the current day and month.
+SELECT policy_id, period, (reserved_microusd+spent_microusd)::bigint AS used FROM agent_purchase_totals
+ WHERE policy_id=ANY(sqlc.arg(policy_ids)::uuid[]) AND livemode=sqlc.arg(livemode)
+   AND ((period='day' AND starts_on=sqlc.arg(today)::date) OR (period='month' AND starts_on=date_trunc('month',sqlc.arg(today)::date)::date));
+
+-- name: AgentInOrg :one
+-- An agent of the organization, by name or ID: its app's organization, or
+-- else its account's own.
+SELECT a.id FROM agents a LEFT JOIN apps app ON app.id=a.app_id
+ WHERE (a.id::text=sqlc.arg(agent)::text OR a.name=sqlc.arg(agent)::text) AND a.state='active' AND a.account_id=sqlc.arg(account_id)
+   AND EXISTS (SELECT 1 FROM orgs o WHERE o.id=sqlc.arg(org_id) AND (o.id=app.org_id OR (app.org_id IS NULL AND o.personal_org AND o.personal_owner_account_id=a.account_id)));
+
+-- name: TenantExists :one
+SELECT EXISTS (SELECT 1 FROM platform_tenants WHERE id=sqlc.arg(id) AND account_id=sqlc.arg(account_id));
+
+-- name: Purchases :many
+-- Newest first. The cursor is the last purchase of the page before.
+SELECT p.* FROM agent_purchases p
+ WHERE p.org_id=sqlc.arg(org_id)
+   AND (sqlc.narg(run_id)::uuid IS NULL OR p.run_id=sqlc.narg(run_id)::uuid)
+   AND (sqlc.narg(agent_id)::uuid IS NULL OR p.agent_id=sqlc.narg(agent_id)::uuid)
+   AND (sqlc.narg(platform_tenant_id)::uuid IS NULL OR p.platform_tenant_id=sqlc.narg(platform_tenant_id)::uuid)
+   AND (sqlc.arg(state)::text='' OR p.state=sqlc.arg(state)::text)
+   AND (sqlc.narg(before)::uuid IS NULL OR (p.created_at,p.id)<(SELECT b.created_at,b.id FROM agent_purchases b WHERE b.id=sqlc.narg(before)::uuid AND b.org_id=sqlc.arg(org_id)))
+ ORDER BY p.created_at DESC, p.id DESC LIMIT sqlc.arg(max_rows);
 
 -- name: TotalDrift :many
 -- Totals that differ from the purchases they count. It should be empty.

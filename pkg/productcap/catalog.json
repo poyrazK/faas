@@ -187,6 +187,25 @@
       "parent": "agents-as-code"
     },
     {
+      "id": "agent-purchases",
+      "name": "Agent purchases",
+      "category": "runtime",
+      "description": "Let a hosted agent pay outside APIs from your own wallet, within limits you set, with a record of every purchase.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261231203032-agent-purchases",
+      "acceptance_test": "pkg/outbound/paid_fetch_test.go::TestPaidFetchBuysOnce",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-purchases",
+        "/v1/payment-connections",
+        "/v1/purchase-policies"
+      ],
+      "cli": [
+        "agents purchases"
+      ]
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",

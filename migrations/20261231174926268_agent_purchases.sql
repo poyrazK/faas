@@ -83,6 +83,10 @@ CREATE TABLE IF NOT EXISTS agent_purchases (
     -- until which a signed payment can be settled.
     expires_at         timestamptz NOT NULL,
     policy_ids         uuid[] NOT NULL DEFAULT '{}',
+    -- The run approval that asks a person about exactly these terms.
+    approval_id        uuid,
+    -- When an unknown payment was last looked up on its network.
+    checked_at         timestamptz,
     reserved_on        date,
     -- Sealed by the caller, and removed once the purchase is settled.
     signed_payment     bytea CHECK (octet_length(signed_payment) BETWEEN 1 AND 16384),
@@ -106,6 +110,7 @@ CREATE INDEX IF NOT EXISTS agent_purchases_account_idx ON agent_purchases (accou
 CREATE INDEX IF NOT EXISTS agent_purchases_run_idx ON agent_purchases (run_id, created_at);
 CREATE INDEX IF NOT EXISTS agent_purchases_due_idx ON agent_purchases (expires_at)
     WHERE state IN ('awaiting_approval', 'approved', 'reserved', 'signed');
+CREATE INDEX IF NOT EXISTS agent_purchases_unknown_idx ON agent_purchases (checked_at NULLS FIRST) WHERE state = 'unknown';
 -- +goose StatementEnd
 
 -- +goose Down

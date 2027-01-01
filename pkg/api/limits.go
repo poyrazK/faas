@@ -26466,6 +26466,20 @@ const (
 	// reserved, or a reserved one to be signed.
 	AgentPurchaseApprovalWait = time.Hour
 	AgentPurchaseReserveWait  = 2 * time.Minute
+	// AgentPurchaseConnectionsMax and AgentPurchasePoliciesMax bound an
+	// organization's wallets and policies, and AgentPurchasesPageMax one page
+	// of its purchases.
+	AgentPurchaseConnectionsMax = 500
+	AgentPurchasePoliciesMax    = 500
+	AgentPurchasesPageDefault   = 50
+	AgentPurchasesPageMax       = 200
+	// AgentPurchaseSweepInterval is how often purchases whose step ran out
+	// move on, and AgentPurchaseRecheckAfter how long a payment that may have
+	// been settled waits between two looks at its network. One round handles
+	// AgentPurchaseSweepMax purchases.
+	AgentPurchaseSweepInterval = 30 * time.Second
+	AgentPurchaseRecheckAfter  = 5 * time.Minute
+	AgentPurchaseSweepMax      = 100
 	// AgentPurchaseValiditySeconds bounds how long a signed payment can be
 	// settled.
 	AgentPurchaseValiditySeconds = 60

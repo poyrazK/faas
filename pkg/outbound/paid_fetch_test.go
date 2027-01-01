@@ -485,19 +485,6 @@ func TestPaidFetchFollowsThePolicy(t *testing.T) {
 		f.want(weather, false, "sunny")
 		f.money(1, 0, 10_000)
 	})
-	t.Run("after a person approves", func(t *testing.T) {
-		f := newPaidFixture(t, func(p *purchase.Policy) { p.AskAbove = 0 })
-		f.want(weather, true, "a person has to approve")
-		var id uuid.UUID
-		if err := f.pool.QueryRow(t.Context(), `SELECT id FROM agent_purchases`).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.store.Answer(t.Context(), f.org, id, uuid.New(), true, f.now); err != nil {
-			t.Fatal(err)
-		}
-		f.want(weather, false, "sunny")
-		f.money(1, 0, 10_000)
-	})
 }
 
 func tainted(f *paidFixture) {

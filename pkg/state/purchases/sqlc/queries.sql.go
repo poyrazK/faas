@@ -13,6 +13,50 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentInOrg = `-- name: AgentInOrg :one
+SELECT a.id FROM agents a LEFT JOIN apps app ON app.id=a.app_id
+ WHERE (a.id::text=$1::text OR a.name=$1::text) AND a.state='active' AND a.account_id=$2
+   AND EXISTS (SELECT 1 FROM orgs o WHERE o.id=$3 AND (o.id=app.org_id OR (app.org_id IS NULL AND o.personal_org AND o.personal_owner_account_id=a.account_id)))
+`
+
+type AgentInOrgParams struct {
+	Agent     string
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// An agent of the organization, by name or ID: its app's organization, or
+// else its account's own.
+func (q *Queries) AgentInOrg(ctx context.Context, db DBTX, arg AgentInOrgParams) (uuid.UUID, error) {
+	row := db.QueryRow(ctx, agentInOrg, arg.Agent, arg.AccountID, arg.OrgID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const approvalAnswer = `-- name: ApprovalAnswer :one
+SELECT COALESCE(d.decision,'')::text AS decision, d.account_id AS decided_by,
+       (a.released_at IS NULL AND a.expires_at>clock_timestamp() AND run.state='running' AND run.cancel_requested_at IS NULL)::boolean AS open
+  FROM agent_run_approvals a JOIN agent_runs run ON run.id=a.run_id
+  LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
+ WHERE a.id=$1
+`
+
+type ApprovalAnswerRow struct {
+	Decision  string
+	DecidedBy uuid.NullUUID
+	Open      bool
+}
+
+// What became of a purchase's approval. It is open while the call that asked
+// still waits, because only then a decision is accepted.
+func (q *Queries) ApprovalAnswer(ctx context.Context, db DBTX, id uuid.UUID) (ApprovalAnswerRow, error) {
+	row := db.QueryRow(ctx, approvalAnswer, id)
+	var i ApprovalAnswerRow
+	err := row.Scan(&i.Decision, &i.DecidedBy, &i.Open)
+	return i, err
+}
+
 const buyer = `-- name: Buyer :one
 WITH RECURSIVE line AS (
   SELECT $1::uuid AS run_id, 0 AS depth
@@ -68,8 +112,8 @@ func (q *Queries) Buyer(ctx context.Context, db DBTX, arg BuyerParams) (BuyerRow
 const changeOffer = `-- name: ChangeOffer :one
 UPDATE agent_purchases SET connection_id=$1, livemode=$2, recipient=$3, network=$4, asset=$5,
   price_microusd=$6, outside_content=$7, run_id=$8, state=$9, reason=$10,
-  expires_at=$11, decided_by=NULL, decided_at=NULL, updated_at=$12
- WHERE id=$13 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
+  expires_at=$11, approval_id=NULL, decided_by=NULL, decided_at=NULL, updated_at=$12
+ WHERE id=$13 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
 `
 
 type ChangeOfferParams struct {
@@ -134,6 +178,8 @@ func (q *Queries) ChangeOffer(ctx context.Context, db DBTX, arg ChangeOfferParam
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -144,6 +190,64 @@ func (q *Queries) ChangeOffer(ctx context.Context, db DBTX, arg ChangeOfferParam
 		&i.SettledAt,
 	)
 	return i, err
+}
+
+const claimUnknown = `-- name: ClaimUnknown :many
+UPDATE agent_purchases p SET checked_at=$1::timestamptz FROM agent_payment_connections c
+ WHERE c.id=p.connection_id AND p.id IN (SELECT u.id FROM agent_purchases u WHERE u.state='unknown' AND u.network=ANY($2::text[])
+     AND u.expires_at<$1::timestamptz AND (u.checked_at IS NULL OR u.checked_at<$3::timestamptz)
+   ORDER BY u.checked_at NULLS FIRST LIMIT $4 FOR UPDATE SKIP LOCKED)
+RETURNING p.id, p.network, p.asset, p.nonce, p.expires_at, c.wallet_address
+`
+
+type ClaimUnknownParams struct {
+	AsOf          time.Time
+	Networks      []string
+	CheckedBefore time.Time
+	MaxRows       int32
+}
+
+type ClaimUnknownRow struct {
+	ID            uuid.UUID
+	Network       string
+	Asset         string
+	Nonce         pgtype.Text
+	ExpiresAt     time.Time
+	WalletAddress string
+}
+
+// Payments that may have been settled, the longest unchecked first. Claiming
+// one keeps another worker and the next rounds off it for a while.
+func (q *Queries) ClaimUnknown(ctx context.Context, db DBTX, arg ClaimUnknownParams) ([]ClaimUnknownRow, error) {
+	rows, err := db.Query(ctx, claimUnknown,
+		arg.AsOf,
+		arg.Networks,
+		arg.CheckedBefore,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimUnknownRow{}
+	for rows.Next() {
+		var i ClaimUnknownRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Network,
+			&i.Asset,
+			&i.Nonce,
+			&i.ExpiresAt,
+			&i.WalletAddress,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const clearPolicy = `-- name: ClearPolicy :execrows
@@ -166,9 +270,120 @@ func (q *Queries) ClearPolicy(ctx context.Context, db DBTX, arg ClearPolicyParam
 	return result.RowsAffected(), nil
 }
 
+const clearPolicyByID = `-- name: ClearPolicyByID :execrows
+UPDATE agent_purchase_policies SET cleared_at=now(), updated_at=now()
+ WHERE id=$1 AND org_id=$2 AND cleared_at IS NULL
+`
+
+type ClearPolicyByIDParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) ClearPolicyByID(ctx context.Context, db DBTX, arg ClearPolicyByIDParams) (int64, error) {
+	result, err := db.Exec(ctx, clearPolicyByID, arg.ID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const connection = `-- name: Connection :one
+SELECT id, account_id, org_id, platform_tenant_id, provider, wallet_address, network, livemode, state, created_by, created_at, updated_at FROM agent_payment_connections WHERE id=$1 AND org_id=$2
+`
+
+type ConnectionParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) Connection(ctx context.Context, db DBTX, arg ConnectionParams) (AgentPaymentConnection, error) {
+	row := db.QueryRow(ctx, connection, arg.ID, arg.OrgID)
+	var i AgentPaymentConnection
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.PlatformTenantID,
+		&i.Provider,
+		&i.WalletAddress,
+		&i.Network,
+		&i.Livemode,
+		&i.State,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const connections = `-- name: Connections :many
+SELECT id, account_id, org_id, platform_tenant_id, provider, wallet_address, network, livemode, state, created_by, created_at, updated_at FROM agent_payment_connections WHERE org_id=$1 AND state<>'removed' ORDER BY created_at, id LIMIT $2
+`
+
+type ConnectionsParams struct {
+	OrgID   uuid.UUID
+	MaxRows int32
+}
+
+func (q *Queries) Connections(ctx context.Context, db DBTX, arg ConnectionsParams) ([]AgentPaymentConnection, error) {
+	rows, err := db.Query(ctx, connections, arg.OrgID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentPaymentConnection{}
+	for rows.Next() {
+		var i AgentPaymentConnection
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.OrgID,
+			&i.PlatformTenantID,
+			&i.Provider,
+			&i.WalletAddress,
+			&i.Network,
+			&i.Livemode,
+			&i.State,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countConnections = `-- name: CountConnections :one
+SELECT count(*) FROM agent_payment_connections WHERE org_id=$1 AND state<>'removed'
+`
+
+func (q *Queries) CountConnections(ctx context.Context, db DBTX, orgID uuid.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countConnections, orgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPolicies = `-- name: CountPolicies :one
+SELECT count(*) FROM agent_purchase_policies WHERE org_id=$1 AND cleared_at IS NULL
+`
+
+func (q *Queries) CountPolicies(ctx context.Context, db DBTX, orgID uuid.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countPolicies, orgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const decidePurchase = `-- name: DecidePurchase :one
 UPDATE agent_purchases SET state=$1, decided_by=$2, decided_at=$3::timestamptz, expires_at=$4, updated_at=$3::timestamptz
- WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
+ WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
 `
 
 type DecidePurchaseParams struct {
@@ -216,6 +431,64 @@ func (q *Queries) DecidePurchase(ctx context.Context, db DBTX, arg DecidePurchas
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
+		&i.ReservedOn,
+		&i.SignedPayment,
+		&i.Nonce,
+		&i.Transaction,
+		&i.Delivered,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
+const deniedPurchase = `-- name: DeniedPurchase :one
+SELECT id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at FROM agent_purchases WHERE lineage_id=$1 AND fingerprint=$2 AND state='denied'
+ ORDER BY created_at DESC, id LIMIT 1
+`
+
+type DeniedPurchaseParams struct {
+	LineageID   uuid.UUID
+	Fingerprint string
+}
+
+// The last answer of a person to this line of runs, if it was no.
+func (q *Queries) DeniedPurchase(ctx context.Context, db DBTX, arg DeniedPurchaseParams) (AgentPurchase, error) {
+	row := db.QueryRow(ctx, deniedPurchase, arg.LineageID, arg.Fingerprint)
+	var i AgentPurchase
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.AgentID,
+		&i.PlatformTenantID,
+		&i.ConnectionID,
+		&i.Livemode,
+		&i.RunID,
+		&i.LineageID,
+		&i.Fingerprint,
+		&i.Again,
+		&i.OutsideContent,
+		&i.Seller,
+		&i.Method,
+		&i.Url,
+		&i.BodySha256,
+		&i.Recipient,
+		&i.Network,
+		&i.Asset,
+		&i.PriceMicrousd,
+		&i.Purpose,
+		&i.State,
+		&i.Reason,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.ExpiresAt,
+		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -310,7 +583,7 @@ INSERT INTO agent_purchases (account_id,org_id,agent_id,platform_tenant_id,conne
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
   $9,$10,$11,$12,$13,$14,$15,$16,$17,
   $18,$19,$20,$21,$22,$23,$24,$24)
-ON CONFLICT DO NOTHING RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
+ON CONFLICT DO NOTHING RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
 `
 
 type InsertPurchaseParams struct {
@@ -396,6 +669,73 @@ func (q *Queries) InsertPurchase(ctx context.Context, db DBTX, arg InsertPurchas
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
+		&i.ReservedOn,
+		&i.SignedPayment,
+		&i.Nonce,
+		&i.Transaction,
+		&i.Delivered,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
+const linkApproval = `-- name: LinkApproval :one
+UPDATE agent_purchases SET approval_id=$1::uuid, expires_at=$2, updated_at=$3
+ WHERE id=$4 AND state='awaiting_approval' AND updated_at=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
+`
+
+type LinkApprovalParams struct {
+	ApprovalID uuid.UUID
+	ExpiresAt  time.Time
+	AsOf       time.Time
+	ID         uuid.UUID
+	Seen       time.Time
+}
+
+// Only while the purchase is still what the approval describes.
+func (q *Queries) LinkApproval(ctx context.Context, db DBTX, arg LinkApprovalParams) (AgentPurchase, error) {
+	row := db.QueryRow(ctx, linkApproval,
+		arg.ApprovalID,
+		arg.ExpiresAt,
+		arg.AsOf,
+		arg.ID,
+		arg.Seen,
+	)
+	var i AgentPurchase
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.AgentID,
+		&i.PlatformTenantID,
+		&i.ConnectionID,
+		&i.Livemode,
+		&i.RunID,
+		&i.LineageID,
+		&i.Fingerprint,
+		&i.Again,
+		&i.OutsideContent,
+		&i.Seller,
+		&i.Method,
+		&i.Url,
+		&i.BodySha256,
+		&i.Recipient,
+		&i.Network,
+		&i.Asset,
+		&i.PriceMicrousd,
+		&i.Purpose,
+		&i.State,
+		&i.Reason,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.ExpiresAt,
+		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -409,7 +749,7 @@ func (q *Queries) InsertPurchase(ctx context.Context, db DBTX, arg InsertPurchas
 }
 
 const lockLivePurchase = `-- name: LockLivePurchase :one
-SELECT id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at FROM agent_purchases WHERE lineage_id=$1 AND fingerprint=$2 AND NOT again
+SELECT id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at FROM agent_purchases WHERE lineage_id=$1 AND fingerprint=$2 AND NOT again
    AND state IN ('awaiting_approval','approved','reserved','signed','unknown','paid') FOR UPDATE
 `
 
@@ -449,6 +789,65 @@ func (q *Queries) LockLivePurchase(ctx context.Context, db DBTX, arg LockLivePur
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
+		&i.ReservedOn,
+		&i.SignedPayment,
+		&i.Nonce,
+		&i.Transaction,
+		&i.Delivered,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
+const lockOpenAgain = `-- name: LockOpenAgain :one
+SELECT id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at FROM agent_purchases WHERE lineage_id=$1 AND fingerprint=$2 AND again
+   AND state IN ('awaiting_approval','approved') ORDER BY created_at DESC, id LIMIT 1 FOR UPDATE
+`
+
+type LockOpenAgainParams struct {
+	LineageID   uuid.UUID
+	Fingerprint string
+}
+
+// A second purchase of the same thing that nobody has paid for yet. A retry
+// goes on with it instead of asking a person once more.
+func (q *Queries) LockOpenAgain(ctx context.Context, db DBTX, arg LockOpenAgainParams) (AgentPurchase, error) {
+	row := db.QueryRow(ctx, lockOpenAgain, arg.LineageID, arg.Fingerprint)
+	var i AgentPurchase
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.AgentID,
+		&i.PlatformTenantID,
+		&i.ConnectionID,
+		&i.Livemode,
+		&i.RunID,
+		&i.LineageID,
+		&i.Fingerprint,
+		&i.Again,
+		&i.OutsideContent,
+		&i.Seller,
+		&i.Method,
+		&i.Url,
+		&i.BodySha256,
+		&i.Recipient,
+		&i.Network,
+		&i.Asset,
+		&i.PriceMicrousd,
+		&i.Purpose,
+		&i.State,
+		&i.Reason,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.ExpiresAt,
+		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -462,7 +861,7 @@ func (q *Queries) LockLivePurchase(ctx context.Context, db DBTX, arg LockLivePur
 }
 
 const lockPurchase = `-- name: LockPurchase :one
-SELECT id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at FROM agent_purchases WHERE id=$1 FOR UPDATE
+SELECT id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at FROM agent_purchases WHERE id=$1 FOR UPDATE
 `
 
 func (q *Queries) LockPurchase(ctx context.Context, db DBTX, id uuid.UUID) (AgentPurchase, error) {
@@ -496,6 +895,8 @@ func (q *Queries) LockPurchase(ctx context.Context, db DBTX, id uuid.UUID) (Agen
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -538,6 +939,53 @@ func (q *Queries) LockTotals(ctx context.Context, db DBTX, arg LockTotalsParams)
 	for rows.Next() {
 		var i LockTotalsRow
 		if err := rows.Scan(&i.PolicyID, &i.Period, &i.StartsOn); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const policies = `-- name: Policies :many
+SELECT id, account_id, org_id, agent_id, platform_tenant_id, max_per_purchase_microusd, max_per_day_microusd, max_per_month_microusd, ask_above_microusd, sellers, trust_listed_sellers, expires_at, set_by, created_at, updated_at, cleared_at FROM agent_purchase_policies WHERE org_id=$1 AND cleared_at IS NULL
+ ORDER BY agent_id NULLS FIRST, platform_tenant_id NULLS FIRST LIMIT $2
+`
+
+type PoliciesParams struct {
+	OrgID   uuid.UUID
+	MaxRows int32
+}
+
+func (q *Queries) Policies(ctx context.Context, db DBTX, arg PoliciesParams) ([]AgentPurchasePolicy, error) {
+	rows, err := db.Query(ctx, policies, arg.OrgID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentPurchasePolicy{}
+	for rows.Next() {
+		var i AgentPurchasePolicy
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.OrgID,
+			&i.AgentID,
+			&i.PlatformTenantID,
+			&i.MaxPerPurchaseMicrousd,
+			&i.MaxPerDayMicrousd,
+			&i.MaxPerMonthMicrousd,
+			&i.AskAboveMicrousd,
+			&i.Sellers,
+			&i.TrustListedSellers,
+			&i.ExpiresAt,
+			&i.SetBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ClearedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -603,7 +1051,7 @@ func (q *Queries) PoliciesFor(ctx context.Context, db DBTX, arg PoliciesForParam
 }
 
 const purchase = `-- name: Purchase :one
-SELECT id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at FROM agent_purchases WHERE id=$1 AND org_id=$2
+SELECT id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at FROM agent_purchases WHERE id=$1 AND org_id=$2
 `
 
 type PurchaseParams struct {
@@ -642,6 +1090,8 @@ func (q *Queries) Purchase(ctx context.Context, db DBTX, arg PurchaseParams) (Ag
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -654,9 +1104,121 @@ func (q *Queries) Purchase(ctx context.Context, db DBTX, arg PurchaseParams) (Ag
 	return i, err
 }
 
+const purchases = `-- name: Purchases :many
+SELECT p.id, p.account_id, p.org_id, p.agent_id, p.platform_tenant_id, p.connection_id, p.livemode, p.run_id, p.lineage_id, p.fingerprint, p.again, p.outside_content, p.seller, p.method, p.url, p.body_sha256, p.recipient, p.network, p.asset, p.price_microusd, p.purpose, p.state, p.reason, p.decided_by, p.decided_at, p.expires_at, p.policy_ids, p.approval_id, p.checked_at, p.reserved_on, p.signed_payment, p.nonce, p.transaction, p.delivered, p.created_at, p.updated_at, p.settled_at FROM agent_purchases p
+ WHERE p.org_id=$1
+   AND ($2::uuid IS NULL OR p.run_id=$2::uuid)
+   AND ($3::uuid IS NULL OR p.agent_id=$3::uuid)
+   AND ($4::uuid IS NULL OR p.platform_tenant_id=$4::uuid)
+   AND ($5::text='' OR p.state=$5::text)
+   AND ($6::uuid IS NULL OR (p.created_at,p.id)<(SELECT b.created_at,b.id FROM agent_purchases b WHERE b.id=$6::uuid AND b.org_id=$1))
+ ORDER BY p.created_at DESC, p.id DESC LIMIT $7
+`
+
+type PurchasesParams struct {
+	OrgID            uuid.UUID
+	RunID            uuid.NullUUID
+	AgentID          uuid.NullUUID
+	PlatformTenantID uuid.NullUUID
+	State            string
+	Before           uuid.NullUUID
+	MaxRows          int32
+}
+
+// Newest first. The cursor is the last purchase of the page before.
+func (q *Queries) Purchases(ctx context.Context, db DBTX, arg PurchasesParams) ([]AgentPurchase, error) {
+	rows, err := db.Query(ctx, purchases,
+		arg.OrgID,
+		arg.RunID,
+		arg.AgentID,
+		arg.PlatformTenantID,
+		arg.State,
+		arg.Before,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentPurchase{}
+	for rows.Next() {
+		var i AgentPurchase
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.OrgID,
+			&i.AgentID,
+			&i.PlatformTenantID,
+			&i.ConnectionID,
+			&i.Livemode,
+			&i.RunID,
+			&i.LineageID,
+			&i.Fingerprint,
+			&i.Again,
+			&i.OutsideContent,
+			&i.Seller,
+			&i.Method,
+			&i.Url,
+			&i.BodySha256,
+			&i.Recipient,
+			&i.Network,
+			&i.Asset,
+			&i.PriceMicrousd,
+			&i.Purpose,
+			&i.State,
+			&i.Reason,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.ExpiresAt,
+			&i.PolicyIds,
+			&i.ApprovalID,
+			&i.CheckedAt,
+			&i.ReservedOn,
+			&i.SignedPayment,
+			&i.Nonce,
+			&i.Transaction,
+			&i.Delivered,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const queueWebhook = `-- name: QueueWebhook :exec
+INSERT INTO app_webhook_deliveries (webhook_id,app_id,account_id,event,payload,source_event_id)
+SELECT w.id, NULL, w.account_id, $1::text, $2::jsonb, $3::uuid
+  FROM app_webhooks w WHERE w.account_id=$4 AND w.scope='account' AND w.enabled AND $1::text=ANY(w.event_filter)
+`
+
+type QueueWebhookParams struct {
+	Event      string
+	Payload    []byte
+	PurchaseID uuid.UUID
+	AccountID  uuid.UUID
+}
+
+// One pending delivery per account receiver that named the event (ADR-224).
+func (q *Queries) QueueWebhook(ctx context.Context, db DBTX, arg QueueWebhookParams) error {
+	_, err := db.Exec(ctx, queueWebhook,
+		arg.Event,
+		arg.Payload,
+		arg.PurchaseID,
+		arg.AccountID,
+	)
+	return err
+}
+
 const reservePurchase = `-- name: ReservePurchase :one
 UPDATE agent_purchases SET state='reserved', policy_ids=$1::uuid[], reserved_on=$2, expires_at=$3, updated_at=$4
- WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
+ WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
 `
 
 type ReservePurchaseParams struct {
@@ -704,6 +1266,8 @@ func (q *Queries) ReservePurchase(ctx context.Context, db DBTX, arg ReservePurch
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -744,6 +1308,25 @@ func (q *Queries) ReserveTotal(ctx context.Context, db DBTX, arg ReserveTotalPar
 		arg.Amount,
 		arg.MaxTotal,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const resumeConnection = `-- name: ResumeConnection :execrows
+UPDATE agent_payment_connections SET state='active', updated_at=now()
+ WHERE id=$1 AND org_id=$2 AND state IN ('paused','active')
+`
+
+type ResumeConnectionParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// A wallet whose check has not finished is not resumed.
+func (q *Queries) ResumeConnection(ctx context.Context, db DBTX, arg ResumeConnectionParams) (int64, error) {
+	result, err := db.Exec(ctx, resumeConnection, arg.ID, arg.OrgID)
 	if err != nil {
 		return 0, err
 	}
@@ -818,7 +1401,7 @@ func (q *Queries) SetPolicy(ctx context.Context, db DBTX, arg SetPolicyParams) (
 
 const setState = `-- name: SetState :one
 UPDATE agent_purchases SET state=$1, reason=$2, expires_at=$3, updated_at=$4
- WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
+ WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
 `
 
 type SetStateParams struct {
@@ -866,6 +1449,8 @@ func (q *Queries) SetState(ctx context.Context, db DBTX, arg SetStateParams) (Ag
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -881,7 +1466,7 @@ func (q *Queries) SetState(ctx context.Context, db DBTX, arg SetStateParams) (Ag
 const settlePurchase = `-- name: SettlePurchase :one
 UPDATE agent_purchases SET state=$1, delivered=$2::boolean, transaction=$3::text, signed_payment=NULL,
   settled_at=$4::timestamptz, updated_at=$4::timestamptz
- WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
+ WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
 `
 
 type SettlePurchaseParams struct {
@@ -929,6 +1514,8 @@ func (q *Queries) SettlePurchase(ctx context.Context, db DBTX, arg SettlePurchas
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -969,7 +1556,7 @@ func (q *Queries) SettleTotal(ctx context.Context, db DBTX, arg SettleTotalParam
 
 const signPurchase = `-- name: SignPurchase :one
 UPDATE agent_purchases SET state='signed', signed_payment=$1, nonce=$2::text, expires_at=$3, updated_at=$4
- WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
+ WHERE id=$5 RETURNING id, account_id, org_id, agent_id, platform_tenant_id, connection_id, livemode, run_id, lineage_id, fingerprint, again, outside_content, seller, method, url, body_sha256, recipient, network, asset, price_microusd, purpose, state, reason, decided_by, decided_at, expires_at, policy_ids, approval_id, checked_at, reserved_on, signed_payment, nonce, transaction, delivered, created_at, updated_at, settled_at
 `
 
 type SignPurchaseParams struct {
@@ -1017,6 +1604,8 @@ func (q *Queries) SignPurchase(ctx context.Context, db DBTX, arg SignPurchasePar
 		&i.DecidedAt,
 		&i.ExpiresAt,
 		&i.PolicyIds,
+		&i.ApprovalID,
+		&i.CheckedAt,
 		&i.ReservedOn,
 		&i.SignedPayment,
 		&i.Nonce,
@@ -1027,6 +1616,22 @@ func (q *Queries) SignPurchase(ctx context.Context, db DBTX, arg SignPurchasePar
 		&i.SettledAt,
 	)
 	return i, err
+}
+
+const tenantExists = `-- name: TenantExists :one
+SELECT EXISTS (SELECT 1 FROM platform_tenants WHERE id=$1 AND account_id=$2)
+`
+
+type TenantExistsParams struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+}
+
+func (q *Queries) TenantExists(ctx context.Context, db DBTX, arg TenantExistsParams) (bool, error) {
+	row := db.QueryRow(ctx, tenantExists, arg.ID, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const total = `-- name: Total :one
@@ -1098,6 +1703,45 @@ func (q *Queries) TotalDrift(ctx context.Context, db DBTX, maxRows int32) ([]Tot
 			&i.Held,
 			&i.Paid,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const totalsNow = `-- name: TotalsNow :many
+SELECT policy_id, period, (reserved_microusd+spent_microusd)::bigint AS used FROM agent_purchase_totals
+ WHERE policy_id=ANY($1::uuid[]) AND livemode=$2
+   AND ((period='day' AND starts_on=$3::date) OR (period='month' AND starts_on=date_trunc('month',$3::date)::date))
+`
+
+type TotalsNowParams struct {
+	PolicyIds []uuid.UUID
+	Livemode  bool
+	Today     pgtype.Date
+}
+
+type TotalsNowRow struct {
+	PolicyID uuid.UUID
+	Period   string
+	Used     int64
+}
+
+// What the policies' purchases hold and spent in the current day and month.
+func (q *Queries) TotalsNow(ctx context.Context, db DBTX, arg TotalsNowParams) ([]TotalsNowRow, error) {
+	rows, err := db.Query(ctx, totalsNow, arg.PolicyIds, arg.Livemode, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TotalsNowRow{}
+	for rows.Next() {
+		var i TotalsNowRow
+		if err := rows.Scan(&i.PolicyID, &i.Period, &i.Used); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

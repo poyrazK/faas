@@ -80,6 +80,7 @@ import (
 
 	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
+	"github.com/onebox-faas/faas/pkg/apid/agentpurchases"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/agenttelemetry"
 	"github.com/onebox-faas/faas/pkg/apid/agenttraces"
@@ -404,6 +405,8 @@ type server struct {
 	hostedMCP      *toolregistry.HostedMCP
 	// agentContexts serves agent context packages (ADR-20261218233807).
 	agentContexts *agentcontextsapi.Handler
+	// agentPurchases serves wallets, purchase policies and purchases.
+	agentPurchases *agentpurchases.Handler
 	// tenantConnections is nil without a database. While
 	// FAAS_OUTBOUND_AGENT_CONNECTIONS is off (agentAPI.ConnectionsEnabled) it
 	// only lists, reads and revokes.
@@ -4890,6 +4893,19 @@ func (s *server) handler() http.Handler {
 	// ADR-20261027090016 amendment 2: the seller decides a run's waiting tool calls.
 	mux.HandleFunc("GET /v1/agent-runs/{id}/approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRunApprovals))))
 	mux.HandleFunc("POST /v1/agent-runs/{id}/approvals/{approval_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.decideAgentRunApproval))))
+	// ADR-20261231203032 §9: what hosted agents buy with the customer's own
+	// wallet. A person sets it, with the checks of a plan mandate; stopping a
+	// wallet needs no fresh step-up.
+	mux.HandleFunc("GET /v1/payment-connections", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentPurchase((*agentpurchases.Handler).ListConnections)))))
+	mux.HandleFunc("POST /v1/payment-connections", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireVerifiedEmail(s.requireStepUp(5*time.Minute)(s.agentPurchase((*agentpurchases.Handler).CreateConnection)))))))
+	mux.HandleFunc("POST /v1/payment-connections/{id}/pause", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.agentPurchase((*agentpurchases.Handler).PauseConnection)))))
+	mux.HandleFunc("POST /v1/payment-connections/{id}/resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireVerifiedEmail(s.requireStepUp(5*time.Minute)(s.agentPurchase((*agentpurchases.Handler).ResumeConnection)))))))
+	mux.HandleFunc("DELETE /v1/payment-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.agentPurchase((*agentpurchases.Handler).DeleteConnection)))))
+	mux.HandleFunc("GET /v1/purchase-policies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentPurchase((*agentpurchases.Handler).ListPolicies)))))
+	mux.HandleFunc("PUT /v1/purchase-policies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireVerifiedEmail(s.requireStepUp(5*time.Minute)(s.agentPurchase((*agentpurchases.Handler).SetPolicy)))))))
+	mux.HandleFunc("DELETE /v1/purchase-policies/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireVerifiedEmail(s.requireStepUp(5*time.Minute)(s.agentPurchase((*agentpurchases.Handler).ClearPolicy)))))))
+	mux.HandleFunc("GET /v1/agent-purchases", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentPurchase((*agentpurchases.Handler).ListPurchases)))))
+	mux.HandleFunc("GET /v1/agent-purchases/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentPurchase((*agentpurchases.Handler).GetPurchase)))))
 	// ADR-20261227160000 §2: the account's own code answers a run's tool calls.
 	mux.HandleFunc("GET /v1/agent-tool-calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listWaitingAgentToolCalls))))
 	mux.HandleFunc("GET /v1/agent-runs/{id}/tool-calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRunToolCalls))))

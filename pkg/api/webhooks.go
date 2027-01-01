@@ -264,7 +264,8 @@ var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, Ag
 	AgentRunToolCallRequestedWebhookEvent,
 	AgentConversationRepliedWebhookEvent, AgentConversationMessageFailedWebhookEvent,
 	TenantConnectionConnectedWebhookEvent, TenantConnectionReconnectRequiredWebhookEvent,
-	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent, AgentChargeDisputedWebhookEvent}
+	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent, AgentChargeDisputedWebhookEvent,
+	AgentPurchasePaidWebhookEvent, AgentPurchaseRefusedWebhookEvent, AgentPurchaseUnknownWebhookEvent, AgentPurchaseNotPaidWebhookEvent}
 
 // AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, pipeline, job, action
 // and recording events account receivers may name (ADR-20261210083328). The

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -71,4 +73,22 @@ func longNote() string {
 		b[i] = 'a'
 	}
 	return string(b)
+}
+
+// adr: 20261231203032 — an agent's key decides other calls it has the scope
+// for, and never a purchase.
+func TestAgentKeyDecidesNoPurchase(t *testing.T) {
+	path := map[string]string{"id": "r1", "approval_id": "p1"}
+	for reason, want := range map[string]int{api.AgentRunApprovalReasonPurchase: http.StatusForbidden, api.AgentRunApprovalReasonPolicy: http.StatusOK} {
+		store := &fakeStore{approvals: []agentstore.Approval{{ID: "p1", RunID: "r1", Tool: "paid_fetch", Reason: reason, ExpiresAt: time.Now().Add(time.Hour)}}}
+		h := newHandler(store)
+		decide := func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			r = r.WithContext(middleware.WithPrincipal(r.Context(), acct, &state.APIKey{ID: "k", Scopes: []string{api.ScopeAgent, api.ScopeDeployWrite}}, nil))
+			h.DecideRunApproval(w, r, acct)
+		}
+		rec := serve(decide, api.PlanPro, http.MethodPost, "/", `{"decision":"approve"}`, path)
+		if rec.Code != want || (len(store.decided) == 1) != (want == http.StatusOK) {
+			t.Errorf("%s: %d %s, decided %v", reason, rec.Code, rec.Body, store.decided)
+		}
+	}
 }

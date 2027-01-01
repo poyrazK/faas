@@ -5,12 +5,14 @@ package purchases_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -98,6 +100,26 @@ func (f *fixture) ask(r purchases.Request, at time.Time, state purchase.State, r
 		f.Fatalf("request: %s %q, %v; want %s %q", p.State, p.Reason, err, state, reason)
 	}
 	return p
+}
+
+// link opens a run approval about the purchase.
+func (f *fixture) link(p purchases.Purchase) uuid.UUID {
+	f.Helper()
+	approval := purchasestest.Approval(f.T, f.pool, account, p.RunID, time.Now().Add(time.Hour))
+	if err := f.LinkApproval(f.Context(), p, approval, now.Add(time.Hour), now); err != nil {
+		f.Fatal(err)
+	}
+	return approval
+}
+
+// answer asks a person about the purchase and applies what they say.
+func (f *fixture) answer(p purchases.Purchase, decision string, want purchase.State) {
+	f.Helper()
+	purchasestest.Decide(f.T, f.pool, f.link(p), person, decision)
+	got, open, err := f.ApplyAnswer(f.Context(), p.ID, now)
+	if err != nil || open || got.State != string(want) || got.DecidedBy.UUID != person {
+		f.Fatalf("answer %s: %+v, %v, %v", decision, got, open, err)
+	}
 }
 
 // signer stands in for a wallet provider and counts what it signs.
@@ -232,8 +254,10 @@ func TestOneLineOfRunsBuysOnce(t *testing.T) {
 	if q.ID == p.ID {
 		t.Fatal("again returned the first purchase")
 	}
-	if _, err := f.Answer(t.Context(), org, q.ID, person, true, now); err != nil {
-		t.Fatal(err)
+	f.answer(q, "approve", purchase.Approved)
+	// A retry goes on with the second purchase instead of asking once more.
+	if got := f.ask(again, now, purchase.Approved, purchase.ReasonAgain); got.ID != q.ID {
+		t.Fatal("a retry asked for a third purchase")
 	}
 	_, err = f.Reserve(t.Context(), q.ID, now)
 	f.refused(err, purchase.ReasonDay)
@@ -433,11 +457,7 @@ func TestApprovalCoversOneOffer(t *testing.T) {
 	p := f.ask(r, now, purchase.Awaiting, purchase.ReasonAskAbove)
 	_, err := f.Reserve(t.Context(), p.ID, now)
 	is(t, err, purchases.ErrState)
-	_, err = f.Answer(t.Context(), uuid.New(), p.ID, person, true, now)
-	is(t, err, purchases.ErrNotFound)
-	if _, err := f.Answer(t.Context(), org, p.ID, person, true, now); err != nil {
-		t.Fatal(err)
-	}
+	f.answer(p, "approve", purchase.Approved)
 	if got := f.ask(r, now, purchase.Approved, purchase.ReasonAskAbove); got.ID != p.ID {
 		t.Fatal("the approved purchase was not found")
 	}
@@ -447,11 +467,10 @@ func TestApprovalCoversOneOffer(t *testing.T) {
 		"outside content": func(r *purchases.Request) { r.Circumstances.OutsideContent = true },
 	} {
 		change(&r)
-		if got := f.ask(r, now, purchase.Awaiting, purchase.ReasonAskAbove); got.ID != p.ID || got.DecidedBy.Valid {
+		if got := f.ask(r, now, purchase.Awaiting, purchase.ReasonAskAbove); got.ID != p.ID || got.DecidedBy.Valid || got.ApprovalID.Valid {
 			t.Fatalf("%s: %+v", name, got)
-		}
-		if _, err := f.Answer(t.Context(), org, p.ID, person, true, now); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		} else {
+			f.answer(got, "approve", purchase.Approved)
 		}
 	}
 	// A person's yes passes a question, not a limit set since.
@@ -459,13 +478,211 @@ func TestApprovalCoversOneOffer(t *testing.T) {
 	_, err = f.Reserve(t.Context(), p.ID, now)
 	f.refused(err, purchase.ReasonPrice)
 
-	q := f.ask(f.want("b", 5), now, purchase.Awaiting, purchase.ReasonAskAbove)
-	if got, err := f.Answer(t.Context(), org, q.ID, person, false, now); err != nil || got.State != string(purchase.Denied) {
+}
+
+// What a person denied is not asked for again in that line of runs, at any
+// price, and not as a second purchase either.
+func TestDeniedStaysDenied(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, func(p *purchase.Policy) { p.AskAbove = 0 })
+	r := f.want("b", 5)
+	p := f.ask(r, now, purchase.Awaiting, purchase.ReasonAskAbove)
+	f.answer(p, "deny", purchase.Denied)
+	r.Run = uuid.New()
+	for name, change := range map[string]func(*purchases.Request){"same": func(*purchases.Request) {},
+		"cheaper": func(r *purchases.Request) { r.Offer.MicroUSD = 1 }, "again": func(r *purchases.Request) { r.Circumstances.Again = true }} {
+		q := r
+		change(&q)
+		if got, repeated, err := f.Request(t.Context(), q, now); err != nil || !repeated || got.ID != p.ID || got.State != string(purchase.Denied) {
+			t.Fatalf("%s: %+v, %v, %v", name, got, repeated, err)
+		}
+	}
+	f.ask(f.want("b", 5), now, purchase.Awaiting, purchase.ReasonAskAbove) // another line
+}
+
+// The call that asked may be gone when the person answers.
+func TestSweepKeepsAPersonsNo(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, func(p *purchase.Policy) { p.AskAbove = 0 })
+	denied, silent := f.want("a", 5), f.want("b", 5)
+	for _, r := range []purchases.Request{denied, silent} {
+		p := f.ask(r, now, purchase.Awaiting, purchase.ReasonAskAbove)
+		approval := f.link(p)
+		if r.Run == denied.Run {
+			purchasestest.Decide(t, f.pool, approval, person, "deny")
+		}
+	}
+	later := now.Add(2 * time.Hour)
+	if n, err := f.Sweep(t.Context(), later, 10); err != nil || n != 2 {
+		t.Fatalf("swept %d, %v", n, err)
+	}
+	if got, _, err := f.Request(t.Context(), denied, later); err != nil || got.State != string(purchase.Denied) || got.DecidedBy.UUID != person {
 		t.Fatalf("denied: %+v, %v", got, err)
 	}
-	late := f.ask(f.want("c", 5), now, purchase.Awaiting, purchase.ReasonAskAbove)
-	_, err = f.Answer(t.Context(), org, late.ID, person, true, now.Add(api.AgentPurchaseApprovalWait))
-	is(t, err, purchases.ErrState)
+	f.ask(silent, later, purchase.Awaiting, purchase.ReasonAskAbove)
+}
+
+func TestAnApprovalIsForTheTermsItShowed(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, func(p *purchase.Policy) { p.AskAbove = 0 })
+	r := f.want("a", 5)
+	p := f.ask(r, now, purchase.Awaiting, purchase.ReasonAskAbove)
+	if got, open, err := f.ApplyAnswer(t.Context(), p.ID, now); err != nil || open || got.State != string(purchase.Awaiting) {
+		t.Fatalf("before anyone was asked: %+v, %v, %v", got, open, err)
+	}
+	r.Offer.MicroUSD = 6
+	f.ask(r, now.Add(time.Second), purchase.Awaiting, purchase.ReasonAskAbove)
+	until := time.Now().Add(time.Hour)
+	is(t, f.LinkApproval(t.Context(), p, purchasestest.Approval(t, f.pool, account, p.RunID, until), until, now), purchases.ErrState)
+
+	// While a call waits, another learns that the question is open. Once it
+	// stops waiting, somebody has to ask anew.
+	q := f.ask(r, now, purchase.Awaiting, purchase.ReasonAskAbove)
+	approval := f.link(q)
+	if _, open, err := f.ApplyAnswer(t.Context(), q.ID, now); err != nil || !open {
+		t.Fatalf("open %v, %v", open, err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE agent_run_approvals SET released_at=now() WHERE id=$1`, approval); err != nil {
+		t.Fatal(err)
+	}
+	if _, open, err := f.ApplyAnswer(t.Context(), q.ID, now); err != nil || open {
+		t.Fatalf("released: open %v, %v", open, err)
+	}
+}
+
+// An agent version that asks about every purchase is not answered by what a
+// policy alone allowed before.
+func TestTheVersionCanAskAboutEveryPurchase(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, nil)
+	r := f.want("a", 5)
+	p := f.ask(r, now, purchase.Approved, "")
+	r.Circumstances.Approve = true
+	q := f.ask(r, now, purchase.Awaiting, purchase.ReasonAgentPolicy)
+	if q.ID != p.ID {
+		t.Fatal("it made a second purchase")
+	}
+	f.answer(q, "approve", purchase.Approved)
+	f.ask(r, now, purchase.Approved, purchase.ReasonAgentPolicy)
+	if _, err := f.Reserve(t.Context(), q.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	// An approval that nobody used in time is asked for again.
+	late := f.want("b", 5)
+	late.Circumstances.Approve = true
+	f.answer(f.ask(late, now, purchase.Awaiting, purchase.ReasonAgentPolicy), "approve", purchase.Approved)
+	f.ask(late, now.Add(time.Hour), purchase.Awaiting, purchase.ReasonAgentPolicy)
+}
+
+func TestWebhooksTellWhatBecameOfAPurchase(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, nil)
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO app_webhooks (account_id,event_filter) VALUES ($1,'{agent_purchase.paid,agent_purchase.refused,agent_purchase.unknown,agent_purchase.not_paid}'),($1,'{agent_run.finished}')`, account); err != nil {
+		t.Fatal(err)
+	}
+	var pay signer
+	f.ask(f.want("dear", 101), now, purchase.Refused, purchase.ReasonPrice)
+	paid, lost := f.ask(f.want("a", 5), now, purchase.Approved, ""), f.ask(f.want("b", 5), now, purchase.Approved, "")
+	f.buy(paid, &pay)
+	f.buy(lost, &pay)
+	for range 2 { // a second report is not a second event
+		if _, err := f.RecordPaid(t.Context(), paid.ID, "0xtx", false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := now.Add(time.Minute)
+	if _, err := f.Sweep(t.Context(), later, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RecordNotPaid(t.Context(), lost.ID, later); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.pool.Query(t.Context(), `SELECT event||' '||(payload->>'state')||' '||(payload->>'price_microusd')||' '||COALESCE(payload->>'delivered','-') FROM app_webhook_deliveries ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	want := []string{"agent_purchase.not_paid not_paid 5 -", "agent_purchase.paid paid 5 false", "agent_purchase.refused refused 101 -", "agent_purchase.unknown unknown 5 -"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("deliveries %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestClaimUnsettled(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, nil)
+	var pay signer
+	p := f.ask(f.want("a", 5), now, purchase.Approved, "")
+	f.buy(p, &pay)
+	later := now.Add(time.Minute)
+	if _, err := f.Sweep(t.Context(), later, 10); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(at time.Time, network string, want int) []purchases.Unsettled {
+		t.Helper()
+		got, err := f.ClaimUnsettled(t.Context(), []string{network}, at, 10)
+		if err != nil || len(got) != want {
+			t.Fatalf("claimed %+v, %v; want %d", got, err, want)
+		}
+		return got
+	}
+	claim(later, "eip155:8453", 0)
+	if got := claim(later, network, 1)[0]; got.ID != p.ID || got.WalletAddress != "0xwallet" || got.Asset != "0xusdc" || got.Nonce.String == "" {
+		t.Fatalf("claimed %+v", got)
+	}
+	claim(later.Add(time.Minute), network, 0)
+	claim(later.Add(api.AgentPurchaseRecheckAfter+time.Second), network, 1)
+	if got, err := f.RecordTaken(t.Context(), p.ID, later); err != nil || got.State != string(purchase.Paid) || got.Delivered.Valid {
+		t.Fatalf("taken: %+v, %v", got, err)
+	}
+	f.total("day", 0, 5)
+}
+
+func TestWhatPeopleSee(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, nil)
+	f.policy(purchases.Scope{Agent: some(agent)}, func(p *purchase.Policy) { p.MaxPerDay, p.MaxPerMonth = 50, 0 })
+	var pay signer
+	var ids []uuid.UUID
+	for i := range 3 {
+		p := f.ask(f.want(fmt.Sprint(i), 5), now.Add(time.Duration(i)*time.Second), purchase.Approved, "")
+		f.buy(p, &pay)
+		ids = append(ids, p.ID)
+	}
+	page, err := f.Purchases(t.Context(), org, purchases.Filter{Limit: 2})
+	if err != nil || len(page) != 2 || page[0].ID != ids[2] || page[1].ID != ids[1] {
+		t.Fatalf("page %+v, %v", page, err)
+	}
+	if rest, err := f.Purchases(t.Context(), org, purchases.Filter{Limit: 2, Before: some(ids[1]), State: "signed", Agent: some(agent)}); err != nil || len(rest) != 1 || rest[0].ID != ids[0] {
+		t.Fatalf("next page %+v, %v", rest, err)
+	}
+	if none, err := f.Purchases(t.Context(), uuid.New(), purchases.Filter{Limit: 2}); err != nil || len(none) != 0 {
+		t.Fatalf("another organization sees %+v, %v", none, err)
+	}
+	policies, err := f.Policies(t.Context(), org, now)
+	if err != nil || len(policies) != 2 || policies[0].AgentID.Valid || policies[0].UsedTest.DayMicroUSD != 15 || policies[0].UsedTest.MonthMicroUSD != 15 || policies[0].Used.DayMicroUSD != 0 {
+		t.Fatalf("policies %+v, %v", policies, err)
+	}
+	limits, err := f.Limits(t.Context(), page[0], now)
+	if err != nil || len(limits) != 3 {
+		t.Fatalf("limits %+v, %v", limits, err)
+	}
+	for _, l := range limits {
+		if l.Used != 15 || l.Agent && l.Max != 50 {
+			t.Fatalf("limit %+v", l)
+		}
+	}
+	// Only a paused wallet is resumed, and a policy is cleared once.
+	c, err := f.Connect(t.Context(), purchases.NewConnection{Account: account, Org: org, Provider: "fake", Wallet: "0xnew", Network: network})
+	if err != nil {
+		t.Fatal(err)
+	}
+	is(t, f.Resume(t.Context(), org, c.ID), purchases.ErrNotFound)
+	is(t, f.ClearPolicyByID(t.Context(), uuid.New(), policies[1].ID), purchases.ErrNotFound)
+	if err := f.ClearPolicyByID(t.Context(), org, policies[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	is(t, f.ClearPolicyByID(t.Context(), org, policies[1].ID), purchases.ErrNotFound)
 }
 
 func TestAStricterPolicyAsksBeforeReserving(t *testing.T) {

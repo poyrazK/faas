@@ -3,13 +3,17 @@
 CREATE TABLE accounts (id uuid PRIMARY KEY);
 CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, personal_owner_account_id uuid, deleted_pending boolean NOT NULL);
 CREATE TABLE apps (id uuid PRIMARY KEY, org_id uuid);
-CREATE TABLE agents (id uuid PRIMARY KEY, app_id uuid);
+CREATE TABLE agents (id uuid PRIMARY KEY, app_id uuid, account_id uuid NOT NULL, name text NOT NULL, state text NOT NULL);
 CREATE TABLE agent_runs (id uuid PRIMARY KEY, account_id uuid NOT NULL, agent_id uuid NOT NULL, tenant_id uuid, trigger text NOT NULL, state text NOT NULL,
     lease_token text, lease_expires_at timestamptz, cancel_requested_at timestamptz, input_untrusted boolean NOT NULL, github_repository text, outcome_checks_skip text);
 CREATE TABLE agent_run_continuations (run_id uuid PRIMARY KEY, from_run_id uuid NOT NULL);
 CREATE TABLE agent_run_fanout_members (run_id uuid PRIMARY KEY, fanout_run_id uuid NOT NULL);
 CREATE TABLE agent_run_capability_summaries (run_id uuid PRIMARY KEY, taint_source text);
-CREATE TABLE platform_tenants (id uuid PRIMARY KEY);
+CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL);
+CREATE TABLE agent_run_approvals (id uuid PRIMARY KEY, run_id uuid NOT NULL, account_id uuid NOT NULL, expires_at timestamptz NOT NULL, released_at timestamptz);
+CREATE TABLE agent_run_approval_decisions (approval_id uuid PRIMARY KEY, account_id uuid NOT NULL, decision text NOT NULL);
+CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL, enabled boolean NOT NULL, event_filter text[] NOT NULL);
+CREATE TABLE app_webhook_deliveries (webhook_id uuid NOT NULL, app_id uuid, account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 -- A wallet at the customer's own provider. platform_tenant_id is set when the
 -- wallet belongs to one of the account's customers. The provider's credential
 -- comes with the first real provider (slice 3).
@@ -109,6 +113,10 @@ CREATE TABLE IF NOT EXISTS agent_purchases (
     -- until which a signed payment can be settled.
     expires_at         timestamptz NOT NULL,
     policy_ids         uuid[] NOT NULL DEFAULT '{}',
+    -- The run approval that asks a person about exactly these terms.
+    approval_id        uuid,
+    -- When an unknown payment was last looked up on its network.
+    checked_at         timestamptz,
     reserved_on        date,
     -- Sealed by the caller, and removed once the purchase is settled.
     signed_payment     bytea CHECK (octet_length(signed_payment) BETWEEN 1 AND 16384),
@@ -132,4 +140,5 @@ CREATE INDEX IF NOT EXISTS agent_purchases_account_idx ON agent_purchases (accou
 CREATE INDEX IF NOT EXISTS agent_purchases_run_idx ON agent_purchases (run_id, created_at);
 CREATE INDEX IF NOT EXISTS agent_purchases_due_idx ON agent_purchases (expires_at)
     WHERE state IN ('awaiting_approval', 'approved', 'reserved', 'signed');
+CREATE INDEX IF NOT EXISTS agent_purchases_unknown_idx ON agent_purchases (checked_at NULLS FIRST) WHERE state = 'unknown';
 

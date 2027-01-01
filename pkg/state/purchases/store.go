@@ -83,6 +83,10 @@ type NewConnection struct {
 
 // Connect records a wallet. It pays for nothing until it is activated.
 func (s *Store) Connect(ctx context.Context, c NewConnection) (Connection, error) {
+	// The caps keep lists short; a few past one in a race do no harm.
+	if n, err := s.q.CountConnections(ctx, s.pool, c.Org); err != nil || n >= api.AgentPurchaseConnectionsMax {
+		return Connection{}, tooMany(err, "count payment connections")
+	}
 	out, err := s.q.InsertConnection(ctx, s.pool, sqlc.InsertConnectionParams{AccountID: c.Account, OrgID: c.Org, PlatformTenantID: c.Tenant,
 		Provider: c.Provider, WalletAddress: c.Wallet, Network: c.Network, Livemode: c.Livemode, CreatedBy: c.By})
 	if err != nil {
@@ -120,6 +124,9 @@ func (s *Store) SetPolicy(ctx context.Context, account uuid.UUID, scope Scope, p
 	if err := p.Validate(scope.narrows(), now); err != nil {
 		return uuid.Nil, err
 	}
+	if n, err := s.q.CountPolicies(ctx, s.pool, scope.Org); err != nil || n >= api.AgentPurchasePoliciesMax {
+		return uuid.Nil, tooMany(err, "count purchase policies")
+	}
 	sellers := p.Sellers
 	if sellers == nil {
 		sellers = []string{}
@@ -137,6 +144,12 @@ func (s *Store) SetPolicy(ctx context.Context, account uuid.UUID, scope Scope, p
 // policy stops every purchase.
 func (s *Store) ClearPolicy(ctx context.Context, scope Scope) error {
 	n, err := s.q.ClearPolicy(ctx, s.pool, sqlc.ClearPolicyParams{OrgID: scope.Org, AgentID: scope.Agent, PlatformTenantID: scope.Tenant})
+	return found(n, err, "clear purchase policy")
+}
+
+// ClearPolicyByID ends one policy of the organization.
+func (s *Store) ClearPolicyByID(ctx context.Context, org, id uuid.UUID) error {
+	n, err := s.q.ClearPolicyByID(ctx, s.pool, sqlc.ClearPolicyByIDParams{ID: id, OrgID: org})
 	return found(n, err, "clear purchase policy")
 }
 
@@ -198,7 +211,7 @@ type Request struct {
 // Request records what a run wants to buy and what its policies say. The
 // answer is approved, awaiting a person or refused. If the same line of runs
 // already asked for the same thing, it returns that purchase and true, unless
-// the request says again. A changed price or recipient, or outside content
+// the request says again. What a person denied stays denied for that line. A changed price or recipient, or outside content
 // read since, drops an earlier approval if nothing is reserved yet.
 func (s *Store) Request(ctx context.Context, r Request, now time.Time) (Purchase, bool, error) {
 	var out Purchase
@@ -225,8 +238,31 @@ func (s *Store) request(ctx context.Context, tx pgx.Tx, r Request, now time.Time
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Purchase{}, false, fmt.Errorf("lock earlier purchase: %w", err)
 	}
-	if have && !r.Circumstances.Again && (sameTerms(old, r) || old.State != string(purchase.Awaiting) && old.State != string(purchase.Approved)) {
+	// Again means nothing if there was no first time.
+	when := r.Circumstances
+	when.Again = when.Again && have
+	change := have && !when.Again
+	if when.Again {
+		// The lock on the first purchase lets one call at a time get here.
+		second, err := s.q.LockOpenAgain(ctx, tx, sqlc.LockOpenAgainParams(live))
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Purchase{}, false, fmt.Errorf("lock second purchase: %w", err)
+		}
+		if err == nil {
+			old, change = second, true
+		}
+	}
+	if change && answered(old, r, now) {
 		return old, true, nil
+	}
+	if !change {
+		denied, err := s.q.DeniedPurchase(ctx, tx, sqlc.DeniedPurchaseParams(live))
+		if err == nil {
+			return denied, true, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Purchase{}, false, fmt.Errorf("read denied purchase: %w", err)
+		}
 	}
 	conn, err := s.connection(ctx, tx, r.Org, r.Connection, r.Tenant, r.Offer.Network)
 	if err != nil {
@@ -236,15 +272,15 @@ func (s *Store) request(ctx context.Context, tx pgx.Tx, r Request, now time.Time
 	if err != nil {
 		return Purchase{}, false, err
 	}
-	// Again means nothing if there was no first time.
-	when := r.Circumstances
-	when.Again = when.Again && have
 	state, reason, until := opening(purchase.Decide(policies.rules, r.Offer, when, now))
-	if have && !when.Again {
+	if change {
 		p, err := s.q.ChangeOffer(ctx, tx, sqlc.ChangeOfferParams{ID: old.ID, ConnectionID: r.Connection, Livemode: conn.Livemode, Recipient: r.Offer.Recipient,
 			Network: r.Offer.Network, Asset: r.Offer.Asset, Price: r.Offer.MicroUSD, OutsideContent: old.OutsideContent || when.OutsideContent, RunID: r.Run,
 			State: string(state), Reason: reason, ExpiresAt: now.Add(until), AsOf: now})
-		return p, false, wrap(err, "change purchase offer")
+		if err != nil {
+			return p, false, fmt.Errorf("change purchase offer: %w", err)
+		}
+		return p, false, s.announce(ctx, tx, p)
 	}
 	p, err := s.q.InsertPurchase(ctx, tx, sqlc.InsertPurchaseParams{AccountID: r.Account, OrgID: r.Org, AgentID: r.Agent, PlatformTenantID: r.Tenant,
 		ConnectionID: r.Connection, Livemode: conn.Livemode, RunID: r.Run, LineageID: r.Lineage, Fingerprint: fingerprint, Again: when.Again,
@@ -254,7 +290,24 @@ func (s *Store) request(ctx context.Context, tx pgx.Tx, r Request, now time.Time
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Purchase{}, false, errBusy
 	}
-	return p, false, wrap(err, "insert purchase")
+	if err != nil {
+		return p, false, fmt.Errorf("insert purchase: %w", err)
+	}
+	return p, false, s.announce(ctx, tx, p)
+}
+
+// answered reports whether an earlier purchase answers the request as it is.
+// One that nothing was held for yet does only for the same terms, while its
+// step lasts, and with a person's approval if the request needs one.
+func answered(p Purchase, r Request, now time.Time) bool {
+	switch purchase.State(p.State) {
+	case purchase.Awaiting:
+		return sameTerms(p, r)
+	case purchase.Approved:
+		return sameTerms(p, r) && now.Before(p.ExpiresAt) && (p.DecidedBy.Valid || !r.Circumstances.Approve)
+	default:
+		return true
+	}
 }
 
 // sameTerms reports whether an earlier answer still fits the request. One
@@ -308,22 +361,57 @@ func (s *Store) policies(ctx context.Context, tx pgx.Tx, org, agent uuid.UUID, t
 	return out, nil
 }
 
-// Answer records a person's decision on a purchase that waits for one.
-func (s *Store) Answer(ctx context.Context, org, id, by uuid.UUID, approve bool, now time.Time) (Purchase, error) {
-	return s.step(ctx, id, func(tx pgx.Tx, p Purchase) (Purchase, error) {
-		if p.OrgID != org {
-			return p, ErrNotFound
+// LinkApproval ties a purchase that waits for a person to the run approval
+// that asks about it, and makes it wait as long. It returns ErrState if the
+// purchase is no longer what p says, so nobody answers about other terms.
+func (s *Store) LinkApproval(ctx context.Context, p Purchase, approval uuid.UUID, until, now time.Time) error {
+	_, err := s.q.LinkApproval(ctx, s.pool, sqlc.LinkApprovalParams{ID: p.ID, ApprovalID: approval, ExpiresAt: until, AsOf: now, Seen: p.UpdatedAt})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrState
+	}
+	return wrap(err, "link purchase approval")
+}
+
+// ApplyAnswer moves on a purchase whose approval a person has decided. Open
+// reports that the approval still waits for one.
+func (s *Store) ApplyAnswer(ctx context.Context, id uuid.UUID, now time.Time) (out Purchase, open bool, err error) {
+	out, err = s.step(ctx, id, func(tx pgx.Tx, p Purchase) (Purchase, error) {
+		if p.State != string(purchase.Awaiting) {
+			return p, nil
 		}
-		if p.State != string(purchase.Awaiting) || !now.Before(p.ExpiresAt) {
-			return p, ErrState
+		answer, err := s.answer(ctx, tx, p)
+		if err != nil {
+			return p, err
 		}
-		state, until := purchase.Denied, now
-		if approve {
-			state, until = purchase.Approved, now.Add(api.AgentPurchaseReserveWait)
+		open = answer.Open && answer.Decision == ""
+		if answer.Decision == "" {
+			return p, nil
 		}
-		out, err := s.q.DecidePurchase(ctx, tx, sqlc.DecidePurchaseParams{ID: id, State: string(state), DecidedBy: uuid.NullUUID{UUID: by, Valid: true}, ExpiresAt: until, AsOf: now})
-		return out, wrap(err, "decide purchase")
+		return s.decide(ctx, tx, p, answer, now)
 	})
+	return out, open, err
+}
+
+// answer reads what became of the purchase's approval. None was asked for, or
+// it went with its run: no decision, and not open.
+func (s *Store) answer(ctx context.Context, tx pgx.Tx, p Purchase) (sqlc.ApprovalAnswerRow, error) {
+	if !p.ApprovalID.Valid {
+		return sqlc.ApprovalAnswerRow{}, nil
+	}
+	a, err := s.q.ApprovalAnswer(ctx, tx, p.ApprovalID.UUID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.ApprovalAnswerRow{}, nil
+	}
+	return a, wrap(err, "read purchase approval")
+}
+
+func (s *Store) decide(ctx context.Context, tx pgx.Tx, p Purchase, answer sqlc.ApprovalAnswerRow, now time.Time) (Purchase, error) {
+	state, until := purchase.Denied, now
+	if answer.Decision == api.AgentRunApprovalDecisionApprove {
+		state, until = purchase.Approved, now.Add(api.AgentPurchaseReserveWait)
+	}
+	out, err := s.q.DecidePurchase(ctx, tx, sqlc.DecidePurchaseParams{ID: p.ID, State: string(state), DecidedBy: answer.DecidedBy, ExpiresAt: until, AsOf: now})
+	return out, wrap(err, "decide purchase")
 }
 
 // Reserve holds the price against every total that covers the purchase, by
@@ -450,6 +538,21 @@ func (s *Store) RecordPaid(ctx context.Context, id uuid.UUID, transaction string
 	})
 }
 
+// RecordTaken settles a purchase whose payment was found settled on its
+// network. Nobody knows whether the seller delivered.
+func (s *Store) RecordTaken(ctx context.Context, id uuid.UUID, now time.Time) (Purchase, error) {
+	return s.step(ctx, id, func(tx pgx.Tx, p Purchase) (Purchase, error) {
+		switch purchase.State(p.State) {
+		case purchase.Paid:
+			return p, nil
+		case purchase.Signed, purchase.Unknown:
+			return s.settle(ctx, tx, p, purchase.Paid, sqlc.SettlePurchaseParams{}, now)
+		default:
+			return p, ErrState
+		}
+	})
+}
+
 // RecordNotPaid gives the price back once a signed payment has expired and
 // was found not to be settled. A seller's word is not enough before that,
 // because it holds the signed payment.
@@ -489,7 +592,8 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, p Purchase, to purchase.S
 }
 
 // Sweep moves on up to limit purchases whose step ran out, such as those of a
-// process that died, and returns how many. Nobody answered: expired. Reserved
+// process that died, and returns how many. Nobody answered: expired, but a
+// person's no stays a no. Reserved
 // but never signed: the price is given back. Signed: unknown, and the price
 // stays held until somebody finds out.
 func (s *Store) Sweep(ctx context.Context, now time.Time, limit int) (int, error) {
@@ -505,7 +609,15 @@ func (s *Store) Sweep(ctx context.Context, now time.Time, limit int) (int, error
 			}
 			next := purchase.Expired
 			switch purchase.State(p.State) {
-			case purchase.Awaiting, purchase.Approved:
+			case purchase.Awaiting:
+				answer, err := s.answer(ctx, tx, p)
+				if err != nil {
+					return p, err
+				}
+				if answer.Decision == api.AgentRunApprovalDecisionDeny {
+					return s.decide(ctx, tx, p, answer, now)
+				}
+			case purchase.Approved:
 			case purchase.Signed:
 				next = purchase.Unknown
 			case purchase.Reserved:
@@ -556,8 +668,10 @@ func (s *Store) step(ctx context.Context, id uuid.UUID, move func(pgx.Tx, Purcha
 		if err != nil {
 			return fmt.Errorf("lock purchase: %w", err)
 		}
-		out, err = move(tx, p)
-		return err
+		if out, err = move(tx, p); err != nil || out.State == p.State {
+			return err
+		}
+		return s.announce(ctx, tx, out)
 	})
 	if err != nil {
 		return Purchase{}, err
@@ -570,6 +684,13 @@ func wrap(err error, what string) error {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
+}
+
+func tooMany(err error, what string) error {
+	if err == nil {
+		return ErrTooMany
+	}
+	return wrap(err, what)
 }
 
 func found(n int64, err error, what string) error {

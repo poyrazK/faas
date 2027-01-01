@@ -16,8 +16,11 @@ type Account struct {
 }
 
 type Agent struct {
-	ID    uuid.UUID
-	AppID uuid.NullUUID
+	ID        uuid.UUID
+	AppID     uuid.NullUUID
+	AccountID uuid.UUID
+	Name      string
+	State     string
 }
 
 type AgentPaymentConnection struct {
@@ -63,6 +66,8 @@ type AgentPurchase struct {
 	DecidedAt        pgtype.Timestamptz
 	ExpiresAt        time.Time
 	PolicyIds        []uuid.UUID
+	ApprovalID       uuid.NullUUID
+	CheckedAt        pgtype.Timestamptz
 	ReservedOn       pgtype.Date
 	SignedPayment    []byte
 	Nonce            pgtype.Text
@@ -116,6 +121,20 @@ type AgentRun struct {
 	OutcomeChecksSkip pgtype.Text
 }
 
+type AgentRunApproval struct {
+	ID         uuid.UUID
+	RunID      uuid.UUID
+	AccountID  uuid.UUID
+	ExpiresAt  time.Time
+	ReleasedAt pgtype.Timestamptz
+}
+
+type AgentRunApprovalDecision struct {
+	ApprovalID uuid.UUID
+	AccountID  uuid.UUID
+	Decision   string
+}
+
 type AgentRunCapabilitySummary struct {
 	RunID       uuid.UUID
 	TaintSource pgtype.Text
@@ -136,6 +155,23 @@ type App struct {
 	OrgID uuid.NullUUID
 }
 
+type AppWebhook struct {
+	ID          uuid.UUID
+	AccountID   uuid.UUID
+	Scope       string
+	Enabled     bool
+	EventFilter []string
+}
+
+type AppWebhookDelivery struct {
+	WebhookID     uuid.UUID
+	AppID         uuid.NullUUID
+	AccountID     uuid.UUID
+	Event         string
+	Payload       []byte
+	SourceEventID uuid.NullUUID
+}
+
 type Org struct {
 	ID                     uuid.UUID
 	PersonalOrg            bool
@@ -144,5 +180,6 @@ type Org struct {
 }
 
 type PlatformTenant struct {
-	ID uuid.UUID
+	ID        uuid.UUID
+	AccountID uuid.UUID
 }

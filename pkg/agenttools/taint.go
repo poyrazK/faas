@@ -195,13 +195,13 @@ func MayHoldForTaint(policy *api.AgentCapabilityPolicy, tool string) bool {
 }
 
 // HoldsApprovals reports whether any call under the policy can wait for the
-// seller: a tool in approve mode, or one that taint, a rule or a limit can
-// hold.
+// seller: a tool in approve mode, one that taint, a rule or a limit can hold,
+// or paid_fetch, which asks by the customer's purchase policy.
 func HoldsApprovals(policy *api.AgentCapabilityPolicy) bool {
 	if policy == nil {
 		return false
 	}
 	return slices.ContainsFunc(policy.ListedTools(), func(tool string) bool {
-		return policy.Mode(tool) == api.AgentCapabilityApprove || MayHoldForTaint(policy, tool) || ruleMayHold(policy, tool)
+		return policy.Mode(tool) == api.AgentCapabilityApprove || tool == api.AgentCapabilityPaidFetch || MayHoldForTaint(policy, tool) || ruleMayHold(policy, tool)
 	})
 }

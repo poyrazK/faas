@@ -44,6 +44,15 @@ const (
 	Expired State = "expired"
 )
 
+// Valid reports whether s is one of the states above.
+func (s State) Valid() bool {
+	switch s {
+	case Awaiting, Approved, Reserved, Signed, Unknown, Paid, NotPaid, Refused, Denied, Expired:
+		return true
+	}
+	return false
+}
+
 // Policy says what may be bought. Amounts are millionths of a US dollar.
 type Policy struct {
 	MaxPerPurchase int64
@@ -61,30 +70,31 @@ type Policy struct {
 	ExpiresAt          time.Time
 }
 
-var errPolicy = errors.New("invalid purchase policy")
+// ErrPolicy means a policy that a person wants to set is not valid.
+var ErrPolicy = errors.New("invalid purchase policy")
 
 // Validate checks a policy that a person wants to set. The organization's own
 // policy has to name both totals.
 func (p Policy) Validate(narrows bool, now time.Time) error {
 	switch {
 	case p.MaxPerPurchase < 1 || p.MaxPerPurchase > api.AgentPurchaseMaxMicroUSD:
-		return fmt.Errorf("%w: max_per_purchase must be between 1 and %d", errPolicy, int64(api.AgentPurchaseMaxMicroUSD))
+		return fmt.Errorf("%w: max_per_purchase must be between 1 and %d", ErrPolicy, int64(api.AgentPurchaseMaxMicroUSD))
 	case p.MaxPerDay < 0 || p.MaxPerMonth < 0 || p.MaxPerDay > api.AgentPurchaseTotalMaxMicroUSD || p.MaxPerMonth > api.AgentPurchaseTotalMaxMicroUSD:
-		return fmt.Errorf("%w: totals must be between 0 and %d", errPolicy, int64(api.AgentPurchaseTotalMaxMicroUSD))
+		return fmt.Errorf("%w: totals must be between 0 and %d", ErrPolicy, int64(api.AgentPurchaseTotalMaxMicroUSD))
 	case !narrows && (p.MaxPerDay == 0 || p.MaxPerMonth == 0):
-		return fmt.Errorf("%w: the organization's policy needs max_per_day and max_per_month", errPolicy)
+		return fmt.Errorf("%w: the organization's policy needs max_per_day and max_per_month", ErrPolicy)
 	case p.AskAbove < 0 || p.AskAbove > p.MaxPerPurchase:
-		return fmt.Errorf("%w: ask_above must be between 0 and max_per_purchase", errPolicy)
+		return fmt.Errorf("%w: ask_above must be between 0 and max_per_purchase", ErrPolicy)
 	case len(p.Sellers) > api.AgentPurchaseSellersMax:
-		return fmt.Errorf("%w: at most %d sellers", errPolicy, api.AgentPurchaseSellersMax)
+		return fmt.Errorf("%w: at most %d sellers", ErrPolicy, api.AgentPurchaseSellersMax)
 	case !p.ExpiresAt.After(now) || p.ExpiresAt.After(now.AddDate(0, 0, api.AgentPurchasePolicyMaxDays)):
-		return fmt.Errorf("%w: expires_at must be within %d days", errPolicy, api.AgentPurchasePolicyMaxDays)
+		return fmt.Errorf("%w: expires_at must be within %d days", ErrPolicy, api.AgentPurchasePolicyMaxDays)
 	}
 	for _, s := range p.Sellers {
 		host, wild := strings.CutPrefix(s, "*.")
 		// "*.com" would trust every seller there is.
 		if !validHost(host) || wild && !strings.Contains(host, ".") {
-			return fmt.Errorf("%w: %q is not a host such as api.example.com or *.example.com", errPolicy, s)
+			return fmt.Errorf("%w: %q is not a host such as api.example.com or *.example.com", ErrPolicy, s)
 		}
 	}
 	return nil
@@ -190,6 +200,7 @@ const (
 	ReasonAskAbove       = "ask_above"
 	ReasonOutsideContent = "outside_content"
 	ReasonAgain          = "again"
+	ReasonAgentPolicy    = "agent_policy"
 	ReasonDay            = "max_per_day"
 	ReasonMonth          = "max_per_month"
 )
@@ -200,6 +211,8 @@ type Circumstances struct {
 	OutsideContent bool
 	// Again: the same line of runs asks to buy the same thing once more.
 	Again bool
+	// Approve: the agent's own version asks a person about every purchase.
+	Approve bool
 }
 
 // Decide applies every policy that covers the purchase. All have to agree, so
@@ -219,6 +232,9 @@ func Decide(policies []Policy, o Offer, c Circumstances, now time.Time) (Verdict
 	}
 	if c.Again {
 		return Ask, ReasonAgain
+	}
+	if c.Approve {
+		return Ask, ReasonAgentPolicy
 	}
 	for _, p := range policies {
 		switch {

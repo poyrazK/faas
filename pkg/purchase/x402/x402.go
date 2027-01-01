@@ -56,11 +56,17 @@ type Token struct {
 	Livemode                      bool
 }
 
+// The networks of the tokens below, as x402 names them.
+const (
+	NetworkBase        = "eip155:8453"
+	NetworkBaseSepolia = "eip155:84532"
+)
+
 // Every token here has six decimals, so its smallest unit is one millionth of
 // a dollar, the unit purchases are counted in.
 var tokens = []Token{
-	{Network: "eip155:8453", ChainID: 8453, Asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", Name: "USD Coin", Version: "2", Livemode: true},
-	{Network: "eip155:84532", ChainID: 84532, Asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e", Name: "USDC", Version: "2"},
+	{Network: NetworkBase, ChainID: 8453, Asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", Name: "USD Coin", Version: "2", Livemode: true},
+	{Network: NetworkBaseSepolia, ChainID: 84532, Asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e", Name: "USDC", Version: "2"},
 }
 
 var (
