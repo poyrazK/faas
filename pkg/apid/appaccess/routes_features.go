@@ -223,6 +223,12 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"DELETE /v1/apps/{slug}/web-agent/site":                      authz.OrgActionDeployApp,
 	"GET /v1/apps/{slug}/web-agent/site/pages":                   authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/web-agent/update":                      authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/web-agent/tests":                        authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/web-agent/tests":                        authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/web-agent/test-runs":                    authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/web-agent/test-runs":                   authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/web-agent/test-runs/{run}":              authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/web-agent/key-requests":                authz.OrgActionManageAppSecrets,
 	// custom-metrics
 	"GET /v1/apps/{slug}/custom-metrics":               authz.OrgActionReadApp,
 	"DELETE /v1/apps/{slug}/custom-metrics/{name}":     authz.OrgActionConfigureApp,

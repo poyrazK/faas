@@ -88457,6 +88457,37 @@ CREATE TABLE public.web_agent_pages (
 
 
 --
+-- Name: web_agent_test_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.web_agent_test_runs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    revision bigint NOT NULL,
+    settings jsonb NOT NULL,
+    tests jsonb NOT NULL,
+    results jsonb DEFAULT '{}'::jsonb NOT NULL,
+    url text NOT NULL,
+    publish boolean DEFAULT false NOT NULL,
+    published_revision bigint,
+    invocation_id text DEFAULT ''::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    active_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT web_agent_test_runs_detail_check CHECK ((octet_length(detail) <= 2000)),
+    CONSTRAINT web_agent_test_runs_invocation_id_check CHECK ((octet_length(invocation_id) <= 128)),
+    CONSTRAINT web_agent_test_runs_results_check CHECK (((jsonb_typeof(results) = 'object'::text) AND (octet_length((results)::text) <= 2000000))),
+    CONSTRAINT web_agent_test_runs_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT web_agent_test_runs_settings_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (octet_length((settings)::text) <= 400000))),
+    CONSTRAINT web_agent_test_runs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'error'::text]))),
+    CONSTRAINT web_agent_test_runs_tests_check CHECK (((jsonb_typeof(tests) = 'array'::text) AND (octet_length((tests)::text) <= 400000))),
+    CONSTRAINT web_agent_test_runs_url_check CHECK ((octet_length(url) <= 2048))
+);
+
+
+--
 -- Name: web_agent_versions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -88489,6 +88520,7 @@ CREATE TABLE public.web_agents (
     seen_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    tests jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT web_agents_pages_revision_check CHECK ((pages_revision >= 0)),
     CONSTRAINT web_agents_reads_check CHECK ((reads >= 0)),
     CONSTRAINT web_agents_revision_check CHECK ((revision >= 1)),
@@ -110198,6 +110230,14 @@ ALTER TABLE ONLY public.web_agent_pages
 
 
 --
+-- Name: web_agent_test_runs web_agent_test_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_test_runs
+    ADD CONSTRAINT web_agent_test_runs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: web_agent_versions web_agent_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -128228,6 +128268,20 @@ CREATE INDEX usage_statement_invoice_exports_sync_idx ON public.usage_statement_
 --
 
 CREATE INDEX warm_hint_node_id_idx ON public.warm_hint USING btree (node_id);
+
+
+--
+-- Name: web_agent_test_runs_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX web_agent_test_runs_active ON public.web_agent_test_runs USING btree (app_id) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: web_agent_test_runs_by_app; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX web_agent_test_runs_by_app ON public.web_agent_test_runs USING btree (app_id, created_at DESC);
 
 
 --
@@ -162794,6 +162848,14 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.web_agent_pages
     ADD CONSTRAINT web_agent_pages_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.web_agents(app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: web_agent_test_runs web_agent_test_runs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_test_runs
+    ADD CONSTRAINT web_agent_test_runs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.web_agents(app_id) ON DELETE CASCADE;
 
 
 --

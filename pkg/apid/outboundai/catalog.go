@@ -49,7 +49,7 @@ func (s *Service) GetPriceCatalog(w http.ResponseWriter, r *http.Request, _ stat
 			InputAudioMillicentsPerMTok:       copyInt64(entry.Price.InputAudio),
 			CachedInputAudioMillicentsPerMTok: copyInt64(entry.Price.CachedInputAudio),
 			CacheWrite1hMillicentsPerMTok:     catalogCacheWrite1h(entry),
-			LongContext:                       catalogLongContext(entry.Model),
+			LongContext:                       catalogLongContext(provider, entry.Model),
 			OutputAudioMillicentsPerMTok:      copyInt64(entry.Price.OutputAudio)})
 	}
 	w.Header().Set("Cache-Control", "private, max-age=300")
@@ -69,8 +69,8 @@ func catalogCacheWrite1h(entry aiprices.Entry) *int64 {
 
 // catalogLongContext is the long-context tier billing applies to a catalog
 // model, if it has one.
-func catalogLongContext(model string) *api.OutboundAILongContextTier {
-	tier, ok := aiprices.LongContextTierFor(model)
+func catalogLongContext(provider, model string) *api.OutboundAILongContextTier {
+	tier, ok := aiprices.LongContextTierFor(provider, model)
 	if !ok {
 		return nil
 	}
