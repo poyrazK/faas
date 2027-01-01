@@ -8,7 +8,8 @@
 // test value, the released agent's run the live one. The model and the API
 // are stand-ins in the gateway's namespace. FAAS_E2E_ANTHROPIC_KEY_FILE names
 // a file with an Anthropic key, and makes the model the real one: the test
-// case and the run then cost a few cents.
+// case and the run then cost a few cents. With FAAS_E2E_ANTHROPIC_ORIGIN, such
+// as https://ai.gregale.dev/i/<integration>, the key is what that gateway takes.
 //
 // It changes the host's firewall and routes, so it runs only in a network
 // namespace of its own that has internet access: FAAS_E2E_PRIVATE_NETNS=1
@@ -340,6 +341,9 @@ func TestMetalAgentInTypeScriptFromDeployToRun(t *testing.T) {
 		modelOrigin, modelKey = "https://api.anthropic.com", strings.TrimSpace(readText(os.Getenv("FAAS_E2E_ANTHROPIC_KEY_FILE")))
 		if modelKey == "" {
 			t.Fatal("FAAS_E2E_ANTHROPIC_KEY_FILE has no key")
+		}
+		if origin := os.Getenv("FAAS_E2E_ANTHROPIC_ORIGIN"); origin != "" {
+			modelOrigin = origin
 		}
 	}
 	var integration api.OutboundIntegrationOffer
