@@ -42,7 +42,7 @@ func Cost(provider, model string, input, output, cached int64) (micros int64, ok
 	if input+output+cached <= 0 {
 		return 0, false
 	}
-	entry, ok := lookup(strings.ToLower(provider), model)
+	seller, entry, ok := lookup(strings.ToLower(provider), model)
 	if !ok {
 		return 0, false
 	}
@@ -51,7 +51,7 @@ func Cost(provider, model string, input, output, cached int64) (micros int64, ok
 		uncached = input
 	}
 	inPercent, outPercent := int64(100), int64(100)
-	if tier, tiered := aiprices.LongContextTierFor(entry.Model); tiered && uncached+cached > tier.AboveInputTokens {
+	if tier, tiered := aiprices.LongContextTierFor(seller, entry.Model); tiered && uncached+cached > tier.AboveInputTokens {
 		inPercent, outPercent = tier.InputPercent, tier.OutputPercent
 	}
 	total := new(big.Int)
@@ -65,8 +65,8 @@ func Cost(provider, model string, input, output, cached int64) (micros int64, ok
 	return total.Int64(), true
 }
 
-func lookup(provider, model string) (aiprices.Entry, bool) {
-	name := ""
+// lookup returns the catalog's name of the provider with the model's entry.
+func lookup(provider, model string) (name string, entry aiprices.Entry, ok bool) {
 	for _, p := range providerWords {
 		if strings.Contains(provider, p.word) {
 			name = p.provider
@@ -74,7 +74,7 @@ func lookup(provider, model string) (aiprices.Entry, bool) {
 		}
 	}
 	if name == "" && provider != "" {
-		return aiprices.Entry{}, false // another seller, with prices of its own
+		return "", aiprices.Entry{}, false // another seller, with prices of its own
 	}
 	if name == "" {
 		for _, f := range modelFamilies {
@@ -84,7 +84,8 @@ func lookup(provider, model string) (aiprices.Entry, bool) {
 			}
 		}
 	}
-	return aiprices.Default().Lookup(name, model)
+	entry, ok = aiprices.Default().Lookup(name, model)
+	return name, entry, ok
 }
 
 // Millicents rounds a cost, or a sum of them, up to whole millicents.
