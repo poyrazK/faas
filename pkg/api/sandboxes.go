@@ -237,6 +237,7 @@ const (
 	CodeSandboxPathExists        = "sandbox_path_exists"
 	CodeSandboxFileConflict      = "sandbox_file_conflict"
 	CodeSandboxOutsideWorkspace  = "sandbox_path_outside_workspace"
+	CodeSandboxPermissionDenied  = "sandbox_permission_denied"
 	CodeSandboxNotADirectory     = "sandbox_not_a_directory"
 	CodeSandboxIsADirectory      = "sandbox_is_a_directory"
 	CodeSandboxDirectoryNotEmpty = "sandbox_directory_not_empty"

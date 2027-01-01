@@ -73,7 +73,7 @@ func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app s
 	if target.Scope == "" {
 		target.Scope = api.DefaultEnvScope
 	}
-	if m != nil && len(m.Agents) > 0 && app.PreviewOfSlug != "" {
+	if m != nil && len(m.Agents)+len(m.Teams) > 0 && app.PreviewOfSlug != "" {
 		parent, err := s.store.AppBySlug(ctx, app.PreviewOfSlug)
 		if err != nil || parent.AccountID != app.AccountID {
 			s.log.Warn("agents: read the preview's production app", "app_id", app.ID, "err", err)
@@ -91,7 +91,7 @@ func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app s
 	if m != nil && app.PreviewOfSlug != "" {
 		m = m.WithoutTeamTriggers()
 	}
-	if pins.teams, prob = s.agentAPI.ResolveTeams(ctx, acct, app.ID, m); prob != nil || m == nil || len(m.Agents) == 0 {
+	if pins.teams, prob = s.agentAPI.ResolveTeams(ctx, acct, app.ID, target, m); prob != nil || m == nil || len(m.Agents) == 0 {
 		return pins, prob
 	}
 	return pins, s.agentAPI.BuildSourceImages(ctx, acct, m)

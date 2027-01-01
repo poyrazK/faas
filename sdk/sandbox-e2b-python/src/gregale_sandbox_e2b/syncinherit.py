@@ -53,5 +53,5 @@ def inherit_base(
         # Saved later, it may name versions the session never had, and a plan
         # on it would bring the older ones back here: take only what matches.
         base = {p: e for p, e in agreed.base.items() if p in remote and wsync.version(remote[p]) == wsync.version(e)}
-        return wsync.Agreed(base, [d for d in agreed.dirs if d in (remote_dirs or {})]), sandbox_id
+        return wsync.Agreed(base, [d for d in agreed.dirs if d in (remote_dirs or {})], sending=agreed.sending), sandbox_id
     return None

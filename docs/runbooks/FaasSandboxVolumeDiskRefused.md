@@ -2,27 +2,31 @@
 
 ## Meaning
 
-A compute node has refused sandbox sessions for volume disk for 30 minutes
+A compute node has refused volumes for lack of disk for 30 minutes
 (`vmmd_sandbox_volume_refusals_total`, ADR-20261230101742). The sessions wait
 in the queue and are tried again; a writer of a volume's files is sent
-elsewhere. One waiting session counts once per try.
+elsewhere. One waiting session counts once per try. Volumes of jobs and apps
+count too (ADR-20270101200000): a job waits and is tried again, and an app's
+wake or deployment goes to another node or is refused.
 
 The alert is `info`: it holds no rollout, and running sessions are not touched.
 
 ## Diagnose
 
 1. vmmd's log says which check refused:
-   `journalctl -u faas-vmmd | grep "no disk for the session's volumes"`.
+   `journalctl -u faas-vmmd | grep -E "no disk (for the session's|left for the) volumes|read cache has no room"`.
    - `bytes promised, … budget`: the node's budget is used up.
    - `bytes free, … floor`: the disk is too full, whatever the budget says.
-2. Compare `vmmd_sandbox_volume_claimed_bytes` with
-   `vmmd_sandbox_volume_budget_bytes` on every node. The scheduler passes over
+2. Compare `vmmd_sandbox_volume_claimed_bytes` plus
+   `vmmd_volume_read_cache_used_bytes` with `vmmd_sandbox_volume_budget_bytes`
+   on every node. The first is what sessions and jobs were promised, the second
+   what running apps read. The scheduler passes over
    full nodes (ADR-20261231023000), so refusals mean that no node with room
    could take the session: the others lack volume disk, memory or a shape it
    needs, or it is bound to this node: its volume's copy here may hold files
    that no stored backup does.
 3. For the floor, see what holds the disk: `df -h /srv/fc` and
-   `du -sh /srv/fc/sandbox-volumes /srv/fc/cache`.
+   `du -sh /srv/fc/sandbox-volumes /srv/fc/job-volumes /srv/fc/volume-read-cache /srv/fc/cache`.
 4. `vmmd_sandbox_volume_idle_bytes` is what copies of volumes no session uses
    take. vmmd removes the longest unused each minute when their disk is needed.
    `vmmd_sandbox_volume_idle_kept` counts those it could not remove: no stored

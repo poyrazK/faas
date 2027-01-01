@@ -18,7 +18,7 @@ import (
 // productAnalyticsOn reports whether an account's plan keeps analytics
 // events and the product_analytics platform flag is on for it.
 func (s *server) productAnalyticsOn(accountID, plan string) bool {
-	return api.Plan(plan).AnalyticsRetentionDays() > 0 &&
+	return api.Plan(plan).AnalyticsRetentionDays() > 0 && !s.freeAnalyticsOff(accountID, plan) &&
 		s.platformFlagFor(platformflags.ProductAnalytics, platformflags.Subject{AccountID: accountID, Plan: plan})
 }
 
@@ -250,7 +250,7 @@ func (r *flagExperimentReconciler) refreshCohorts(ctx context.Context, now time.
 		if ctx.Err() != nil {
 			return
 		}
-		if !r.server.productAnalyticsOn(c.AccountID, c.Plan) {
+		if !api.Plan(c.Plan).AdvancedAnalyticsAllowed() || !r.server.productAnalyticsOn(c.AccountID, c.Plan) {
 			if err := cohorts.FailAnalyticsCohortRefresh(ctx, c.ID, now, "product analytics is off for this account"); err != nil {
 				r.warn(ctx, "analytics cohorts: record failure failed", err, "cohort", c.ID)
 			}
