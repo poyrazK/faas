@@ -53,8 +53,11 @@ func TestContinueRun(t *testing.T) {
 			t.Fatalf("reserved without the lease: %v", err)
 		}
 		if w.Reason == "" {
-			if err := s.ReserveWorkspace(ctx, account, claim.RunID, lease, "k/"+claim.RunID); err != nil {
-				t.Fatal(err)
+			// A lost attempt may have saved its files in the other form.
+			for _, key := range []string{"lost/" + claim.RunID, "k/" + claim.RunID} {
+				if err := s.ReserveWorkspace(ctx, account, claim.RunID, lease, key); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		if err := s.FinishRun(ctx, account, claim.RunID, lease, agents.Finish{State: agents.StateFailed, Workspace: w}); err != nil {
@@ -124,7 +127,7 @@ func TestContinueRun(t *testing.T) {
 		t.Errorf("continued a run without a workspace: %v", err)
 	}
 	due, err := s.ExpiredWorkspaces(ctx)
-	if err != nil || len(due) != 1 || due[0] != (agents.ExpiredWorkspace{RunID: run.ID, Key: "k/" + run.ID}) {
+	if err != nil || len(due) != 1 || due[0] != (agents.ExpiredWorkspace{RunID: run.ID, AccountID: account, Key: "k/" + run.ID}) {
 		t.Fatalf("due %+v %v", due, err)
 	}
 	if err := s.DeleteWorkspace(ctx, run.ID); err != nil {

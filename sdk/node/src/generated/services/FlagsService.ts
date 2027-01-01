@@ -58,6 +58,7 @@ import type { InsightCohortRequest } from '../models/InsightCohortRequest.js';
 import type { InsightCohortUpdate } from '../models/InsightCohortUpdate.js';
 import type { InsightEventAccountsPage } from '../models/InsightEventAccountsPage.js';
 import type { InsightEventAccountsRequest } from '../models/InsightEventAccountsRequest.js';
+import type { InsightEventNamesRegistered } from '../models/InsightEventNamesRegistered.js';
 import type { InsightEventPathAccountsPage } from '../models/InsightEventPathAccountsPage.js';
 import type { InsightEventPathAccountsRequest } from '../models/InsightEventPathAccountsRequest.js';
 import type { InsightEventPaths } from '../models/InsightEventPaths.js';
@@ -89,6 +90,7 @@ import type { InsightTrendPeriodRequest } from '../models/InsightTrendPeriodRequ
 import type { InsightTrendReleaseComparison } from '../models/InsightTrendReleaseComparison.js';
 import type { InsightTrendReleaseRequest } from '../models/InsightTrendReleaseRequest.js';
 import type { InspectFeatureFlagRequest } from '../models/InspectFeatureFlagRequest.js';
+import type { RegisterInsightEventNamesRequest } from '../models/RegisterInsightEventNamesRequest.js';
 import type { ReleaseFunnelDropOffAccountsRequest } from '../models/ReleaseFunnelDropOffAccountsRequest.js';
 import type { ReleaseFunnelDropOffComparison } from '../models/ReleaseFunnelDropOffComparison.js';
 import type { ReleaseFunnelDropOffRequest } from '../models/ReleaseFunnelDropOffRequest.js';
@@ -2049,6 +2051,56 @@ export class FlagsService {
     });
   }
   /**
+   * Register event names and property keys before their first event.
+   * An event of a visitor who has not signed up can only use registered names and keys. An event that names a customer registers its own; this registers them without one. All or nothing: 409 analytics_event_name_limit or analytics_property_key_limit registers none. Registering a known name changes nothing. Requires product analytics on a plan that keeps analytics.
+   * @returns InsightEventNamesRegistered The registered names and keys, sorted.
+   * @throws ApiError
+   */
+  public static registerProjectInsightEventNames({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    requestBody: RegisterInsightEventNamesRequest,
+  }): CancelablePromise<InsightEventNamesRegistered> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/event-names',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
    * List the environment's analytics ingest keys.
    * Active server and browser ingest keys with their display prefix, allowed origins and last use; never the keys. Requires product analytics on a plan that keeps analytics.
    * @returns AnalyticsIngestKeyList The environment's active ingest keys.
@@ -3846,7 +3898,7 @@ export class FlagsService {
   }
   /**
    * Configure the production funnel release monitor.
-   * Configure one saved funnel and one notification channel. New release activations are checked after one full entry day and conversion window.
+   * Configure one saved funnel and one notification channel. New releases or deploys are checked after one full entry day and conversion window.
    * @returns FunnelReleaseMonitorResponse The production monitor settings (PUT /insights/funnel-release-monitor).
    * @throws ApiError
    */
@@ -7513,7 +7565,7 @@ export class FlagsService {
   }
   /**
    * Configure the production funnel release monitor in a company project.
-   * Configure one saved funnel and one notification channel. New release activations are checked after one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company project).
+   * Configure one saved funnel and one notification channel. New releases or deploys are checked after one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company project).
    * @returns FunnelReleaseMonitorResponse The production monitor settings (PUT /insights/funnel-release-monitor in a company project).
    * @throws ApiError
    */

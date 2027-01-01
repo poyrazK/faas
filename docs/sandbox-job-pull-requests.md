@@ -42,7 +42,7 @@ You need the Hobby, Pro or Scale plan, and a
 
    To also test the branch itself after each merge, add `--push main`. To run
    only on pushes, add `--no-pull-requests` too, without `--base`. To run at set
-   times, see [Run on a schedule](#run-on-a-schedule).
+   times, see [Test a branch at set times](#test-a-branch-at-set-times).
 
 Open a pull request or push to one. The Check `Gregale / ci` appears on its
 latest commit. To block merges until it passes, add `Gregale / ci` as a
@@ -111,7 +111,7 @@ itself. When it only gets files from the stage before, it has none of the variab
 `GITHUB_ACTIONS` is not set, because the rest of GitHub's runner is not there. A
 matrix variable or a secret of the same name replaces the value.
 
-## Run on a schedule
+## Test a branch at set times
 
 A nightly run finds what no commit shows, such as a dependency that changed. Use
 it for slow suites too:
@@ -125,14 +125,14 @@ Each run tests the commit that is at the head of the branch when it is due, also
 when that commit was tested before. The Check on that commit is
 `Gregale / nightly (schedule)`.
 
-- `--schedule` is a cron expression with five fields. It may run at most once an
-  hour. Without `--timezone` the times are UTC.
+- `--schedule` is a cron expression with five fields. Leave at least 60
+  minutes between two times. Without `--timezone` they are UTC.
 - A definition has one trigger, so `trigger set` replaces all of it. Repeat
   `--base` and `--push` to keep them, or save the job under a second name.
 - When a run is due while the last one still runs, it waits. For the same commit
   it is skipped.
-- When GitHub can't be read, or 100 runs already wait, Gregale tries again every
-  minute for an hour, then skips to the next time.
+- When GitHub can't be read, or 100 runs already wait, Gregale keeps trying
+  for 60 minutes, then skips to the next time.
 
 `gregale sandbox job trigger get nightly` shows the next run, and why the last
 one did not start:
@@ -142,7 +142,7 @@ one did not start:
 | `github_unavailable` | Gregale could not read the branch, for example because the GitHub App lost access. |
 | `branch_deleted` | The branch does not exist. |
 | `account_inactive` | The account is suspended, or its plan has no sandbox jobs. |
-| `missed` | The run was more than an hour late. |
+| `missed` | The run was more than 60 minutes late. |
 | `SandboxJobPullRequestRunsWaitingMax` | 100 runs were already waiting. |
 
 ## Test the merge result
@@ -208,9 +208,16 @@ variable:
 gregale sandbox job trigger set ci --repo acme/api --base main --matrix SHARD=1,2,3,4
 ```
 
-Or test several versions, for example with `--matrix PYTHON=3.12,3.13` and a step
-that runs `uv run --python $PYTHON pytest`. Repeat `--matrix` with another name to
-run every combination.
+Or test several versions of Python with `--matrix PYTHON=3.12,3.13`:
+
+```json
+{"version": 1, "steps": [
+  {"name": "install", "command": ["sudo", "apk", "add", "uv"]},
+  {"name": "test", "command": ["sh", "-c", "uv run --python $PYTHON --with pytest pytest"]}
+]}
+```
+
+Repeat `--matrix` with another name to run every combination.
 
 - Each job has its own Check, such as `Gregale / ci (SHARD=1)`. To block merges, add
   each one as a required status check.
@@ -224,21 +231,76 @@ run every combination.
 
 ## Run a pipeline
 
-A trigger can run a pipeline of saved definitions instead of one job: for example
-unit tests, then a build, then tests of the built files. The pipeline is a stored
-workflow whose steps are all `sandbox` stages. Deploy the workflow's app first: a
-workflow can be published only when its app has a live deployment. Give the
-definition a `workflow` binding with that app and this repository, then name the
-workflow:
+A trigger can run a pipeline of saved definitions instead of one job, for example a
+build and then tests of the built files. The pipeline is a
+[stored workflow](stored-workflow-authoring.md) whose steps are all `sandbox` stages. It
+belongs to an app that has a live deployment.
 
-```sh
-gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflow ci
-```
+1. Get the app's ID, the `id` in the output:
+
+   ```sh
+   gregale app get billing --json
+   ```
+
+2. Write one job file per stage. `workflow` names the app and where the stage's files
+   come from. The first stage checks out the repository and saves a directory:
+
+   ```json
+   {
+     "version": 1,
+     "workflow": {"app_id": "APP_ID", "repository": "acme/api", "ref": "main"},
+     "steps": [
+       {"name": "install", "command": ["npm", "ci"]},
+       {"name": "build", "command": ["npm", "run", "build"]}
+     ],
+     "artifacts": ["dist"]
+   }
+   ```
+
+   The second one starts in a directory with the files of `dist`, and nothing else. So the
+   build must also put the test there, with everything it needs, such as its
+   dependencies. This one runs `dist/smoke.test.js`:
+
+   ```json
+   {
+     "version": 1,
+     "workflow": {"app_id": "APP_ID", "artifact": "dist"},
+     "command": ["node", "--test", "smoke.test.js"]
+   }
+   ```
+
+   Name the test file. `node --test` alone passes when it finds no tests, and then the
+   Check is green although nothing was tested.
+
+3. Write the workflow as `ci.json`:
+
+   ```json
+   {
+     "name": "ci",
+     "steps": [
+       {"name": "build", "sandbox": {"definition": "build"}},
+       {"name": "test", "depends_on": ["build"], "sandbox": {"definition": "built-tests"}}
+     ]
+   }
+   ```
+
+4. Save both definitions, publish the workflow, and set the trigger on the first
+   definition. `VERSION` is the `version` that `apply` prints:
+
+   ```sh
+   gregale sandbox job definition set build --file build.json
+   gregale sandbox job definition set built-tests --file built-tests.json
+   gregale workflow stored apply --app billing --file ci.json --expected-version 0
+   gregale workflow stored publish --app billing --name ci --expected-version VERSION
+   gregale sandbox job trigger set build --repo acme/api --base main --workflow ci
+   ```
+
+How it runs:
 
 - Every stage that checks out a branch of this repository tests the commit
   instead. A stage of another repository, or one that names a commit, keeps its
   own source. At least one stage must test the commit.
-- The run gets one Check, `Gregale / unit-tests (pipeline ci)`, with a table of
+- The run gets one Check, `Gregale / build (pipeline ci)`, with a table of
   its stages. The names of the workflow and its stages are public if the
   repository is.
 - On a pull request, a stage's `changes` filter looks at the files that the pull
@@ -305,8 +367,9 @@ least 7 days after the last run.
 
 ## What runs, and what does not
 
-- **The latest commit.** The job tests the commit itself, not a merge with the
-  base branch. A new push cancels the older run.
+- **The latest commit.** The job tests the commit itself, or with
+  `--merge-result` the [merge into the base branch](#test-the-merge-result). A new
+  push cancels the older run.
 - **The saved plan.** Steps, memory, network and gates come from the saved
   definition. A pull request can change the scripts that the steps call, but
   not the steps. Saving the definition again applies to the next run.

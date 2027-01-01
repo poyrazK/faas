@@ -620,7 +620,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_list_issues` | One page of an app's [Gregale Issues](issues.md): grouped exceptions, HTTP 5xx and crashes with event, regression and 24-hour customer counts. Filter by `state`, `environment` and `sort`; continue with `next_arguments`. Hobby, Pro and Scale. Requires diagnostic consent. |
 | `gregale_get_issue` | One issue in full: latest stack, causes, breadcrumbs and crash logs, the first release that recorded it and the release before. See [Investigate an issue](#investigate-an-issue). Requires diagnostic consent. |
 | `gregale_get_request_evidence` | Bounded timeline, correlation stages, dependency timings, selected request path, matching regression context, native dependency deployment comparison and structured findings with local references; no raw spans, native span IDs, SQL, headers or bodies. |
-| `gregale_get_request_analytics` | Bounded route/method traffic, HTTP 4xx/5xx errors, cold boots, latency percentiles and optional guest execution/CPU/RSS, with historical windows and explicit measurement limits. |
+| `gregale_get_request_analytics` | Bounded route/method traffic, HTTP 4xx/5xx errors, cold boots, latency percentiles and optional guest execution/CPU/RSS, with historical windows and explicit measurement limits; or the totals of one country or API consumer. |
 | `gregale_get_request_analytics_timeseries` | Historical UTC hourly traffic, HTTP 4xx/5xx errors, cold boots and weighted latency percentiles, app-wide, for an exact route/method pair, or for one country or API consumer; preserves empty and partial buckets and output limits. |
 | `gregale_get_profiles` | Retained sampled CPU for an exact deployment/runtime/window, with bounded function labels and explicitly scoped capture/attribution summaries. Requires diagnostic consent; no collection or enablement. |
 | `gregale_get_wake_history` | Retained instance wake observations with explicit window-first keyset paging, triggers, readiness and admission measurements; older APIs retain latest-100 compatibility limits. |
@@ -4875,6 +4875,18 @@ retention or the stored counts do not reach that window. A route without
 {"app":"alpha","since":"24h","status":"5xx","compare_previous":true}
 ```
 
+`country` (`US`) or `consumer_id` (an API consumer's UUID) returns the totals of
+one country or one consumer; `__unknown__` and `__anonymous__` select requests
+without one. `scope` then names the filter and `routes` is empty, because
+countries and consumers are counted apart from routes. Neither goes with the
+other or with `status`; `compare_previous` works with both. `unlisted_requests`
+says how many requests of the window had no country or consumer listed, so the
+totals can be up to that many short.
+
+```json
+{"app":"alpha","since":"7d","country":"DE","compare_previous":true}
+```
+
 Report native effective `from`, `until`, `since`, query-time `as_of` and
 `window_clamped`. An end more than about two days old is widened to its whole UTC
 hour, so `from` can be up to an hour earlier than requested. The native retention cap limits the duration ending at the
@@ -4924,8 +4936,8 @@ historical analytics route/method cohort. Do not strip a native method prefix
 such as `GET /orders` or rewrite modified labels to manufacture selectors;
 obtain the original safe selector from the user when needed.
 
-The explicit projection excludes native dimensions/consumer identities, all
-compute/deployment cost estimates, deployment observations/comparisons,
+The explicit projection does not list countries or consumers; it echoes only
+the one the request filtered by. It excludes all compute/deployment cost estimates, deployment observations/comparisons,
 dependency payloads, request IDs, spans, SQL, headers and bodies. Retrieval
 fetches no request examples and grants no extra environment/log/write access.
 Native errors are returned without fallback queries. Missing or inconsistent
