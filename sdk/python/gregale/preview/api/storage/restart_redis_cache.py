@@ -65,10 +65,20 @@ def _parse_response(
 
         return response_409
 
+    if response.status_code == 422:
+        response_422 = Problem.from_dict(response.json())
+
+        return response_422
+
     if response.status_code == 429:
         response_429 = Problem.from_dict(response.json())
 
         return response_429
+
+    if response.status_code == 503:
+        response_503 = Problem.from_dict(response.json())
+
+        return response_503
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -95,7 +105,7 @@ def sync_detailed(
 ) -> Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]:
     """Restart a Redis cache.
 
-     A restart deletes every key.
+     The cache keeps its data.
 
     Args:
         name (str):
@@ -129,7 +139,7 @@ def sync(
 ) -> AppRestartNotRunningResponse | AppRestartResponse | Problem | None:
     """Restart a Redis cache.
 
-     A restart deletes every key.
+     The cache keeps its data.
 
     Args:
         name (str):
@@ -158,7 +168,7 @@ async def asyncio_detailed(
 ) -> Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]:
     """Restart a Redis cache.
 
-     A restart deletes every key.
+     The cache keeps its data.
 
     Args:
         name (str):
@@ -190,7 +200,7 @@ async def asyncio(
 ) -> AppRestartNotRunningResponse | AppRestartResponse | Problem | None:
     """Restart a Redis cache.
 
-     A restart deletes every key.
+     The cache keeps its data.
 
     Args:
         name (str):

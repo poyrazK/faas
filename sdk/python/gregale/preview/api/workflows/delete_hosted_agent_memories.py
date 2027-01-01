@@ -8,13 +8,13 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.deleted_hosted_agent_run_memories import DeletedHostedAgentRunMemories
 from ...models.problem import Problem
-from ...types import UNSET, Response, Unset
+from ...types import UNSET, Response
 
 
 def _get_kwargs(
     agent: str,
     *,
-    tenant: str | Unset = UNSET,
+    tenant: str,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -88,13 +88,13 @@ def sync_detailed(
     agent: str,
     *,
     client: AuthenticatedClient | Client,
-    tenant: str | Unset = UNSET,
+    tenant: str,
 ) -> Response[DeletedHostedAgentRunMemories | Problem]:
     """Delete what a hosted agent remembers about a tenant.
 
     Args:
         agent (str):
-        tenant (str | Unset):
+        tenant (str):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -120,13 +120,13 @@ def sync(
     agent: str,
     *,
     client: AuthenticatedClient | Client,
-    tenant: str | Unset = UNSET,
+    tenant: str,
 ) -> DeletedHostedAgentRunMemories | Problem | None:
     """Delete what a hosted agent remembers about a tenant.
 
     Args:
         agent (str):
-        tenant (str | Unset):
+        tenant (str):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -147,13 +147,13 @@ async def asyncio_detailed(
     agent: str,
     *,
     client: AuthenticatedClient | Client,
-    tenant: str | Unset = UNSET,
+    tenant: str,
 ) -> Response[DeletedHostedAgentRunMemories | Problem]:
     """Delete what a hosted agent remembers about a tenant.
 
     Args:
         agent (str):
-        tenant (str | Unset):
+        tenant (str):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -177,13 +177,13 @@ async def asyncio(
     agent: str,
     *,
     client: AuthenticatedClient | Client,
-    tenant: str | Unset = UNSET,
+    tenant: str,
 ) -> DeletedHostedAgentRunMemories | Problem | None:
     """Delete what a hosted agent remembers about a tenant.
 
     Args:
         agent (str):
-        tenant (str | Unset):
+        tenant (str):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

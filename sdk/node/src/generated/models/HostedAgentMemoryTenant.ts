@@ -3,6 +3,6 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * A platform tenant ID, or account for runs without a tenant.
+ * A platform tenant ID, or none for runs without a tenant.
  */
 export type HostedAgentMemoryTenant = string;

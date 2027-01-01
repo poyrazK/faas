@@ -40,10 +40,10 @@ def _get_kwargs(
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
 ) -> AppTaskResponse | Problem | None:
-    if response.status_code == 200:
-        response_200 = AppTaskResponse.from_dict(response.json())
+    if response.status_code == 202:
+        response_202 = AppTaskResponse.from_dict(response.json())
 
-        return response_200
+        return response_202
 
     if response.status_code == 400:
         response_400 = Problem.from_dict(response.json())
