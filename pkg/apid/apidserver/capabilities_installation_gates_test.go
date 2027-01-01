@@ -225,6 +225,24 @@ func TestCodeInterpreterFollowsItsImage(t *testing.T) {
 	}
 }
 
+// ADR-20261128180407: Ubuntu is hidden until the operator names its image or
+// turns its platform base on.
+func TestUbuntuSandboxFollowsItsSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		image        string
+		base, hidden bool
+	}{{"", false, true}, {"ghcr.io/onebox-faas/sandbox-ubuntu@sha256:ab", false, false}, {"", true, false}} {
+		var response api.CapabilitiesResponse
+		recorder := apidserver.CapabilitiesWithUbuntu(tc.image, tc.base)
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("status %d: %v", recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-ubuntu"); got != tc.hidden {
+			t.Errorf("%+v: sandbox-ubuntu hidden = %t", tc, got)
+		}
+	}
+}
+
 // ADR-20261225075804 amendment 2: private networking is hidden until one of
 // its switches is on.
 func TestSandboxPrivateNetworkingFollowsItsSwitches(t *testing.T) {

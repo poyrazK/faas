@@ -63,6 +63,10 @@ func describeRolloutDecision(d *api.RolloutDecision) string {
 		return "health data is unavailable; the rollout waits and retries"
 	case api.RolloutRuleHoldAwaitingApproval:
 		return strings.TrimSpace(d.Summary) + "; an eligible teammate approves it on its approval page in the dashboard"
+	case api.RolloutRuleHoldVisualCheck:
+		return strings.TrimSpace(d.Summary) + "; look with `gregale release visual`"
+	case api.RolloutRuleAbortVisualCheckTimeout:
+		return "aborted: the release " + strings.TrimSpace(d.Summary)
 	case api.RolloutRuleAbortApprovalReject:
 		return "aborted: " + strings.TrimSpace(d.Summary)
 	case api.RolloutRuleAbortApprovalTimeout:

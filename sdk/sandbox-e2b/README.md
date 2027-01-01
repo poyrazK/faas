@@ -37,6 +37,6 @@ await sbx.kill();
 - Gregale only: `Sandbox.getOrCreate('reviewer', opts)` returns the account's open session of that name or creates it, and `sandbox.setLifetime(ms)` moves its end, counted from its start and within the plan's longest. `credentials` take `allow` rules and the uses `npm`, `model` and `forward` (ADR-20261224200000).
 - `getMetrics({ start, end })` returns a running session's 5-second samples of the last hour (CPU, memory, disk at the guest's last answer); a session that is not running returns `[]` and is never resumed (ADR-20261214155209).
 - `Template()` writes an image in code: `Sandbox.create(Template().fromPythonImage('3.13').aptInstall('ffmpeg'))` builds it the first time and reuses it after that. `Template.build(template, name)`, `list`, `exists` and `delete` manage templates. Building needs a key with `deploy:write`.
-- Unsupported calls (`pause` on an ephemeral session, MCP) throw `UnsupportedError` naming the call and the alternative.
+- Unsupported calls (`pause` on an ephemeral session, E2B's ready-made MCP servers) throw `UnsupportedError` naming the call and the alternative.
 
 Gregale options: `network`, `ramMb`, `lifetimeMs`, `ports`, `portVisibility`, `snapshotId`, `folders` ([share a folder between sessions](https://github.com/poyrazK/faas/blob/main/docs/sandbox-folders.md)), `readyTimeoutMs`, `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).

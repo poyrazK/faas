@@ -1777,6 +1777,17 @@ CREATE TABLE sandbox_private_services (
  PRIMARY KEY (sandbox_id, connector_id, service)
 );
 
+CREATE TABLE sandbox_mcp_grants (
+ sandbox_id uuid PRIMARY KEY,
+ servers jsonb NOT NULL,
+ calls_per_day integer NOT NULL DEFAULT 0,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ calls_day date NOT NULL DEFAULT CURRENT_DATE,
+ calls_count integer NOT NULL DEFAULT 0,
+ refused_calls bigint NOT NULL DEFAULT 0
+);
+
 CREATE TABLE sandbox_connector_dials (
  ticket_sha256 bytea PRIMARY KEY,
  connector_id uuid NOT NULL,
@@ -3094,7 +3105,8 @@ CREATE TABLE agent_conversations (
  customer_started boolean NOT NULL DEFAULT false,
  customer_files_id uuid,
  offer_revision integer,
- ai_budget_millicents bigint
+ ai_budget_millicents bigint,
+ visitor boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_conversation_tokens (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -3317,7 +3329,10 @@ CREATE TABLE agent_page_sessions (
  link_sha256 text,
  session_sha256 text,
  expires_at timestamptz NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ site text,
+ visitor boolean NOT NULL DEFAULT false,
+ conversation_id uuid
 );
 CREATE TABLE sandbox_telemetry_destinations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -3519,6 +3534,16 @@ CREATE TABLE agent_public_pages (
  signups_per_day integer NOT NULL,
  auth_app text,
  show_ratings boolean NOT NULL DEFAULT false,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- ADR-20261231165000: the widget on the seller's sites.
+CREATE TABLE agent_widgets (
+ account_id uuid PRIMARY KEY,
+ widget_key text NOT NULL UNIQUE,
+ sites text[] NOT NULL,
+ visitor_messages integer NOT NULL DEFAULT 0,
+ visitor_messages_per_day integer NOT NULL,
+ visitor_tenant_id uuid UNIQUE,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_signup_links (

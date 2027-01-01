@@ -165,6 +165,7 @@
         "/v1/account/platform-tenants/{}/agent-schedules",
         "/v1/account/agent-page",
         "/v1/account/agent-signups",
+        "/v1/account/agent-widget",
         "/v1/account/platform-tenants/{}/agent-standing",
         "/v1/account/platform-tenants/{}/agents-link",
         "/v1/customer-agents",
@@ -6927,6 +6928,17 @@
       ]
     },
     {
+      "id": "sandbox-ubuntu",
+      "name": "Ubuntu sandbox",
+      "category": "runtime",
+      "description": "Start a sandbox session on Ubuntu 24.04 (glibc) with the ubuntu preset, for tools that do not support Alpine Linux, such as VS Code and Cursor over SSH. Needs apid's FAAS_SANDBOX_UBUNTU_IMAGE or FAAS_SANDBOX_UBUNTU_BASE as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261128180407-sandbox-ubuntu-computer-and-ephemeral-shapes",
+      "acceptance_test": "pkg/apid/sandboxes/ubuntu_flag_test.go::TestUbuntuNeedsTheAccountsFlag",
+      "parent": "agents"
+    },
+    {
       "id": "saved-insights",
       "name": "Saved insights",
       "category": "observability",
@@ -7695,6 +7707,28 @@
       ],
       "cli": [
         "verify"
+      ]
+    },
+    {
+      "id": "visual-checks",
+      "name": "Visual checks of releases",
+      "category": "delivery",
+      "description": "Compare pictures of your pages in each release with the one before it, and hold a release that looks different until someone accepts it.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/visual-checks",
+      "acceptance_test": "pkg/apid/apidserver/visual_check_test.go::TestVisualCheckHoldsAChangedRelease",
+      "routes": [
+        "/v1/apps/{}/visual-check",
+        "/v1/deployments/{}/visual-check"
+      ],
+      "cli": [
+        "deployment visual",
+        "deployment visual-check"
       ]
     },
     {
