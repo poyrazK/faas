@@ -167,7 +167,8 @@ export interface GregaleBrowserBatch {
   state: 'active' | 'finished';
   /** The schedule that started it. */
   schedule?: string;
-  runs: { waiting: number; active: number; succeeded: number; failed: number; cancelled: number };
+  /** `goalNotReached` counts the succeeded runs that did not reach their goal. */
+  runs: { waiting: number; active: number; succeeded: number; failed: number; cancelled: number; goalNotReached: number };
   createdAt: string;
   /** Each run with its result; not in a list. */
   items: GregaleBrowserBatchItem[];
@@ -182,6 +183,9 @@ export interface GregaleBrowserBatchItem {
   runId?: string;
   answer?: string;
   data?: unknown;
+  /** The run's own (GregaleDesktopRun.goalReached). */
+  goalReached?: boolean;
+  goalProblem?: string;
   error?: { code: string; detail: string };
 }
 
@@ -189,7 +193,7 @@ type BatchView = {
   id: string;
   state: 'active' | 'finished';
   schedule?: string;
-  runs: GregaleBrowserBatch['runs'];
+  runs: Omit<GregaleBrowserBatch['runs'], 'goalNotReached'> & { goal_not_reached?: number };
   created_at: string;
   next_after?: number;
   items?: {
@@ -200,16 +204,19 @@ type BatchView = {
     run_id?: string;
     answer?: string;
     data?: unknown;
+    goal_reached?: boolean;
+    goal_problem?: string;
     error?: { code: string; detail: string };
   }[];
 };
 
 function batchOf(v: BatchView): GregaleBrowserBatch {
+  const { goal_not_reached: goalNotReached = 0, ...runs } = v.runs;
   return {
     id: v.id,
     state: v.state,
     ...(v.schedule ? { schedule: v.schedule } : {}),
-    runs: v.runs,
+    runs: { ...runs, goalNotReached },
     createdAt: v.created_at,
     items: (v.items ?? []).map((i) => ({
       n: i.n,
@@ -219,6 +226,8 @@ function batchOf(v: BatchView): GregaleBrowserBatch {
       ...(i.run_id ? { runId: i.run_id } : {}),
       ...(i.answer !== undefined ? { answer: i.answer } : {}),
       ...(i.data !== undefined ? { data: i.data } : {}),
+      ...(i.goal_reached !== undefined ? { goalReached: i.goal_reached } : {}),
+      ...(i.goal_problem ? { goalProblem: i.goal_problem } : {}),
       ...(i.error ? { error: i.error } : {}),
     })),
   };

@@ -72,7 +72,7 @@ func (r *Runner) closeRetentionFollowUp(ctx context.Context, store state.Retenti
 	queryCtx, cancel := context.WithTimeout(ctx, api.AnalyticsQueryTimeout)
 	defer cancel()
 	result, err := insights.MeasureRetentionFollowUp(queryCtx, store, claim.AccountID, claim.Cohort,
-		*source.RetentionFollowUp, api.Plan(claim.Plan).AnalyticsRetentionDays(), now)
+		*source.RetentionFollowUp, advancedRetentionDays(claim.Plan), now)
 	if err != nil {
 		return errors.Join(err, deferUntil(Interval))
 	}

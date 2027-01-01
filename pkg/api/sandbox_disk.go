@@ -1,5 +1,9 @@
 package api
 
+// NodeVolumeDiskFullTitle is vmmd's Problem title for volumes its node has no
+// disk for; schedd reads it (ADR-20270101200000 §4).
+const NodeVolumeDiskFullTitle = "Node volume disk full"
+
 // ValidSandboxNodeMinFreeDiskGB reports whether gb is a free-disk floor vmmd
 // accepts (SandboxNodeMinFreeDiskGBMax in limits.go).
 func ValidSandboxNodeMinFreeDiskGB(gb int) bool {

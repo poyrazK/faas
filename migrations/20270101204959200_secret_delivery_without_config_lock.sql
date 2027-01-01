@@ -1,4 +1,4 @@
--- filename: 20270101122029200_secret_delivery_without_config_lock.sql
+-- filename: 20270101204959200_secret_delivery_without_config_lock.sql
 -- migration-compat: expand
 -- A secret delivery receipt changes no value, so it takes no config lock.
 -- Receipts are written under the apps row lock, and the config locks come
