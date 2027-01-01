@@ -83,7 +83,8 @@ func TestPgAgentTraceAlertAllowed(t *testing.T) {
 	if ok, err := f.store.AgentTraceAlertAllowed(t.Context(), f.app.ID); err != nil || !ok {
 		t.Fatalf("own app: %v %v", ok, err)
 	}
-	f.exec(t, `update orgs set personal_org = false where id = (select org_id from apps where id = $1)`, f.app.ID)
+	org := f.id(t, `insert into orgs (slug, name) values ($1, 'Team') returning id`, "team-"+uuid.NewString()[:8])
+	f.exec(t, `update apps set org_id = $2 where id = $1`, f.app.ID, org)
 	if ok, err := f.store.AgentTraceAlertAllowed(t.Context(), f.app.ID); err != nil || ok {
 		t.Fatalf("shared app: %v %v", ok, err)
 	}

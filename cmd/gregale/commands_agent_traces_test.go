@@ -65,7 +65,7 @@ func TestAgentTrace(t *testing.T) {
 		{"list --tool search --min-cost 0.5 --min-duration 2m --since 2026-12-27 --looped --text abc --score-below 0.5 --score solved",
 			"GET /v1/agent-traces?limit=20&looped=true&min_cost_millicents=50000&min_duration_ms=120000&q=abc&score=solved&score_below=0.5&since=2026-12-27T00%3A00%3A00Z&tool=search", nil},
 		{"list --looped=false", "GET /v1/agent-traces?limit=20&looped=false", nil},
-		{"get " + id, "GET /v1/agent-traces/" + id, []string{"agent invoke triage", "  model chat", "10+5 tokens", "    tool  search", "FAILED Timeout", "Estimated cost: $0.015, by public list prices", "6 times in a row"}},
+		{"get " + id, "GET /v1/agent-traces/" + id, []string{"agent invoke triage", "  model chat", "10+5 tokens", "    tool  search", "FAILED Timeout", "Estimated cost: USD 0.015, by public list prices", "6 times in a row"}},
 		{"get " + id + " --content", "GET /v1/agent-traces/" + id + "|GET /v1/agent-traces/" + id + "/spans/c/content", []string{"in: find", "error: timed out"}},
 		{"delete " + id, "DELETE /v1/agent-traces/" + id, []string{"Deleted"}},
 		{"stats --days 30", "GET /v1/agent-trace-stats?days=30", []string{"triage", "7", "1.5s", "2.50+", "solved 0.75 (4)", "50%"}},

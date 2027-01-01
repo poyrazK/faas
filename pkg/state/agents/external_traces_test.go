@@ -71,7 +71,7 @@ func TestExternalTraces(t *testing.T) {
 	}
 	got, spans, err = s.ExternalTrace(ctx, account, trace1)
 	want := agents.ExternalTrace{ID: trace1, Agent: "triage", Name: "invoke triage", Conversation: "c1", StartedAt: at, EndedAt: at.Add(5 * time.Second), Spans: 3, ModelCalls: 1, ToolCalls: 1,
-		Errors: 1, InputTokens: 10, OutputTokens: 5}
+		Errors: 1, InputTokens: 10, OutputTokens: 5, UnpricedCalls: 1}
 	got.StartedAt, got.EndedAt = got.StartedAt.UTC(), got.EndedAt.UTC()
 	if err != nil || got != want {
 		t.Fatalf("trace %+v\nwant  %+v, %v", got, want, err)
