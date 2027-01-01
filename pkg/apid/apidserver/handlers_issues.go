@@ -29,6 +29,7 @@ func (s *server) registerIssueRoutes(mux *http.ServeMux) {
 	s.registerIssueCustomerRoutes(mux)
 	s.registerIssueExplanationRoutes(mux)
 	s.registerIssueFixRoutes(mux)
+	s.registerIssueBrowserRoutes(mux)
 	mux.HandleFunc("GET /v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/native-linear-status", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getNativeLinearIssueTrackerStatus)))
 	mux.HandleFunc("POST /v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/native-linear-status", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateNativeLinearIssueTrackerStatus))))
 	mux.HandleFunc("POST /v1/apps/{slug}/issues/{issue_id}/native-linear-tickets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createNativeLinearIssueTicket))))

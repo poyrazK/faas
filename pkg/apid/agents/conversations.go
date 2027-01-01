@@ -128,7 +128,7 @@ func (h *Handler) SendConversationMessage(w http.ResponseWriter, r *http.Request
 	if existing {
 		status = http.StatusOK
 	}
-	httpkit.WriteJSON(w, status, messageJSON(msg))
+	httpkit.WriteJSON(w, status, msg.API())
 }
 
 // GetConversation handles GET /v1/agent-conversations/{id}.
@@ -217,7 +217,7 @@ func (h *Handler) ListConversationMessages(w http.ResponseWriter, r *http.Reques
 		found, out.NextAfter = found[:limit], found[limit-1].Seq
 	}
 	for _, m := range found {
-		out.Items = append(out.Items, messageJSON(m))
+		out.Items = append(out.Items, m.API())
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpkit.WriteJSON(w, http.StatusOK, out)
@@ -253,39 +253,6 @@ func conversationJSON(c agentstore.Conversation) api.AgentConversation {
 		out.Checkout = &api.AgentCheckout{Repository: c.Checkout.Repository, Commit: c.Checkout.Commit, InstallationID: c.Checkout.InstallationID}
 	}
 	return out
-}
-
-func messageJSON(m agentstore.Message) api.AgentConversationMessage {
-	out := api.AgentConversationMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated,
-		ReplyTo: m.ReplyTo, RunID: m.RunID, Files: filesJSON(m.Files), Question: m.Question, CreatedAt: m.CreatedAt}
-	switch {
-	case m.ErrorCode != "" && m.ErrorCode != agentstore.StateCancelled:
-		out.Error = &api.AgentRunOutcome{Code: m.ErrorCode, Message: refusedMessages[m.ErrorCode]}
-	case out.State == api.AgentMessageFailed:
-		code := m.OutcomeCode
-		if code == "" {
-			code = m.RunState
-		}
-		out.Error = &api.AgentRunOutcome{Code: code, Message: m.OutcomeMessage}
-	}
-	return out
-}
-
-// refusedMessages explain why a waiting message got no turn.
-var refusedMessages = map[string]string{
-	"limit_reached":               "the account reached an agent run limit of its plan before the message's turn came",
-	"conversation_budget_reached": "the conversation spent its model budget before the message's turn came",
-	"spend_cap_reached":           "the account reached its monthly spend cap before the message's turn came",
-	"agent_not_found":             "the agent was deleted before the message's turn came",
-	"offer_unavailable":           "the agent's offer cannot be billed to the tenant, or the tenant has stored no model key it needs",
-	"tenant_inactive":             "the tenant was suspended before the message's turn came",
-	"customer_limit_reached":      "the tenant reached one of its limits before the message's turn came",
-	"connection_required":         "the tenant has not connected an account the agent works on",
-	"spend_held":                  "the tenant reached its spend cap or has an overdue invoice",
-	"payment_required":            "the tenant used its free runs and has no saved card or approval",
-	"starts_paused":               "the tenant's new runs are paused",
-	"files_missing":               "the files the tenant sent are gone",
-	"checkout_unavailable":        "the GitHub installation of the conversation's repository is gone",
 }
 
 // conversationStore is the store, or one that has no conversations.

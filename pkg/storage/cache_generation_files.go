@@ -89,7 +89,7 @@ func (c *LocalCacheBackend) linkEntryLocked(src, path, metaPath, key string) err
 func (c *LocalCacheBackend) UnpinCachedGenerations(unpin func(key string) bool) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entries, err := c.snapshotCacheLocked()
+	entries, err := c.walkCache()
 	if err != nil {
 		return 0, fmt.Errorf("storage: cache: unpin generations: %w", err)
 	}

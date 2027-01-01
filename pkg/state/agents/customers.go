@@ -101,6 +101,9 @@ type CustomerStart struct {
 	// LaterTurn: the conversation is already open, so it keeps the files it
 	// was opened with, whatever the offer says about files now.
 	LaterTurn bool
+
+	// visitor: nobody signed in, so the run costs nothing.
+	visitor bool
 }
 
 // NewCustomerRun is a run a tenant starts itself.
@@ -163,6 +166,13 @@ func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, 
 	if err != nil {
 		return err
 	}
+	visitors, err := s.visitors(ctx, tx, a.AccountID, a.TenantID)
+	if err != nil {
+		return err
+	}
+	if err := visitors.checkStart(&a, version); err != nil {
+		return err
+	}
 	missing, err := s.missingConnections(ctx, tx, a.AccountID, a.TenantID, offer.OfferSpec)
 	if err != nil {
 		return err
@@ -210,9 +220,12 @@ func (s *Store) missingConnections(ctx context.Context, db sqlc.DBTX, accountID,
 }
 
 // trialRun reports whether the tenant's next run under the offer is one of
-// its free ones. A message its conversation has paid for uses none. The
-// caller holds the account's admission lock.
+// its free ones. A message its conversation has paid for uses none, and a
+// visitor's always is one. The caller holds the account's admission lock.
 func (s *Store) trialRun(ctx context.Context, tx pgx.Tx, a Admission, offer Offer) (bool, error) {
+	if a.Customer != nil && a.Customer.visitor {
+		return true, nil
+	}
 	if offer.TrialRuns == 0 || a.conversationPaid {
 		return false, nil
 	}
@@ -231,23 +244,31 @@ func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission,
 	if load.SpendHeld {
 		return ErrTenantSpendHeld
 	}
+	day, queue, visitor := api.AgentCustomerShare(a.Limits.RunsPerDay), api.AgentCustomerShare(a.Limits.QueuedMax), a.Customer != nil && a.Customer.visitor
+	if visitor {
+		// The rest of the share stays for customers who signed in.
+		if int(load.AccountToday) >= api.AgentCustomerShare(day) {
+			return ErrVisitorSignIn
+		}
+		queue = api.AgentCustomerShare(queue)
+	}
 	for _, l := range []struct {
 		name       string
 		max, count int
 		applies    bool
 	}{
-		{CustomerLimitAgentConcurrent, int(plan.MaxConcurrent.Int32), int(load.AgentUnfinished), plan.MaxConcurrent.Valid},
-		{CustomerLimitAgentPerDay, int(plan.MaxRunsPerDay.Int32), int(load.AgentToday), plan.MaxRunsPerDay.Valid},
+		{CustomerLimitAgentConcurrent, int(plan.MaxConcurrent.Int32), int(load.AgentUnfinished), plan.MaxConcurrent.Valid && !visitor},
+		{CustomerLimitAgentPerDay, int(plan.MaxRunsPerDay.Int32), int(load.AgentToday), plan.MaxRunsPerDay.Valid && !visitor},
 		{CustomerLimitStartsPerDay, a.Limits.CustomerStartsPerDay, int(load.TenantToday), true},
 	} {
 		if l.applies && l.count >= l.max {
 			return &CustomerLimitError{Limit: l.name, Max: int64(l.max), Observed: int64(l.count) + 1}
 		}
 	}
-	if int(load.AccountToday) >= api.AgentCustomerShare(a.Limits.RunsPerDay) {
+	if int(load.AccountToday) >= day {
 		return ErrCustomerDayFull
 	}
-	if int(load.AccountQueued) >= api.AgentCustomerShare(a.Limits.QueuedMax) {
+	if int(load.AccountQueued) >= queue {
 		return ErrCustomerShareFull
 	}
 	if maxRun == 0 {
@@ -367,7 +388,7 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 	for _, r := range rows {
 		offers = append(offers, &Offer{AgentName: r.AgentName, OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, Version: int(r.AgentVersion),
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
-			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns,
+			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, FailedChecks: failedChecksFrom(r.ChargeFailedChecks),
 			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart,
 			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat,
 			ChatPricing: r.ChatPricing, ChatMessagesMax: int(r.ChatMessagesMax)}})
@@ -434,6 +455,9 @@ type CustomerRun struct {
 	FinishedAt        *time.Time
 	// Charge is nil until the run is charged, minutes after it finishes.
 	Charge *CustomerRunCharge
+	// CheckStatus is passed, failed or unavailable when the version's required
+	// outcome checks ran, else empty.
+	CheckStatus string
 }
 
 // CustomerRunCharge is what a run cost its tenant.
@@ -441,6 +465,16 @@ type CustomerRunCharge struct {
 	AmountMillicents int64
 	Reason           string
 	Waived           bool
+	// Dispute is the tenant's dispute of the charge.
+	Dispute *CustomerRunDispute
+}
+
+// CustomerRunDispute is a tenant's dispute of a charge and the seller's
+// answer.
+type CustomerRunDispute struct {
+	State, Reason, Reply string
+	OpenedAt             time.Time
+	DecidedAt            *time.Time
 }
 
 // Terminal reports whether the run has ended.
@@ -542,7 +576,7 @@ func (s *Store) DecideCustomerApproval(ctx context.Context, accountID, tenantID,
 func customerRunFrom(row sqlc.GetCustomerAgentRunRow) (CustomerRun, error) {
 	run := CustomerRun{ID: row.ID, AgentName: row.AgentName, Title: row.Title, State: row.State, OutcomeCode: row.OutcomeCode.String,
 		CustomerStarted: row.CustomerStarted, CancelRequestedAt: optTime(row.CancelRequestedAt), QueuedAt: row.QueuedAt.Time,
-		StartedAt: optTime(row.StartedAt), FinishedAt: optTime(row.FinishedAt), ConversationID: row.ConversationID}
+		StartedAt: optTime(row.StartedAt), FinishedAt: optTime(row.FinishedAt), ConversationID: row.ConversationID, CheckStatus: row.CheckStatus}
 	if row.CustomerStarted {
 		var err error
 		if run.Files, err = sentFiles(row.Files); err != nil {
@@ -556,6 +590,10 @@ func customerRunFrom(row sqlc.GetCustomerAgentRunRow) (CustomerRun, error) {
 	}
 	if row.ChargeReason.Valid {
 		run.Charge = &CustomerRunCharge{AmountMillicents: row.ChargeMillicents.Int64, Reason: row.ChargeReason.String, Waived: row.ChargeWaived}
+		if row.DisputeState != "" {
+			run.Charge.Dispute = &CustomerRunDispute{State: row.DisputeState, Reason: row.DisputeReason, Reply: row.DisputeReply,
+				OpenedAt: row.DisputedAt.Time, DecidedAt: optTime(row.DisputeDecidedAt)}
+		}
 	}
 	return run, nil
 }

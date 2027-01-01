@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"log/slog"
 	"net"
 	"net/http"
@@ -87,7 +88,7 @@ func TestMetalDatabaseNodeMode(t *testing.T) {
 		ListenAddr:  "unix://" + sock,
 		MetricsAddr: metricsAddr,
 		DatabaseVMs: &DatabaseVMConfig{
-			KernelPath:   envOr("FAAS_DBVM_KERNEL", "/srv/fc/kernel/1.7.0"),
+			KernelPath:   dbvmtest.KernelPath(),
 			JailBase:     filepath.Join(workdir, "nodejail"),
 			VolumeRoot:   filepath.Join(workdir, "nodevolumes"),
 			BaseDir:      baseDir,

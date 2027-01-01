@@ -50,3 +50,8 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .item:first-child { border-top: 0; padding-top: 0; }
 footer { text-align: center; }
 .named { border-color: var(--accent); }
+.framed, [data-widget] .full { display: none; }
+[data-widget] .framed { display: block; }
+[data-widget] body { padding: 1rem 0.75rem; }
+[data-widget] h1 { font-size: 1.2rem; }
+button.link { padding: 0; margin: 0; border: 0; background: none; color: inherit; text-decoration: underline; }

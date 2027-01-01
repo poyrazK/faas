@@ -117,6 +117,10 @@ test-managed-operation-native: ## Run native Firecracker managed workflow recove
 test-managed-postgres-native: ## Run strict deployed PostgreSQL SQL, rotation and snapshot acceptance
 	@GO="$(GO)" sh scripts/test-managed-postgres-native.sh
 
+.PHONY: test-database-metal
+test-database-metal: ## Native managed PostgreSQL on real database VMs, failing on any skip (ADR-1027; SUITES= picks some)
+	@GO="$(GO)" bash scripts/test-database-metal.sh $(SUITES)
+
 .PHONY: test-object-storage-native
 test-object-storage-native: ## Run strict shipped storage starter rotation, snapshot and cold-boot acceptance
 	@GO="$(GO)" sh scripts/test-object-storage-native.sh
@@ -521,6 +525,10 @@ cloudflare-ranges-check: ## Compare the pinned Cloudflare ranges with Cloudflare
 .PHONY: ai-prices-check
 ai-prices-check: ## Compare the AI gateway price catalog with LiteLLM's newest prices (network; ADR-994)
 	bash scripts/ci/check_ai_price_catalog.sh "$(CURDIR)"
+
+.PHONY: ai-prices-refresh
+ai-prices-refresh: ## Regenerate the AI gateway price files from LiteLLM's newest prices (network; ADR-994)
+	bash scripts/ci/check_ai_price_catalog.sh --write "$(CURDIR)"
 
 .PHONY: test-ai-sdk-compat
 test-ai-sdk-compat: ## Official OpenAI/Anthropic/Gemini SDKs through the AI gateway against a provider stand-in (needs Node + npm; network for npm ci)
@@ -959,13 +967,8 @@ e2e-sandbox: ## Live Paddle sandbox walk (operator-only; PR-P3). Reads secrets f
 	FAAS_PADDLE_SANDBOX_E2E=1 $(GO) test -tags paddle_sandbox_e2e -race -count=1 -run=PaddleSandbox -timeout=10m ./cmd/e2e/...
 
 .PHONY: e2e-kafka
-e2e-kafka: ## Issue #757 / ADR-118: real-broker Kafka poller e2e (testcontainers). Requires Docker on host.
-	# Build tag: kafka_e2e keeps this out of the default `make test`
-	# surface. The test is in pkg/sched/poller_kafka_e2e_test.go
-	# (whitebox — `newKafkaPoller` is unexported). Runs against a
-	# `confluentinc/confluent-local:7.5.0` container by default;
-	# override with KAFKA_TEST_IMAGE=...
-	$(GO) test -tags kafka_e2e -race -count=1 -run TestKafkaPollerE2E -timeout=5m ./pkg/sched/...
+e2e-kafka: ## ADR-20261231180000: broker trigger e2e. Set FAAS_TEST_KAFKA_ADDR, FAAS_TEST_REDIS_ADDR and DATABASE_URL for real brokers.
+	$(GO) test -count=1 -run TestBrokerE2E -timeout=15m ./pkg/sched
 
 .PHONY: doctor-paddle
 doctor-paddle: ## PR-P4 operator smoke: run `gregale billing status --watch` for 60s + tail faas-apid journal for paddle_webhook.verify_failed lines. Operator-only.
@@ -1322,6 +1325,10 @@ serving-probe-test: ## Test the compute-node serving probe (ADR-20261023124955 �
 .PHONY: cgroup-metrics-test
 cgroup-metrics-test: ## Test the per-slice cgroup metrics collector (ADR-20261023124955)
 	python3 scripts/ops/faas_cgroup_metrics_test.py
+
+.PHONY: tetragon-events-test
+tetragon-events-test: ## Test the guest-escape event reader (ADR-20261110183000)
+	python3 scripts/ops/faas_tetragon_events_test.py
 
 .PHONY: postgres-activity-metrics-test
 postgres-activity-metrics-test: ## Test the control-plane PostgreSQL activity collector
@@ -2019,6 +2026,10 @@ test-auth-app: ## Application Auth template and @gregale/auth SDK unit tests (AD
 	@scratch="$$(mktemp -d)" && trap 'rm -rf "$$scratch"' EXIT && \
 	  cp -R cmd/gregale/templates/auth "$$scratch/template" && (cd "$$scratch/template" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test) && \
 	  cp -R sdk/auth "$$scratch/sdk" && rm -rf "$$scratch/sdk/dist" "$$scratch/sdk/node_modules" && (cd "$$scratch/sdk" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test)
+
+.PHONY: test-analytics-browser
+test-analytics-browser: ## @gregale/analytics-browser (ADR-20261220100138 §8) unit tests; needs Node 22+ and npm
+	@cd sdk/analytics-browser && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
 
 .PHONY: test-agents-sandbox
 test-agents-sandbox: ## @gregale/agents-sandbox (OpenAI Agents SDK backend, ADR-20261027090013 §8) unit tests; needs Node 22+ and npm

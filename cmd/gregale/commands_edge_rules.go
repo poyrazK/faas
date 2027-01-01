@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -627,7 +628,10 @@ func cmdEdgeRulesCreate(args []string) int {
 	}
 	PrintOK(osStdout, "Edge rule %s created for app %s (kind=%s, priority=%d).", out.ID, *slug, out.Kind, out.Priority)
 	warnRootOnlyProtectiveRule(*kind, visited["match-path"])
-	warnSingleHostProtectiveRule(*kind, *matchHost, *slug)
+	warnRedirectLoop(req)
+	if singleHostProtectiveRule(*kind, *matchHost) {
+		warnSingleHostProtectiveRule(*kind, *matchHost, *slug, appPlatformHost(context.Background(), client, *slug))
+	}
 	warnClientScopedProtectiveRule(*kind, matchHeaderMap, condition)
 	return 0
 }
@@ -672,17 +676,57 @@ func clientChosenMatchFields(e *api.EdgeRuleMatchExpr) []string {
 	return append(out, clientChosenMatchFields(e.Not)...)
 }
 
+// warnRedirectLoop flags a redirect that sends a path to itself: every
+// request it matches is redirected again (prod hunt r191).
+func warnRedirectLoop(req api.CreateEdgeRuleRequest) {
+	if req.Kind != "redirect" || strings.ContainsAny(req.MatchPath, "*?") {
+		return
+	}
+	var action struct {
+		To       string `json:"to"`
+		Template bool   `json:"template"`
+	}
+	if json.Unmarshal(req.Action, &action) != nil || action.Template {
+		return
+	}
+	target, err := url.Parse(action.To)
+	if err != nil || target.Path != req.MatchPath || target.Host != "" && !strings.EqualFold(target.Host, req.MatchHost) {
+		return
+	}
+	PrintWarn(osStderr, "This rule redirects %s to itself, so every request it matches loops. Change its target or its match path.", req.MatchPath)
+}
+
+func singleHostProtectiveRule(kind, matchHost string) bool {
+	host := strings.TrimSpace(matchHost)
+	return api.EdgeRuleKindUsesProtectivePathMatch(kind) && !api.IsEdgeRuleAppHosts(host) && !strings.ContainsAny(host, "*?")
+}
+
+// appPlatformHost is the app's own platform hostname as the server reports
+// it, or "" when the app cannot be read. The CLI's own default suffix is not
+// where the public installation serves apps (prod hunt r188).
+func appPlatformHost(ctx context.Context, client *Client, slug string) string {
+	app, err := client.GetApp(ctx, slug)
+	if err != nil {
+		return ""
+	}
+	parsed, err := url.Parse(app.URL)
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
+}
+
 // warnSingleHostProtectiveRule flags a gate written for one exact host. An
 // app is always served at its own platform hostname as well as its custom
 // domains (and companion hostnames), and a rule naming one of them leaves the
 // others open (ADR-091 amendment 2026-11-02).
-func warnSingleHostProtectiveRule(kind, matchHost, slug string) {
+func warnSingleHostProtectiveRule(kind, matchHost, slug, platformHost string) {
 	host := strings.TrimSpace(matchHost)
-	if !api.EdgeRuleKindUsesProtectivePathMatch(kind) || api.IsEdgeRuleAppHosts(host) || strings.ContainsAny(host, "*?") {
+	if !singleHostProtectiveRule(kind, matchHost) {
 		return
 	}
 	others := "its own platform hostname and any other domains"
-	if strings.EqualFold(host, strings.TrimPrefix(deployedAppURL(slug), "https://")) {
+	if platformHost != "" && strings.EqualFold(host, platformHost) {
 		// The rule names that platform hostname (Hunt 33 H33-19).
 		others = "any custom domains and companion hostnames"
 	}

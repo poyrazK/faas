@@ -119,6 +119,8 @@ class SourceRefDeployRequest:
     mcp_task_migration_override: bool | Unset = UNSET
     """Source-ref deployment grant consumed once to permit cutover despite outstanding tasks requiring omitted
     handler versions."""
+    accept_migration_risks: bool | Unset = UNSET
+    """Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block."""
     override_freeze: str | Unset = UNSET
     """Release this source ref to production while a deploy freeze is active; the reason is audited."""
     release_at: datetime.datetime | Unset = UNSET
@@ -203,6 +205,8 @@ class SourceRefDeployRequest:
 
         mcp_task_migration_override = self.mcp_task_migration_override
 
+        accept_migration_risks = self.accept_migration_risks
+
         override_freeze = self.override_freeze
 
         release_at: str | Unset = UNSET
@@ -267,6 +271,8 @@ class SourceRefDeployRequest:
             field_dict["rollback_on_5xx"] = rollback_on_5xx
         if mcp_task_migration_override is not UNSET:
             field_dict["mcp_task_migration_override"] = mcp_task_migration_override
+        if accept_migration_risks is not UNSET:
+            field_dict["accept_migration_risks"] = accept_migration_risks
         if override_freeze is not UNSET:
             field_dict["override_freeze"] = override_freeze
         if release_at is not UNSET:
@@ -383,6 +389,8 @@ class SourceRefDeployRequest:
 
         mcp_task_migration_override = d.pop("mcp_task_migration_override", UNSET)
 
+        accept_migration_risks = d.pop("accept_migration_risks", UNSET)
+
         override_freeze = d.pop("override_freeze", UNSET)
 
         _release_at = d.pop("release_at", UNSET)
@@ -426,6 +434,7 @@ class SourceRefDeployRequest:
             canary=canary,
             rollback_on_5xx=rollback_on_5xx,
             mcp_task_migration_override=mcp_task_migration_override,
+            accept_migration_risks=accept_migration_risks,
             override_freeze=override_freeze,
             release_at=release_at,
             release_notify=release_notify,

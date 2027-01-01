@@ -66,3 +66,23 @@ func deploymentSmokeResponseID(ctx context.Context) string {
 	evidence, _ := ctx.Value(deploymentSmokeResponseKey{}).(deploymentSmokeResponse)
 	return evidence.deploymentID
 }
+
+// expectRuleAnswer marks what an authorized smoke is answered from here on as
+// the answer of one of the app's own rules, so the verifier does not take a
+// redirect or a JWT rule for an unreachable app (ADR-20261225110748).
+func expectRuleAnswer(headers http.Header, deploymentID, token string) {
+	headers.Set(apihostingreceipt.GatewayAnswerHeader, apihostingreceipt.GatewayAnswerProof(deploymentID, token))
+}
+
+// endRuleAnswer: the app's rules let the request through, so a later answer
+// that is not the app's own is the platform's.
+func endRuleAnswer(headers http.Header) { headers.Del(apihostingreceipt.GatewayAnswerHeader) }
+
+// keepRuleAnswer drops the mark when a gate failed instead of deciding: only
+// maintenance is a 5xx that the owner asked for.
+func keepRuleAnswer(headers http.Header, code int) {
+	reason := headers.Get(api.ErrorCodeHeader)
+	if code >= http.StatusInternalServerError && reason != api.CodeAppMaintenance && reason != api.CodeEdgeRuleMaintenance {
+		endRuleAnswer(headers)
+	}
+}

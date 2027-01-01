@@ -57,14 +57,16 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # build-essential: native npm and pip packages. python3-pip and python3-venv:
 # agents install packages; the PEP 668 marker is removed so pip installs as in
 # other sandboxes. sudo: app's passwordless root (§10). The rest are the tools
-# agents reach for in a shell.
+# agents reach for in a shell. openssh-server: `gregale sandbox session ssh`
+# starts it as app, on loopback (ADR-20261230150000); the host keys its package
+# makes would be the same in every sandbox, so they go.
 RUN apt-get update && \
     apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
       bash build-essential ca-certificates curl file git jq less lsof \
-      openssh-client procps python3 python3-dev python3-pip python3-venv \
-      ripgrep sudo tzdata unzip wget xz-utils zip && \
-    rm -f /usr/lib/python3*/EXTERNALLY-MANAGED && \
+      openssh-client openssh-server procps python3 python3-dev python3-pip python3-venv \
+      ripgrep rsync sudo tzdata unzip wget xz-utils zip && \
+    rm -f /usr/lib/python3*/EXTERNALLY-MANAGED /etc/ssh/ssh_host_* && \
     ln -sf /usr/bin/python3 /usr/local/bin/python && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 

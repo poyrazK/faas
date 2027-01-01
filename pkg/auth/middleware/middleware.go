@@ -671,8 +671,7 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 			}
 			noteAccount(r, acct.ID)
 			if !acct.Active() {
-				api.WriteProblem(w, api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
-					"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL))
+				api.WriteProblem(w, m.inactiveProblem(r, acct))
 				return
 			}
 			if token.AccountID != acct.ID || token.TenantID == "" || len(token.Scopes) == 0 {
@@ -744,8 +743,7 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 				}
 				if !acct.Active() {
 					if !inactiveCallerMayReach(r, acct) {
-						api.WriteProblem(w, api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
-							"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL))
+						api.WriteProblem(w, m.inactiveProblem(r, acct))
 						return
 					}
 				}
@@ -789,8 +787,7 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 					}
 					if !acct.Active() {
 						if !inactiveCallerMayReach(r, acct) {
-							api.WriteProblem(w, api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
-								"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL))
+							api.WriteProblem(w, m.inactiveProblem(r, acct))
 							return
 						}
 					}
@@ -866,8 +863,7 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 						noteAccount(r, acct.ID)
 						if !acct.Active() {
 							if !inactiveCallerMayReach(r, acct) {
-								api.WriteProblem(w, api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
-									"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL))
+								api.WriteProblem(w, m.inactiveProblem(r, acct))
 								return
 							}
 						}
@@ -1411,6 +1407,51 @@ func appAddressedPattern(pattern string) bool {
 func SuspendedProblem() *api.Problem {
 	return api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
 		"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL)
+}
+
+// QuotaSuspensionReader reports a suspension that is only the plan's monthly
+// quota stop (state.PgStore.QuotaSuspended).
+type QuotaSuspensionReader interface {
+	QuotaSuspended(ctx context.Context, id string) (bool, error)
+}
+
+// QuotaStoppedProblem is the 402 an account gets while the month's quota stop
+// holds it: the Free compute allowance, or an egress allowance its plan does
+// not bill. Nothing is owed, so it does not ask the caller to resolve billing.
+// The code stays billing_past_due, which clients already handle as "this
+// account cannot run workloads now".
+func QuotaStoppedProblem() *api.Problem {
+	return api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
+		"Plan allowance used up",
+		"This account used up what its plan includes for this month. It starts again next month, or now on a larger plan: "+wire.DashboardBillingURL)
+}
+
+// QuotaStopProblemFor is QuotaStoppedProblem when acct is held by the month's
+// quota stop and nothing else, and nil otherwise: an abuse hold, a payment or
+// operator suspension, or a store that cannot say which stop it is.
+func QuotaStopProblemFor(ctx context.Context, store any, acct state.Account) *api.Problem {
+	if acct.Status != state.AccountSuspended || acct.AbuseHeld() {
+		return nil
+	}
+	reader, ok := store.(QuotaSuspensionReader)
+	if !ok {
+		return nil
+	}
+	// A failed read answers as no quota stop: the caller keeps the general
+	// suspension answer, which is still a correct refusal.
+	if quota, _ := reader.QuotaSuspended(ctx, acct.ID); !quota {
+		return nil
+	}
+	return QuotaStoppedProblem()
+}
+
+// inactiveProblem is the 402 for an account that may not reach a route. A
+// monthly quota stop reads as one; every other stop keeps the billing wording.
+func (m *Middleware) inactiveProblem(r *http.Request, acct state.Account) *api.Problem {
+	if p := QuotaStopProblemFor(r.Context(), m.Authn, acct); p != nil {
+		return p
+	}
+	return SuspendedProblem()
 }
 
 func isBillingRecoveryRoute(method, path string) bool {
@@ -2018,7 +2059,7 @@ var appBoundCredentialDeniedExact = map[string]bool{
 
 var appBoundCredentialDeniedAreas = map[string]bool{
 	"log-drains": true, "mirrors": true, "webhooks": true,
-	"consumers": true, "ai-access-tokens": true, "issue-ingest-tokens": true,
+	"consumers": true, "ai-access-tokens": true, "issue-ingest-tokens": true, "issue-browser-keys": true,
 	"debug": true, "crash-snapshots": true, "forks": true,
 }
 
@@ -2315,8 +2356,7 @@ func (m *Middleware) serveAPIKey(w http.ResponseWriter, r *http.Request, acct st
 	noteAccount(r, acct.ID)
 	if !acct.Active() {
 		if !inactiveCallerMayReach(r, acct) {
-			api.WriteProblem(w, api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
-				"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL))
+			api.WriteProblem(w, m.inactiveProblem(r, acct))
 			return
 		}
 	}

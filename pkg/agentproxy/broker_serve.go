@@ -49,8 +49,13 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	}
 
 	// A connection counts as let out only once something was reached.
+	// last is where the latest direct dial went.
+	local := rec.Egress
+	tracked := rec.conn
+	var last atomic.Pointer[reached]
+	last.Store(&reached{dst: dst, local: local})
 	traffic := &brokerTraffic{open: func() *TrafficConn {
-		return p.Traffic.Open(reg, host, dst, func() (up, down int64, ok bool) {
+		return p.Traffic.Open(reg, host, last.Load().dst, func() (up, down int64, ok bool) {
 			return counted.read.Load(), counted.written.Load(), true
 		})
 	}}
@@ -73,7 +78,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		MaxConnsPerHost: api.AgentEgressBrokerUpstreamConnsMax,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			if reg.Upstream != nil {
-				c, o, status := p.dialUpstream(ctx, rec.Egress, reg.Upstream, net.JoinHostPort(host, strconv.Itoa(int(dst.Port()))))
+				c, o, status := p.dialUpstream(ctx, local, reg.Upstream, net.JoinHostPort(host, strconv.Itoa(int(dst.Port()))))
 				proxyStatus.Store(int64(status))
 				if o != "" {
 					outcome.Store(o)
@@ -86,14 +91,15 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			}
 			dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			c, err := p.dialDirect(dialCtx, reg, rec.Egress, dst)
+			to, err := p.dialNamed(dialCtx, reg, tracked, host, local, dst)
 			if err != nil {
 				outcome.Store(OutcomeUpstream)
 			} else {
+				last.Store(&to)
 				outcome.Store(OutcomeAccepted)
 				traffic.reached()
 			}
-			return c, err
+			return to.conn, err
 		},
 	}
 	defer transport.CloseIdleConnections()
@@ -183,6 +189,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	}
 	_ = srv.Close()
 	rec.traffic = traffic.close()
+	rec.Dest, rec.Egress = last.Load().dst, last.Load().local
 	if rec.traffic == nil && forwardFailed.Load() && outcome.Load() == OutcomeAccepted {
 		// No dial to the host failed: the forward's service did not answer.
 		p.Traffic.End(reg, host, dst, OutcomeUpstream)

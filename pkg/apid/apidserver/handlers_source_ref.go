@@ -534,6 +534,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		RollbackOn5xx:            rollout.RollbackOn5xx,
 		DisableStartupCPUBoost:   rollout.DisableStartupCPUBoost,
 		MCPTaskMigrationOverride: rollout.MCPTaskMigrationOverride,
+		AcceptMigrationRisks:     req.AcceptMigrationRisks,
 		CanaryPreset:             rollout.CanaryPreset,
 		CanaryStep:               rollout.CanaryStep,
 		CanaryTotalSteps:         rollout.CanaryTotalSteps,

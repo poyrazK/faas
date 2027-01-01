@@ -57,8 +57,14 @@ func bucketSyncPullReadError(err error) error {
 }
 
 func bucketSyncPullPartsUnavailable(err error) bool {
+	return bucketDownloadPlanUnavailable(err) || objectStorageUnsupported(err)
+}
+
+// objectStorageUnsupported reports an operation the bucket's storage service
+// does not offer.
+func objectStorageUnsupported(err error) bool {
 	var problem *api.APIError
-	return bucketDownloadPlanUnavailable(err) || errors.As(err, &problem) && problem.Problem.Code == "object_storage_unsupported"
+	return errors.As(err, &problem) && problem.Problem.Code == "object_storage_unsupported"
 }
 
 func planBucketSyncPullParts(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, entry bucketSyncEntry, progress *bucketSyncFileProgress) (bucketDownloadPlan, string, error) {

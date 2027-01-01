@@ -13153,10 +13153,41 @@ WITH expired AS (
  ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
 )
 DELETE FROM issue_events e USING expired x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueCountRecentBrowserEvents :one
+SELECT count(*) FROM issue_events WHERE app_id = sqlc.arg(app_id) AND browser AND received_at >= sqlc.arg(since);
+-- name: IssueEvictOldestBrowserEvents :execrows
+-- Browser events make room for each other at their share of the cap, so a
+-- noisy page never pushes out what the server side reported.
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=sqlc.arg(app_id) AND e.browser
+ ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueCountActiveBrowser :one
+-- Grouping version 6 is browser-v1; only browser events use it.
+SELECT count(*) FROM app_issues i WHERE i.app_id = sqlc.arg(app_id) AND i.grouping_version = 6
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id));
+-- name: IssueCountBrowserKeys :one
+SELECT count(*) FROM issue_browser_keys WHERE app_id=sqlc.arg(app_id) AND revoked_at IS NULL;
+-- name: IssueInsertBrowserKey :one
+INSERT INTO issue_browser_keys(app_id,environment,name,public_key,allowed_origins)
+VALUES(sqlc.arg(app_id),sqlc.arg(environment),sqlc.arg(name),sqlc.arg(public_key),sqlc.arg(allowed_origins)) RETURNING *;
+-- name: IssueListBrowserKeys :many
+SELECT * FROM issue_browser_keys WHERE app_id=sqlc.arg(app_id) AND revoked_at IS NULL ORDER BY created_at DESC, id;
+-- name: IssueRevokeBrowserKey :execrows
+UPDATE issue_browser_keys SET revoked_at=now() WHERE app_id=sqlc.arg(app_id) AND id=sqlc.arg(id) AND revoked_at IS NULL;
+-- name: IssueFindBrowserKey :one
+SELECT k.* FROM issue_browser_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.public_key=sqlc.arg(public_key) AND k.revoked_at IS NULL AND a.status <> 'deleted';
+-- name: IssueTouchBrowserKey :exec
+-- Written at most once a minute, so a busy page does not rewrite the row.
+UPDATE issue_browser_keys SET last_used_at=sqlc.arg(now)::timestamptz
+WHERE id=sqlc.arg(id) AND (last_used_at IS NULL OR last_used_at < sqlc.arg(now)::timestamptz - interval '1 minute');
 -- name: IssueCreateEventUsage :exec
 INSERT INTO issue_event_usage(app_id) VALUES(sqlc.arg(app_id)) ON CONFLICT (app_id) DO NOTHING;
 -- name: IssueLockEventUsage :one
-SELECT retained_count, initialized FROM issue_event_usage WHERE app_id=sqlc.arg(app_id) FOR UPDATE;
+SELECT retained_count, initialized, browser_count FROM issue_event_usage WHERE app_id=sqlc.arg(app_id) FOR UPDATE;
 -- name: IssueInitializeEventUsage :exec
 UPDATE issue_event_usage SET retained_count=sqlc.arg(retained_count), initialized=true
 WHERE app_id=sqlc.arg(app_id) AND NOT initialized;
@@ -13169,9 +13200,13 @@ WHERE app_id=sqlc.arg(app_id) AND (payload->>'request_id')=sqlc.arg(request_id):
 ORDER BY received_at LIMIT 1;
 -- name: IssueFindEvent :one
 SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id) AND event_id=sqlc.arg(event_id);
+-- name: IssueFindBrowserEvent :one
+-- A page retries an event without naming a deployment, so the retry may
+-- resolve to a newer one.
+SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND event_id=sqlc.arg(event_id) AND browser ORDER BY received_at LIMIT 1;
 -- name: IssueInsertEvent :exec
-INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest)
-VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(event_id),sqlc.arg(issue_id),sqlc.narg(original_issue_id),sqlc.arg(payload_hash),sqlc.arg(payload),sqlc.arg(occurred_at),sqlc.arg(received_at),sqlc.arg(received_at),sqlc.narg(consumer_id),sqlc.narg(tenant_id),sqlc.arg(occurrence_count),2,true,sqlc.arg(http_time_buckets),CASE WHEN sqlc.narg(tenant_id)::uuid IS NOT NULL THEN sqlc.narg(subject_digest)::bytea END);
+INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest,browser)
+VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(event_id),sqlc.arg(issue_id),sqlc.narg(original_issue_id),sqlc.arg(payload_hash),sqlc.arg(payload),sqlc.arg(occurred_at),sqlc.arg(received_at),sqlc.arg(received_at),sqlc.narg(consumer_id),sqlc.narg(tenant_id),sqlc.arg(occurrence_count),2,true,sqlc.arg(http_time_buckets),CASE WHEN sqlc.narg(tenant_id)::uuid IS NOT NULL THEN sqlc.narg(subject_digest)::bytea END,sqlc.arg(browser));
 -- name: IssueObserve :one
 UPDATE app_issues SET event_count=event_count+sqlc.arg(occurrence_count)::bigint,first_seen_at=LEAST(first_seen_at,sqlc.arg(occurred_at)),last_seen_at=GREATEST(last_seen_at,COALESCE(sqlc.narg(last_occurred_at)::timestamptz,sqlc.arg(occurred_at))),
 state=CASE WHEN sqlc.arg(regressed)::boolean THEN 'open' ELSE state END,
@@ -17613,6 +17648,8 @@ AND (task.occurrence_id IS NULL OR NOT EXISTS (SELECT 1 FROM schedule_occurrence
 WITH candidate AS (
  SELECT task.id FROM app_tasks task JOIN apps app ON app.id=task.app_id
  WHERE task.status='queued' AND task.cancel_requested_at IS NULL
+ -- schedd's reserved release worker claims only what holds up a deploy.
+ AND (NOT sqlc.arg(release_only)::boolean OR task.kind IN ('release','schema'))
  AND EXISTS(SELECT 1 FROM project_migration_task_admission admission WHERE admission.id=task.id)
  AND NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   JOIN project_environment_promotion_health h ON h.promotion_id=p.id WHERE m.task_id=task.id
@@ -22356,7 +22393,8 @@ WHERE t.definition->'workflow'->'trigger'->>'source' = sqlc.arg(source)::text LI
 -- name: ListAgentTriggerScheduleCandidates :many
 SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
        jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
-FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+FROM (SELECT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active'
+      UNION SELECT v.app_id FROM agent_team_versions v) managed
 JOIN apps a ON a.id = managed.app_id
 JOIN app_resource_accounts ac ON ac.app_id = a.id
 CROSS JOIN LATERAL app_agent_triggers(a.id) t
@@ -22473,7 +22511,7 @@ SELECT * FROM workflow_schedule_cursors WHERE app_id = $1 ORDER BY workflow_name
 -- An app's own workflows and its agents' triggers are admitted from different
 -- deployments, so each prunes only its own cursors.
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = sqlc.arg(app_id)
-AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text) = sqlc.arg(agent_triggers)::boolean
+AND (c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])) = sqlc.arg(agent_triggers)::boolean
 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(sqlc.arg(workflows)::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
@@ -22487,7 +22525,7 @@ AND NOT EXISTS (
 -- (ADR-20261225110748).
 DELETE FROM workflow_schedule_cursors c
 USING apps a
-WHERE a.id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text)
+WHERE a.id = c.app_id AND c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])
   AND c.last_evaluated_at < sqlc.arg(idle_before)::timestamptz
   AND app_released_deployment(a.id, 'default') IS NOT NULL
   AND NOT EXISTS (
@@ -22496,6 +22534,14 @@ WHERE a.id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::t
        AND g.name = split_part(c.workflow_name, '.', 3)
       JOIN agent_versions v ON v.agent_id = g.id AND v.version = (d.agents->>g.name)::integer
       CROSS JOIN LATERAL jsonb_array_elements(v.triggers) t(definition)
+      WHERE d.id = app_released_deployment(a.id, 'default')
+        AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      JOIN agent_team_versions v ON v.app_id = a.id AND v.name = split_part(c.workflow_name, '.', 3)
+       AND v.version = (d.agent_teams->>v.name)::integer
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(v.definition->'triggers', '[]'::jsonb)) t(definition)
       WHERE d.id = app_released_deployment(a.id, 'default')
         AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
   );
@@ -22509,7 +22555,7 @@ WHERE a.id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::t
 -- runs a pass a minute, and half a minute between moves makes that one write.
 UPDATE workflow_schedule_cursors c SET schedule_since = sqlc.arg(now)::timestamptz
 FROM app_resource_accounts ac
-WHERE ac.app_id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text)
+WHERE ac.app_id = c.app_id AND c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])
   AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
   AND c.schedule_since < sqlc.arg(now)::timestamptz - interval '30 seconds';
 
@@ -24198,10 +24244,10 @@ INSERT INTO alert_historical_rollback_claims(deployment_id,fire_id)
 
 -- name: InsertCustomerAlertRule :one
 INSERT INTO alert_rules(account_id,app_id,name,enabled,metric,comparison,threshold,window_spec,failure_source,event_subscription_id,
- edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,agent_name,observation_started_at)
+ edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,agent_name,agent_score_name,observation_started_at)
 VALUES(sqlc.arg(account_id),sqlc.narg(app_id),sqlc.arg(name),sqlc.arg(enabled),sqlc.arg(metric),sqlc.arg(comparison),
  sqlc.arg(threshold),sqlc.arg(window_spec),sqlc.narg(failure_source),sqlc.narg(event_subscription_id),sqlc.narg(edge_rule_id),sqlc.arg(action),sqlc.arg(webhook_url),
- sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid,sqlc.narg(agent_name)::text,CASE WHEN sqlc.arg(observation_enabled)::boolean THEN now() END)
+ sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid,sqlc.narg(agent_name)::text,sqlc.narg(agent_score_name)::text,CASE WHEN sqlc.arg(observation_enabled)::boolean THEN now() END)
 RETURNING *;
 
 -- name: LockCustomerAlertRule :one
@@ -24221,6 +24267,7 @@ UPDATE alert_rules SET mcp_min_calls=coalesce(sqlc.narg(mcp_min_calls)::integer,
  job_name=CASE WHEN sqlc.narg(job_name)::text IS NULL THEN job_name ELSE nullif(sqlc.narg(job_name)::text,'') END,
  cron_id=CASE WHEN sqlc.narg(cron_id)::text IS NULL THEN cron_id ELSE nullif(sqlc.narg(cron_id)::text,'')::uuid END,
  agent_name=CASE WHEN sqlc.narg(agent_name)::text IS NULL THEN agent_name ELSE nullif(sqlc.narg(agent_name)::text,'') END,
+ agent_score_name=CASE WHEN sqlc.narg(agent_score_name)::text IS NULL THEN agent_score_name ELSE nullif(sqlc.narg(agent_score_name)::text,'') END,
  state=CASE WHEN observe_only <> sqlc.arg(observe_only)::boolean THEN 'ok' ELSE state END,
  observe_only=sqlc.arg(observe_only),observation_enabled=sqlc.arg(observation_enabled),
  observation_started_at=sqlc.narg(observation_started_at)::timestamptz,
@@ -30954,7 +31001,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE database_id = sqlc.arg(database_id);
 
 -- name: ListDatabaseVMsByState :many
@@ -30963,7 +31011,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE state = ANY(sqlc.arg(states)::text[]) ORDER BY database_id;
 
 -- name: InsertDatabaseVM :execrows
@@ -31039,6 +31088,15 @@ SELECT meter, started_at, ended_at, rate FROM database_usage
 WHERE database_id = sqlc.arg(database_id) AND started_at < sqlc.arg(window_to)
   AND (ended_at IS NULL OR ended_at > sqlc.arg(window_from));
 
+-- name: DatabaseComputeIntervals :many
+-- The compute intervals that touch [from, to], oldest first. An interval
+-- ending exactly at from is included: a resize closes one and opens the next
+-- at the same instant, and the pair is one run.
+SELECT started_at, ended_at, rate FROM database_usage
+WHERE database_id = sqlc.arg(database_id) AND meter = 'compute' AND started_at <= sqlc.arg(window_to)
+  AND (ended_at IS NULL OR ended_at >= sqlc.arg(window_from))
+ORDER BY started_at, ended_at NULLS LAST;
+
 -- name: DatabaseHasUsage :one
 SELECT EXISTS (SELECT 1 FROM database_usage WHERE database_id = sqlc.arg(database_id));
 
@@ -31104,6 +31162,10 @@ WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
 
 -- name: SetDatabaseVMComputeQuota :execrows
 UPDATE database_vms SET compute_quota_unit_seconds = sqlc.narg(compute_quota_unit_seconds)
+WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
+
+-- name: SetDatabaseVMIdleTimeout :execrows
+UPDATE database_vms SET idle_timeout_seconds = sqlc.narg(idle_timeout_seconds)
 WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
 
 -- name: TransitionDatabaseVM :execrows

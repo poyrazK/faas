@@ -54,7 +54,7 @@ func TestCDPlatformRollsEveryDeclaredComputeTarget(t *testing.T) {
 		"needs: [control, compute-prepare, compute-prepare-compat, plan]",
 		"node: ${{ matrix.target.node }}",
 		"ssh_host: ${{ matrix.target.ssh_host }}",
-		"needs: [control, compute-prepare, compute-prepare-compat, compute, plan]",
+		"needs: [control, compute-prepare, compute-prepare-compat, compute, database, plan]",
 	} {
 		if !strings.Contains(workflow, required) {
 			t.Fatalf("platform workflow is missing fleet-matrix contract %q", required)
@@ -155,7 +155,7 @@ func TestCDPlatformControlSuccessThenComputeFailureIsVisible(t *testing.T) {
 	workflow := string(body)
 	for _, required := range []string{
 		"if: always()",
-		"needs: [control, compute-prepare, compute-prepare-compat, compute, plan]",
+		"needs: [control, compute-prepare, compute-prepare-compat, compute, database, plan]",
 		"PLAN_RESULT: ${{ needs.plan.result }}",
 		"CONTROL_RESULT: ${{ needs.control.result }}",
 		"COMPUTE_PREPARE_RESULT: ${{ needs.compute-prepare.result }}",
@@ -164,7 +164,7 @@ func TestCDPlatformControlSuccessThenComputeFailureIsVisible(t *testing.T) {
 		"COMPUTE_ROLLOUT_MODE: ${{ inputs.compute_rollout_mode }}",
 		`if [[ "$CONTROL_RESULT" == "success" || ( "$SKIP_CONTROL_STAGE" == "true" && "$CONTROL_RESULT" == "skipped" ) ]]; then control_ok=true; fi`,
 		`if [[ "$PLAN_RESULT" != "success" || "$control_ok" != "true" || "$prepare_ok" != "true" || "$COMPUTE_RESULT" != "success" ]]; then`,
-		`if [[ "$PLAN_RESULT" != "success" || "$control_ok" != "true" || "$prepare_ok" != "true" || "$COMPUTE_RESULT" != "success" || "$gate_exit" -ne 0 ]]; then`,
+		`if [[ "$PLAN_RESULT" != "success" || "$control_ok" != "true" || "$prepare_ok" != "true" || "$COMPUTE_RESULT" != "success" || "$DATABASE_RESULT" != "success" || "$gate_exit" -ne 0 ]]; then`,
 		"active-node-gate=${gate_exit}",
 	} {
 		if !strings.Contains(workflow, required) {

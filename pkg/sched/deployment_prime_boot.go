@@ -71,8 +71,14 @@ func (e *Engine) prepareDeploymentPrimeBoot(ctx context.Context, app state.App, 
 	if err != nil {
 		return result, fmt.Errorf("sched: prime: %w", err)
 	}
+	volumes, err := e.deploymentVolumes(ctx, dep.ID)
+	if err != nil {
+		result.RejectionReason = "prime_volumes_unavailable"
+		return result, err
+	}
 	app = app.WithAPISandboxEgress()
 	spec := AppSpec{
+		Volumes: volumes,
 		BaseKey: pinnedBase, LayerKey: primeLayer,
 		VCPUCount: int32(appVCPUs(app)), MemSizeMiB: int32(app.RAMMB), CPUMillicores: int32(appCPUMillicores(app)),
 		CPUWeight: appCPUWeight(app), CPUUncapped: true,

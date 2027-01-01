@@ -32,6 +32,7 @@ const (
 type sandboxExecRequest struct {
 	Command        []string                  `json:"cmd"`
 	Workdir        string                    `json:"workdir,omitempty"`
+	RunAs          string                    `json:"run_as,omitempty"`
 	Background     bool                      `json:"background,omitempty"`
 	IdempotencyKey string                    `json:"idempotency_key,omitempty"`
 	TimeoutMillis  int64                     `json:"timeout_ms"`
@@ -61,7 +62,7 @@ func cmdSandboxSessionExec(args []string) int {
 	defer stop()
 	open := openSandboxSessionResuming
 	if req.NoResume {
-		open = openSandboxCommandSession
+		open = openSandboxSessionNoResume
 	}
 	session, err := open(ctx, client, id)
 	if err != nil {

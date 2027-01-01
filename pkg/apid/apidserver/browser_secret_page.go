@@ -2,14 +2,18 @@ package apidserver
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/outbound"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // renderSecretEntryPage shows the one-time secret form (ADR-20261026174727).
@@ -45,7 +49,7 @@ func (h *cliAuthHandlers) renderSecretEntryPage(w http.ResponseWriter, r *http.R
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: middleware.CookieNameAuthenticated, Value: csrf, Path: "/", HttpOnly: true, Secure: h.domain != "", SameSite: http.SameSiteLaxMode, MaxAge: int(secretEntryTTL.Seconds())})
-	h.renderSecretEntry(w, r, map[string]any{"Ticket": r.URL.Query().Get("secret"), "CSRFToken": csrf, "Account": acct.Email, "AccountID": acct.ID, "App": ticket.App, "AppID": ticket.AppID, "Key": ticket.Key, "Scope": ticket.Scope, "Reason": ticket.Reason, "ExpiresAt": ticket.ExpiresAt, "RequestedBy": h.secretEntryRequester(r, ticket)})
+	h.renderSecretEntry(w, r, map[string]any{"Ticket": r.URL.Query().Get("secret"), "CSRFToken": csrf, "Account": acct.Email, "AccountID": acct.ID, "App": ticket.App, "AppID": ticket.AppID, "Key": ticket.Key, "Scope": ticket.Scope, "Integration": ticket.IntegrationID, "Reason": ticket.Reason, "ExpiresAt": ticket.ExpiresAt, "RequestedBy": h.secretEntryRequester(r, ticket)})
 }
 
 // secretEntryRequester describes the credential that asked for the entry:
@@ -95,7 +99,7 @@ func (h *cliAuthHandlers) postSecretEntryPage(w http.ResponseWriter, r *http.Req
 		h.renderSecretEntry(w, r, map[string]any{"Error": "Enter a value. Reload the request link to try again."})
 		return
 	}
-	if _, prob := h.srv.setAppSecret(granted, owner, app, ticket.Scope, ticket.Key, api.PutAppSecretRequest{Value: value}); prob != nil {
+	if prob := h.srv.saveSecretEntry(granted, owner, app, ticket, value); prob != nil {
 		status := prob.Status
 		if status < http.StatusBadRequest {
 			status = http.StatusBadRequest
@@ -108,8 +112,37 @@ func (h *cliAuthHandlers) postSecretEntryPage(w http.ResponseWriter, r *http.Req
 	if err := h.srv.store.ClaimCliAuthCode(r.Context(), hash, acct.ID); err != nil {
 		h.log.Warn("secret entry: request not consumed after save", "app_id", app.ID, "err", err)
 	}
-	h.srv.audit.Emit(r.Context(), "secret.entry_completed", &acct.ID, map[string]any{"app_id": app.ID, "name": ticket.Key, "scope": ticket.Scope})
-	h.renderSecretEntry(w, r, map[string]any{"Saved": true, "App": ticket.App, "Key": ticket.Key, "Scope": ticket.Scope})
+	h.srv.audit.Emit(r.Context(), "secret.entry_completed", &acct.ID, map[string]any{"app_id": app.ID, "name": ticket.Key, "scope": ticket.Scope, "integration_id": ticket.IntegrationID})
+	h.renderSecretEntry(w, r, map[string]any{"Saved": true, "Integration": ticket.IntegrationID, "App": ticket.App, "Key": ticket.Key, "Scope": ticket.Scope})
+}
+
+// saveSecretEntry stores the value where the ticket says.
+func (s *server) saveSecretEntry(r *http.Request, owner state.Account, app state.App, ticket secretEntryTicket, value string) *api.Problem {
+	if ticket.IntegrationID == "" {
+		_, problem := s.setAppSecret(r, owner, app, ticket.Scope, ticket.Key, api.PutAppSecretRequest{Value: value})
+		return problem
+	}
+	value = strings.TrimSpace(value) // a pasted key often ends with a line break
+	if !outbound.ValidManagedAuthorization(value) {
+		return api.ErrValidation("this is not a key.")
+	}
+	unavailable := api.NewProblem(http.StatusServiceUnavailable, "outbound_credential_unavailable", http.StatusText(http.StatusServiceUnavailable), "the key could not be saved.")
+	store, ok := s.store.(state.OutboundBindingStore)
+	if !ok {
+		return unavailable
+	}
+	sealed, err := sealManagedAuthorization(value)
+	if err == nil {
+		err = store.SetOutboundCredential(r.Context(), owner.ID, ticket.IntegrationID, sealed)
+	}
+	if errors.Is(err, state.ErrNotFound) {
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "the AI integration is gone.")
+	}
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "secret entry: integration key not saved", "integration_id", ticket.IntegrationID, "err", err)
+		return unavailable
+	}
+	return nil
 }
 
 func (h *cliAuthHandlers) renderSecretEntry(w http.ResponseWriter, r *http.Request, data map[string]any) {

@@ -118,7 +118,7 @@ func registerSandboxSessionTools(s *mcp.Server, m *management) {
 	}
 	registerTool(s, m, publishSandboxToolTool, "Publish a sandbox session's disk as the next version of a tool. Each call runs the entrypoint or command with its input as JSON on stdin; it must print one JSON object. A clean session boots from that disk and runs each example; the version is ready once they all succeed. Read it with gregale_describe_sandbox_tool, which shows why an example failed. Nothing runs between calls.", false, m.publishSandboxTool)
 	registerTool(s, m, callSandboxToolTool, "Call a sandbox tool with one JSON input: it runs once in a fresh session from the version's ready checkpoint, billed to the tool's owner. Waits up to 20 s; a longer call answers done=false, to read with gregale_get_sandbox_tool_call. A tool error (non-zero exit, bad result) is an error result.", false, m.callSandboxTool)
-	registerTool(s, m, deleteSandboxToolTool, "Delete one of this account's sandbox tools with all its versions and grants, or with version only that version. It cannot be undone: later calls fail, queued calls fail, and calls already running finish. Call first with confirm=false: it deletes nothing and returns the versions, who may call the tool, its active calls and the version default calls would then run. Show that to the user, then call again with confirm=true. If the connection asks approval for deletes, follow recovery and repeat the call unchanged.", false, m.deleteSandboxTool)
+	registerTool(s, m, deleteSandboxToolTool, "Delete one version of one of this account's sandbox tools, or with all_versions=true the tool with every version and grant. It cannot be undone. A call whose command has started finishes; every other active call fails, and so do later ones. Call first without confirm: it deletes nothing and returns the versions with their states, who may call the tool, its active calls, the version default calls would then run, and a confirm value. Show that to the user, then repeat the call with that value; it is refused when versions or grants changed meanwhile. If the connection asks approval for deletes, follow recovery and repeat the call unchanged.", false, m.deleteSandboxTool)
 	if m.toolListed(callSandboxToolTool) {
 		m.sandboxToolList.call = toolHandler(m, callSandboxToolTool, false, m.callSandboxTool)
 		s.AddReceivingMiddleware(m.sandboxToolListMiddleware(s))
@@ -308,10 +308,17 @@ type sandboxToolList struct {
 }
 
 // sandboxToolListed is one tool listed under its own name, with the
-// version its schema came from.
+// version its schema came from. id is the tool's, or for a granted tool the
+// grant's: a tool deleted and published again under its name is another one
+// at the same version.
 type sandboxToolListed struct {
+	id      string
 	version int
 	tool    *mcp.Tool
+}
+
+func (t sandboxToolListed) same(id string, version int) bool {
+	return t.id == id && t.version == version
 }
 
 func (l *sandboxToolList) stale() {
@@ -381,7 +388,7 @@ func (m *management) refreshSandboxToolList(ctx context.Context, s *mcp.Server) 
 	defer l.mu.Unlock()
 	var removed []string
 	for name, old := range l.listed {
-		if now, ok := want[name]; !ok || now.version != old.version {
+		if now, ok := want[name]; !ok || !old.same(now.id, now.version) {
 			removed = append(removed, name)
 		}
 	}
@@ -393,7 +400,7 @@ func (m *management) refreshSandboxToolList(ctx context.Context, s *mcp.Server) 
 		delete(m.catalog.extra, name)
 	}
 	for name, t := range want {
-		if old, ok := l.listed[name]; ok && old.version == t.version {
+		if old, ok := l.listed[name]; ok && old.same(t.id, t.version) {
 			continue
 		}
 		s.AddTool(t.tool, m.sandboxToolHandler(name))
@@ -431,23 +438,23 @@ func (m *management) callableSandboxTools(ctx context.Context) (map[string]sandb
 	}
 	l.mu.Unlock()
 	want := map[string]sandboxToolListed{}
-	add := func(name string, n int, describe func() (api.SandboxToolVersion, bool)) {
+	add := func(name, id string, n int, describe func() (api.SandboxToolVersion, bool)) {
 		if len(want) >= api.SandboxToolMCPListedMax || m.toolNames[name] || len(name) > 128 {
 			return
 		}
-		if t, ok := known[name]; ok && t.version == n {
+		if t, ok := known[name]; ok && t.same(id, n) {
 			want[name] = t
 			return
 		}
 		if v, ok := describe(); ok {
-			want[name] = sandboxToolListed{version: n, tool: sandboxToolDefinition(name, v)}
+			want[name] = sandboxToolListed{id: id, version: n, tool: sandboxToolDefinition(name, v)}
 		}
 	}
 	for _, t := range own.Tools {
 		if t.LatestN == 0 {
 			continue
 		}
-		add(t.Name, t.LatestN, func() (api.SandboxToolVersion, bool) {
+		add(t.Name, t.ID, t.LatestN, func() (api.SandboxToolVersion, bool) {
 			v, err := m.client.GetSandboxToolVersion(ctx, t.Name, t.LatestN)
 			return v, err == nil
 		})
@@ -460,7 +467,7 @@ func (m *management) callableSandboxTools(ctx context.Context) (map[string]sandb
 		if t.Version == 0 {
 			continue
 		}
-		add(t.Name, t.Version, func() (api.SandboxToolVersion, bool) {
+		add(t.Name, t.GrantID, t.Version, func() (api.SandboxToolVersion, bool) {
 			return api.SandboxToolVersion{N: t.Version, Description: t.Description, InputSchema: t.InputSchema,
 				OutputSchema: t.OutputSchema, PriceMillicents: t.PriceMillicents}, true
 		})

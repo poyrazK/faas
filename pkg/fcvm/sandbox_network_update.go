@@ -421,8 +421,12 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	// The gateway takes the new broker before any flow is cut: a guest that
 	// reconnects at once must not reach the old one, which still swaps in
 	// the old values.
-	if credsChanged && registered {
-		if broker != nil {
+	//
+	// It also stops falling back to IPv4 before new rules apply: a fallback
+	// reaches an address the rules never saw.
+	openWeb := agentEgressOpenWeb(network, u.EgressAllow, u.EgressDeny)
+	if closing := reg.openWeb && !openWeb; (credsChanged || closing) && registered {
+		if credsChanged && broker != nil {
 			// The record stops saying adoptable before the gateway holds the
 			// broker: a successor after a crash in between would register
 			// the session without it.
@@ -433,10 +437,13 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 				return err
 			}
 		}
-		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker, reg.egress); err != nil {
+		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker, reg.egress, reg.openWeb && openWeb); err != nil {
+			if !credsChanged {
+				return fmt.Errorf("fcvm: register the new egress rules: %w", err)
+			}
 			return fmt.Errorf("%w: register the new broker: %w", ErrCredentialBrokerUnsupported, err)
 		}
-		if broker == nil {
+		if credsChanged && broker == nil {
 			m.mu.Lock()
 			inst.agentEgressSecretHeld = false
 			m.mu.Unlock()
@@ -495,6 +502,15 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 				return fmt.Errorf("fcvm: cut flows to %s for %s: %w", c.prefix, instance, err)
 			}
 		}
+	}
+	if openWeb && !reg.openWeb {
+		// The rules are gone: the next renewal says so.
+		m.mu.Lock()
+		if held, ok := m.agentEgress.registered[addr]; ok && held.instance == instance {
+			held.openWeb = true
+			m.agentEgress.registered[addr] = held
+		}
+		m.mu.Unlock()
 	}
 	if credsChanged && creds != nil {
 		dialer, ok := m.vmm.(SandboxDialer)

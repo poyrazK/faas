@@ -7472,6 +7472,8 @@ const claimNextUnfencedAppTask = `-- name: ClaimNextUnfencedAppTask :one
 WITH candidate AS (
  SELECT task.id FROM app_tasks task JOIN apps app ON app.id=task.app_id
  WHERE task.status='queued' AND task.cancel_requested_at IS NULL
+ -- schedd's reserved release worker claims only what holds up a deploy.
+ AND (NOT $4::boolean OR task.kind IN ('release','schema'))
  AND EXISTS(SELECT 1 FROM project_migration_task_admission admission WHERE admission.id=task.id)
  AND NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   JOIN project_environment_promotion_health h ON h.promotion_id=p.id WHERE m.task_id=task.id
@@ -7503,7 +7505,7 @@ WITH candidate AS (
    AND coalesce(nullif(later.deployment_scope,''),'default')=coalesce(nullif(prior.deployment_scope,''),'default'))))
  -- A node-scoped schedd claims only apps it may place (owner or unowned);
  -- placement refuses an app owned by another node.
- AND ($4::uuid IS NULL OR app.node_id IS NULL OR app.node_id=$4::uuid)
+ AND ($5::uuid IS NULL OR app.node_id IS NULL OR app.node_id=$5::uuid)
  AND NOT financial_app_command_held(task.app_id,task.deployment_id,$3::timestamptz)
  AND task.created_at<=$3::timestamptz
  AND (task.retry_at IS NULL OR task.retry_at<=$3)
@@ -7525,10 +7527,11 @@ FROM candidate WHERE task.id=candidate.id RETURNING task.id, task.account_id, ta
 `
 
 type ClaimNextUnfencedAppTaskParams struct {
-	Owner     string
-	ExpiresAt pgtype.Timestamptz
-	ClaimedAt pgtype.Timestamptz
-	NodeID    pgtype.UUID
+	Owner       string
+	ExpiresAt   pgtype.Timestamptz
+	ClaimedAt   pgtype.Timestamptz
+	ReleaseOnly bool
+	NodeID      pgtype.UUID
 }
 
 func (q *Queries) ClaimNextUnfencedAppTask(ctx context.Context, db DBTX, arg ClaimNextUnfencedAppTaskParams) (AppTask, error) {
@@ -7536,6 +7539,7 @@ func (q *Queries) ClaimNextUnfencedAppTask(ctx context.Context, db DBTX, arg Cla
 		arg.Owner,
 		arg.ExpiresAt,
 		arg.ClaimedAt,
+		arg.ReleaseOnly,
 		arg.NodeID,
 	)
 	var i AppTask
@@ -15797,6 +15801,48 @@ UPDATE deployments SET traffic_percent=100,rollout_state='complete',rollout_comp
 func (q *Queries) CutoverCheckedRollbackTarget(ctx context.Context, db DBTX, targetID pgtype.UUID) error {
 	_, err := db.Exec(ctx, cutoverCheckedRollbackTarget, targetID)
 	return err
+}
+
+const databaseComputeIntervals = `-- name: DatabaseComputeIntervals :many
+SELECT started_at, ended_at, rate FROM database_usage
+WHERE database_id = $1 AND meter = 'compute' AND started_at <= $2
+  AND (ended_at IS NULL OR ended_at >= $3)
+ORDER BY started_at, ended_at NULLS LAST
+`
+
+type DatabaseComputeIntervalsParams struct {
+	DatabaseID pgtype.UUID
+	WindowTo   pgtype.Timestamptz
+	WindowFrom pgtype.Timestamptz
+}
+
+type DatabaseComputeIntervalsRow struct {
+	StartedAt pgtype.Timestamptz
+	EndedAt   pgtype.Timestamptz
+	Rate      int64
+}
+
+// The compute intervals that touch [from, to], oldest first. An interval
+// ending exactly at from is included: a resize closes one and opens the next
+// at the same instant, and the pair is one run.
+func (q *Queries) DatabaseComputeIntervals(ctx context.Context, db DBTX, arg DatabaseComputeIntervalsParams) ([]DatabaseComputeIntervalsRow, error) {
+	rows, err := db.Query(ctx, databaseComputeIntervals, arg.DatabaseID, arg.WindowTo, arg.WindowFrom)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DatabaseComputeIntervalsRow{}
+	for rows.Next() {
+		var i DatabaseComputeIntervalsRow
+		if err := rows.Scan(&i.StartedAt, &i.EndedAt, &i.Rate); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const databaseHasUsage = `-- name: DatabaseHasUsage :one
@@ -30342,7 +30388,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE database_id = $1
 `
 
@@ -30391,6 +30438,7 @@ func (q *Queries) GetDatabaseVM(ctx context.Context, db DBTX, databaseID pgtype.
 		&i.RecoveryRegion,
 		&i.RestoreFromRecovery,
 		&i.RestoreTimeline,
+		&i.IdleTimeoutSeconds,
 	)
 	return i, err
 }
@@ -33837,14 +33885,14 @@ func (q *Queries) HeldProjectReleaseWorkers(ctx context.Context, db DBTX, appID 
 const holdBlockedAgentScheduleCursors = `-- name: HoldBlockedAgentScheduleCursors :execrows
 UPDATE workflow_schedule_cursors c SET schedule_since = $1::timestamptz
 FROM app_resource_accounts ac
-WHERE ac.app_id = c.app_id AND starts_with(c.workflow_name, $2::text)
+WHERE ac.app_id = c.app_id AND c.workflow_name ^@ ANY($2::text[])
   AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
   AND c.schedule_since < $1::timestamptz - interval '30 seconds'
 `
 
 type HoldBlockedAgentScheduleCursorsParams struct {
-	Now         pgtype.Timestamptz
-	AgentPrefix string
+	Now               pgtype.Timestamptz
+	GeneratedPrefixes []string
 }
 
 // Scheduled times of an account that may not run schedules are not missed. The
@@ -33854,7 +33902,7 @@ type HoldBlockedAgentScheduleCursorsParams struct {
 // a schedule the plan does not run is reported with that reason. Each node
 // runs a pass a minute, and half a minute between moves makes that one write.
 func (q *Queries) HoldBlockedAgentScheduleCursors(ctx context.Context, db DBTX, arg HoldBlockedAgentScheduleCursorsParams) (int64, error) {
-	result, err := db.Exec(ctx, holdBlockedAgentScheduleCursors, arg.Now, arg.AgentPrefix)
+	result, err := db.Exec(ctx, holdBlockedAgentScheduleCursors, arg.Now, arg.GeneratedPrefixes)
 	if err != nil {
 		return 0, err
 	}
@@ -36312,11 +36360,11 @@ func (q *Queries) InsertComputeNodeHeartbeat(ctx context.Context, db DBTX, arg I
 
 const insertCustomerAlertRule = `-- name: InsertCustomerAlertRule :one
 INSERT INTO alert_rules(account_id,app_id,name,enabled,metric,comparison,threshold,window_spec,failure_source,event_subscription_id,
- edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,agent_name,observation_started_at)
+ edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,agent_name,agent_score_name,observation_started_at)
 VALUES($1,$2,$3,$4,$5,$6,
  $7,$8,$9,$10,$11,$12,$13,
- $14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27::jsonb,$28,$29,$30,$31,$32::uuid,$33::text,$34::uuid,$35::text,CASE WHEN $29::boolean THEN now() END)
-RETURNING id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name
+ $14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27::jsonb,$28,$29,$30,$31,$32::uuid,$33::text,$34::uuid,$35::text,$36::text,CASE WHEN $29::boolean THEN now() END)
+RETURNING id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name
 `
 
 type InsertCustomerAlertRuleParams struct {
@@ -36355,6 +36403,7 @@ type InsertCustomerAlertRuleParams struct {
 	JobName                         pgtype.Text
 	CronID                          pgtype.UUID
 	AgentName                       pgtype.Text
+	AgentScoreName                  pgtype.Text
 }
 
 func (q *Queries) InsertCustomerAlertRule(ctx context.Context, db DBTX, arg InsertCustomerAlertRuleParams) (AlertRule, error) {
@@ -36394,6 +36443,7 @@ func (q *Queries) InsertCustomerAlertRule(ctx context.Context, db DBTX, arg Inse
 		arg.JobName,
 		arg.CronID,
 		arg.AgentName,
+		arg.AgentScoreName,
 	)
 	var i AlertRule
 	err := row.Scan(
@@ -36447,6 +36497,7 @@ func (q *Queries) InsertCustomerAlertRule(ctx context.Context, db DBTX, arg Inse
 		&i.AnomalyEpisodeChannels,
 		&i.EnvironmentScopeID,
 		&i.AgentName,
+		&i.AgentScoreName,
 	)
 	return i, err
 }
@@ -43700,12 +43751,52 @@ func (q *Queries) IssueCountActive(ctx context.Context, db DBTX, appID pgtype.UU
 	return count, err
 }
 
+const issueCountActiveBrowser = `-- name: IssueCountActiveBrowser :one
+SELECT count(*) FROM app_issues i WHERE i.app_id = $1 AND i.grouping_version = 6
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id))
+`
+
+// Grouping version 6 is browser-v1; only browser events use it.
+func (q *Queries) IssueCountActiveBrowser(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, issueCountActiveBrowser, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const issueCountBrowserKeys = `-- name: IssueCountBrowserKeys :one
+SELECT count(*) FROM issue_browser_keys WHERE app_id=$1 AND revoked_at IS NULL
+`
+
+func (q *Queries) IssueCountBrowserKeys(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, issueCountBrowserKeys, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const issueCountEvents = `-- name: IssueCountEvents :one
 SELECT count(*) FROM issue_events WHERE app_id = $1
 `
 
 func (q *Queries) IssueCountEvents(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
 	row := db.QueryRow(ctx, issueCountEvents, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const issueCountRecentBrowserEvents = `-- name: IssueCountRecentBrowserEvents :one
+SELECT count(*) FROM issue_events WHERE app_id = $1 AND browser AND received_at >= $2
+`
+
+type IssueCountRecentBrowserEventsParams struct {
+	AppID pgtype.UUID
+	Since pgtype.Timestamptz
+}
+
+func (q *Queries) IssueCountRecentBrowserEvents(ctx context.Context, db DBTX, arg IssueCountRecentBrowserEventsParams) (int64, error) {
+	row := db.QueryRow(ctx, issueCountRecentBrowserEvents, arg.AppID, arg.Since)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -44097,6 +44188,30 @@ func (q *Queries) IssueEraseExpiredExplanations(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const issueEvictOldestBrowserEvents = `-- name: IssueEvictOldestBrowserEvents :execrows
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=$1 AND e.browser
+ ORDER BY e.received_at LIMIT $2 FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id
+`
+
+type IssueEvictOldestBrowserEventsParams struct {
+	AppID      pgtype.UUID
+	BatchLimit int32
+}
+
+// Browser events make room for each other at their share of the cap, so a
+// noisy page never pushes out what the server side reported.
+func (q *Queries) IssueEvictOldestBrowserEvents(ctx context.Context, db DBTX, arg IssueEvictOldestBrowserEventsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueEvictOldestBrowserEvents, arg.AppID, arg.BatchLimit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issueEvictOldestEvents = `-- name: IssueEvictOldestEvents :execrows
 WITH oldest AS (
  SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
@@ -44176,6 +44291,51 @@ func (q *Queries) IssueExpiredIgnores(ctx context.Context, db DBTX, arg IssueExp
 		return nil, err
 	}
 	return items, nil
+}
+
+const issueFindBrowserEvent = `-- name: IssueFindBrowserEvent :one
+SELECT issue_id,payload_hash FROM issue_events WHERE app_id=$1 AND event_id=$2 AND browser ORDER BY received_at LIMIT 1
+`
+
+type IssueFindBrowserEventParams struct {
+	AppID   pgtype.UUID
+	EventID pgtype.UUID
+}
+
+type IssueFindBrowserEventRow struct {
+	IssueID     pgtype.UUID
+	PayloadHash string
+}
+
+// A page retries an event without naming a deployment, so the retry may
+// resolve to a newer one.
+func (q *Queries) IssueFindBrowserEvent(ctx context.Context, db DBTX, arg IssueFindBrowserEventParams) (IssueFindBrowserEventRow, error) {
+	row := db.QueryRow(ctx, issueFindBrowserEvent, arg.AppID, arg.EventID)
+	var i IssueFindBrowserEventRow
+	err := row.Scan(&i.IssueID, &i.PayloadHash)
+	return i, err
+}
+
+const issueFindBrowserKey = `-- name: IssueFindBrowserKey :one
+SELECT k.id, k.app_id, k.environment, k.name, k.public_key, k.allowed_origins, k.created_at, k.last_used_at, k.revoked_at FROM issue_browser_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.public_key=$1 AND k.revoked_at IS NULL AND a.status <> 'deleted'
+`
+
+func (q *Queries) IssueFindBrowserKey(ctx context.Context, db DBTX, publicKey string) (IssueBrowserKey, error) {
+	row := db.QueryRow(ctx, issueFindBrowserKey, publicKey)
+	var i IssueBrowserKey
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Environment,
+		&i.Name,
+		&i.PublicKey,
+		&i.AllowedOrigins,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.RevokedAt,
+	)
+	return i, err
 }
 
 const issueFindEvent = `-- name: IssueFindEvent :one
@@ -44516,7 +44676,7 @@ func (q *Queries) IssueHasSplitAudit(ctx context.Context, db DBTX, arg IssueHasS
 }
 
 const issueHistoricalAttributionEvents = `-- name: IssueHistoricalAttributionEvents :many
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,i.account_id,i.environment FROM issue_events e JOIN app_issues i ON i.id=e.issue_id
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser,i.account_id,i.environment FROM issue_events e JOIN app_issues i ON i.id=e.issue_id
 WHERE e.attribution_version < 2 AND (e.verified_consumer_id IS NOT NULL OR e.verified_platform_tenant_id IS NOT NULL)
 AND NOT (e.app_id = ANY(COALESCE($1::uuid[], ARRAY[]::uuid[])))
 ORDER BY e.id LIMIT $2
@@ -44546,6 +44706,7 @@ type IssueHistoricalAttributionEventsRow struct {
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
 	VerifiedSubjectDigest    []byte
+	Browser                  bool
 	AccountID                pgtype.UUID
 	Environment              string
 }
@@ -44578,6 +44739,7 @@ func (q *Queries) IssueHistoricalAttributionEvents(ctx context.Context, db DBTX,
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
 			&i.VerifiedSubjectDigest,
+			&i.Browser,
 			&i.AccountID,
 			&i.Environment,
 		); err != nil {
@@ -44738,9 +44900,45 @@ func (q *Queries) IssueInitializeEventUsage(ctx context.Context, db DBTX, arg Is
 	return err
 }
 
+const issueInsertBrowserKey = `-- name: IssueInsertBrowserKey :one
+INSERT INTO issue_browser_keys(app_id,environment,name,public_key,allowed_origins)
+VALUES($1,$2,$3,$4,$5) RETURNING id, app_id, environment, name, public_key, allowed_origins, created_at, last_used_at, revoked_at
+`
+
+type IssueInsertBrowserKeyParams struct {
+	AppID          pgtype.UUID
+	Environment    string
+	Name           string
+	PublicKey      string
+	AllowedOrigins []string
+}
+
+func (q *Queries) IssueInsertBrowserKey(ctx context.Context, db DBTX, arg IssueInsertBrowserKeyParams) (IssueBrowserKey, error) {
+	row := db.QueryRow(ctx, issueInsertBrowserKey,
+		arg.AppID,
+		arg.Environment,
+		arg.Name,
+		arg.PublicKey,
+		arg.AllowedOrigins,
+	)
+	var i IssueBrowserKey
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Environment,
+		&i.Name,
+		&i.PublicKey,
+		&i.AllowedOrigins,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.RevokedAt,
+	)
+	return i, err
+}
+
 const issueInsertEvent = `-- name: IssueInsertEvent :exec
-INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,2,true,$13,CASE WHEN $11::uuid IS NOT NULL THEN $14::bytea END)
+INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest,browser)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,2,true,$13,CASE WHEN $11::uuid IS NOT NULL THEN $14::bytea END,$15)
 `
 
 type IssueInsertEventParams struct {
@@ -44758,6 +44956,7 @@ type IssueInsertEventParams struct {
 	OccurrenceCount int64
 	HttpTimeBuckets []byte
 	SubjectDigest   []byte
+	Browser         bool
 }
 
 func (q *Queries) IssueInsertEvent(ctx context.Context, db DBTX, arg IssueInsertEventParams) error {
@@ -44776,6 +44975,7 @@ func (q *Queries) IssueInsertEvent(ctx context.Context, db DBTX, arg IssueInsert
 		arg.OccurrenceCount,
 		arg.HttpTimeBuckets,
 		arg.SubjectDigest,
+		arg.Browser,
 	)
 	return err
 }
@@ -45018,6 +45218,40 @@ func (q *Queries) IssueListActivity(ctx context.Context, db DBTX, arg IssueListA
 	return items, nil
 }
 
+const issueListBrowserKeys = `-- name: IssueListBrowserKeys :many
+SELECT id, app_id, environment, name, public_key, allowed_origins, created_at, last_used_at, revoked_at FROM issue_browser_keys WHERE app_id=$1 AND revoked_at IS NULL ORDER BY created_at DESC, id
+`
+
+func (q *Queries) IssueListBrowserKeys(ctx context.Context, db DBTX, appID pgtype.UUID) ([]IssueBrowserKey, error) {
+	rows, err := db.Query(ctx, issueListBrowserKeys, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueBrowserKey{}
+	for rows.Next() {
+		var i IssueBrowserKey
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.Environment,
+			&i.Name,
+			&i.PublicKey,
+			&i.AllowedOrigins,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+			&i.RevokedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const issueListByImpact = `-- name: IssueListByImpact :many
 WITH candidate_issues AS MATERIALIZED (
     SELECT i.id,i.account_id,i.app_id,i.environment,i.fingerprint,i.grouping_version,i.title,i.state,i.assignee_account_id,i.first_seen_at::timestamptz AS first_seen_at,i.last_seen_at::timestamptz AS last_seen_at,i.event_count,i.regression_count,i.resolved_at,i.fixed_deployment_id,i.fixed_deployment_created_at,i.ignored_until,i.split_source_issue_id,i.assignee_team_id FROM issue_group_rollups i
@@ -45185,7 +45419,7 @@ func (q *Queries) IssueListByImpact(ctx context.Context, db DBTX, arg IssueListB
 }
 
 const issueListEvents = `-- name: IssueListEvents :many
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,COALESCE(e.original_issue_id,e.issue_id) AS provenance_issue_id,i.fingerprint,i.grouping_version FROM issue_events e
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser,COALESCE(e.original_issue_id,e.issue_id) AS provenance_issue_id,i.fingerprint,i.grouping_version FROM issue_events e
 JOIN app_issues i ON i.id=COALESCE(e.original_issue_id,e.issue_id)
 WHERE e.issue_id IN (SELECT $1::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=$1) AND e.occurred_at >= $2 AND e.occurred_at <= $3
 AND ($4::timestamptz IS NULL OR (e.occurred_at,e.id) < ($4,$5::uuid))
@@ -45220,6 +45454,7 @@ type IssueListEventsRow struct {
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
 	VerifiedSubjectDigest    []byte
+	Browser                  bool
 	ProvenanceIssueID        pgtype.UUID
 	Fingerprint              string
 	GroupingVersion          int32
@@ -45260,6 +45495,7 @@ func (q *Queries) IssueListEvents(ctx context.Context, db DBTX, arg IssueListEve
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
 			&i.VerifiedSubjectDigest,
+			&i.Browser,
 			&i.ProvenanceIssueID,
 			&i.Fingerprint,
 			&i.GroupingVersion,
@@ -45520,18 +45756,19 @@ func (q *Queries) IssueLockApp(ctx context.Context, db DBTX, appID pgtype.UUID) 
 }
 
 const issueLockEventUsage = `-- name: IssueLockEventUsage :one
-SELECT retained_count, initialized FROM issue_event_usage WHERE app_id=$1 FOR UPDATE
+SELECT retained_count, initialized, browser_count FROM issue_event_usage WHERE app_id=$1 FOR UPDATE
 `
 
 type IssueLockEventUsageRow struct {
 	RetainedCount int64
 	Initialized   bool
+	BrowserCount  int64
 }
 
 func (q *Queries) IssueLockEventUsage(ctx context.Context, db DBTX, appID pgtype.UUID) (IssueLockEventUsageRow, error) {
 	row := db.QueryRow(ctx, issueLockEventUsage, appID)
 	var i IssueLockEventUsageRow
-	err := row.Scan(&i.RetainedCount, &i.Initialized)
+	err := row.Scan(&i.RetainedCount, &i.Initialized, &i.BrowserCount)
 	return i, err
 }
 
@@ -45984,6 +46221,23 @@ func (q *Queries) IssueRequestTraceJournal(ctx context.Context, db DBTX, arg Iss
 	return items, nil
 }
 
+const issueRevokeBrowserKey = `-- name: IssueRevokeBrowserKey :execrows
+UPDATE issue_browser_keys SET revoked_at=now() WHERE app_id=$1 AND id=$2 AND revoked_at IS NULL
+`
+
+type IssueRevokeBrowserKeyParams struct {
+	AppID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) IssueRevokeBrowserKey(ctx context.Context, db DBTX, arg IssueRevokeBrowserKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, issueRevokeBrowserKey, arg.AppID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issueRevokeToken = `-- name: IssueRevokeToken :execrows
 UPDATE issue_ingest_tokens SET revoked_at=now() WHERE app_id=$1 AND id=$2
 `
@@ -46245,6 +46499,22 @@ func (q *Queries) IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTo
 	return exists, err
 }
 
+const issueTouchBrowserKey = `-- name: IssueTouchBrowserKey :exec
+UPDATE issue_browser_keys SET last_used_at=$1::timestamptz
+WHERE id=$2 AND (last_used_at IS NULL OR last_used_at < $1::timestamptz - interval '1 minute')
+`
+
+type IssueTouchBrowserKeyParams struct {
+	Now pgtype.Timestamptz
+	ID  pgtype.UUID
+}
+
+// Written at most once a minute, so a busy page does not rewrite the row.
+func (q *Queries) IssueTouchBrowserKey(ctx context.Context, db DBTX, arg IssueTouchBrowserKeyParams) error {
+	_, err := db.Exec(ctx, issueTouchBrowserKey, arg.Now, arg.ID)
+	return err
+}
+
 const issueTraceSubjectDigest = `-- name: IssueTraceSubjectDigest :many
 SELECT subject_digest, platform_tenant_id, count FROM request_telemetry
 WHERE account_id=$1 AND app_id=$2 AND deployment_id=$3
@@ -46298,7 +46568,7 @@ func (q *Queries) IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg Issu
 
 const issueUnattributedEvents = `-- name: IssueUnattributedEvents :many
 WITH eligible AS MATERIALIZED (
- (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest FROM issue_events e
+ (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser FROM issue_events e
   WHERE (e.verified_consumer_id IS NULL OR e.verified_platform_tenant_id IS NULL)
   AND NOT (e.app_id = ANY(COALESCE($2::uuid[], ARRAY[]::uuid[])))
   AND e.attribution_checked_at < $3
@@ -46307,7 +46577,7 @@ WITH eligible AS MATERIALIZED (
        OR e.attribution_checked_at < $5)
   ORDER BY e.attribution_checked_at LIMIT $1)
  UNION ALL
- (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest FROM issue_events e
+ (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser FROM issue_events e
   WHERE e.verified_consumer_id IS NOT NULL AND e.verified_platform_tenant_id IS NOT NULL
   AND NOT (e.app_id = ANY(COALESCE($2::uuid[], ARRAY[]::uuid[])))
   AND e.attribution_checked_at <> 'infinity'::timestamptz
@@ -46315,7 +46585,7 @@ WITH eligible AS MATERIALIZED (
   AND e.attribution_checked_at < $5
   ORDER BY e.attribution_checked_at LIMIT $1)
 )
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,i.account_id,i.environment FROM eligible e JOIN app_issues i ON i.id=e.issue_id
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser,i.account_id,i.environment FROM eligible e JOIN app_issues i ON i.id=e.issue_id
 ORDER BY e.attribution_checked_at LIMIT $1
 `
 
@@ -46347,6 +46617,7 @@ type IssueUnattributedEventsRow struct {
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
 	VerifiedSubjectDigest    []byte
+	Browser                  bool
 	AccountID                pgtype.UUID
 	Environment              string
 }
@@ -46388,6 +46659,7 @@ func (q *Queries) IssueUnattributedEvents(ctx context.Context, db DBTX, arg Issu
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
 			&i.VerifiedSubjectDigest,
+			&i.Browser,
 			&i.AccountID,
 			&i.Environment,
 		); err != nil {
@@ -48448,7 +48720,8 @@ func (q *Queries) ListAdoptionReportInstancesOnNode(ctx context.Context, db DBTX
 const listAgentTriggerScheduleCandidates = `-- name: ListAgentTriggerScheduleCandidates :many
 SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
        jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
-FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+FROM (SELECT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active'
+      UNION SELECT v.app_id FROM agent_team_versions v) managed
 JOIN apps a ON a.id = managed.app_id
 JOIN app_resource_accounts ac ON ac.app_id = a.id
 CROSS JOIN LATERAL app_agent_triggers(a.id) t
@@ -51840,7 +52113,7 @@ func (q *Queries) ListCustomerAlertObservationCoverage(ctx context.Context, db D
 }
 
 const listCustomerAlertRulesByPreset = `-- name: ListCustomerAlertRulesByPreset :many
-SELECT r.id, r.account_id, r.app_id, r.name, r.enabled, r.metric, r.comparison, r.threshold, r.window_spec, r.failure_source, r.webhook_url, r.webhook_secret_sealed, r.cooldown_minutes, r.state, r.last_fired_at, r.last_evaluated_at, r.created_at, r.updated_at, r.org_id, r.action, r.post_deploy_rollback_window_seconds, r.event_subscription_id, r.edge_rule_id, r.custom_metric_name, r.slo_id, r.synthetic_check_id, r.mcp_min_calls, r.mcp_for_minutes, r.mcp_readiness_scope, r.log_query, r.created_by_account_id, r.notify_resolved, r.custom_metric_labels, r.latest_anomaly_evaluation, r.observe_only, r.observation_enabled, r.observed_incidents, r.environment_scope, r.recovery_confirmation_checks, r.environment_id, r.job_name, r.cron_id, r.observation_started_at, r.observation_ended_at, r.observation_interval_seconds, r.observation_schedule_at, r.anomaly_checked_at, r.anomaly_episode_channels, r.environment_scope_id, r.agent_name FROM alert_rules r WHERE r.account_id=$1 AND r.app_id=$2 AND r.environment_id IS NULL
+SELECT r.id, r.account_id, r.app_id, r.name, r.enabled, r.metric, r.comparison, r.threshold, r.window_spec, r.failure_source, r.webhook_url, r.webhook_secret_sealed, r.cooldown_minutes, r.state, r.last_fired_at, r.last_evaluated_at, r.created_at, r.updated_at, r.org_id, r.action, r.post_deploy_rollback_window_seconds, r.event_subscription_id, r.edge_rule_id, r.custom_metric_name, r.slo_id, r.synthetic_check_id, r.mcp_min_calls, r.mcp_for_minutes, r.mcp_readiness_scope, r.log_query, r.created_by_account_id, r.notify_resolved, r.custom_metric_labels, r.latest_anomaly_evaluation, r.observe_only, r.observation_enabled, r.observed_incidents, r.environment_scope, r.recovery_confirmation_checks, r.environment_id, r.job_name, r.cron_id, r.observation_started_at, r.observation_ended_at, r.observation_interval_seconds, r.observation_schedule_at, r.anomaly_checked_at, r.anomaly_episode_channels, r.environment_scope_id, r.agent_name, r.agent_score_name FROM alert_rules r WHERE r.account_id=$1 AND r.app_id=$2 AND r.environment_id IS NULL
  AND r.name LIKE (SELECT p.display_name||' (%' FROM alert_presets p WHERE p.name=$3)
  ORDER BY r.created_at DESC LIMIT 2
 `
@@ -51911,6 +52184,7 @@ func (q *Queries) ListCustomerAlertRulesByPreset(ctx context.Context, db DBTX, a
 			&i.AnomalyEpisodeChannels,
 			&i.EnvironmentScopeID,
 			&i.AgentName,
+			&i.AgentScoreName,
 		); err != nil {
 			return nil, err
 		}
@@ -51923,7 +52197,7 @@ func (q *Queries) ListCustomerAlertRulesByPreset(ctx context.Context, db DBTX, a
 }
 
 const listCustomerAlertRulesForAccount = `-- name: ListCustomerAlertRulesForAccount :many
-SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name FROM alert_rules WHERE account_id=$1 ORDER BY created_at DESC
+SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name FROM alert_rules WHERE account_id=$1 ORDER BY created_at DESC
 `
 
 func (q *Queries) ListCustomerAlertRulesForAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]AlertRule, error) {
@@ -51986,6 +52260,7 @@ func (q *Queries) ListCustomerAlertRulesForAccount(ctx context.Context, db DBTX,
 			&i.AnomalyEpisodeChannels,
 			&i.EnvironmentScopeID,
 			&i.AgentName,
+			&i.AgentScoreName,
 		); err != nil {
 			return nil, err
 		}
@@ -53101,7 +53376,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE state = ANY($1::text[]) ORDER BY database_id
 `
 
@@ -53156,6 +53432,7 @@ func (q *Queries) ListDatabaseVMsByState(ctx context.Context, db DBTX, states []
 			&i.RecoveryRegion,
 			&i.RestoreFromRecovery,
 			&i.RestoreTimeline,
+			&i.IdleTimeoutSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -54569,7 +54846,7 @@ func (q *Queries) ListEnabledCrons(ctx context.Context, db DBTX) ([]ListEnabledC
 }
 
 const listEnabledCustomerAlertRules = `-- name: ListEnabledCustomerAlertRules :many
-SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name FROM alert_rules r WHERE (r.enabled OR r.observation_enabled)
+SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name FROM alert_rules r WHERE (r.enabled OR r.observation_enabled)
  AND NOT EXISTS (SELECT 1 FROM apps a WHERE a.id=r.app_id AND a.status='deleted')
  ORDER BY r.account_id
 `
@@ -54636,6 +54913,7 @@ func (q *Queries) ListEnabledCustomerAlertRules(ctx context.Context, db DBTX) ([
 			&i.AnomalyEpisodeChannels,
 			&i.EnvironmentScopeID,
 			&i.AgentName,
+			&i.AgentScoreName,
 		); err != nil {
 			return nil, err
 		}
@@ -56875,7 +57153,7 @@ func (q *Queries) ListMCPDestinationEvents(ctx context.Context, db DBTX, arg Lis
 }
 
 const listMCPNotificationRules = `-- name: ListMCPNotificationRules :many
-SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name FROM alert_rules WHERE account_id=$1 AND app_id=$2
+SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name FROM alert_rules WHERE account_id=$1 AND app_id=$2
  AND metric='mcp_readiness_unhealthy' AND action='webhook'
  AND ($3::text='' OR mcp_readiness_scope='' OR mcp_readiness_scope=$3)
  AND ($4::uuid IS NULL OR id>$4)
@@ -56956,6 +57234,7 @@ func (q *Queries) ListMCPNotificationRules(ctx context.Context, db DBTX, arg Lis
 			&i.AnomalyEpisodeChannels,
 			&i.EnvironmentScopeID,
 			&i.AgentName,
+			&i.AgentScoreName,
 		); err != nil {
 			return nil, err
 		}
@@ -63098,7 +63377,7 @@ func (q *Queries) ListStoredWorkflows(ctx context.Context, db DBTX, appID pgtype
 }
 
 const listStrandedAlertRules = `-- name: ListStrandedAlertRules :many
-SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name FROM alert_rules r
+SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name FROM alert_rules r
  WHERE r.state <> 'ok'
    AND (NOT r.enabled OR EXISTS (SELECT 1 FROM apps a WHERE a.id = r.app_id AND a.status = 'deleted'))
  ORDER BY r.updated_at, r.id
@@ -63167,6 +63446,7 @@ func (q *Queries) ListStrandedAlertRules(ctx context.Context, db DBTX, maxRows i
 			&i.AnomalyEpisodeChannels,
 			&i.EnvironmentScopeID,
 			&i.AgentName,
+			&i.AgentScoreName,
 		); err != nil {
 			return nil, err
 		}
@@ -65849,7 +66129,7 @@ func (q *Queries) LockCustomDomainTLSAdmissionClaim(ctx context.Context, db DBTX
 }
 
 const lockCustomerAlertRule = `-- name: LockCustomerAlertRule :one
-SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name FROM alert_rules WHERE id=$1 FOR UPDATE
+SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name FROM alert_rules WHERE id=$1 FOR UPDATE
 `
 
 func (q *Queries) LockCustomerAlertRule(ctx context.Context, db DBTX, id pgtype.UUID) (AlertRule, error) {
@@ -65906,6 +66186,7 @@ func (q *Queries) LockCustomerAlertRule(ctx context.Context, db DBTX, id pgtype.
 		&i.AnomalyEpisodeChannels,
 		&i.EnvironmentScopeID,
 		&i.AgentName,
+		&i.AgentScoreName,
 	)
 	return i, err
 }
@@ -88204,7 +88485,7 @@ func (q *Queries) PruneReadinessNotifications(ctx context.Context, db DBTX, arg 
 const pruneRetiredAgentScheduleCursors = `-- name: PruneRetiredAgentScheduleCursors :execrows
 DELETE FROM workflow_schedule_cursors c
 USING apps a
-WHERE a.id = c.app_id AND starts_with(c.workflow_name, $1::text)
+WHERE a.id = c.app_id AND c.workflow_name ^@ ANY($1::text[])
   AND c.last_evaluated_at < $2::timestamptz
   AND app_released_deployment(a.id, 'default') IS NOT NULL
   AND NOT EXISTS (
@@ -88216,11 +88497,19 @@ WHERE a.id = c.app_id AND starts_with(c.workflow_name, $1::text)
       WHERE d.id = app_released_deployment(a.id, 'default')
         AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
   )
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      JOIN agent_team_versions v ON v.app_id = a.id AND v.name = split_part(c.workflow_name, '.', 3)
+       AND v.version = (d.agent_teams->>v.name)::integer
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(v.definition->'triggers', '[]'::jsonb)) t(definition)
+      WHERE d.id = app_released_deployment(a.id, 'default')
+        AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
+  )
 `
 
 type PruneRetiredAgentScheduleCursorsParams struct {
-	AgentPrefix string
-	IdleBefore  pgtype.Timestamptz
+	GeneratedPrefixes []string
+	IdleBefore        pgtype.Timestamptz
 }
 
 // The admission that prunes cursors runs only for an app that still has an
@@ -88229,7 +88518,7 @@ type PruneRetiredAgentScheduleCursorsParams struct {
 // release: then the schedule is still wanted, and its times are missed
 // (ADR-20261225110748).
 func (q *Queries) PruneRetiredAgentScheduleCursors(ctx context.Context, db DBTX, arg PruneRetiredAgentScheduleCursorsParams) (int64, error) {
-	result, err := db.Exec(ctx, pruneRetiredAgentScheduleCursors, arg.AgentPrefix, arg.IdleBefore)
+	result, err := db.Exec(ctx, pruneRetiredAgentScheduleCursors, arg.GeneratedPrefixes, arg.IdleBefore)
 	if err != nil {
 		return 0, err
 	}
@@ -88439,7 +88728,7 @@ func (q *Queries) PruneWorkflowEventArchive(ctx context.Context, db DBTX, arg Pr
 
 const pruneWorkflowScheduleCursors = `-- name: PruneWorkflowScheduleCursors :exec
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = $1
-AND starts_with(c.workflow_name, $2::text) = $3::boolean
+AND (c.workflow_name ^@ ANY($2::text[])) = $3::boolean
 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements($4::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
@@ -88447,10 +88736,10 @@ AND NOT EXISTS (
 `
 
 type PruneWorkflowScheduleCursorsParams struct {
-	AppID         pgtype.UUID
-	AgentPrefix   string
-	AgentTriggers bool
-	Workflows     []byte
+	AppID             pgtype.UUID
+	GeneratedPrefixes []string
+	AgentTriggers     bool
+	Workflows         []byte
 }
 
 // An app's own workflows and its agents' triggers are admitted from different
@@ -88458,7 +88747,7 @@ type PruneWorkflowScheduleCursorsParams struct {
 func (q *Queries) PruneWorkflowScheduleCursors(ctx context.Context, db DBTX, arg PruneWorkflowScheduleCursorsParams) error {
 	_, err := db.Exec(ctx, pruneWorkflowScheduleCursors,
 		arg.AppID,
-		arg.AgentPrefix,
+		arg.GeneratedPrefixes,
 		arg.AgentTriggers,
 		arg.Workflows,
 	)
@@ -94082,7 +94371,7 @@ func (q *Queries) ReadCustomDomainProbeObservation(ctx context.Context, db DBTX,
 }
 
 const readCustomerAlertRule = `-- name: ReadCustomerAlertRule :one
-SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name FROM alert_rules WHERE id=$1
+SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name FROM alert_rules WHERE id=$1
 `
 
 func (q *Queries) ReadCustomerAlertRule(ctx context.Context, db DBTX, id pgtype.UUID) (AlertRule, error) {
@@ -94139,6 +94428,7 @@ func (q *Queries) ReadCustomerAlertRule(ctx context.Context, db DBTX, id pgtype.
 		&i.AnomalyEpisodeChannels,
 		&i.EnvironmentScopeID,
 		&i.AgentName,
+		&i.AgentScoreName,
 	)
 	return i, err
 }
@@ -98125,7 +98415,7 @@ func (q *Queries) ReadProjectEnvironmentCloneAlertRuleChannels(ctx context.Conte
 }
 
 const readProjectEnvironmentCloneAlertRules = `-- name: ReadProjectEnvironmentCloneAlertRules :many
-SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name FROM alert_rules
+SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name FROM alert_rules
 WHERE app_id = $1::uuid AND environment_id IS NOT DISTINCT FROM $2::uuid
 ORDER BY name
 `
@@ -98196,6 +98486,7 @@ func (q *Queries) ReadProjectEnvironmentCloneAlertRules(ctx context.Context, db 
 			&i.AnomalyEpisodeChannels,
 			&i.EnvironmentScopeID,
 			&i.AgentName,
+			&i.AgentScoreName,
 		); err != nil {
 			return nil, err
 		}
@@ -120172,6 +120463,24 @@ func (q *Queries) SetDatabaseVMHeld(ctx context.Context, db DBTX, arg SetDatabas
 	return result.RowsAffected(), nil
 }
 
+const setDatabaseVMIdleTimeout = `-- name: SetDatabaseVMIdleTimeout :execrows
+UPDATE database_vms SET idle_timeout_seconds = $1
+WHERE database_id = $2 AND state <> 'deleting'
+`
+
+type SetDatabaseVMIdleTimeoutParams struct {
+	IdleTimeoutSeconds pgtype.Int4
+	DatabaseID         pgtype.UUID
+}
+
+func (q *Queries) SetDatabaseVMIdleTimeout(ctx context.Context, db DBTX, arg SetDatabaseVMIdleTimeoutParams) (int64, error) {
+	result, err := db.Exec(ctx, setDatabaseVMIdleTimeout, arg.IdleTimeoutSeconds, arg.DatabaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setDeploymentBeforeCheckpointHook = `-- name: SetDeploymentBeforeCheckpointHook :execrows
 UPDATE deployments
    SET before_checkpoint_hook = $1::boolean
@@ -125195,16 +125504,17 @@ UPDATE alert_rules SET mcp_min_calls=coalesce($1::integer,mcp_min_calls),
  job_name=CASE WHEN $16::text IS NULL THEN job_name ELSE nullif($16::text,'') END,
  cron_id=CASE WHEN $17::text IS NULL THEN cron_id ELSE nullif($17::text,'')::uuid END,
  agent_name=CASE WHEN $18::text IS NULL THEN agent_name ELSE nullif($18::text,'') END,
- state=CASE WHEN observe_only <> $19::boolean THEN 'ok' ELSE state END,
- observe_only=$19,observation_enabled=$20,
- observation_started_at=$21::timestamptz,
- observation_ended_at=$22::timestamptz,
- observation_schedule_at=CASE WHEN $23::boolean THEN NULL ELSE observation_schedule_at END,
- environment_scope=coalesce($24::text,environment_scope),
- environment_scope_id=coalesce($25::uuid, environment_scope_id),
- observed_incidents=$26::jsonb,
- latest_anomaly_evaluation=NULL,updated_at=$27
-WHERE id=$28 RETURNING id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name
+ agent_score_name=CASE WHEN $19::text IS NULL THEN agent_score_name ELSE nullif($19::text,'') END,
+ state=CASE WHEN observe_only <> $20::boolean THEN 'ok' ELSE state END,
+ observe_only=$20,observation_enabled=$21,
+ observation_started_at=$22::timestamptz,
+ observation_ended_at=$23::timestamptz,
+ observation_schedule_at=CASE WHEN $24::boolean THEN NULL ELSE observation_schedule_at END,
+ environment_scope=coalesce($25::text,environment_scope),
+ environment_scope_id=coalesce($26::uuid, environment_scope_id),
+ observed_incidents=$27::jsonb,
+ latest_anomaly_evaluation=NULL,updated_at=$28
+WHERE id=$29 RETURNING id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id, observation_started_at, observation_ended_at, observation_interval_seconds, observation_schedule_at, anomaly_checked_at, anomaly_episode_channels, environment_scope_id, agent_name, agent_score_name
 `
 
 type UpdateCustomerAlertRuleParams struct {
@@ -125226,6 +125536,7 @@ type UpdateCustomerAlertRuleParams struct {
 	JobName                         pgtype.Text
 	CronID                          pgtype.Text
 	AgentName                       pgtype.Text
+	AgentScoreName                  pgtype.Text
 	ObserveOnly                     bool
 	ObservationEnabled              bool
 	ObservationStartedAt            pgtype.Timestamptz
@@ -125258,6 +125569,7 @@ func (q *Queries) UpdateCustomerAlertRule(ctx context.Context, db DBTX, arg Upda
 		arg.JobName,
 		arg.CronID,
 		arg.AgentName,
+		arg.AgentScoreName,
 		arg.ObserveOnly,
 		arg.ObservationEnabled,
 		arg.ObservationStartedAt,
@@ -125321,6 +125633,7 @@ func (q *Queries) UpdateCustomerAlertRule(ctx context.Context, db DBTX, arg Upda
 		&i.AnomalyEpisodeChannels,
 		&i.EnvironmentScopeID,
 		&i.AgentName,
+		&i.AgentScoreName,
 	)
 	return i, err
 }

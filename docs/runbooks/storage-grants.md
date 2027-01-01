@@ -64,8 +64,9 @@ the node. Everything is off by default.
   reason). A burst from one node is the compromise signal.
 - A wake that fails with `grant ... PermissionDenied` while the app is placed
   on the node means a placement row is missing. Compare the node with
-  `instances`, `deployment_image_preparations`, `builds.builder_node_name`
-  and `sandbox_sessions.placed_node_id`.
+  `instances`, `deployment_image_preparations`, `builds.builder_node_name`,
+  `sandbox_sessions.placed_node_id`, `agent_runs.node_id` and
+  `agent_context_versions.build_owner`.
 - End-to-end check: the native lane `storage-grants-only`
   (`FAAS_E2E_PHASE=storage-grants-only`, `FAAS_E2E_MINIO_BIN=<minio>`) runs
   source and image deploy → wake with imaged, builderd and vmmd holding no
@@ -75,6 +76,8 @@ the node. Everything is off by default.
   sweeps them instead every 6 hours; schedd's journal shows
   `objectgc: sweep` with the number of requests, and the rows carry
   `objectgc sweep:` reasons.
+- On such nodes builderd does not sweep agent context images either. agentd
+  does, every 10 minutes, where `FAAS_AGENTD_CONTEXT_BUILDS=1`.
 
 ## Turn it off
 

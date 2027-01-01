@@ -517,13 +517,9 @@ func TestFilterMatch_OrSecondClauseMatches(t *testing.T) {
 	}
 }
 
-// TestFilterMatch_AndErrorIsSkipped pins the AND-side of CRIT-2.
-// An error in an $and clause increments clauseErrors and
-// continues; the matched/allMatched tally is unaffected by an
-// errored clause (the contract is "all NON-errored clauses must
-// match"). Here the single $and clause errors so matched is
-// false, clauseErrors is 1.
-func TestFilterMatch_AndErrorIsSkipped(t *testing.T) {
+// An $and clause that fails, with no other clause to rule the record out,
+// leaves the record undecided.
+func TestFilterMatch_AndErrorIsUndecided(t *testing.T) {
 	filter := &sched.FilterCriteria{
 		AND: []sched.FilterClause{
 			{Op: sched.FilterOpJsonPath, Path: "$.foo[?(@.x>1)]"}, // unsupported form
@@ -538,11 +534,9 @@ func TestFilterMatch_AndErrorIsSkipped(t *testing.T) {
 	}
 }
 
-// TestFilterMatch_PayloadErrorIsSkipped pins the payload-list
-// side of CRIT-2. A payload clause that errors (unsupported
-// jsonpath form) is counted via MatchCount and skipped; the
-// other payload clauses are still evaluated.
-func TestFilterMatch_PayloadErrorIsSkipped(t *testing.T) {
+// A payload clause that fails beside one that matches leaves the record
+// undecided (ADR-20261231100000): it is neither delivered nor dropped.
+func TestFilterMatch_PayloadErrorIsUndecided(t *testing.T) {
 	filter := &sched.FilterCriteria{
 		Payload: []sched.FilterClause{
 			{Op: sched.FilterOpJsonPath, Path: "$.foo[?(@.x>1)]"}, // errors
@@ -550,8 +544,8 @@ func TestFilterMatch_PayloadErrorIsSkipped(t *testing.T) {
 		},
 	}
 	matched, clauseErrors := filter.MatchCount([]byte(`{"foo": {"x": 2}}`), nil)
-	if !matched {
-		t.Errorf("matched = false, want true (second payload clause matched; the first errored)")
+	if matched {
+		t.Errorf("matched = true, want false: the failed clause might have ruled the record out")
 	}
 	if clauseErrors != 1 {
 		t.Errorf("clauseErrors = %d, want 1", clauseErrors)
@@ -663,5 +657,49 @@ func TestFilterMatch_JsonPathExists_MissingKey(t *testing.T) {
 	}
 	if clauseErrors != 0 {
 		t.Errorf("clauseErrors = %d, want 0", clauseErrors)
+	}
+}
+
+// The slots combine: a matching $or no longer skips $and and payload
+// (ADR-20261231100000). A value the record does not have is missing, not an
+// error, and a clause that fails counts only while it could change the result.
+func TestFilterMatchCount_SlotsAndUndecided(t *testing.T) {
+	const badPath = "$.a[*]"
+	header := func(v string) sched.FilterClause {
+		return sched.FilterClause{Op: sched.FilterOpEq, Field: "h", Value: raw(v)}
+	}
+	path := func(op sched.FilterOp, p, v string) sched.FilterClause {
+		return sched.FilterClause{Op: op, Path: p, Value: raw(v)}
+	}
+	yes, no, broken := header(`"1"`), header(`"2"`), path(sched.FilterOpJsonPath, badPath, "1")
+	clauses := func(c ...sched.FilterClause) []sched.FilterClause { return c }
+	cases := []struct {
+		name    string
+		filter  sched.FilterCriteria
+		payload string
+		matched bool
+		errs    int
+	}{
+		{"or matches, payload does not", sched.FilterCriteria{OR: clauses(yes), Payload: clauses(path("eq", "$.a", "2"))}, `{"a":1}`, false, 0},
+		{"or matches, and does not", sched.FilterCriteria{OR: clauses(yes), AND: clauses(no)}, `{}`, false, 0},
+		{"every slot matches", sched.FilterCriteria{OR: clauses(no, yes), AND: clauses(yes), Payload: clauses(path("eq", "$.a", "1"))}, `{"a":1}`, true, 0},
+		{"index into an object", sched.FilterCriteria{Payload: clauses(path("eq", "$.a[0]", "1"))}, `{"a":{"b":1}}`, false, 0},
+		{"key in a string", sched.FilterCriteria{Payload: clauses(path("exists", "$.a.b", ""))}, `{"a":"text"}`, false, 0},
+		{"neq on another shape", sched.FilterCriteria{Payload: clauses(path("neq", "$.a.b", "1"))}, `{"a":"text"}`, true, 0},
+		{"null payload", sched.FilterCriteria{Payload: clauses(path("exists", "$.a", ""))}, `null`, false, 0},
+		{"failed clause, record ruled out", sched.FilterCriteria{AND: clauses(broken, no)}, `{}`, false, 0},
+		{"failed slot, record ruled out", sched.FilterCriteria{OR: clauses(broken), Payload: clauses(path("exists", "$.a", ""))}, `{}`, false, 0},
+		{"failed clause, others match", sched.FilterCriteria{AND: clauses(broken, yes)}, `{}`, false, 1},
+		{"failed nested clause, ruled out", sched.FilterCriteria{AND: clauses(sched.FilterClause{Clauses: clauses(broken, no)})}, `{}`, false, 0},
+		{"failed nested clause", sched.FilterCriteria{AND: clauses(sched.FilterClause{Clauses: clauses(broken, yes)})}, `{}`, false, 1},
+		{"payload is not JSON", sched.FilterCriteria{Payload: clauses(path("exists", "$.a", ""))}, `not json`, false, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			matched, errs := c.filter.MatchCount([]byte(c.payload), map[string]string{"h": "1"})
+			if matched != c.matched || errs != c.errs {
+				t.Fatalf("MatchCount = %v, %d, want %v, %d", matched, errs, c.matched, c.errs)
+			}
+		})
 	}
 }

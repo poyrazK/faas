@@ -268,7 +268,7 @@ func evaluateAll(waf coraza.WAF, s gateway.WAFSample) (fullResult, error) {
 	if _, err := tx.ProcessRequestBody(); err != nil {
 		return fullResult{}, err
 	}
-	out := fullResult{Result: score(tx.MatchedRules(), s.ExcludeRuleIDs)}
+	out := fullResult{Result: score(tx.MatchedRules(), s.ExcludeRuleIDs, s.ExcludeFields)}
 	out.Detected = out.Score >= s.AnomalyThreshold
 	for _, m := range tx.MatchedRules() {
 		out.matched = append(out.matched, m.Rule().ID())

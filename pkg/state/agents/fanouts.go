@@ -42,7 +42,8 @@ type RunOverride struct {
 	TestCommand string
 	// KeepWorkspace keeps the run's files for the fan-out's test, although
 	// its version keeps none. Until the run wins they do not count as one of
-	// the account's kept workspaces; the losers' expire with the decision.
+	// the account's kept workspaces; the losers' expire
+	// soon after the decision.
 	KeepWorkspace bool
 	// ModelsOnly takes the version's tools away.
 	ModelsOnly bool
@@ -52,14 +53,18 @@ type RunOverride struct {
 type Fanout struct {
 	Spec                          api.AgentFanout
 	WinnerRunID, PickedBy, Reason string
-	Members                       []FanoutMember
+	// ChosenRunID is the candidate a person chose in place of WinnerRunID.
+	ChosenRunID string
+	Members     []FanoutMember
 }
 
 // FanoutMember is one member run.
 type FanoutMember struct {
 	RunID, Role, Preset, State, Verdict, Reason string
-	Ordinal                                     int
-	SpentMillicents                             int64
+	// OutcomeMessage is what went wrong in a run that did not succeed.
+	OutcomeMessage  string
+	Ordinal         int
+	SpentMillicents int64
 }
 
 func encodeFanout(f *api.AgentFanout) ([]byte, error) {
@@ -295,14 +300,14 @@ func (s *Store) readFanout(ctx context.Context, db sqlc.DBTX, accountID, runID s
 	if err != nil {
 		return nil, fmt.Errorf("list fan-out members: %w", err)
 	}
-	out := &Fanout{Spec: *spec, WinnerRunID: row.WinnerRunID, PickedBy: row.PickedBy, Reason: row.Reason}
+	out := &Fanout{Spec: *spec, WinnerRunID: row.WinnerRunID, PickedBy: row.PickedBy, Reason: row.Reason, ChosenRunID: row.ChosenRunID}
 	for _, m := range members {
 		preset := m.HarnessPreset
 		if preset == "" && m.Role == api.AgentFanoutCandidate {
 			preset = agentfanout.Variant(*spec, int(m.Ordinal)-1) // the version's own
 		}
 		out.Members = append(out.Members, FanoutMember{RunID: m.RunID, Role: m.Role, Preset: preset, State: m.State,
-			Verdict: m.Verdict, Reason: m.Reason, Ordinal: int(m.Ordinal), SpentMillicents: m.SpentMillicents})
+			Verdict: m.Verdict, Reason: m.Reason, OutcomeMessage: m.OutcomeMessage, Ordinal: int(m.Ordinal), SpentMillicents: m.SpentMillicents})
 	}
 	return out, nil
 }
@@ -319,6 +324,8 @@ func (s *Store) continuable(ctx context.Context, tx pgx.Tx, accountID, runID str
 		return runID, nil
 	case err != nil:
 		return "", fmt.Errorf("read fan-out: %w", err)
+	case row.ChosenRunID != "":
+		return row.ChosenRunID, nil
 	case row.WinnerRunID == "":
 		return runID, nil // still running, or without a winner: continued says so
 	}
@@ -448,12 +455,101 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 	}
 	if step.Start > 0 {
 		base.InputUntrusted, base.versionFixed = f.InputUntrusted, f.VersionFixed
+		if agentfanout.Feedback(*spec) {
+			ids := make([]string, len(candidates))
+			for i, c := range candidates {
+				ids[i] = c.ID
+			}
+			if base.InputUntrusted, err = s.anyTainted(ctx, tx, accountID, ids, base.InputUntrusted); err != nil {
+				return nil, err
+			}
+		}
 		return nil, s.startNextCandidate(ctx, tx, base, f.AgentID, version, runID, *spec, step.Start)
 	}
 	if step.Judge {
 		return nil, s.startJudge(ctx, tx, base, f.AgentID, version, runID, *spec, append(candidatesPassed(candidates), step.Verdicts...))
 	}
 	return nil, nil
+}
+
+// anyTainted reports whether a candidate has read what an outsider may have
+// written, or untrusted already holds. The next one reads what they left, so
+// it starts tainted as a follow-up of theirs would.
+func (s *Store) anyTainted(ctx context.Context, tx pgx.Tx, accountID string, runIDs []string, untrusted bool) (bool, error) {
+	for _, runID := range runIDs {
+		if untrusted {
+			break
+		}
+		var err error
+		if untrusted, err = s.q.RunTainted(ctx, tx, sqlc.RunTaintedParams{RunID: runID, AccountID: accountID}); err != nil {
+			return false, fmt.Errorf("read the taint of candidate %s: %w", runID, err)
+		}
+	}
+	return untrusted, nil
+}
+
+// earlierTries is what runID hears of the candidates before it: nil unless
+// it is a later candidate of an escalation that passes that on.
+func (s *Store) earlierTries(ctx context.Context, tx pgx.Tx, accountID, runID string) ([]agentfanout.EarlierTry, error) {
+	m, err := s.q.GetAgentRunFanoutMember(ctx, tx, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read fan-out member: %w", err)
+	}
+	if m.Role != api.AgentFanoutCandidate || m.Ordinal < 2 {
+		return nil, nil
+	}
+	f, err := s.readFanout(ctx, tx, accountID, m.FanoutRunID)
+	if err != nil || f == nil || !agentfanout.Feedback(f.Spec) {
+		return nil, err
+	}
+	// An agentd without feedback may have queued runID untainted after a
+	// tainted try. It must not read what that one left.
+	var before []string
+	for _, c := range f.Members {
+		if c.Role == api.AgentFanoutCandidate && c.Ordinal < int(m.Ordinal) {
+			before = append(before, c.RunID)
+		}
+	}
+	own, err := s.anyTainted(ctx, tx, accountID, []string{runID}, false)
+	if err != nil {
+		return nil, err
+	}
+	if tainted, err := s.anyTainted(ctx, tx, accountID, before, own); err != nil || tainted && !own {
+		return nil, err
+	}
+	var tries []agentfanout.EarlierTry
+	tests := map[int]string{}
+	for _, c := range f.Members {
+		if c.Role == api.AgentFanoutTest {
+			tests[c.Ordinal] = c.RunID
+		}
+	}
+	for _, c := range f.Members {
+		if c.Role != api.AgentFanoutCandidate || c.Ordinal >= int(m.Ordinal) {
+			continue
+		}
+		try := agentfanout.EarlierTry{Ordinal: c.Ordinal, Reason: c.Reason}
+		out, err := s.outputs(ctx, tx, accountID, c.RunID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		try.Result = out.Result
+		if c.State != StateSucceeded {
+			try.Detail, try.RunOutput = c.OutcomeMessage, out.LogTail
+		}
+		if test := tests[c.Ordinal]; test != "" {
+			out, err := s.outputs(ctx, tx, accountID, test)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return nil, err
+			}
+			try.TestCommand, try.TestOutput = f.Spec.Test, out.LogTail
+		}
+		tries = append(tries, try)
+	}
+	return tries, nil
 }
 
 // startTest queues the test command on a copy of a candidate's files.
@@ -542,7 +638,8 @@ func (s *Store) endFanout(ctx context.Context, tx pgx.Tx, accountID, runID strin
 	if n, err := s.q.DecideAgentRunFanout(ctx, tx, decision); err != nil || n != 1 {
 		return nil, fmt.Errorf("decide fan-out: %w", fenced(n, err, "decide"))
 	}
-	if err := s.q.ExpireFanoutWorkspaces(ctx, tx, runID); err != nil {
+	if err := s.q.ExpireFanoutWorkspaces(ctx, tx, sqlc.ExpireFanoutWorkspacesParams{FanoutRunID: runID,
+		Choosable: f.State != StateCancelled, LoserHours: int32(api.AgentFanoutLoserWorkspaceHours)}); err != nil {
 		return nil, fmt.Errorf("expire the workspaces of the losers: %w", err)
 	}
 	if err := s.q.ExpireFanoutCheckpoints(ctx, tx, runID); err != nil {

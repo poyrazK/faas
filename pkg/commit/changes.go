@@ -115,7 +115,8 @@ type ChangesInstall struct {
 	Feeds    []ChangeFeed
 	// RelayPassword becomes the relay login's password (created or rotated).
 	RelayPassword string
-	// PreserveRelayPassword reuses an installed relay login and its credential.
+	// PreserveRelayPassword reuses an installed relay login and its
+	// credential, or one the caller has just created itself.
 	PreserveRelayPassword bool
 	// RequireBoundSource is used for restore, which must keep the existing
 	// customer outbox identity before releasing any unactivated reservation.
@@ -311,6 +312,16 @@ func lockChangesInstall(ctx context.Context, tx pgx.Tx) error {
 // The outbox and any changes still in it are kept; the source's relay stops
 // when the source is paused.
 func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string) ([]string, error) {
+	return removeChanges(ctx, tx, sourceID, schemaOwner, true)
+}
+
+// RemoveChangesKeepingLogin is RemoveChanges for a session that cannot drop
+// roles: the login loses its access, and the caller drops it afterwards.
+func RemoveChangesKeepingLogin(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string) ([]string, error) {
+	return removeChanges(ctx, tx, sourceID, schemaOwner, false)
+}
+
+func removeChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string, dropLogin bool) ([]string, error) {
 	role, err := ChangesRelayRole(sourceID)
 	if err != nil {
 		return nil, err
@@ -380,6 +391,9 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 		// Only the grant the install made, if any; a no-op otherwise.
 		if _, err := tx.Exec(ctx, "REVOKE USAGE ON SCHEMA public FROM "+r); err != nil {
 			return nil, fmt.Errorf("commit: revoke relay schema access: %w", err)
+		}
+		if !dropLogin {
+			return removed, nil
 		}
 		if schemaOwner != "" {
 			if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {

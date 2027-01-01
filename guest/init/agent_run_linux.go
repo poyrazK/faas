@@ -85,6 +85,11 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureContext}, nil
 			}
 		}
+		if req.PresetBase != "" {
+			if err := mountAgentPresetBase(req.PresetBase); err != nil {
+				return agentPresetFailure(log, err), nil
+			}
+		}
 		home, err := prepareAgentRun(req)
 		if err != nil {
 			log.Error("agent run: prepare", "err", err)
@@ -118,6 +123,12 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
 		env := agentRunDeadline(agentRunEnv(home, imageEnv, req.Env), req.Env, time.Now())
+		if req.PresetBase != "" {
+			env = agentPresetPath(env)
+			if err := checkAgentPresetShell("/", req.PresetBase, env); err != nil {
+				return agentPresetFailure(log, err), nil
+			}
+		}
 		argv := append([]string(nil), req.Command...)
 		argv[0] = resolveWorkloadCommandPath("/", argv[0], env)
 		proc := jobProcess{Argv: argv, Env: env, Dir: agentWorkDir,
@@ -172,6 +183,17 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		result.Result, result.Files = outputs.result, outputs.files
 		return result, nil
 	}
+}
+
+// agentPresetFailure ends a run whose preset cannot run in the agent's own
+// image. Only a fault of the image is explained to the customer.
+func agentPresetFailure(log *slog.Logger, err error) agentrunproto.Result {
+	log.Error("agent run: preset in the agent's image", "err", err)
+	result := agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}
+	if errors.Is(err, errAgentImageUnsupported) {
+		result.FailureCode, result.FailureMessage = agentrunproto.FailureImageUnsupported, boundedFailure(err.Error())
+	}
+	return result
 }
 
 // agentTurn runs a harness command in the run's environment.

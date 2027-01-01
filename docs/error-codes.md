@@ -348,6 +348,10 @@ HTTP 400 Bad Request · Invalid app visibility
 
 See [Networking](networking.md).
 
+### `app_volumes_unavailable`
+
+HTTP 403 Forbidden · App volumes unavailable; Job volumes unavailable
+
 ### `app_webhook_invalid`
 
 HTTP 400 Bad Request · Bad request; Invalid webhook
@@ -2250,6 +2254,10 @@ HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
 See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `issue_browser_no_deployment`
+
+HTTP 409 Conflict · No live deployment
+
 ### `issue_compound_alert_revision_conflict`
 
 HTTP 409 Conflict · Policy changed
@@ -2387,6 +2395,10 @@ See [Jobs](jobs.md).
 ### `job_task_runtime_refused`
 
 HTTP 403 Forbidden · Task not live
+
+### `job_volume_one_task`
+
+HTTP 400 Bad Request · One task writes a volume
 
 ### `jobs_not_allowed`
 
@@ -2613,6 +2625,14 @@ Review the recorded binding in the release diff before choosing a database to re
 ### `migration_recovery_blocked`
 
 HTTP 409 Conflict · Migration recovery blocked
+
+### `migration_risks_found`
+
+HTTP 422 Unprocessable Entity · Risky migrations
+
+Change the migration, write `-- gregale:allow-risk` above a statement you intend, or deploy with --accept-migration-risks (accept_migration_risks in the API).
+
+See [Check SQL migrations before a release](migration-check.md).
 
 ### `mirror_cross_app_mismatch`
 
@@ -3148,7 +3168,7 @@ The response's `title` and `detail` describe the failure.
 
 ### `outbound_credential_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable
 
 ### `outbound_execution_authorization_unavailable`
 
@@ -3851,6 +3871,12 @@ See [Plans and pricing](plans.md).
 ### `plan_triggers_not_allowed`
 
 HTTP 402 Payment Required · Triggers unavailable on this plan
+
+See [Plans and pricing](plans.md).
+
+### `plan_visual_checks_not_allowed`
+
+HTTP 402 Payment Required · Visual checks unavailable on this plan
 
 See [Plans and pricing](plans.md).
 
@@ -6005,6 +6031,38 @@ HTTP 409 Conflict · Verification link from another Gregale
 Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.
 
 See [Authentication](auth.md#email-verification), [Errors](errors.md).
+
+### `visual_check_not_ready`
+
+HTTP 409 Conflict · Visual check still running
+
+Try again in a minute.
+
+### `visual_check_required`
+
+HTTP 409 Conflict · Release waiting for its visual check
+
+See [See what looks different in a release](visual-checks.md).
+
+### `volume_no_version`
+
+HTTP 409 Conflict · Volume has no stored version
+
+### `volume_not_shared`
+
+HTTP 403 Forbidden · Volume is not shared
+
+### `volume_publish_failed`
+
+The response's `title` and `detail` describe the failure.
+
+### `volume_version_gone`
+
+HTTP 409 Conflict · Volume version is gone
+
+### `volumes_not_placed`
+
+HTTP 503 Service Unavailable · Volumes could not be placed
 
 ## W
 

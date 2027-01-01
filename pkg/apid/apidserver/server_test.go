@@ -51,7 +51,8 @@ func setup(t *testing.T, plan api.Plan) testEnv {
 	ops := wire.NewOpsMetrics("apid_test")
 	srv := newServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "gregale.dev", noopNotifier{}).
 		WithOpsMetrics(context.Background(), ops).
-		WithRollbackArtifactVerifier(stubRollbackArtifactVerifier{})
+		WithRollbackArtifactVerifier(stubRollbackArtifactVerifier{}).
+		WithListenersEnabled(true, true)
 	return testEnv{h: srv.handler(), s: srv, store: store, key: pt, acct: acct, ops: ops}
 }
 

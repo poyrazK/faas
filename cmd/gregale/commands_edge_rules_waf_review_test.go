@@ -72,6 +72,8 @@ func TestEdgeRulesWAFExcludeCommand(t *testing.T) {
 		"no rule":      {"waf-exclude", "--add", "942190"},
 		"two rules":    {"waf-exclude", "r1", "r2", "--add", "942190"},
 		"no ids":       {"waf-exclude", "r1"},
+		"path alone":   {"waf-exclude", "r1", "--add", "942190", "--path", "/a"},
+		"not a field":  {"waf-exclude", "r1", "--add", "942190", "--field", "REQUEST_BODY"},
 		"not a number": {"waf-exclude", "r1", "--add", "sqli"},
 		"not CRS":      {"waf-exclude", "r1", "--add", "12"},
 	} {
@@ -79,5 +81,28 @@ func TestEdgeRulesWAFExcludeCommand(t *testing.T) {
 		if code := main.CmdEdgeRules(args); code == 0 || (*f.SawMethod()) != "" {
 			t.Errorf("%s: exit %d, request %q; want failure before any request", name, code, (*f.SawMethod()))
 		}
+	}
+}
+
+// adr: 831 — amendment 30: --field and --path send field exclusions, and the
+// output lists them.
+func TestEdgeRulesWAFExcludeFieldCommand(t *testing.T) {
+	main.ResetJSONOut(t)
+	var out bytes.Buffer
+	oldOut := (*main.OsStdout)
+	(*main.OsStdout) = &out
+	t.Cleanup(func() { (*main.OsStdout) = oldOut })
+
+	f := main.AuthedFakeAPI(t, `{"id":"r1","kind":"waf","action":{"kind":"waf","waf":{"mode":"block","exclude_fields":[{"rule_id":932230,"field":"ARGS:json.body","path":"/api/posts"}]}}}`, http.StatusOK)
+	if code := main.CmdEdgeRules([]string{"waf-exclude", "r1", "--add", "932230,932250", "--field", "ARGS:json.body", "--path", "/api/posts"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	var req api.EdgeWAFExclusionsRequest
+	if json.Unmarshal((*f.SawBody()), &req) != nil || len(req.Add) != 0 || len(req.AddFields) != 2 ||
+		req.AddFields[1] != (api.EdgeWAFFieldExclusion{RuleID: 932250, Field: "ARGS:json.body", Path: "/api/posts"}) {
+		t.Fatalf("request = %s", (*f.SawBody()))
+	}
+	if !strings.Contains(out.String(), "Rule r1 now excludes: 932230 in ARGS:json.body on /api/posts") {
+		t.Fatalf("output = %q", out.String())
 	}
 }

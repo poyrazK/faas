@@ -419,7 +419,7 @@ func (s *server) issueConsumerKey(ctx context.Context, acct state.Account, c sta
 		return state.ConsumerKey{}, "", api.ErrConsumerKeyQuota(acct.Plan, exceeded.Scope, exceeded.Limit, exceeded.Observed)
 	case errors.Is(err, state.ErrConflict):
 		return state.ConsumerKey{}, "", api.NewProblem(http.StatusConflict, api.CodeValidation,
-			"Consumer key already exists", "a key with this name or generated prefix already exists for the app")
+			"Consumer key already exists", "the app already has a key with this name; key names are unique across the app's consumers and stay taken after a key is revoked, so choose another name")
 	case err != nil:
 		return state.ConsumerKey{}, "", api.ErrInternal("could not create consumer key")
 	}

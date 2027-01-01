@@ -73,15 +73,20 @@ func (h *Handler) volumes(w http.ResponseWriter) (VolumeStore, bool) {
 func (h *Handler) namedVolumesOn() bool { return h.Persistent && h.NamedVolumes }
 
 // capabilityOn reports a product capability's flag for acct (on without a
-// gate).
-func (h *Handler) capabilityOn(acct state.Account, capability string) bool {
-	return h.CapabilityOn == nil || h.CapabilityOn(acct, capability)
+// gate). r carries the organization the request acts under, which a flag may
+// name; nil, as for background work, decides by account and plan alone.
+func (h *Handler) capabilityOn(r *http.Request, acct state.Account, capability string) bool {
+	return h.CapabilityOn == nil || h.CapabilityOn(r, acct, capability)
 }
 
 // Product capabilities a create asks for (pkg/productcap).
 const (
-	checkpointsCapability  = "sandbox-checkpoints"
-	namedVolumesCapability = "sandbox-named-volumes"
+	checkpointsCapability     = "sandbox-checkpoints"
+	namedVolumesCapability    = "sandbox-named-volumes"
+	codeInterpreterCapability = "sandbox-code-interpreter"
+	ubuntuCapability          = "sandbox-ubuntu"
+
+	privateNetworkingCapability = "sandbox-private-networking"
 )
 
 func namedVolumesUnsupported() *api.Problem {
@@ -260,7 +265,7 @@ func (h *Handler) validVolumes(acct state.Account, a *agentstore.SandboxAdmissio
 		return nil
 	}
 	plan := acct.Plan
-	if !h.namedVolumesOn() || !h.capabilityOn(acct, namedVolumesCapability) {
+	if !h.namedVolumesOn() || !h.capabilityOn(nil, acct, namedVolumesCapability) {
 		return namedVolumesUnsupported()
 	}
 	if maxN := api.SandboxVolumeAttachMax[plan.PlanIndex()]; len(in) > maxN {
@@ -326,6 +331,12 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 	switch {
 	case errors.As(err, &inUse) && inUse.Checkpoints > 0:
 		return api.ErrSandboxVolumeCheckpointed(inUse.Volume, inUse.Checkpoints)
+	case errors.As(err, &inUse) && inUse.Apps > 0:
+		return api.ErrSandboxVolumeReadByApps(inUse.Volume, inUse.Apps)
+	case errors.As(err, &inUse) && inUse.Jobs > 0:
+		return api.ErrSandboxVolumeUsedByJobs(inUse.Volume, inUse.Jobs)
+	case errors.As(err, &inUse) && inUse.JobRun != "":
+		return api.ErrSandboxVolumeWrittenByJob(inUse.Volume, inUse.JobRun)
 	case errors.As(err, &inUse):
 		return api.ErrSandboxVolumeInUse(inUse.Volume, inUse.Writer)
 	case errors.Is(err, agentstore.ErrNamedVolumeNotFound):
@@ -357,7 +368,7 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 }
 
 func volumeView(v agentstore.SandboxNamedVolume) api.SandboxVolume {
-	out := api.SandboxVolume{ID: v.ID, Name: v.Name, SizeGB: v.SizeGB, WriterSandboxID: v.WriterSessionID,
+	out := api.SandboxVolume{ID: v.ID, Name: v.Name, SizeGB: v.SizeGB, WriterSandboxID: v.WriterSessionID, WriterJobRunID: v.WriterJobRunID,
 		VersionRequestedAt: v.VersionRequestedAt, CopyFromVersion: v.CopyFromVersionID, PendingUploads: v.PendingUploads, StoredBytes: v.StoredBytes,
 		Labels: v.Labels, CreatedAt: v.CreatedAt}
 	if v.LatestVersion != nil {
@@ -368,7 +379,7 @@ func volumeView(v agentstore.SandboxNamedVolume) api.SandboxVolume {
 }
 
 func versionView(v agentstore.SandboxNamedVolumeVersion) api.SandboxVolumeVersion {
-	return api.SandboxVolumeVersion{ID: v.ID, State: v.State, Reason: v.Reason, SandboxID: v.SessionID, SizeBytes: v.SizeBytes,
+	return api.SandboxVolumeVersion{ID: v.ID, State: v.State, Reason: v.Reason, SandboxID: v.SessionID, JobRunID: v.JobRunID, SizeBytes: v.SizeBytes,
 		CreatedAt: v.CreatedAt, StoredAt: v.StoredAt}
 }
 

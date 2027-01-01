@@ -100,6 +100,9 @@ type sandboxActivity struct {
 	// ADR-20261214155209 §2): they fence a pause like a call but are not
 	// the session's activity.
 	holds int
+	// lastCheck runs the last check of a guest that stopped answering
+	// (sandbox_stats.go).
+	lastCheck sync.WaitGroup
 	// awakeCancel is set while a keep_awake command holds the session awake
 	// (sandbox_awake.go): activity, but no fence for a pause. hasAwake: the
 	// guest runs such a command, counting now or not.
@@ -317,6 +320,19 @@ func (a *sandboxActivity) tryHold() bool {
 	}
 	a.holds++
 	return true
+}
+
+// leaving reports whether the VM is gone or going: its session ended, or is
+// being closed, paused or handed off.
+func (a *sandboxActivity) leaving() bool {
+	select {
+	case <-a.done:
+		return true
+	default:
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.gone.Load() || a.closing.Load() || a.pausing || a.handingOff || a.handedOff.Load()
 }
 
 func (a *sandboxActivity) release() {
@@ -2124,6 +2140,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return actionDone(a.GetActionId(), "the session is resuming")
 	}
+	ctx = fcvm.WithSandboxConnectBudget(ctx)
 	if exec {
 		out, err := s.runExecAction(ctx, wake, a)
 		if err != nil {
@@ -2270,7 +2287,7 @@ func (s *Server) copyGuestFile(ctx context.Context, wake fcvm.SandboxWakeRequest
 	if !ok || s.sandboxStorage == nil {
 		return 0
 	}
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return 0
 	}

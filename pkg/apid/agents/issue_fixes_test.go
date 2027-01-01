@@ -283,6 +283,15 @@ func TestCreateIssueFixStartsFromTheExplanation(t *testing.T) {
 	}
 }
 
+// The issue no longer holds the browser errors, but the explanation read them.
+func TestCreateIssueFixRefusesAnExplanationOfBrowserErrors(t *testing.T) {
+	f := newFixes(t, agentrunproto.RepositoryChanges{})
+	f.store.run.Inputs = json.RawMessage(`{"id":"issue","title":"boom","source_commit":"` + fixCommit + `","browser_reported":true}`)
+	if _, code := f.create(t, http.StatusConflict); code != "issue_fix_browser_evidence" || len(f.store.admissions) != 0 {
+		t.Fatalf("code %q, %d runs admitted", code, len(f.store.admissions))
+	}
+}
+
 func TestCreateIssueFixNeedsAnExplanationWithSource(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(*agentstore.IssueRun)

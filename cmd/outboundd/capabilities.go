@@ -152,3 +152,15 @@ func agentCallerToolsEnabled() bool {
 func agentMemoryEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_MEMORY")) == "1"
 }
+
+// sandboxMCPEnabled lets sandbox sessions call the account's MCP servers they
+// were created with (ADR-20261231093237).
+func sandboxMCPEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_SANDBOX_MCP")) == "1"
+}
+
+// agentScoringEnabled grades a sample of finished agent runs
+// (ADR-20261222121500 amendment 8).
+func agentScoringEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_SCORING")) == "1"
+}

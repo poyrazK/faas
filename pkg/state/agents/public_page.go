@@ -206,8 +206,10 @@ func (s *Store) PendingSignup(ctx context.Context, link string) (PendingSignup, 
 type SignupSession struct {
 	// TenantID is the customer the caller created for a new address.
 	TenantID, Secret, SellerName string
-	Scopes                       []string
-	TTL                          time.Duration
+	// Site makes it a session of the widget there.
+	Site   string
+	Scopes []string
+	TTL    time.Duration
 }
 
 // UseSignupLink uses a link up and signs its address in. A new address gets
@@ -236,7 +238,7 @@ func (s *Store) UseSignupLink(ctx context.Context, link string, session SignupSe
 			}
 		}
 		if err := s.q.InsertPageSession(ctx, tx, sqlc.InsertPageSessionParams{AccountID: row.AccountID, TenantID: tenantID, SellerName: session.SellerName,
-			Scopes: session.Scopes, SessionSha256: pageSecretHash(session.Secret), TtlSec: int32(session.TTL / time.Second)}); err != nil {
+			Scopes: session.Scopes, SessionSha256: pageSecretHash(session.Secret), Site: optText(session.Site), TtlSec: int32(session.TTL / time.Second)}); err != nil {
 			return fmt.Errorf("insert page session: %w", err)
 		}
 		return nil
@@ -391,7 +393,7 @@ func (s *Store) PublicAgents(ctx context.Context, accountID, planID string) ([]O
 	for _, r := range rows {
 		offers = append(offers, &Offer{AgentName: r.AgentName, OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, Version: int(r.AgentVersion),
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
-			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, ModelKey: r.ModelKey, CustomerStart: true,
+			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, FailedChecks: failedChecksFrom(r.ChargeFailedChecks), ModelKey: r.ModelKey, CustomerStart: true,
 			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat, ChatPricing: r.ChatPricing,
 			ChatMessagesMax: int(r.ChatMessagesMax)}})
 	}

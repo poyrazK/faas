@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -36,6 +38,11 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
 	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs) + customerFilesNote(claim)
+	filesNote := conversationFilesNote(claim)
+	// prompt.txt can hold both notes too.
+	claim.EarlierTries = agentfanout.FitTries(claim.EarlierTries, api.AgentRunInputFilesMax/2,
+		(api.AgentRunInputFilesMaxBytes-len(prompt)-len(claim.Inputs)-len(claim.ResultSchema)-len(filesNote)-len(agentfanout.FeedbackNote(claim.EarlierTries)))/2)
+	triesNote := agentfanout.FeedbackNote(claim.EarlierTries)
 	if claim.Override.ModelsOnly && claim.Prompt != nil {
 		prompt = *claim.Prompt // the judge's prompt is complete; the template is the candidates'
 	}
@@ -50,7 +57,6 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		// template: it only needs the new prompt (ADR-20261223080000).
 		command, prompt, resumed = preset.Continue, *claim.Prompt, true
 	}
-	filesNote := conversationFilesNote(claim)
 	if !presetCommand {
 		prompt, filesNote = withFilesNote(prompt, filesNote), ""
 	}
@@ -89,6 +95,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if filesNote != "" {
 		notes = append(notes, filesNote)
 	}
+	if presetCommand && triesNote != "" {
+		notes = append(notes, triesNote)
+	}
 	if presetCommand && mayHaveRepository(claim) && !resumed { // a resumed conversation already holds the note
 		notes = append(notes, agentharness.RepositoryNote)
 	}
@@ -115,10 +124,14 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if note := deliveryNotes(claim.Deliveries); presetCommand && note != "" {
 		notes = append(notes, note)
 	}
-	argPrompt := agentharness.PromptArgument(prompt, notes...)
-	args := make([]string, len(command))
-	for i, arg := range command {
-		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, argPrompt)
+	args := withPrompt(command, agentharness.PromptArgument(prompt, notes...))
+	if !presetCommand && triesNote != "" {
+		// Such a command may hold the prompt inside a longer argument, or more
+		// than once: without room for the note only prompt.txt has it.
+		prompt += "\n\n" + triesNote
+		if noted := withPrompt(command, agentharness.PromptArgument(prompt, notes...)); agentrunproto.ValidateArguments(noted) == nil {
+			args = noted
+		}
 	}
 	req := agentrunproto.Request{
 		Version: agentrunproto.Version, RunID: claim.RunID, Command: args, Env: env,
@@ -129,13 +142,28 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		TimeoutSec: claim.TimeoutSec, MaxLogBytes: api.AgentRunLogMaxBytes, MaxResultBytes: api.AgentResultMaxBytes[idx],
 		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes,
 	}
+	if _, built := agentimage.Digest(claim.Harness.Image); built && isPreset && claim.Override.TestCommand == "" {
+		req.PresetBase = preset.Name // a test command starts no harness
+	}
 	if len(claim.ResultSchema) > 0 {
 		req.Files = append(req.Files, agentrunproto.File{Path: api.AgentResultSchemaFile, Content: claim.ResultSchema})
+	}
+	for _, f := range agentfanout.FeedbackFiles(claim.EarlierTries) {
+		req.Files = append(req.Files, agentrunproto.File{Path: f.Path, Content: f.Content})
 	}
 	if err := req.Validate(); err != nil {
 		return Machine{}, agentrunproto.Request{}, err
 	}
 	return machine, req, nil
+}
+
+// withPrompt is the command with the prompt in its placeholders.
+func withPrompt(command []string, prompt string) []string {
+	args := make([]string, len(command))
+	for i, arg := range command {
+		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)
+	}
+	return args
 }
 
 // ownCommand reports whether the version runs the preset's own command.

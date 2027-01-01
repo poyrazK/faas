@@ -181,7 +181,7 @@ func (s *Store) ReserveWorkspace(ctx context.Context, accountID, runID, token, k
 
 // recordWorkspace writes a finishing run's workspace in the finishing
 // transaction, and expires the account's oldest past its plan's count.
-func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID string, w *SavedWorkspace) error {
+func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID string, succeeded bool, w *SavedWorkspace) error {
 	if w == nil {
 		return nil
 	}
@@ -201,8 +201,9 @@ func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID
 		return fmt.Errorf("keep run workspace: %w", err)
 	}
 	// A candidate may end after its fan-out was decided.
-	if err := s.q.ExpireLateFanoutWorkspace(ctx, tx, runID); err != nil {
-		return fmt.Errorf("expire the workspace of a test: %w", err)
+	if err := s.q.ExpireLateFanoutWorkspace(ctx, tx, sqlc.ExpireLateFanoutWorkspaceParams{RunID: runID, Succeeded: succeeded,
+		LoserHours: int32(api.AgentFanoutLoserWorkspaceHours)}); err != nil {
+		return fmt.Errorf("expire the workspace of a late member: %w", err)
 	}
 	plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
 	if err != nil {

@@ -20,59 +20,29 @@
 // cannot import pkg/sched. The conversion is the apid
 // handler's job (commit 6 wiring).
 //
-// The Match contract:
+// The Match contract (ADR-20261231100000):
 //
-//		func (f *FilterCriteria) Match(payload []byte, headers map[string]string) (bool, error)
+//   - nil FilterCriteria, or one without clauses, matches everything.
+//   - $or passes if ANY clause matches; $and and payload if ALL do. The
+//     slots a filter sets must all pass.
+//   - A value the record does not have (a missing key, an index past the
+//     end, a key looked up in something that is no object) is missing, not
+//     an error: eq, exists and jsonpath do not match it, neq does.
+//   - A clause that cannot be evaluated (an unsupported path or op, a payload
+//     that is not JSON) leaves the record undecided, unless the other
+//     clauses decide it: a matching $or clause, or an $and or payload clause
+//     that does not match.
 //
-//	  - nil FilterCriteria → (true, nil) — match-anything.
-//	  - Empty slots (no OR / AND / payload clauses) → (true, nil).
-//	  - OR  list: a record passes if ANY clause matches.
-//	  - AND list: a record passes if ALL clauses match.
-//	  - Payload list: jsonpath predicates against rec.Payload.
+// The dispatcher delivers a match, acknowledges a definite no and
+// dead-letters an undecided record (dispatch_triggers.go::filterBatch).
 //
-// Clause-error semantics (CRIT-2, PR #993 / issue #757 closure):
-//
-//	A clause that fails to evaluate (malformed jsonpath, unknown
-//	op, payload parse error) is treated as "no match" AND surfaced
-//	as a per-clause error count via MatchCount. The legacy Match()
-//	signature is preserved as a thin wrapper around MatchCount()
-//	for the handful of callers that don't need the count.
-//
-// The dispatch layer (pkg/sched/dispatch_triggers.go::filterBatch)
-// uses MatchCount so it can emit a single "trigger.filter_error"
-// audit row when clauseErrors > 0 — the audit is operator-debug,
-// not customer-facing, and the records are dropped (not DLQ'd).
-//
-// Jsonpath support (intentionally minimal in this commit):
-//
-//   - $.foo                       root + key
-//   - $.foo.bar                   nested key
-//   - $.items[0]                  array index
-//   - $.items[0].sku              array index + key
-//   - $.foo[2].bar                arbitrary mix
-//
-// NOT supported (would land via the full PaesslerAG/jsonpath
-// library in a follow-up ADR; the validator's
-// checkJSONPathShape pre-check at load time does not reject the
-// unsupported forms — see ADR-118 §"Jsonpath superset" for the
-// staged-rollout plan):
-//
-//   - $.items[?(@.price>100)]     filter expressions
-//   - $.items[*]                  wildcard
-//   - $..foo                      recursive descent
-//   - $.foo.bar[?(...)]           combined
-//
-// A customer authoring a filter with the unsupported forms sees
-// Match() return (false, err) at the first poll; the dispatch
-// path treats that as "filter error" (audit-only) and falls
-// through to the default skip behaviour. The error message
-// identifies the unsupported construct so the customer can
-// re-author the filter in a supported form.
+// Paths support $, .key and [n]: $.items[0].sku. Filter expressions,
+// wildcards and recursive descent are not supported;
+// api.FilterCriteria.Validate refuses them when a trigger is written.
 package sched
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -145,146 +115,78 @@ type FilterCriteria struct {
 	Payload []FilterClause `json:"payload,omitempty"`
 }
 
-// Match is the legacy single-return API. It is a thin wrapper
-// around MatchCount that discards the clause-error count.
-//
-// For new callers prefer MatchCount — the dispatch layer
-// (pkg/sched/dispatch_triggers.go::filterBatch) needs the count to
-// emit the "trigger.filter_error" audit row when clauseErrors > 0.
-//
-// Pre-CRIT-2 (PR #993 / issue #757 closure) Match returned
-// (false, err) on any clause error, which forced the caller to
-// abort the entire per-record match on the first broken clause.
-// CRIT-2 flips the semantic: a clause error counts toward the
-// returned clauseErrors total but does not abort evaluation of
-// the remaining clauses.
+// Match is MatchCount without the count: it cannot tell a definite no from
+// an undecided record, so the dispatcher uses MatchCount.
 func (f *FilterCriteria) Match(payload []byte, headers map[string]string) (bool, error) {
 	matched, _ := f.MatchCount(payload, headers)
 	return matched, nil
 }
 
-// MatchCount evaluates the filter against one polled record and
-// returns both the match outcome and the count of clauses that
-// errored during evaluation.
+// MatchCount evaluates the filter against one polled record and returns
+// whether it matched and how many clauses could not be evaluated.
 //
-//   - matched == true,  clauseErrors == 0  → record passes the
-//     filter cleanly.
-//   - matched == false, clauseErrors == 0  → no clause matched,
-//     but every clause ran
-//     without error.
-//   - matched == false, clauseErrors > 0   → at least one clause
-//     errored; the record is
-//     dropped and the
-//     dispatcher audits as
-//     trigger.filter_error.
-//   - matched == true,  clauseErrors > 0   → OR-with-fallback:
-//     some clauses errored
-//     but a later clause
-//     matched. Still audited
-//     (the operator wants
-//     visibility into clauses
-//     that failed in case the
-//     matched clause was the
-//     fallback).
-//
-// The dispatcher calls MatchCount (not Match) so it can audit the
-// per-record error count. See filterBatch in dispatch_triggers.go.
+//   - true, any count: the record passes. A count above zero means a clause
+//     failed but another one decided the match.
+//   - false, 0: the record definitely does not match.
+//   - false, above 0: undecided. The clauses that could be evaluated do not
+//     rule the record out, so it must not be dropped as a mismatch.
 func (f *FilterCriteria) MatchCount(payload []byte, headers map[string]string) (matched bool, clauseErrors int) {
 	if f == nil {
 		return true, 0
 	}
-	// Empty tree is match-anything (the manifest validator at
-	// commit 2 rejects the empty tree, but a defensive runtime
-	// short-circuit protects against a hand-rolled FilterCriteria
-	// that bypassed validation).
-	if len(f.OR) == 0 && len(f.AND) == 0 && len(f.Payload) == 0 {
-		return true, 0
+	inClause := func(c FilterClause) (bool, error) { return matchClause(c, payload, headers) }
+	anyMatched, orErrors := matchAny(f.OR, inClause)
+	if !anyMatched && orErrors == 0 {
+		return false, 0
 	}
-	// OR: a record passes if ANY clause matches. CRIT-2: a clause
-	// error counts toward clauseErrors and continues to the next
-	// clause instead of aborting evaluation. A match-anything
-	// fallback (e.g. a downstream "neq" clause that would
-	// trivially match) still gets evaluated.
-	if len(f.OR) > 0 {
-		anyMatched := false
-		for _, c := range f.OR {
-			ok, err := matchClause(c, payload, headers)
-			if err != nil {
-				clauseErrors++
-				continue
-			}
-			if ok {
-				anyMatched = true
-				break
-			}
-		}
-		if !anyMatched {
-			return false, clauseErrors
-		}
-		return true, clauseErrors
+	andMatched, andErrors := matchAll(f.AND, inClause)
+	if !andMatched && andErrors == 0 {
+		return false, 0
 	}
-	// AND: a record passes if ALL clauses match. CRIT-2: clause
-	// errors increment clauseErrors and continue; the AND is
-	// satisfied only when every non-errored clause matched.
-	// If every clause errored (or the only clause errored), the
-	// AND is "no clause passed" → matched=false.
-	if len(f.AND) > 0 {
-		allNonErroredMatched := true
-		nonErroredCount := 0
-		for _, c := range f.AND {
-			ok, err := matchClause(c, payload, headers)
-			if err != nil {
-				clauseErrors++
-				continue
-			}
-			nonErroredCount++
-			if !ok {
-				allNonErroredMatched = false
-				break
-			}
-		}
-		// AND passes iff at least one non-errored clause ran AND
-		// every non-errored clause matched.
-		if nonErroredCount == 0 || !allNonErroredMatched {
-			return false, clauseErrors
-		}
-	}
-	// Payload: a list of JSONPath predicates. ALL must match.
-	// CRIT-2: clause errors increment clauseErrors and continue;
-	// a clause that didn't match (no error, ok=false) returns
-	// (false, nil) and aborts the loop — that's the normal
-	// short-circuit. As with AND: if every clause errored (or
-	// the only clause errored), matched is false.
+	payloadMatched, payloadErrors := true, 0
 	if len(f.Payload) > 0 {
-		// Parse the payload once and cache it across all
-		// payload clauses. Without this, a filter with N
-		// payload clauses parses the payload N times — for a
-		// 10k-record dispatch tick with 4 payload clauses,
-		// that's 40k json.Unmarshal calls and the SLO budget
-		// blows. The cache lives only for the duration of one
-		// MatchCount() call (per-record scope), so the memory
-		// pressure is bounded to one record's worth of
-		// parsed JSON at a time.
+		// The payload is parsed once for all of its clauses.
 		parsed, parsedErr := parsePayloadOnce(payload)
-		allNonErroredMatched := true
-		nonErroredCount := 0
-		for _, c := range f.Payload {
-			ok, err := matchPayloadClauseCached(c, payload, parsed, parsedErr)
-			if err != nil {
-				clauseErrors++
-				continue
-			}
-			nonErroredCount++
-			if !ok {
-				allNonErroredMatched = false
-				break
-			}
-		}
-		if nonErroredCount == 0 || !allNonErroredMatched {
-			return false, clauseErrors
+		payloadMatched, payloadErrors = matchAll(f.Payload, func(c FilterClause) (bool, error) {
+			return matchPayloadClauseCached(c, payload, parsed, parsedErr)
+		})
+		if !payloadMatched && payloadErrors == 0 {
+			return false, 0
 		}
 	}
-	return true, clauseErrors
+	return anyMatched && andMatched && payloadMatched, orErrors + andErrors + payloadErrors
+}
+
+// matchAny reports whether one of clauses matches, or there are none, and how
+// many failed before that was known.
+func matchAny(clauses []FilterClause, match func(FilterClause) (bool, error)) (matched bool, failed int) {
+	for _, c := range clauses {
+		ok, err := match(c)
+		if err != nil {
+			failed++
+			continue
+		}
+		if ok {
+			return true, failed
+		}
+	}
+	return len(clauses) == 0, failed
+}
+
+// matchAll reports whether every clause matches. A clause that does not match
+// settles it, so the failures of the others no longer count.
+func matchAll(clauses []FilterClause, match func(FilterClause) (bool, error)) (matched bool, failed int) {
+	for _, c := range clauses {
+		ok, err := match(c)
+		if err != nil {
+			failed++
+			continue
+		}
+		if !ok {
+			return false, 0
+		}
+	}
+	return failed == 0, failed
 }
 
 // matchClause evaluates one leaf or branch. A clause with
@@ -294,16 +196,11 @@ func (f *FilterCriteria) MatchCount(payload []byte, headers map[string]string) (
 // shape, but a hand-rolled call site could produce one).
 func matchClause(c FilterClause, payload []byte, headers map[string]string) (bool, error) {
 	if len(c.Clauses) > 0 {
-		for i, cc := range c.Clauses {
-			ok, err := matchClause(cc, payload, headers)
-			if err != nil {
-				return false, fmt.Errorf("clauses[%d]: %w", i, err)
-			}
-			if !ok {
-				return false, nil
-			}
+		matched, failed := matchAll(c.Clauses, func(cc FilterClause) (bool, error) { return matchClause(cc, payload, headers) })
+		if failed > 0 {
+			return false, fmt.Errorf("%d nested clause(s) could not be evaluated", failed)
 		}
-		return true, nil
+		return matched, nil
 	}
 	switch c.Op {
 	case FilterOpEq:
@@ -380,7 +277,7 @@ func parsePayloadOnce(payload []byte) (any, error) {
 // once per record.
 func matchPayloadClauseCached(c FilterClause, payload []byte, parsed any, parsedErr error) (bool, error) {
 	// nil/empty payload short-circuits to "not matched" for
-	// every predicate. The customer authored the filter against
+	// every predicate, neq included. The customer authored the filter against
 	// records that carry payload; an absent payload is the
 	// "filter doesn't apply" case (the broker-only sources like
 	// Kafka always carry a payload; the in-platform queue
@@ -591,7 +488,8 @@ func deepEqualJSONValue(a, b any) bool {
 			return false
 		}
 		for k, v := range av {
-			if !deepEqualJSONValue(v, bv[k]) {
+			other, ok := bv[k]
+			if !ok || !deepEqualJSONValue(v, other) {
 				return false
 			}
 		}
@@ -634,9 +532,6 @@ func deepEqualJSONValue(a, b any) bool {
 // and is walking N payload clauses; passing the pre-parsed
 // root avoids re-parsing on every clause.
 func evalJSONPathFromRoot(root any, path string) (any, error) {
-	if root == nil {
-		return nil, errors.New("empty payload")
-	}
 	if path == "" || path[0] != '$' {
 		return nil, fmt.Errorf("path must start with $ (got %q)", path)
 	}
@@ -681,7 +576,7 @@ func walkJSONPath(root any, path string) (any, error) {
 			}
 			arr, ok := cur.([]any)
 			if !ok {
-				return nil, fmt.Errorf("path %q: cannot index non-array at [%d]", path, idx)
+				return nil, nil // not an array: the element is missing
 			}
 			if idx < 0 || idx >= len(arr) {
 				return nil, nil
@@ -701,7 +596,7 @@ func walkJSONPath(root any, path string) (any, error) {
 			key := rest[:end]
 			obj, ok := cur.(map[string]any)
 			if !ok {
-				return nil, fmt.Errorf("path %q: cannot key into non-object at %q", path, key)
+				return nil, nil // not an object: the member is missing
 			}
 			cur = obj[key]
 			rest = rest[end:]

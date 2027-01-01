@@ -83,16 +83,33 @@ func agentTeamList(app string) int {
 		return 0
 	}
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "TEAM\tVERSION\tAGENTS\tTASKS\tBUDGET")
+	_, _ = fmt.Fprintln(tw, "TEAM\tVERSION\tAGENTS\tTASKS\tTRIGGERS\tBUDGET")
 	for _, t := range out.Items {
 		names := make([]string, 0, len(t.Definition.Members))
 		for _, m := range t.Definition.Members {
 			names = append(names, m.Agent)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\tv%d\t%s\t%d\t%s\n", t.Name, t.Version, strings.Join(names, ", "), len(t.Definition.Tasks), centsUSD(t.Definition.BudgetCents))
+		_, _ = fmt.Fprintf(tw, "%s\tv%d\t%s\t%d\t%s\t%s\n", t.Name, t.Version, strings.Join(names, ", "), len(t.Definition.Tasks),
+			teamTriggerList(teamTriggerKinds(t.Definition)), centsUSD(t.Definition.BudgetCents))
 	}
 	_ = tw.Flush()
 	return 0
+}
+
+// teamTriggerKinds lists the kind of each of a team's triggers.
+func teamTriggerKinds(def api.AgentTeamDefinition) []string {
+	var out []string
+	for _, t := range def.Triggers {
+		out = append(out, t.Kind)
+	}
+	return out
+}
+
+func teamTriggerList(kinds []string) string {
+	if len(kinds) == 0 {
+		return "none"
+	}
+	return strings.Join(kinds, ", ")
 }
 
 func agentTeamRun(app, team string, req api.StartAgentTeamRequest) int {
@@ -115,6 +132,11 @@ func printMissionTeam(m api.AgentMission) {
 		return
 	}
 	_, _ = fmt.Fprintf(osStdout, "  Team %s v%d of %s, result from #%d\n", terminalSafe(t.Name), t.Version, terminalSafe(t.App), t.ResultTask)
+	if pr := t.PullRequest; pr != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Started by pull request %s#%d at %s\n", terminalSafe(pr.Repository), pr.Number, terminalSafe(pr.Commit))
+	} else if t.Trigger != "" {
+		_, _ = fmt.Fprintf(osStdout, "  Started by its %s trigger\n", terminalSafe(t.Trigger))
+	}
 	for _, part := range []struct {
 		name string
 		body json.RawMessage

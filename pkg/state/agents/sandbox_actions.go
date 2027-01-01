@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -148,6 +149,9 @@ type SandboxDesktopStep struct {
 	ElementAction string   `json:"element_action,omitempty"`
 	// WaitMS is how long an api.SandboxDesktopStepWait step pauses.
 	WaitMS int `json:"wait_ms,omitempty"`
+	// UntilQuiet ends that pause early once the screen has stopped changing
+	// (ADR-20261215080439 amendment 11).
+	UntilQuiet bool `json:"until_quiet,omitempty"`
 }
 
 // Args is the step's fields as a desktop action's.
@@ -431,11 +435,22 @@ func (s *Store) apiActionByKey(ctx context.Context, accountID, sessionID, key st
 }
 
 // sameActionArgs reports whether two actions' arguments are the same, as
-// their stored JSON.
+// their stored JSON. Whether a wait step ends early does not count: a run's
+// turn planned again after agentd's switch changed is still the action it
+// recorded (ADR-20261215080439 amendment 11).
 func sameActionArgs(a, b SandboxActionArgs) bool {
-	ra, errA := json.Marshal(a)
-	rb, errB := json.Marshal(b)
+	ra, errA := json.Marshal(withFullWaits(a))
+	rb, errB := json.Marshal(withFullWaits(b))
 	return errA == nil && errB == nil && bytes.Equal(ra, rb)
+}
+
+// withFullWaits is a with no step's UntilQuiet set.
+func withFullWaits(a SandboxActionArgs) SandboxActionArgs {
+	a.Steps = slices.Clone(a.Steps)
+	for i := range a.Steps {
+		a.Steps[i].UntilQuiet = false
+	}
+	return a
 }
 
 // apiActionRefusal says why an action inserted nothing and had no key: the
@@ -945,7 +960,9 @@ type SandboxActionResult struct {
 
 // SandboxActionResult reads the account's session id's action seq.
 func (s *Store) SandboxActionResult(ctx context.Context, accountID, id string, seq int) (SandboxActionResult, error) {
-	if !isUUID(id) || seq < 1 {
+	// seq is an int32 column: a larger number names no action, and must not
+	// wrap to one that exists.
+	if !isUUID(id) || seq < 1 || seq > math.MaxInt32 {
 		return SandboxActionResult{}, ErrNotFound
 	}
 	row, err := s.q.GetSandboxAction(ctx, s.pool, sqlc.GetSandboxActionParams{SessionID: id, AccountID: accountID, Seq: int32(seq)})
