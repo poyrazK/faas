@@ -19,6 +19,7 @@ var alertNonNegativeMetrics = map[string]bool{
 	"log_error_lines": true, "log_warn_lines": true,
 	AlertMetricAgentRunFailures: true, AlertMetricAgentMissedRuns: true,
 	AlertMetricAgentRunLoops: true, AlertMetricAgentRunSpend: true, AlertMetricAgentRunScore: true,
+	AlertMetricAgentTraceFailures: true, AlertMetricAgentTraceLoops: true, AlertMetricAgentTraceCost: true, AlertMetricAgentTraceScore: true,
 }
 
 // AlertThresholdUnreachable explains a plain-comparison rule that can never

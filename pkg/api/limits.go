@@ -13676,6 +13676,10 @@ var (
 	AgentStatsToolRunsMax      = 100
 	AgentStatsToolRunEventsMax = 2_000
 	AgentStatsToolsMax         = 50
+	// Statistics by day (amendment 9) cover the latest AgentStatsDailyRunsMax
+	// runs, and list AgentStatsDailyScoresMax score names a day.
+	AgentStatsDailyRunsMax   = 50_000
+	AgentStatsDailyScoresMax = 20
 
 	// OpenTelemetry export of agent runs (ADR-20261222121500 amendment 4). A
 	// run waits AgentTelemetryRetentionSec for its destination before it is
@@ -15183,6 +15187,20 @@ const (
 	AgentTraceExportWait        = 5 * time.Second
 	AgentTraceFinishPercent     = 10
 	AgentTracePruneBatch        = 50
+	// AgentTraceNameMaxBytes bounds a kept name; the tables' CHECKs hold it too.
+	AgentTraceNameMaxBytes = 256
+	// A trace has no end event. After AgentTraceQuietSec without a new step it
+	// is looked at for loops and may be queued for grading, AgentTraceSettleBatch
+	// traces in a transaction. A search of recorded text may read for
+	// AgentTraceSearchTimeout, and looks for AgentTraceSearchMinLen to
+	// AgentTraceSearchMaxLen characters. AgentTraceScoringAgentsMax outside agents of an account may have
+	// their traces graded.
+	AgentTraceQuietSec         = 120
+	AgentTraceSettleBatch      = 50
+	AgentTraceSearchTimeout    = 5 * time.Second
+	AgentTraceSearchMinLen     = 3
+	AgentTraceSearchMaxLen     = 200
+	AgentTraceScoringAgentsMax = 50
 	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
 	AccountTraceAgentRunsMax = 100
 	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the

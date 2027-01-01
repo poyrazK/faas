@@ -32,6 +32,21 @@ type AgentTrace struct {
 	Errors       int       `json:"errors"`
 	InputTokens  int64     `json:"input_tokens"`
 	OutputTokens int64     `json:"output_tokens"`
+	// EstimatedCostMillicents is the model calls' public list price. What you
+	// pay may differ. UnpricedModelCalls are not in it: their model is not in
+	// the price list, or they reported no tokens.
+	EstimatedCostMillicents int64 `json:"estimated_cost_millicents"`
+	UnpricedModelCalls      int   `json:"unpriced_model_calls,omitempty"`
+	// Loop is the trace's longest loop. Finding one needs recorded content.
+	Loop *AgentTraceLoop `json:"loop,omitempty"`
+}
+
+// AgentTraceLoop says that an agent made the same Calls tool calls, the last
+// one to Tool, Repeats times in a row with the same results.
+type AgentTraceLoop struct {
+	Tool    string `json:"tool"`
+	Repeats int    `json:"repeats"`
+	Calls   int    `json:"calls"`
 }
 
 // AgentTraceList is a page of traces, latest first.
@@ -58,6 +73,9 @@ type AgentTraceSpan struct {
 	OutputTokens      int64     `json:"output_tokens,omitempty"`
 	CachedInputTokens int64     `json:"cached_input_tokens,omitempty"`
 	HasContent        bool      `json:"has_content,omitempty"`
+	// EstimatedCostMillicents is a model call's list price, rounded up; absent
+	// when it is not known.
+	EstimatedCostMillicents *int64 `json:"estimated_cost_millicents,omitempty"`
 }
 
 // AgentTraceDetail is a trace with its steps, by start.
@@ -105,6 +123,20 @@ type AgentTraceStats struct {
 	OutputTokens int64  `json:"output_tokens"`
 	P50MS        int64  `json:"p50_ms"`
 	P95MS        int64  `json:"p95_ms"`
+	// EstimatedCostMillicents and UnpricedModelCalls are as AgentTrace has them.
+	EstimatedCostMillicents int64 `json:"estimated_cost_millicents"`
+	UnpricedModelCalls      int64 `json:"unpriced_model_calls,omitempty"`
+	// Loops counts the traces with a loop.
+	Loops  int                    `json:"loops"`
+	Scores []AgentTraceScoreStats `json:"scores,omitempty"`
+}
+
+// AgentTraceScoreStats is the average score of a name over an agent's scored
+// traces.
+type AgentTraceScoreStats struct {
+	Name    string  `json:"name"`
+	Traces  int     `json:"traces"`
+	Average float64 `json:"average"`
 }
 
 // AgentTraceStatsList is GET /v1/agent-trace-stats: the latest
@@ -112,6 +144,9 @@ type AgentTraceStats struct {
 type AgentTraceStatsList struct {
 	Since time.Time         `json:"since"`
 	Items []AgentTraceStats `json:"items"`
+	// Daily is an agent's traces by day, oldest first, when the request names
+	// the agent.
+	Daily []AgentDayStats `json:"daily,omitempty"`
 }
 
 // ErrAgentTraceQuota refuses an export of which every trace is new. It is not
@@ -129,8 +164,9 @@ func ErrAgentTraceQuota(plan Plan, limit, observed int64, resets time.Time) *Pro
 type AgentTraceQuery struct {
 	Agent, Conversation string
 	Failed              *bool
-	Before              string
-	Limit               int
+	AgentSearch
+	Before string
+	Limit  int
 }
 
 func (q AgentTraceQuery) encode() string {
@@ -140,6 +176,7 @@ func (q AgentTraceQuery) encode() string {
 			v.Set(key, value)
 		}
 	}
+	q.AgentSearch.Query(v)
 	if q.Failed != nil {
 		v.Set("failed", strconv.FormatBool(*q.Failed))
 	}
@@ -186,6 +223,16 @@ func (c *Client) GetAgentTraceStats(ctx context.Context, days int) (AgentTraceSt
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
+// GetAgentTraceDailyStats sums one agent's traces, also by day.
+func (c *Client) GetAgentTraceDailyStats(ctx context.Context, agent string, days int) (AgentTraceStatsList, error) {
+	q := url.Values{"agent": {agent}}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	var out AgentTraceStatsList
+	return out, c.do(ctx, http.MethodGet, "/v1/agent-trace-stats?"+q.Encode(), nil, &out)
+}
+
 // GetAgentTraceSettings reads the account's setting and use of the month.
 func (c *Client) GetAgentTraceSettings(ctx context.Context) (AgentTraceSettings, error) {
 	var out AgentTraceSettings
@@ -196,4 +243,81 @@ func (c *Client) GetAgentTraceSettings(ctx context.Context) (AgentTraceSettings,
 func (c *Client) UpdateAgentTraceSettings(ctx context.Context, req UpdateAgentTraceSettingsRequest) (AgentTraceSettings, error) {
 	var out AgentTraceSettings
 	return out, c.do(ctx, http.MethodPatch, "/v1/agent-trace-settings", req, &out)
+}
+
+// Scores and grading of outside traces (ADR-20261228150000 amendment 1).
+
+// AgentTraceScoring is how the traces of an outside agent are graded. An agent
+// without a version has its settings by name. Scoring.Provider is not used:
+// Integration names the AI gateway integration that the model runs on and is
+// billed to.
+type AgentTraceScoring struct {
+	Agent         string       `json:"agent"`
+	IntegrationID string       `json:"integration_id"`
+	Integration   string       `json:"integration,omitempty"`
+	Scoring       AgentScoring `json:"scoring"`
+	UpdatedAt     time.Time    `json:"updated_at"`
+	// SpentMillicents is what grading the agent spent this UTC month, and
+	// Traces those queued in the last AgentScoringStatusDays, by outcome.
+	SpentMillicents int64               `json:"spent_millicents"`
+	Traces          []AgentGradingCount `json:"traces"`
+}
+
+// AgentTraceScoringList is GET /v1/agent-trace-scoring. GradedToday counts the
+// account's graded runs and traces of the UTC day, of DailyLimit.
+type AgentTraceScoringList struct {
+	Items       []AgentTraceScoring `json:"items"`
+	GradedToday int                 `json:"graded_today"`
+	DailyLimit  int                 `json:"daily_limit"`
+}
+
+// PutAgentTraceScoringRequest is PUT /v1/agent-trace-scoring. Integration is
+// the ID or name of one of the account's AI integrations.
+type PutAgentTraceScoringRequest struct {
+	Agent       string       `json:"agent"`
+	Integration string       `json:"integration"`
+	Scoring     AgentScoring `json:"scoring"`
+}
+
+func agentTraceScoresPath(id string) string {
+	return "/v1/agent-traces/" + url.PathEscape(id) + "/scores"
+}
+
+// PutAgentTraceScore sets a score of a trace.
+func (c *Client) PutAgentTraceScore(ctx context.Context, id, name string, req PutAgentRunScoreRequest) (AgentRunScore, error) {
+	var out AgentRunScore
+	return out, c.do(ctx, http.MethodPut, agentTraceScoresPath(id)+"/"+url.PathEscape(name), req, &out)
+}
+
+// ListAgentTraceScores reads a trace's scores.
+func (c *Client) ListAgentTraceScores(ctx context.Context, id string) (AgentRunScoreList, error) {
+	var out AgentRunScoreList
+	return out, c.do(ctx, http.MethodGet, agentTraceScoresPath(id), nil, &out)
+}
+
+// DeleteAgentTraceScore deletes a rater's score of a name, or every rater's
+// when rater is nil.
+func (c *Client) DeleteAgentTraceScore(ctx context.Context, id, name string, rater *string) error {
+	path := agentTraceScoresPath(id) + "/" + url.PathEscape(name)
+	if rater != nil {
+		path += "?rater=" + url.QueryEscape(*rater)
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// ListAgentTraceScoring reads how the traces of outside agents are graded.
+func (c *Client) ListAgentTraceScoring(ctx context.Context) (AgentTraceScoringList, error) {
+	var out AgentTraceScoringList
+	return out, c.do(ctx, http.MethodGet, "/v1/agent-trace-scoring", nil, &out)
+}
+
+// PutAgentTraceScoring sets how an outside agent's traces are graded.
+func (c *Client) PutAgentTraceScoring(ctx context.Context, req PutAgentTraceScoringRequest) (AgentTraceScoringList, error) {
+	var out AgentTraceScoringList
+	return out, c.do(ctx, http.MethodPut, "/v1/agent-trace-scoring", req, &out)
+}
+
+// DeleteAgentTraceScoring stops grading an outside agent's traces.
+func (c *Client) DeleteAgentTraceScoring(ctx context.Context, agent string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/agent-trace-scoring?agent="+url.QueryEscape(agent), nil, nil)
 }

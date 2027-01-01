@@ -1708,22 +1708,31 @@ type AgentTeamVersion struct {
 }
 
 type AgentTrace struct {
-	AccountID    pgtype.UUID
-	TraceID      pgtype.UUID
-	Agent        string
-	Service      string
-	Name         string
-	Conversation string
-	Failed       bool
-	StartedAt    pgtype.Timestamptz
-	EndedAt      pgtype.Timestamptz
-	Spans        int32
-	ModelCalls   int32
-	ToolCalls    int32
-	Errors       int32
-	InputTokens  int64
-	OutputTokens int64
-	CreatedAt    pgtype.Timestamptz
+	AccountID      pgtype.UUID
+	TraceID        pgtype.UUID
+	Agent          string
+	Service        string
+	Name           string
+	Conversation   string
+	Failed         bool
+	StartedAt      pgtype.Timestamptz
+	EndedAt        pgtype.Timestamptz
+	Spans          int32
+	ModelCalls     int32
+	ToolCalls      int32
+	Errors         int32
+	InputTokens    int64
+	OutputTokens   int64
+	CreatedAt      pgtype.Timestamptz
+	CostMicros     int64
+	UnpricedCalls  int32
+	UnsettledSince pgtype.Timestamptz
+	LoopTool       pgtype.Text
+	LoopRepeats    pgtype.Int4
+	LoopCalls      pgtype.Int4
+	UpdatedAt      pgtype.Timestamptz
+	FailedAt       pgtype.Timestamptz
+	LoopAt         pgtype.Timestamptz
 }
 
 type AgentTraceAccount struct {
@@ -1766,6 +1775,48 @@ type AgentTraceExport struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type AgentTraceGrading struct {
+	AccountID     pgtype.UUID
+	TraceID       pgtype.UUID
+	Agent         string
+	State         string
+	Reason        pgtype.Text
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+type AgentTraceScore struct {
+	AccountID pgtype.UUID
+	TraceID   pgtype.UUID
+	Name      string
+	Source    string
+	Rater     string
+	Value     float64
+	Comment   string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type AgentTraceScoring struct {
+	AccountID     pgtype.UUID
+	Agent         string
+	IntegrationID pgtype.UUID
+	Scoring       []byte
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type AgentTraceScoringDay struct {
+	AccountID       pgtype.UUID
+	Agent           string
+	Day             pgtype.Date
+	Graded          int32
+	SpentMillicents int64
+}
+
 type AgentTraceSpan struct {
 	AccountID    pgtype.UUID
 	TraceID      pgtype.UUID
@@ -1784,6 +1835,7 @@ type AgentTraceSpan struct {
 	InputTokens  int64
 	OutputTokens int64
 	CachedTokens int64
+	CostMicros   pgtype.Int8
 }
 
 type AgentTraceSpanContent struct {

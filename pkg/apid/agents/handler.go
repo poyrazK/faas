@@ -716,8 +716,15 @@ func (h *Handler) runFilter(r *http.Request, acct state.Account) (agentstore.Run
 		}
 		f.TenantID = id.TenantID
 	}
-	if prob := scoreFilter(q.Get("score"), q.Get("score_below"), &f); prob != nil {
+	if f.AgentSearch, prob = api.ParseAgentSearch(q); prob != nil {
 		return f, prob
+	}
+	if raw := q.Get("version"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || n < 1 || f.Agent == "" {
+			return f, api.ErrValidation("version must be the number of a version of the agent that agent names")
+		}
+		f.Version = int(n)
 	}
 	if before := q.Get("before"); before != "" {
 		run, err := h.Store.Run(r.Context(), acct.ID, before)
@@ -794,6 +801,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrNoRollout):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRolloutNotFound, "No rollout",
 			"the agent has no gradual rollout, or its rollout has ended")
+	case errors.Is(err, agentstore.ErrSearchTooSlow):
+		return api.ErrAgentSearchTooSlow()
 	case errors.Is(err, agentstore.ErrNotFound):
 		return notFound(operation)
 	case errors.Is(err, agentstore.ErrNoContent):

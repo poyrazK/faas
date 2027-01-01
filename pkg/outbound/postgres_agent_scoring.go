@@ -119,7 +119,9 @@ func (b *PostgresBackend) readScoringJob(ctx context.Context, job *AgentScoringJ
 		       coalesce((SELECT f.winner_run_id FROM agent_run_fanouts f WHERE f.run_id = r.id), r.id)::text,
 		       coalesce((SELECT sum(d.spent_millicents) FROM agent_scoring_days d WHERE d.agent_id = r.agent_id
 		                  AND d.day >= date_trunc('month', now() AT TIME ZONE 'utc')::date), 0)::bigint,
-		       coalesce((SELECT sum(d.graded) FROM agent_scoring_days d WHERE d.account_id = r.account_id AND d.day = (now() AT TIME ZONE 'utc')::date), 0)::int
+		       -- Outside traces count toward the same limit of a day.
+		       (coalesce((SELECT sum(d.graded) FROM agent_scoring_days d WHERE d.account_id = r.account_id AND d.day = (now() AT TIME ZONE 'utc')::date), 0)
+		        + coalesce((SELECT sum(t.graded) FROM agent_trace_scoring_days t WHERE t.account_id = r.account_id AND t.day = (now() AT TIME ZONE 'utc')::date), 0))::int
 		  FROM agent_runs r
 		  JOIN accounts a ON a.id = r.account_id
 		  JOIN agent_versions v ON v.agent_id = r.agent_id AND v.version = r.agent_version

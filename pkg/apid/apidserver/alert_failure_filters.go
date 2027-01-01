@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -42,6 +43,9 @@ func validateAlertFailureFilter(ctx context.Context, store alertFailureFilterLoo
 	if p := alertFailureFilterShape(rule); p != nil || !lookup {
 		return p
 	}
+	if api.IsAgentTraceAlertMetric(string(rule.Metric)) {
+		return validateAgentTraceAlert(ctx, store, rule)
+	}
 	if rule.AgentName != "" {
 		return validateAlertAgent(ctx, store, rule)
 	}
@@ -80,6 +84,24 @@ func validateAlertFailureFilter(ctx context.Context, store alertFailureFilterLoo
 	return nil
 }
 
+// validateAgentTraceAlert refuses a rule on an app that an organization shares:
+// traces of outside agents are the account's own. An agent need not have sent
+// one yet.
+func validateAgentTraceAlert(ctx context.Context, store any, rule state.AlertRule) *api.Problem {
+	traces, ok := optional.As[state.AgentTraceAlertStore](store)
+	if !ok {
+		return api.ErrCapacity("could not check the alert's app")
+	}
+	allowed, err := traces.AgentTraceAlertAllowed(ctx, rule.AppID)
+	if err != nil {
+		return api.ErrCapacity("could not check the alert's app")
+	}
+	if !allowed {
+		return api.ErrAlertRuleInvalid(string(rule.Metric) + " alerts read your account's own traces, so they cannot be on an app that an organization shares; create the rule on an app of your own")
+	}
+	return nil
+}
+
 // validateAlertAgent checks that the rule may watch its agent: one the app
 // declares or, to count failures, one of the account's that no app declares.
 // Only an app's own agents have schedules.
@@ -113,15 +135,19 @@ func alertFailureFilterShape(rule state.AlertRule) *api.Problem {
 	}
 	if rule.AgentName != "" {
 		if !api.IsAgentAlertMetric(string(rule.Metric)) {
-			return api.ErrAlertRuleInvalid("agent_name applies only to agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd and agent_run_score_avg rules")
+			return api.ErrAlertRuleInvalid("agent_name applies only to agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, agent_run_score_avg and agent_trace_* rules")
 		}
-		if !api.ValidAgentName(rule.AgentName) {
+		if api.IsAgentTraceAlertMetric(string(rule.Metric)) {
+			if !api.ValidAlertAgentName(string(rule.Metric), rule.AgentName) {
+				return api.ErrAlertRuleInvalid(fmt.Sprintf("agent_name must be an agent's name as its traces have it: at most %d bytes on one line", api.AgentTraceNameMaxBytes))
+			}
+		} else if !api.ValidAgentName(rule.AgentName) {
 			return api.ErrAlertRuleInvalid("agent_name must be an agent's name: lowercase letters, digits and dashes, starting with a letter, at most 63")
 		}
 	}
 	if rule.AgentScoreName != "" {
-		if rule.Metric != state.AlertMetricAgentRunScore {
-			return api.ErrAlertRuleInvalid("agent_score_name applies only to agent_run_score_avg rules")
+		if !api.IsAgentScoreAlertMetric(string(rule.Metric)) {
+			return api.ErrAlertRuleInvalid("agent_score_name applies only to agent_run_score_avg and agent_trace_score_avg rules")
 		}
 		if !api.ValidAgentRunScoreName(rule.AgentScoreName) {
 			return api.ErrAlertRuleInvalid("agent_score_name must be the name of a score: 1 to 64 characters of a-z, 0-9, '_' and '-', starting with a letter or digit")

@@ -112,7 +112,7 @@ func TestScores(t *testing.T) {
 		name string
 		want int
 	}{{"", 2}, {"feedback", 1}, {"accuracy", 1}, {"other", 0}} {
-		if runs, err := r.s.Runs(ctx, account, agents.RunFilter{ScoreBelow: &half, ScoreName: tc.name, Limit: 10}); err != nil || len(runs) != tc.want {
+		if runs, err := r.s.Runs(ctx, account, agents.RunFilter{AgentSearch: api.AgentSearch{ScoreBelow: &half, Score: tc.name}, Limit: 10}); err != nil || len(runs) != tc.want {
 			t.Errorf("runs scored below 0.5 in %q: %d, %v, want %d", tc.name, len(runs), err, tc.want)
 		}
 	}

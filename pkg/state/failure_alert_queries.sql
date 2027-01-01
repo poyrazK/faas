@@ -365,3 +365,50 @@ SET notice = sqlc.arg(notice)::text, attempts = attempts + 1, lease_until = NULL
     notice_body = CASE WHEN sqlc.arg(notice)::text = 'pending' THEN notice_body ELSE '' END,
     stopped_notice_at = CASE WHEN state = 'stopped' AND sqlc.arg(notice)::text = 'sent' THEN sqlc.arg(now)::timestamptz ELSE stopped_notice_at END
 WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = sqlc.arg(state)::text AND changed_at = sqlc.arg(changed_at)::timestamptz;
+
+-- name: AgentTraceAlertAllowed :one
+-- Traces of outside agents belong to the account alone. Like the account's
+-- agents that no app declares, an app shared through an organization does not
+-- show them (ADR-20261228150000 amendment 1).
+SELECT NOT EXISTS (SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org) AS allowed;
+
+-- name: AgentTraceFailures :many
+-- The agent_trace_failures alert metric: traces first seen failed in a window,
+-- the newest first, with how many there are on each row.
+SELECT t.trace_id, (CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END)::text AS agent_name, t.errors, t.failed_at, (count(*) OVER ())::bigint AS total
+  FROM agent_traces t
+ WHERE t.account_id = sqlc.arg(account_id)::uuid AND t.failed_at >= sqlc.arg(since)::timestamptz AND t.failed_at <= sqlc.arg(until)::timestamptz
+   AND (sqlc.narg(agent_name)::text IS NULL OR CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END = sqlc.narg(agent_name)::text)
+ ORDER BY t.failed_at DESC, t.trace_id LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: AgentTraceLoops :many
+-- The agent_trace_loops alert metric: traces whose loop was first seen in a
+-- window.
+SELECT t.trace_id, (CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END)::text AS agent_name, coalesce(t.loop_tool, '')::text AS tool,
+       coalesce(t.loop_repeats, 0)::integer AS repeats, coalesce(t.loop_calls, 0)::integer AS calls, t.loop_at, (count(*) OVER ())::bigint AS total
+  FROM agent_traces t
+ WHERE t.account_id = sqlc.arg(account_id)::uuid AND t.loop_at >= sqlc.arg(since)::timestamptz AND t.loop_at <= sqlc.arg(until)::timestamptz
+   AND (sqlc.narg(agent_name)::text IS NULL OR CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END = sqlc.narg(agent_name)::text)
+ ORDER BY t.loop_at DESC, t.trace_id LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: AgentTraceCosts :many
+-- The agent_trace_cost_usd alert metric: the estimated cost of the traces that
+-- got steps in a window, the dearest first, with their sum on each row.
+SELECT t.trace_id, (CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END)::text AS agent_name, t.cost_micros, (sum(t.cost_micros) OVER ())::bigint AS total_micros
+  FROM agent_traces t
+ WHERE t.account_id = sqlc.arg(account_id)::uuid AND t.cost_micros > 0
+   AND t.updated_at >= sqlc.arg(since)::timestamptz AND t.updated_at <= sqlc.arg(until)::timestamptz
+   AND (sqlc.narg(agent_name)::text IS NULL OR CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END = sqlc.narg(agent_name)::text)
+ ORDER BY t.cost_micros DESC, t.trace_id LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: AgentTraceScoreAverage :many
+-- The agent_trace_score_avg alert metric, as AgentRunScoreAverage.
+WITH scored AS (
+  SELECT t.trace_id, (CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END)::text AS agent_name, avg(s.value)::double precision AS value
+    FROM agent_trace_scores s JOIN agent_traces t ON t.account_id = s.account_id AND t.trace_id = s.trace_id
+   WHERE s.account_id = sqlc.arg(account_id)::uuid AND s.updated_at >= sqlc.arg(since)::timestamptz AND s.updated_at <= sqlc.arg(until)::timestamptz
+     AND (sqlc.narg(score_name)::text IS NULL OR s.name = sqlc.narg(score_name)::text)
+     AND (sqlc.narg(agent_name)::text IS NULL OR CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END = sqlc.narg(agent_name)::text)
+   GROUP BY t.account_id, t.trace_id)
+SELECT trace_id, agent_name, value, (count(*) OVER ())::bigint AS traces, (avg(value) OVER ())::double precision AS average
+  FROM scored ORDER BY value, trace_id LIMIT sqlc.arg(row_limit)::integer;

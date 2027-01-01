@@ -3576,6 +3576,15 @@ CREATE TABLE agent_traces (
     input_tokens  bigint NOT NULL DEFAULT 0,
     output_tokens bigint NOT NULL DEFAULT 0,
     created_at    timestamptz NOT NULL DEFAULT now(),
+    cost_micros   bigint NOT NULL DEFAULT 0,
+    unpriced_calls integer NOT NULL DEFAULT 0,
+    unsettled_since timestamptz,
+    loop_tool     text,
+    loop_repeats  integer,
+    loop_calls    integer,
+    updated_at    timestamptz,
+    failed_at     timestamptz,
+    loop_at       timestamptz,
     PRIMARY KEY (account_id, trace_id)
 );
 CREATE TABLE agent_trace_spans (
@@ -3596,6 +3605,7 @@ CREATE TABLE agent_trace_spans (
     input_tokens  bigint NOT NULL DEFAULT 0,
     output_tokens bigint NOT NULL DEFAULT 0,
     cached_tokens bigint NOT NULL DEFAULT 0,
+    cost_micros   bigint,
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id) REFERENCES agent_traces (account_id, trace_id) ON DELETE CASCADE
 );
@@ -3611,4 +3621,50 @@ CREATE TABLE agent_trace_span_contents (
     created_at       timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
+);
+CREATE TABLE agent_trace_scores (
+    account_id uuid NOT NULL,
+    trace_id   uuid NOT NULL,
+    name       text NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+    source     text NOT NULL CHECK (source IN ('api', 'auto')),
+    rater      text NOT NULL DEFAULT '' CHECK (char_length(rater) <= 128),
+    value      double precision NOT NULL CHECK (value >= 0 AND value <= 1),
+    comment    text NOT NULL DEFAULT '' CHECK (octet_length(comment) <= 4096),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, trace_id, name, source, rater),
+    FOREIGN KEY (account_id, trace_id) REFERENCES agent_traces (account_id, trace_id) ON DELETE CASCADE
+);
+CREATE TABLE agent_trace_scoring (
+    account_id     uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    agent          text NOT NULL CHECK (octet_length(agent) BETWEEN 1 AND 256),
+    integration_id uuid NOT NULL,
+    scoring        jsonb NOT NULL,
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, agent)
+);
+CREATE TABLE agent_trace_gradings (
+    account_id      uuid NOT NULL,
+    trace_id        uuid NOT NULL,
+    agent           text NOT NULL CHECK (octet_length(agent) BETWEEN 1 AND 256),
+    state           text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'skipped', 'failed')),
+    reason          text CHECK (reason IS NULL OR char_length(reason) BETWEEN 1 AND 64),
+    attempts        integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    claimed_until   timestamptz,
+    claimed_at      timestamptz,
+    next_attempt_at timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    finished_at     timestamptz,
+    PRIMARY KEY (account_id, trace_id),
+    FOREIGN KEY (account_id, trace_id) REFERENCES agent_traces (account_id, trace_id) ON DELETE CASCADE,
+    CONSTRAINT agent_trace_gradings_finished_check CHECK ((finished_at IS NULL) = (state = 'pending')),
+    CONSTRAINT agent_trace_gradings_why_check CHECK ((reason IS NOT NULL) = (state IN ('skipped', 'failed')))
+);
+CREATE TABLE agent_trace_scoring_days (
+    account_id       uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    agent            text NOT NULL,
+    day              date NOT NULL,
+    graded           integer NOT NULL DEFAULT 0 CHECK (graded >= 0),
+    spent_millicents bigint NOT NULL DEFAULT 0 CHECK (spent_millicents >= 0),
+    PRIMARY KEY (account_id, agent, day)
 );

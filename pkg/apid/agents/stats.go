@@ -16,6 +16,7 @@ import (
 // implements it.
 type StatsStore interface {
 	Stats(ctx context.Context, accountID, name string, since time.Time) (api.AgentStats, error)
+	DailyStats(ctx context.Context, accountID, name string, since time.Time) ([]api.AgentDayStats, error)
 }
 
 // GetStats handles GET /v1/agents/{agent}/stats.
@@ -34,7 +35,11 @@ func (h *Handler) GetStats(w http.ResponseWriter, r *http.Request, acct state.Ac
 		}
 		days = n
 	}
-	stats, err := store.Stats(r.Context(), acct.ID, r.PathValue("agent"), time.Now().UTC().AddDate(0, 0, -days))
+	since := time.Now().UTC().AddDate(0, 0, -days)
+	stats, err := store.Stats(r.Context(), acct.ID, r.PathValue("agent"), since)
+	if daily, _ := strconv.ParseBool(r.URL.Query().Get("daily")); err == nil && daily {
+		stats.Daily, err = store.DailyStats(r.Context(), acct.ID, r.PathValue("agent"), since)
+	}
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent.stats", err))
 		return

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agenttrace/loops"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
 )
@@ -115,26 +116,12 @@ func findRunLoop(body []byte) (runLoop, bool) {
 // loopAtEnd finds the shortest cycle calls end in. The calls are compared
 // first: results are long, and differ only when a loop makes progress.
 func loopAtEnd(calls []loopCall) (runLoop, bool) {
-	last := len(calls) - 1
-	for size := 1; size <= api.AgentRunLoopCallsMax; size++ {
-		if cycleLength(calls, size, loopCall.sameCall)/size < api.AgentRunLoopRepeatsMin {
-			continue
-		}
-		n := cycleLength(calls, size, func(a, b loopCall) bool { return a.sameCall(b) && sameResult(a.result, b.result) })
-		if repeats := n / size; repeats >= api.AgentRunLoopRepeatsMin {
-			return runLoop{Tool: calls[last].name, Repeats: repeats, Calls: size}, true
-		}
+	loop, found := loops.AtEnd(calls, api.AgentRunLoopCallsMax, api.AgentRunLoopRepeatsMin, loopCall.sameCall,
+		func(a, b loopCall) bool { return a.sameCall(b) && sameResult(a.result, b.result) })
+	if !found {
+		return runLoop{}, false
 	}
-	return runLoop{}, false
-}
-
-// cycleLength counts the calls at the end that repeat every size calls.
-func cycleLength(calls []loopCall, size int, same func(a, b loopCall) bool) int {
-	n := min(size, len(calls))
-	for i := len(calls) - 1; i-size >= 0 && same(calls[i], calls[i-size]); i-- {
-		n++
-	}
-	return n
+	return runLoop{Tool: calls[loop.Last].name, Repeats: loop.Repeats, Calls: loop.Calls}, true
 }
 
 // loopResultTimes are the times and durations in a result, which differ each

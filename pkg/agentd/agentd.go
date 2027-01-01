@@ -53,6 +53,7 @@ type Store interface {
 	QueueStats(ctx context.Context) (int, time.Duration, error)
 	RecordOutput(ctx context.Context, accountID, runID, token string, n int64, text agentcontent.Part) error
 	PruneTimelines(ctx context.Context) (int64, error)
+	SettleExternalTraces(ctx context.Context) (int, error)
 }
 
 // Schedd opens RunAgent streams; scheddpb.ScheddClient implements it.
@@ -255,6 +256,7 @@ func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
 	go a.prune(ctx)
 	go a.settleVerified(ctx)
+	go a.settleTraces(ctx)
 	go a.advanceFanouts(ctx)
 	go a.watchCancels(ctx)
 	if a.deliverer != nil {

@@ -124,11 +124,12 @@ func validAlertFailureFilter(r AlertRule) bool {
 		}
 	}
 	agentMetric := api.IsAgentAlertMetric(string(r.Metric))
-	if r.AgentName != "" && (!agentMetric || !api.ValidAgentName(r.AgentName)) {
+	if r.AgentName != "" && (!agentMetric || !api.ValidAlertAgentName(string(r.Metric), r.AgentName)) {
 		return false // alert_rules_agent_name_chk
 	}
-	if r.Metric == AlertMetricAgentRunScore {
-		// alert_rules_agent_score_chk (ADR-20261222121500 amendment 8).
+	if api.IsAgentScoreAlertMetric(string(r.Metric)) {
+		// alert_rules_agent_score_chk (ADR-20261222121500 amendment 8) and
+		// alert_rules_agent_trace_chk.
 		return (r.Action == "" || r.Action == AlertActionWebhook) && r.AppID != "" && r.EnvironmentID == "" &&
 			(r.Comparison == AlertLt || r.Comparison == AlertLte) && r.Threshold >= 0 && r.Threshold <= 1 &&
 			(r.AgentScoreName == "" || api.ValidAgentRunScoreName(r.AgentScoreName))
