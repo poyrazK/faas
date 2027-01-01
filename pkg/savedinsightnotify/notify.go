@@ -49,7 +49,7 @@ type Runner struct {
 	// insights and product analytics; nil releases every account.
 	Released func(ctx context.Context, si state.SavedInsight) bool
 	// DeployComparisons reports whether the release monitor also checks
-	// ordinary deploys for the account; nil checks them for every account.
+	// ordinary deploys for the insight's project; nil always checks them.
 	DeployComparisons func(ctx context.Context, si state.SavedInsight) bool
 	Log               *slog.Logger
 	Now               func() time.Time

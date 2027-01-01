@@ -16,6 +16,11 @@ import (
 
 const releaseMonitorBatch = 12
 
+// deployCheckGrace is how long after its comparison becomes ready a deploy is
+// still checked. Older ones are skipped: an alert about a drop that ended long
+// ago helps nobody, and a backlog would hold up today's changes.
+const deployCheckGrace = 24 * time.Hour
+
 // RunReleaseMonitors polls independently of saved insight digests and alerts.
 func (r *Runner) RunReleaseMonitors(ctx context.Context) {
 	ticker := time.NewTicker(Interval)
@@ -66,6 +71,11 @@ func (r *Runner) RunReleaseMonitorsOnce(ctx context.Context) error {
 			return fmt.Errorf("claim release monitor notification: %w", err)
 		}
 		outcome := r.sendReleaseMonitorNotification(ctx, notice)
+		if outcome == releaseDispatchUndelivered || outcome == releaseDispatchRetry && notice.Attempts+1 >= releaseDispatchMaxAttempts {
+			if err := dropReleaseMonitorNotification(ctx, store, notice); err != nil {
+				return fmt.Errorf("drop release monitor notification: %w", err)
+			}
+		}
 		if err := r.settleReleaseDispatch(ctx, outcome, notice.Attempts, "funnel release monitoring", notice.Review.ID,
 			func(ctx context.Context, at time.Time, attempted bool) error {
 				return store.RetryFunnelReleaseMonitorNotification(ctx, notice, at, attempted)
@@ -87,6 +97,8 @@ const (
 	releaseDispatchNotReleased
 	// releaseDispatchRetry is a temporary failure before any provider call.
 	releaseDispatchRetry
+	// releaseDispatchUndelivered is a final dispatch that reached nobody.
+	releaseDispatchUndelivered
 )
 
 const releaseDispatchMaxAttempts = 6
@@ -94,11 +106,19 @@ const releaseDispatchMaxAttempts = 6
 // releaseRetryWriteTimeout bounds the write that returns a claim to the queue.
 const releaseRetryWriteTimeout = 10 * time.Second
 
+// dropReleaseMonitorNotification ignores cancellation like
+// settleReleaseDispatch: an undelivered alert must not silence later ones.
+func dropReleaseMonitorNotification(ctx context.Context, store state.FunnelReleaseMonitorStore, notice state.FunnelReleaseMonitorNotification) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseRetryWriteTimeout)
+	defer cancel()
+	return store.DropFunnelReleaseMonitorNotification(ctx, notice)
+}
+
 // settleReleaseDispatch puts a claimed notification back in the queue when
 // nothing was sent and a later attempt can still send it. The write ignores
 // cancellation: a claim left in place on shutdown would never be sent.
 func (r *Runner) settleReleaseDispatch(ctx context.Context, outcome releaseDispatch, attempts int, what, id string, retry func(context.Context, time.Time, bool) error) error {
-	if outcome == releaseDispatchDone {
+	if outcome == releaseDispatchDone || outcome == releaseDispatchUndelivered {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseRetryWriteTimeout)
@@ -130,7 +150,13 @@ func (r *Runner) checkFunnelReleaseMonitor(ctx context.Context, store state.Funn
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, api.AnalyticsQueryTimeout)
 	defer cancel()
-	change, err := r.nextMonitoredChange(queryCtx, store, claim)
+	funnel := *insights.SavedRequest(report).Funnel
+	window, err := insights.FunnelWindow(funnel.Window)
+	if err != nil {
+		return errors.Join(err, store.DeferFunnelReleaseMonitor(ctx, claim, next))
+	}
+	// A deploy's comparison is ready one entry day and window after it.
+	change, err := r.nextMonitoredChange(queryCtx, store, claim, now.Add(-24*time.Hour-window-deployCheckGrace))
 	if errors.Is(err, state.ErrNotFound) {
 		return store.DeferFunnelReleaseMonitor(ctx, claim, next)
 	}
@@ -138,7 +164,6 @@ func (r *Runner) checkFunnelReleaseMonitor(ctx context.Context, store state.Funn
 		return errors.Join(err, store.DeferFunnelReleaseMonitor(ctx, claim, next))
 	}
 
-	funnel := *insights.SavedRequest(report).Funnel
 	segment := report.AlertSegmentProperty
 	if property, ok := strings.CutPrefix(funnel.By, "property:"); ok {
 		segment = property
@@ -167,7 +192,8 @@ func (r *Runner) checkFunnelReleaseMonitor(ctx context.Context, store state.Funn
 		if change.deploy != nil {
 			// Deploys are frequent and share the project's events, so one drop
 			// shows around each deploy near it. The first one alerts.
-			check.QuietSince = periods.Previous.From
+			check.Overlap = &state.FunnelReleaseMonitorOverlap{From: periods.Previous.From,
+				ChangedAt: change.deploy.StartedAt, Until: review.DeploymentComparison.ObservationUntil}
 		}
 	}
 	check.At = r.now().UTC().Truncate(time.Microsecond)
@@ -192,8 +218,8 @@ func (c monitoredChange) id() string {
 }
 
 // nextMonitoredChange returns the oldest unchecked release or, for accounts
-// that have deploy comparisons, deploy.
-func (r *Runner) nextMonitoredChange(ctx context.Context, store state.FunnelReleaseMonitorStore, claim state.FunnelReleaseMonitorClaim) (monitoredChange, error) {
+// whose monitor checks deploys, deploy since deploysSince.
+func (r *Runner) nextMonitoredChange(ctx context.Context, store state.FunnelReleaseMonitorStore, claim state.FunnelReleaseMonitorClaim, deploysSince time.Time) (monitoredChange, error) {
 	var out monitoredChange
 	release, err := store.NextFunnelReleaseMonitorActivation(ctx, claim)
 	if err == nil {
@@ -204,7 +230,7 @@ func (r *Runner) nextMonitoredChange(ctx context.Context, store state.FunnelRele
 	if r.DeployComparisons != nil && !r.DeployComparisons(ctx, claim.Report) {
 		return out, err
 	}
-	deploy, err := store.NextFunnelReleaseMonitorDeployment(ctx, claim)
+	deploy, err := store.NextFunnelReleaseMonitorDeployment(ctx, claim, deploysSince)
 	switch {
 	case errors.Is(err, state.ErrNotFound) && out.release != nil:
 		return out, nil
@@ -277,7 +303,7 @@ func (r *Runner) sendReleaseMonitorNotification(ctx context.Context, notice stat
 	}
 	if len(channels) == 0 {
 		r.log().Warn("funnel release monitoring: channel removed", "review", review.ID)
-		return releaseDispatchDone
+		return releaseDispatchUndelivered
 	}
 	link := r.analyticsDashboardURL(ctx, report, review.ID, "release-reviews")
 	if link == "" {
@@ -302,6 +328,7 @@ func (r *Runner) sendReleaseMonitorNotification(ctx context.Context, notice stat
 	_, delivered := r.Channels.SendToChannels(ctx, channels, msg, r.now().UTC())
 	if delivered == 0 {
 		r.log().Warn("funnel release monitoring: notification not delivered", "review", review.ID)
+		return releaseDispatchUndelivered
 	}
 	return releaseDispatchDone
 }

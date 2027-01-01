@@ -235,6 +235,9 @@ const (
 	// FunnelDeploymentComparison releases before-and-after funnels around an
 	// ordinary deploy (ADR-20261225220000). It needs SavedInsights as well.
 	FunnelDeploymentComparison = "funnel_deployment_comparison"
+	// FunnelDeploymentMonitor lets the funnel release monitor check ordinary
+	// deploys (ADR-20261225220000 amendment 1).
+	FunnelDeploymentMonitor = "funnel_deployment_monitor"
 
 	// RouteResourcePeaks keeps each app instance's per-minute memory and CPU
 	// and its route activity, and serves which routes the app's peaks come
@@ -1074,13 +1077,24 @@ var catalog = []Spec{
 		Key:   FunnelDeploymentComparison,
 		Label: "Funnel comparison around a deploy",
 		Description: "List a project environment's recent deploys and compare a saved funnel before and after one of them, without a project release set. " +
-			"The production funnel release monitor then checks ordinary deploys too. " +
-			"Off, those routes refuse and the monitor checks only project releases; comparisons that were already saved stay readable.",
+			"Off, those routes refuse; comparisons that were already saved stay readable.",
 		ADR:        "ADR-20261225220000",
 		Consumers:  []string{"apid", "meterd"},
 		Attributes: []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:   "2027-06-30",
 		Parent:     "saved_insights",
+	},
+	{
+		Key:   FunnelDeploymentMonitor,
+		Label: "Funnel monitor checks deploys",
+		Description: "Let the production funnel release monitor check ordinary deploys as well as project releases, and alert on a drop. " +
+			"Turn it on only once meterd will not roll back past the release that added it: an older meterd crashes on a queued deploy alert. " +
+			"Off, the monitor checks only project releases.",
+		ADR:        "ADR-20261225220000",
+		Consumers:  []string{"meterd"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     FunnelDeploymentComparison,
 	},
 	{
 		Key:        SavedInsights,

@@ -245,14 +245,17 @@ func TestReleaseMonitorChecksOrdinaryDeploys(t *testing.T) {
 	record(project.ID, "staging", "web", 7, first)
 	record(uuid.NewString(), "production", "other", 1, first)
 	firstID := record(project.ID, "production", "web", 7, first)
-	nearID := record(project.ID, "production", "worker", 3, first.Add(3*time.Hour))
-	farID := record(project.ID, "production", "web", 8, first.Add(4*24*time.Hour))
+	record(project.ID, "production", "worker", 3, first.Add(3*time.Hour))
+	// Its comparison was ready over a day before the monitor ran again.
+	record(project.ID, "production", "web", 9, first.Add(2*24*time.Hour))
+	farID := record(project.ID, "production", "web", 10, first.Add(4*24*time.Hour))
+	farNearID := record(project.ID, "production", "worker", 4, first.Add(4*24*time.Hour+time.Hour))
 
 	event := func(name string, at time.Time) state.FlagConversionEvent {
 		return state.FlagConversionEvent{CustomerID: tenant.ID, Name: name, At: at}
 	}
 	far := first.Add(4 * 24 * time.Hour)
-	for _, at := range []time.Time{first, far} {
+	for _, at := range []time.Time{first, first.Add(2 * 24 * time.Hour), far} {
 		_, err := store.IngestFlagEvents(ctx, state.FlagEventIngest{
 			Scope: state.FeatureFlagScope{AccountID: account.ID, ProjectID: project.ID, EnvironmentID: env.ID}, Analytics: true,
 			MaxNames: 10, MaxPropertyKeys: 10, Quota: 100, Now: at,
@@ -293,14 +296,12 @@ func TestReleaseMonitorChecksOrdinaryDeploys(t *testing.T) {
 	released = true
 	clock = clock.Add(time.Hour)
 	reviews := run()
-	if len(reviews) != 2 {
-		t.Fatalf("want reviews of both ready deploys, got %+v", reviews)
+	if len(reviews) != 1 {
+		t.Fatalf("want a review of only the deploy that alerted, got %+v", reviews)
 	}
-	for _, review := range reviews {
-		if review.Kind != api.AnalyticsReviewFunnelDeploymentComparison || review.DeploymentComparison == nil || review.ReleaseID != "" ||
-			(review.ChangeID != firstID && review.ChangeID != nearID) || len(review.DeploymentComparison.OverlappingChanges) == 0 {
-			t.Fatalf("deploy review = %+v", review)
-		}
+	if review := reviews[0]; review.Kind != api.AnalyticsReviewFunnelDeploymentComparison || review.DeploymentComparison == nil || review.ReleaseID != "" ||
+		review.ChangeID != firstID || len(review.DeploymentComparison.OverlappingChanges) == 0 {
+		t.Fatalf("deploy review = %+v", review)
 	}
 	messages := sender.take()
 	if len(messages) != 1 || !strings.Contains(messages[0].summary, "Compared around the deploy of web revision 7 at ") {
@@ -312,12 +313,21 @@ func TestReleaseMonitorChecksOrdinaryDeploys(t *testing.T) {
 		t.Fatalf("alerted review = %+v, %v", alerted, err)
 	}
 
-	// A drop around a later deploy that the first alert does not overlap.
-	clock = far.Add(26 * time.Hour)
-	if reviews := run(); len(reviews) != 3 || reviews[0].ChangeID != farID {
-		t.Fatalf("reviews after the later deploy = %+v", reviews)
+	// A drop around later deploys that the first alert does not overlap. The
+	// first of their alerts reaches nobody, so the next deploy alerts too. The
+	// deploy between them is too old to check.
+	clock = far.Add(27 * time.Hour)
+	sender.failures = 1
+	reviews = run()
+	got := map[string]bool{}
+	for _, review := range reviews {
+		got[review.ChangeID] = true
 	}
-	if messages := sender.take(); len(messages) != 1 || !strings.Contains(messages[0].summary, "web revision 8") {
-		t.Fatalf("want an alert for the later deploy, got %+v", messages)
+	if len(reviews) != 3 || !got[firstID] || !got[farID] || !got[farNearID] {
+		t.Fatalf("reviews after the later deploys = %+v", reviews)
+	}
+	if messages := sender.take(); len(messages) != 2 || !strings.Contains(messages[0].summary, "web revision 10") ||
+		!strings.Contains(messages[1].summary, "worker revision 4") {
+		t.Fatalf("want alerts for both later deploys, got %+v", messages)
 	}
 }

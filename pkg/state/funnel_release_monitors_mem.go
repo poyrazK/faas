@@ -20,11 +20,12 @@ type memFunnelReleaseMonitor struct {
 type memFunnelReleaseMonitorCheck struct {
 	revision, reviewID string
 	checkedAt, retryAt time.Time
-	// changedAt is when the alerted release or deploy took over; zero when
-	// the check did not alert.
-	changedAt time.Time
-	pending   bool
-	attempts  int
+	// changedAt is when the alerted release or deploy took over and
+	// observedUntil the end of what its comparison observed; zero when the
+	// check did not alert.
+	changedAt, observedUntil time.Time
+	pending                  bool
+	attempts                 int
 }
 
 func (m *MemStore) GetFunnelReleaseMonitor(_ context.Context, environmentID string) (FunnelReleaseMonitor, error) {
@@ -127,14 +128,14 @@ func (m *MemStore) NextFunnelReleaseMonitorActivation(_ context.Context, claim F
 	return earliest, nil
 }
 
-func (m *MemStore) NextFunnelReleaseMonitorDeployment(_ context.Context, claim FunnelReleaseMonitorClaim) (api.DeploymentTrafficChange, error) {
+func (m *MemStore) NextFunnelReleaseMonitorDeployment(_ context.Context, claim FunnelReleaseMonitorClaim, since time.Time) (api.DeploymentTrafficChange, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	report := claim.Report
 	var earliest api.DeploymentTrafficChange
 	for _, row := range m.deploymentTrafficChanges {
 		if row.accountID != report.AccountID || row.projectID != report.ProjectID || row.environment != report.EnvironmentSlug ||
-			row.change.StartedAt.Before(claim.StartedAt) {
+			row.change.StartedAt.Before(claim.StartedAt) || row.change.StartedAt.Before(since) {
 			continue
 		}
 		if _, checked := m.funnelReleaseMonitorChecks[report.EnvironmentID][row.change.ID]; checked {
@@ -175,9 +176,10 @@ func (m *MemStore) CompleteFunnelReleaseMonitorCheck(_ context.Context, claim Fu
 		return false, nil
 	}
 	run := memFunnelReleaseMonitorCheck{revision: claim.Revision, checkedAt: check.At, pending: check.Notify}
-	if !check.QuietSince.IsZero() {
+	if o := check.Overlap; o != nil {
 		for _, earlier := range m.funnelReleaseMonitorChecks[env] {
-			if earlier.revision == claim.Revision && !earlier.changedAt.IsZero() && !earlier.changedAt.Before(check.QuietSince) {
+			if earlier.revision == claim.Revision && !earlier.changedAt.IsZero() && !earlier.changedAt.Before(o.From) &&
+				earlier.changedAt.Before(o.Until) && earlier.observedUntil.After(o.ChangedAt) {
 				run.pending = false
 			}
 		}
@@ -185,12 +187,12 @@ func (m *MemStore) CompleteFunnelReleaseMonitorCheck(_ context.Context, claim Fu
 	if run.pending && check.Review != nil {
 		switch {
 		case check.Review.DeploymentComparison != nil:
-			run.changedAt = check.Review.DeploymentComparison.Change.StartedAt
+			run.changedAt, run.observedUntil = check.Review.DeploymentComparison.Change.StartedAt, check.Review.DeploymentComparison.ObservationUntil
 		case check.Review.ReleaseComparison != nil:
-			run.changedAt = check.Review.ReleaseComparison.Activation.RecordedAt
+			run.changedAt, run.observedUntil = check.Review.ReleaseComparison.Activation.RecordedAt, check.Review.ReleaseComparison.ObservationUntil
 		}
 	}
-	if check.Review != nil {
+	if check.Review != nil && (run.pending || check.Overlap == nil) {
 		raw, err := json.Marshal(check.Review)
 		if err != nil {
 			return false, err
@@ -256,5 +258,15 @@ func (m *MemStore) RetryFunnelReleaseMonitorNotification(_ context.Context, noti
 		check.attempts++
 	}
 	m.funnelReleaseMonitorChecks[notice.EnvironmentID][notice.ActivationID] = check
+	return nil
+}
+
+func (m *MemStore) DropFunnelReleaseMonitorNotification(_ context.Context, notice FunnelReleaseMonitorNotification) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if check, ok := m.funnelReleaseMonitorChecks[notice.EnvironmentID][notice.ActivationID]; ok && !check.pending {
+		check.changedAt, check.observedUntil = time.Time{}, time.Time{}
+		m.funnelReleaseMonitorChecks[notice.EnvironmentID][notice.ActivationID] = check
+	}
 	return nil
 }

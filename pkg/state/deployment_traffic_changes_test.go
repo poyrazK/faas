@@ -205,45 +205,62 @@ func TestPgFunnelReleaseMonitorDeployments(t *testing.T) {
 		state.FunnelReleaseMonitorSettings{ReportKey: report.Key, ChannelID: channel.ID, Threshold: 0.1, MinEntrants: 1}, start)
 	check(err)
 
+	at := func(hour int) time.Time { return start.Add(time.Duration(hour) * time.Hour) }
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	for i, want := range []struct {
-		id    string
-		quiet time.Time
-		alert bool
+	for _, want := range []struct {
+		name                 string
+		id                   string // Empty for a deploy the monitor is not asked to find.
+		from, changed, until int
+		alert, drop          bool
 	}{
-		{first, start.Add(-24 * time.Hour), true},
-		{second, start, false},                   // Overlaps the first, which alerted.
-		{third, start.Add(60 * time.Hour), true}, // Only overlaps later ones.
+		{name: "first", id: first, from: -24, changed: 1, until: 26, alert: true},
+		{name: "covered by the first alert", id: second, from: -20, changed: 4, until: 29},
+		{name: "slow canary the first alert never observed", id: third, from: 0, changed: 90, until: 115, alert: true, drop: true},
+		{name: "the overlapping alert reached nobody", from: 70, changed: 95, until: 120, alert: true},
+		{name: "only a later change alerted", from: -130, changed: -100, until: -75, alert: true},
 	} {
 		claims, err := store.ClaimFunnelReleaseMonitors(ctx, now, now.Add(time.Hour), 10)
 		if err != nil || len(claims) != 1 {
-			t.Fatalf("claims = %+v, %v", claims, err)
+			t.Fatalf("%s: claims = %+v, %v", want.name, claims, err)
 		}
-		change, err := store.NextFunnelReleaseMonitorDeployment(ctx, claims[0])
-		if err != nil || change.ID != want.id || change.App != app.Slug {
-			t.Fatalf("deploy %d = %+v, %v, want %s", i, change, err, want.id)
+		change := api.DeploymentTrafficChange{ID: uuid.NewString(), App: app.Slug, StartedAt: at(want.changed)}
+		if want.id != "" {
+			if recent, err := store.NextFunnelReleaseMonitorDeployment(ctx, claims[0], at(50)); err != nil || recent.ID != third {
+				t.Fatalf("%s: recent deploy = %+v, %v, want %s", want.name, recent, err, third)
+			}
+			change, err = store.NextFunnelReleaseMonitorDeployment(ctx, claims[0], time.Time{})
+			if err != nil || change.ID != want.id || change.App != app.Slug || !change.StartedAt.Equal(at(want.changed)) {
+				t.Fatalf("%s: deploy = %+v, %v, want %s", want.name, change, err, want.id)
+			}
 		}
 		review := &api.AnalyticsReleaseReview{AnalyticsReleaseReviewSummary: api.AnalyticsReleaseReviewSummary{
 			ID: uuid.NewString(), ReportName: "Checkout", CreatedAt: now, Kind: api.AnalyticsReviewFunnelDeploymentComparison,
 			App: change.App, ChangeID: change.ID},
 			DeploymentComparison: &api.FunnelDeploymentComparisonEvidence{EvaluatedAt: now,
-				InsightFunnelDeploymentComparison: api.InsightFunnelDeploymentComparison{Change: change}}}
+				InsightFunnelDeploymentComparison: api.InsightFunnelDeploymentComparison{Change: change, ObservationUntil: at(want.until)}}}
 		now = now.Add(time.Second)
 		applied, err := store.CompleteFunnelReleaseMonitorCheck(ctx, claims[0], state.FunnelReleaseMonitorCheck{
-			ActivationID: change.ID, At: now, Review: review, Notify: true, QuietSince: want.quiet})
+			ActivationID: change.ID, At: now, Review: review, Notify: true,
+			Overlap: &state.FunnelReleaseMonitorOverlap{From: at(want.from), ChangedAt: change.StartedAt, Until: at(want.until)}})
 		if err != nil || !applied {
-			t.Fatalf("complete %d = %v, %v", i, applied, err)
+			t.Fatalf("%s: complete = %v, %v", want.name, applied, err)
+		}
+		if _, err := store.GetFunnelReleaseReview(ctx, env.ID, review.ID); want.alert != (err == nil) {
+			t.Fatalf("%s: saved review: %v, want saved %v", want.name, err, want.alert)
 		}
 		notice, err := store.ClaimFunnelReleaseMonitorNotification(ctx, now)
 		if want.alert && (err != nil || notice.Review.ChangeID != change.ID) || !want.alert && !errors.Is(err, state.ErrNotFound) {
-			t.Fatalf("notification %d = %+v, %v, want alert %v", i, notice, err, want.alert)
+			t.Fatalf("%s: notification = %+v, %v, want alert %v", want.name, notice, err, want.alert)
+		}
+		if want.drop {
+			check(store.DropFunnelReleaseMonitorNotification(ctx, notice))
 		}
 	}
 	claims, err := store.ClaimFunnelReleaseMonitors(ctx, now, now.Add(time.Hour), 10)
 	if err != nil || len(claims) != 1 {
 		t.Fatalf("claims = %+v, %v", claims, err)
 	}
-	if change, err := store.NextFunnelReleaseMonitorDeployment(ctx, claims[0]); !errors.Is(err, state.ErrNotFound) {
+	if change, err := store.NextFunnelReleaseMonitorDeployment(ctx, claims[0], time.Time{}); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("deploy after the last = %+v, %v", change, err)
 	}
 }
