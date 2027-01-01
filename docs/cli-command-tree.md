@@ -661,6 +661,8 @@ touch them. The tables below map each earlier name.
 | `gregale flags unkill` | `gregale flag kill unset` |
 | `gregale github bind` | `gregale github link` |
 | `gregale incidents note` | `gregale alert incident update --note <NOTE>` |
+| `gregale insights accounts get` | `gregale insight account get` |
+| `gregale insights accounts list` | `gregale insight account list` |
 | `gregale insights cohorts create` | `gregale insight cohort create` |
 | `gregale insights cohorts delete` | `gregale insight cohort delete` |
 | `gregale insights cohorts get` | `gregale insight cohort get` |
@@ -670,11 +672,13 @@ touch them. The tables below map each earlier name.
 | `gregale insights destinations create` | `gregale insight destination create` |
 | `gregale insights destinations delete` | `gregale insight destination delete` |
 | `gregale insights destinations list` | `gregale insight destination list` |
+| `gregale insights drop-off` | `gregale insight funnel explain` |
 | `gregale insights events` | `gregale insight event list` |
 | `gregale insights funnel` | `gregale insight funnel get` |
 | `gregale insights keys create` | `gregale insight key create` |
 | `gregale insights keys delete` | `gregale insight key delete` |
 | `gregale insights keys list` | `gregale insight key list` |
+| `gregale insights paths` | `gregale insight path get` |
 | `gregale insights requests` | `gregale insight request list` |
 | `gregale insights retention` | `gregale insight retention get` |
 | `gregale insights saved compare` | `gregale insight saved compare` |
