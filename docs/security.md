@@ -402,7 +402,7 @@ not also sampled. Checks on headers and the URL take about 1 ms of CPU
 per matched request, and can add several milliseconds when the node is busy.
 A node runs several checks at once, one per processor but one, and a check
 that finds them all busy waits up to 1 ms for a free one. When your app's
-check budget (roughly 25 requests per second on Free, 100 on Hobby and 500 on
+check budget (roughly 25 requests per second on Free, 50 on Hobby and 500 on
 Pro and Scale) runs out, or no check frees
 within that wait, the rest pass unchecked and are counted as
 `inline_skipped`; the WAF never slows your app down to keep up.

@@ -115,6 +115,9 @@ func TestEdgeWAFPlanLimits(t *testing.T) {
 	if free := EdgeWAFLimitsFor(PlanFree); free.InlineMsPerSecond != 25 || free.SampledMsPerSecond != 20 {
 		t.Errorf("Free budget = %+v, want 25 in-path and 20 sampled ms/s", free)
 	}
+	if hobby := EdgeWAFLimitsFor(PlanHobby); hobby.InlineMsPerSecond != 50 || hobby.SampledMsPerSecond != 40 {
+		t.Errorf("Hobby budget = %+v, want 50 in-path and 40 sampled ms/s", hobby)
+	}
 	if got := EdgeWAFLimitsFor("unknown"); got != EdgeWAFLimitsFor(PlanPro) {
 		t.Errorf("unknown plan budget = %+v, want Pro's", got)
 	}

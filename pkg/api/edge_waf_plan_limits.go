@@ -21,7 +21,7 @@ type EdgeWAFPlanLimits struct {
 // Measured on 4 processors with 4 paying apps, 130 quiet apps and a flood
 // (TestMixedPlanLoad, ADR-831 amendment 31): with the full budget for every
 // app, 40 flooding apps made paying apps lose 84% of their sampled checks;
-// with the Free budget, none. Hobby's holds against 10 flooding apps, not 40.
+// with the Free or the Hobby budget, none. Twice the Hobby budget lost 59%.
 var (
 	edgeWAFFreeLimits = EdgeWAFPlanLimits{
 		InlineMsPerSecond: 25, InlineMsBurst: 250,
@@ -29,8 +29,8 @@ var (
 		MaxParanoiaLevel: 1,
 	}
 	edgeWAFHobbyLimits = EdgeWAFPlanLimits{
-		InlineMsPerSecond: 100, InlineMsBurst: 500,
-		SampledMsPerSecond: 80, SampledMsBurst: 500,
+		InlineMsPerSecond: 50, InlineMsBurst: 500,
+		SampledMsPerSecond: 40, SampledMsBurst: 500,
 		MaxParanoiaLevel: 1,
 	}
 	edgeWAFFullLimits = EdgeWAFPlanLimits{

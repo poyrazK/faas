@@ -87,8 +87,8 @@ app has a check budget per gateway, set by its plan:
 | | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
 | WAF rules per app | 1 | 2 | 5 | 20 |
-| `warn` and `block` checks, requests a second | about 25 | about 100 | about 500 | about 500 |
-| Time for sampled checks, ms a second | 20 | 80 | 400 | 400 |
+| `warn` and `block` checks, requests a second | about 25 | about 50 | about 500 | about 500 |
+| Time for sampled checks, ms a second | 20 | 40 | 400 | 400 |
 | Paranoia level 2 (observe) | No | No | Yes | Yes |
 
 When the budget runs out, the rest pass unchecked and are counted as

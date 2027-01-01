@@ -2042,13 +2042,14 @@ checks had budgets. Every app then got the same budget, so opening the kind as
 it was would let a handful of busy Free apps crowd out paying ones: the node
 has two sampled-check workers and one queue for all of them.
 
-**Decision** (owner, 2026-12-31).
+**Decision** (owner, 2026-12-31; the Hobby budget halved on 2027-01-01 after
+its load test).
 
 | | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
 | Rules per app | 1 | 2 | 5 | 20 |
-| In-path ms/s (burst) | 25 (250) | 100 (500) | 500 (1000) | 500 (1000) |
-| Sampled ms/s (burst) | 20 (250) | 80 (500) | 400 (2000) | 400 (2000) |
+| In-path ms/s (burst) | 25 (250) | 50 (500) | 500 (1000) | 500 (1000) |
+| Sampled ms/s (burst) | 20 (250) | 40 (500) | 400 (2000) | 400 (2000) |
 | Paranoia level | 1 | 1 | 2 | 2 |
 
 - The budgets live in `Limits.EdgeWAF`. The gateway applies the app's current
@@ -2071,13 +2072,13 @@ themselves (the paid apps alone measured 1.4-2.0 ms p95):
 | Budget of the quiet and flooding apps | Flooding | Paid in-path checks skipped | Paid sampled checks dropped | Paid in-path p95 |
 |---|---|---|---|---|
 | Full, 500 / 400 ms/s | 40 | 11.8% | 83.9% | 7.5 ms |
-| Hobby, 100 / 80 ms/s | 40 | 31.8% | 58.7% | 16.3 ms |
-| Hobby, 100 / 80 ms/s | 10 | 2.4% | 0% | 6.8 ms |
-| 50 / 40 ms/s | 40 | 3.0% | 0% | 6.5 ms |
+| 100 / 80 ms/s | 40 | 31.8% | 58.7% | 16.3 ms |
+| 100 / 80 ms/s | 10 | 2.4% | 0% | 6.8 ms |
+| Hobby, 50 / 40 ms/s | 40 | 3.0% | 0% | 6.5 ms |
 | Free, 25 / 20 ms/s | 40 | 3.1% | 0% | 5.1 ms |
 
-The Free budget protects paying apps against 40 flooding apps. The Hobby
-budget protects them against 10, not 40. Two more runs, which other work on
+The Free and Hobby budgets protect paying apps against 40 flooding apps. Twice
+the Hobby budget, the first choice, protected them against 10, not 40. Two more runs, which other work on
 the host disturbed, gave the same order. Without a flood nothing was skipped
 or dropped. Production gateways have 16 processors and were not measured.
 
