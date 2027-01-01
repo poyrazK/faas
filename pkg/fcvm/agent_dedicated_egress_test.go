@@ -7,6 +7,7 @@ package fcvm
 // boot rather than send the session out from a shared address.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -204,5 +205,31 @@ func TestAgentEdgeSourcesAreRouted(t *testing.T) {
 	ns := slices.Index(ran, "ip -n faas-agentgw route replace local 10.79.248.0/22 dev lo")
 	if host < 0 || ns < host {
 		t.Fatalf("ran %v", ran)
+	}
+}
+
+// A sync that waited for another one must not remove the address a session
+// took meanwhile.
+func TestDedicatedEgressSyncReadsCurrentSessions(t *testing.T) {
+	m, runner, _ := dedicatedTestManager(t)
+	s := &m.agentEgress
+	s.dedicatedMu.Lock() // another session's sync is running.
+	synced := make(chan error, 1)
+	go func() { synced <- m.syncAgentDedicatedEgress(context.Background()) }()
+	time.Sleep(50 * time.Millisecond)
+	m.mu.Lock()
+	addr, ok := s.allocateLocked("vm-9")
+	s.dedicated[addr] = testDedicated
+	m.mu.Unlock()
+	s.dedicatedInstalled = map[netip.Addr]bool{testDedicated: true}
+	s.dedicatedMu.Unlock()
+	if err := <-synced; err != nil || !ok {
+		t.Fatalf("sync: %v, allocated %v", err, ok)
+	}
+	if runner.ran("ip route del 203.0.113.40/32") {
+		t.Fatal("a waiting sync removed a live session's address")
+	}
+	if script := string(runner.input); !strings.Contains(script, ": 203.0.113.40 }") {
+		t.Fatalf("table lost the session = %s", script)
 	}
 }
