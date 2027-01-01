@@ -3226,6 +3226,23 @@ func (s *server) handler() http.Handler {
 	// ADR-20261227203000: strangers sign up on the seller's public page.
 	mux.HandleFunc("GET /v1/account/agent-signups", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListSignups))))
 	mux.HandleFunc("PUT /v1/account/platform-tenants/{id}/agent-standing", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutStanding))))
+	// ADR-20261231165000: the widget on a seller's sites.
+	mux.HandleFunc("GET /v1/account/agent-widget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetWidget))))
+	mux.HandleFunc("PUT /v1/account/agent-widget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutWidget))))
+	mux.HandleFunc("DELETE /v1/account/agent-widget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteWidget))))
+	mux.HandleFunc("GET /v1/customer-agents/widget.js", s.agentOffers.WidgetScript)
+	mux.HandleFunc("GET /v1/customer-agents/widget", s.agentOffers.Widget)
+	mux.HandleFunc("GET /v1/customer-agents/widget/public", s.agentOffers.WidgetView)
+	mux.HandleFunc("GET /v1/customer-agents/widget/logo", s.agentOffers.WidgetLogo)
+	mux.HandleFunc("POST /v1/customer-agents/widget/signup", s.agentOffers.WidgetSignup)
+	mux.HandleFunc("POST /v1/customer-agents/widget/session", s.agentOffers.OpenWidget)
+	mux.HandleFunc("GET /v1/customer-agents/widget/session", s.agentOffers.GetWidgetSession)
+	mux.HandleFunc("DELETE /v1/customer-agents/widget/session", s.agentOffers.CloseWidgetSession)
+	mux.HandleFunc("POST /v1/customer-agents/widget/page-link", s.agentWidgetCall(s.agentOffers.WidgetPageLink))
+	mux.HandleFunc("GET /v1/customer-agents/widget/self/{path...}", s.agentWidgetCall(s.agentOffers.WidgetCall))
+	mux.HandleFunc("POST /v1/customer-agents/widget/self/{path...}", s.agentWidgetCall(s.agentOffers.WidgetCall))
+	mux.HandleFunc("PUT /v1/customer-agents/widget/self/{path...}", s.agentWidgetCall(s.agentOffers.WidgetCall))
+	mux.HandleFunc("DELETE /v1/customer-agents/widget/self/{path...}", s.agentWidgetCall(s.agentOffers.WidgetCall))
 	mux.HandleFunc("GET /v1/customer-agents/public", s.agentOffers.PublicListing)
 	mux.HandleFunc("GET /v1/customer-agents/public/logo", s.agentOffers.PublicLogo)
 	mux.HandleFunc("POST /v1/customer-agents/signup", s.agentOffers.Signup)
@@ -4663,6 +4680,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-egress-addresses", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressAddresses)))))
 	mux.HandleFunc("GET /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressPolicy)))))
 	mux.HandleFunc("PUT /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutEgressPolicy))))))
+	// ADR-20261230143000: named network policies for web sessions.
+	mux.HandleFunc("GET /v1/sandbox-network-policies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListNetworkPolicies)))))
+	mux.HandleFunc("GET /v1/sandbox-network-policies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetNetworkPolicy)))))
+	mux.HandleFunc("PUT /v1/sandbox-network-policies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutNetworkPolicy))))))
+	mux.HandleFunc("DELETE /v1/sandbox-network-policies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteNetworkPolicy)))))
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
 	mux.HandleFunc("GET /v1/sandbox-preview-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPreviewPolicy)))))
 	mux.HandleFunc("PUT /v1/sandbox-preview-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutPreviewPolicy))))))
@@ -6955,6 +6977,7 @@ func (s *server) handler() http.Handler {
 	// Release diff (ADR-20261021101117).
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
 	s.registerReleaseNotesRoutes(mux)
+	s.registerVisualCheckRoutes(mux)
 	s.registerReleaseNotesDeliveryRoutes(mux)
 	s.registerMigrationCheckRoutes(mux)
 	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))

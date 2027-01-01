@@ -7472,6 +7472,8 @@ const claimNextUnfencedAppTask = `-- name: ClaimNextUnfencedAppTask :one
 WITH candidate AS (
  SELECT task.id FROM app_tasks task JOIN apps app ON app.id=task.app_id
  WHERE task.status='queued' AND task.cancel_requested_at IS NULL
+ -- schedd's reserved release worker claims only what holds up a deploy.
+ AND (NOT $4::boolean OR task.kind IN ('release','schema'))
  AND EXISTS(SELECT 1 FROM project_migration_task_admission admission WHERE admission.id=task.id)
  AND NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   JOIN project_environment_promotion_health h ON h.promotion_id=p.id WHERE m.task_id=task.id
@@ -7503,7 +7505,7 @@ WITH candidate AS (
    AND coalesce(nullif(later.deployment_scope,''),'default')=coalesce(nullif(prior.deployment_scope,''),'default'))))
  -- A node-scoped schedd claims only apps it may place (owner or unowned);
  -- placement refuses an app owned by another node.
- AND ($4::uuid IS NULL OR app.node_id IS NULL OR app.node_id=$4::uuid)
+ AND ($5::uuid IS NULL OR app.node_id IS NULL OR app.node_id=$5::uuid)
  AND NOT financial_app_command_held(task.app_id,task.deployment_id,$3::timestamptz)
  AND task.created_at<=$3::timestamptz
  AND (task.retry_at IS NULL OR task.retry_at<=$3)
@@ -7525,10 +7527,11 @@ FROM candidate WHERE task.id=candidate.id RETURNING task.id, task.account_id, ta
 `
 
 type ClaimNextUnfencedAppTaskParams struct {
-	Owner     string
-	ExpiresAt pgtype.Timestamptz
-	ClaimedAt pgtype.Timestamptz
-	NodeID    pgtype.UUID
+	Owner       string
+	ExpiresAt   pgtype.Timestamptz
+	ClaimedAt   pgtype.Timestamptz
+	ReleaseOnly bool
+	NodeID      pgtype.UUID
 }
 
 func (q *Queries) ClaimNextUnfencedAppTask(ctx context.Context, db DBTX, arg ClaimNextUnfencedAppTaskParams) (AppTask, error) {
@@ -7536,6 +7539,7 @@ func (q *Queries) ClaimNextUnfencedAppTask(ctx context.Context, db DBTX, arg Cla
 		arg.Owner,
 		arg.ExpiresAt,
 		arg.ClaimedAt,
+		arg.ReleaseOnly,
 		arg.NodeID,
 	)
 	var i AppTask

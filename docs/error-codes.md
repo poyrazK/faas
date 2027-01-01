@@ -3886,6 +3886,12 @@ HTTP 402 Payment Required · Triggers unavailable on this plan
 
 See [Plans and pricing](plans.md).
 
+### `plan_visual_checks_not_allowed`
+
+HTTP 402 Payment Required · Visual checks unavailable on this plan
+
+See [Plans and pricing](plans.md).
+
 ### `plan_warm_pool_not_allowed`
 
 HTTP 403 Forbidden · Warm-pool capacity is not allowed on this plan
@@ -6045,6 +6051,18 @@ HTTP 409 Conflict · Verification link from another Gregale
 Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.
 
 See [Authentication](auth.md#email-verification), [Errors](errors.md).
+
+### `visual_check_not_ready`
+
+HTTP 409 Conflict · Visual check still running
+
+Try again in a minute.
+
+### `visual_check_required`
+
+HTTP 409 Conflict · Release waiting for its visual check
+
+See [See what looks different in a release](visual-checks.md).
 
 ### `volume_no_version`
 

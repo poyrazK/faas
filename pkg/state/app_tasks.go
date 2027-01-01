@@ -238,6 +238,14 @@ type NodeScopedAppTaskClaimer interface {
 	ClaimNextAppTaskForNode(ctx context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error)
 }
 
+// ReleaseAppTaskClaimer is NodeScopedAppTaskClaimer restricted to release
+// commands and schema runs, which hold up a deploy. schedd keeps a worker for
+// them, so long one-off tasks and port forwards cannot block every release on
+// a node (prod hunt r154).
+type ReleaseAppTaskClaimer interface {
+	ClaimNextReleaseAppTaskForNode(ctx context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error)
+}
+
 // AppTaskCapacityDeferrer returns a release command whose placement node
 // budgets refused to the queue (ADR-20261029103512 amendment 3). The wait is
 // measured from the task's first such refusal: inside maxWait the restoring

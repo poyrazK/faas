@@ -156,6 +156,7 @@ export type { APISandboxSuiteSaveRequest } from './APISandboxSuiteSaveRequest.js
 export type { APISandboxSuiteScenarioResult } from './APISandboxSuiteScenarioResult.js';
 export type { APISandboxVerification } from './APISandboxVerification.js';
 export type { APISecondInvoiceReview } from './APISecondInvoiceReview.js';
+export type { AcceptVisualCheckRequest } from './AcceptVisualCheckRequest.js';
 export type { AccountAbuseHold } from './AccountAbuseHold.js';
 export type { AccountAbuseHoldAction } from './AccountAbuseHoldAction.js';
 export type { AccountAbuseHoldActionResponse } from './AccountAbuseHoldActionResponse.js';
@@ -4831,6 +4832,7 @@ export type { SetServiceWakeAheadRequest } from './SetServiceWakeAheadRequest.js
 export type { SetStoredWorkflowEnabledRequest } from './SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './SetStoredWorkflowFailurePolicyRequest.js';
 export type { SetStoredWorkflowPublishPolicyRequest } from './SetStoredWorkflowPublishPolicyRequest.js';
+export type { SetVisualCheckRequest } from './SetVisualCheckRequest.js';
 export type { SetWorkflowRecoveryPolicyRequest } from './SetWorkflowRecoveryPolicyRequest.js';
 export type { SeverityCounts } from './SeverityCounts.js';
 export type { Sidecar } from './Sidecar.js';
@@ -5096,6 +5098,9 @@ export type { UsageSummaryResponse } from './UsageSummaryResponse.js';
 export type { ValidateStoredWorkflowRequest } from './ValidateStoredWorkflowRequest.js';
 export type { ValidateStoredWorkflowResponse } from './ValidateStoredWorkflowResponse.js';
 export type { VerificationContract } from './VerificationContract.js';
+export type { VisualCheck } from './VisualCheck.js';
+export type { VisualCheckPage } from './VisualCheckPage.js';
+export type { VisualCheckSettings } from './VisualCheckSettings.js';
 export type { Vulnerability } from './Vulnerability.js';
 export type { WakeTimelineApp } from './WakeTimelineApp.js';
 export type { WakeTimelineEvent } from './WakeTimelineEvent.js';

@@ -18,9 +18,10 @@ import (
 
 const (
 	insightSuggestDays = 7
-	// insightSuggestEvents bounds how many events are measured, and
+	// insightSuggestEvents bounds how many events are measured, the most
+	// recent ones, and
 	// insightSuggestSteps how many of them the funnel takes.
-	insightSuggestEvents = 8
+	insightSuggestEvents = 20
 	insightSuggestSteps  = 3
 )
 
@@ -39,6 +40,11 @@ type insightSuggestion struct {
 	Retention *api.SavedInsightRequest `json:"retention,omitempty"`
 	Reason    string                   `json:"reason,omitempty"`
 	Saved     []string                 `json:"saved,omitempty"`
+	// Kept are reports an earlier run or a person saved under the same key;
+	// they were not changed.
+	Kept []string `json:"kept,omitempty"`
+	// NotMeasured counts the less recent events beyond the bound.
+	NotMeasured int `json:"events_not_measured,omitempty"`
 }
 
 // cmdInsightSuggest proposes a first funnel and retention report.
@@ -84,10 +90,12 @@ func insightSuggest(ctx context.Context, client *Client, project, environment st
 	names := []string{}
 	for _, e := range catalog.Events {
 		// Request events are traffic, not steps a person takes.
-		if !strings.HasPrefix(e.Name, "gregale.") && len(names) < insightSuggestEvents {
+		if !strings.HasPrefix(e.Name, "gregale.") {
 			names = append(names, e.Name)
 		}
 	}
+	skipped := max(0, len(names)-insightSuggestEvents)
+	names = names[:len(names)-skipped]
 	customers, err := insightReach(ctx, client, project, environment, "customer", names)
 	if err != nil {
 		return insightSuggestion{}, err
@@ -97,10 +105,29 @@ func insightSuggest(ctx context.Context, client *Client, project, environment st
 	if err != nil {
 		return insightSuggestion{}, err
 	}
-	if len(subjects) > len(customers) {
-		return suggestInsights("subject", subjects), nil
+	unit, reach := "customer", customers
+	if insightSubjectsReachFurther(subjects, customers) {
+		unit, reach = "subject", subjects
 	}
-	return suggestInsights("customer", customers), nil
+	out := suggestInsights(unit, reach)
+	out.NotMeasured = skipped
+	return out, nil
+}
+
+// insightSubjectsReachFurther picks the unit that shows the most: the one
+// with more events, or with as many events and a wider first step. A
+// thousand visitors and five customers on the same events are visitors.
+func insightSubjectsReachFurther(subjects, customers []insightEventReach) bool {
+	if len(subjects) != len(customers) {
+		return len(subjects) > len(customers)
+	}
+	widest := func(reach []insightEventReach) (units int64) {
+		for _, r := range reach {
+			units = max(units, r.Units)
+		}
+		return units
+	}
+	return widest(subjects) > widest(customers)
 }
 
 // insightReach counts the units of each event over the last week, leaving
@@ -161,8 +188,9 @@ func saveInsightSuggestion(ctx context.Context, client *Client, project, environ
 		}
 		_, err := client.SaveProjectInsight(ctx, project, environment, *req, false)
 		var refused *api.APIError
-		if errors.As(err, &refused) && refused.Problem.Status == 409 {
-			return fmt.Errorf("%s: %w (delete it to save the suggestion again: gregale insight saved delete %s --project %s)", req.Key, err, req.Key, project)
+		if errors.As(err, &refused) && refused.Problem.Code == api.CodeConflict {
+			out.Kept = append(out.Kept, req.Key)
+			continue
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", req.Key, err)
@@ -198,9 +226,17 @@ func printInsightSuggestion(ctx context.Context, client *Client, project, enviro
 	if s.Reason != "" {
 		_, _ = fmt.Fprintf(osStdout, "\nNo funnel: %s.\n", s.Reason)
 	}
-	switch {
-	case len(s.Saved) > 0:
+	if s.NotMeasured > 0 {
+		_, _ = fmt.Fprintf(osStdout, "\nOnly the %d most recent events were compared; %d more were left out.\n", insightSuggestEvents, s.NotMeasured)
+	}
+	if len(s.Saved) > 0 {
 		PrintOK(osStdout, "Saved %s", strings.Join(s.Saved, " and "))
+	}
+	for _, key := range s.Kept {
+		_, _ = fmt.Fprintf(osStdout, "\nKept the saved %s as it was. To replace it, delete it and save again: gregale insight saved delete %s%s\n", key, key, scope)
+	}
+	switch {
+	case len(s.Saved)+len(s.Kept) > 0:
 	case s.Retention != nil:
 		_, _ = fmt.Fprintf(osStdout, "\nKeep them: gregale insight suggest --save%s\n", scope)
 	}

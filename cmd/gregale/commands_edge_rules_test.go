@@ -269,6 +269,11 @@ func TestCmdEdgeRulesCreate_HappyPaths_AllKinds(t *testing.T) {
 		t.Run(c.kind, func(t *testing.T) {
 			resetJSONEnv(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/v1/apps/"+edgeRuleTestAppSlug {
+					// The one-host warning reads the app's platform hostname.
+					_ = json.NewEncoder(w).Encode(api.AppResponse{Slug: edgeRuleTestAppSlug, URL: "https://demo.apps.example.com"})
+					return
+				}
 				var body api.CreateEdgeRuleRequest
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				if body.Kind != c.kind {
@@ -314,6 +319,11 @@ func TestCmdEdgeRulesCreate_ValidateSupportsInlineFileAndStdin(t *testing.T) {
 			resetJSONEnv(t)
 			var got api.CreateEdgeRuleRequest
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/v1/apps/"+edgeRuleTestAppSlug {
+					// The one-host warning reads the app's platform hostname.
+					_ = json.NewEncoder(w).Encode(api.AppResponse{Slug: edgeRuleTestAppSlug, URL: "https://demo.apps.example.com"})
+					return
+				}
 				if r.Method != http.MethodPost || r.URL.Path != "/v1/apps/demo/edge-rules" {
 					t.Errorf("request = %s %s", r.Method, r.URL.Path)
 				}
@@ -992,7 +1002,7 @@ func TestWarnSingleHostProtectiveRule(t *testing.T) {
 		var stderr bytes.Buffer
 		old := (*main.OsStderr)
 		(*main.OsStderr) = &stderr
-		main.WarnSingleHostProtectiveRule(tc.kind, tc.host, "shop")
+		main.WarnSingleHostProtectiveRule(tc.kind, tc.host, "shop", "shop.gregale.dev")
 		(*main.OsStderr) = old
 		got := strings.Contains(stderr.String(), "--match-host @app")
 		if got != tc.warn {

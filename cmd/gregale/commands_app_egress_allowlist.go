@@ -96,6 +96,12 @@ func cmdAppEgressAllowlist(slug string, args []string) int {
 	} else {
 		PrintOK(osStdout, "App %s egress allowlist updated.", slug)
 	}
+	switch {
+	case action == "add" && len(current) == 1:
+		PrintWarn(osStderr, "%s can now reach only %s. Every other destination is blocked, including services it calls by hostname; add their addresses too, or run `gregale app %s egress-allowlist clear` to allow all again.", slug, current[0], slug)
+	case action == "remove" && len(current) == 0:
+		PrintWarn(osStderr, "The allowlist is now empty, so %s can reach any destination again.", slug)
+	}
 	// vmmd applies every allowlist edit to running instances, replacing the
 	// firewall policy when the chain changes shape; the restart advice this
 	// printed for a first entry or a clear was stale (Hunt 32 H32-29).

@@ -1523,9 +1523,12 @@ var cliCommands = []cliCommand{
 					"echo \"Bearer $OPENAI_KEY_2\" | gregale ai keys add <integration-id> --label second --from-stdin",
 					"gregale ai keys rm <integration-id> <key-id>",
 				}},
-			{Name: "integrations", Short: "List AI integrations, or remove one (rm)", Positionals: []string{"<list|rm>", "[<integration-id>]"}, Flags: []cliFlag{
-				{Name: "yes", Short: "rm: remove without asking", Bool: true},
-			}, Examples: []string{"gregale ai integrations list", "gregale ai integrations rm <integration-id> --yes"}},
+			{Name: "integrations", Short: "List or remove AI integrations", Subcommands: []cliSub{
+				{Name: "list", Short: "List AI integrations"},
+				{Name: "rm", Short: "Remove an AI integration", Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
+					{Name: "yes", Short: "remove without asking", Bool: true},
+				}, Examples: []string{"gregale ai integration delete <integration-id> --yes"}},
+			}},
 			{Name: "alerts", Short: "List budget alerts recorded at 80% and 100%", Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
 				{Name: "limit", Short: "alerts to show, 1 to 100", Value: "N"},
 			}},
@@ -3815,6 +3818,20 @@ var cliCommands = []cliCommand{
 			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
 				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
+			}},
+			{Name: "visual-check", Short: "Compare pictures of an app's pages in each release with the one before it", Notes: []string{"Each check opens a sandbox browser, which counts as the account's sandbox usage."}, Examples: []string{"gregale release visual-check --app my-api --pages /,/pricing", "gregale release visual-check --app my-api --pages / --hold", "gregale release visual-check --app my-api --off"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug (defaults to linked project app)"},
+				{Name: "pages", Value: "PATHS", Short: "pages to compare, separated by commas"},
+				{Name: "width", Value: "PIXELS", Short: "browser width, 320 to 1920 (default 1280)"},
+				{Name: "allow-difference", Value: "PERCENT", Short: "percent of a page that may differ (default 0.02)"},
+				{Name: "hold", Bool: true, Short: "keep a changed release in its first canary stage until someone accepts it"},
+				{Name: "off", Bool: true, Short: "turn the check off"},
+			}},
+			{Name: "visual", Short: "Show what looks different in a release, or accept it", Examples: []string{"gregale release visual v42 --app my-api", "gregale release visual v42 --app my-api --save pictures", "gregale release visual v42 --app my-api --accept --comment \"new pricing page\""}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
+				{Name: "save", Value: "FOLDER", Short: "save the pictures before, after and of the difference"},
+				{Name: "accept", Bool: true, Short: "accept the changes, so a held release goes on"},
+				{Name: "comment", Value: "TEXT", Short: "with --accept, why"},
 			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
@@ -6417,6 +6434,7 @@ var cliCommands = []cliCommand{
 				{Name: "volume", Short: "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)", Value: "SPEC"},
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
+				{Name: "policy", Short: "use this network policy (see sandbox network policy); uses web", Value: "NAME"},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
 				{Name: "static-egress", Short: "leave from a published address you can allowlist (see sandbox egress address list); uses web unless --network says registries", Value: "KIND",
 					ClosedSet: []string{api.SandboxStaticEgressSharedMode}},
@@ -6694,7 +6712,8 @@ var cliCommands = []cliCommand{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "report-only", Short: "do not enforce --allow and --deny: the traffic log marks what they would have refused; the account's policy stays enforced", Bool: true},
-				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
+				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy and its network policy", Bool: true},
+				{Name: "policy", Short: "use this network policy, or none to take the session off its policy; the session's own rules go unless --allow or --deny give them again", Value: "NAME"},
 				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "npm-credential", Short: "npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it",
@@ -7253,6 +7272,23 @@ var cliCommands = []cliCommand{
 			{Name: subList, Short: "List the addresses to put in an allowlist",
 				Notes:    []string{"A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers' sandboxes leave from them too: keep your own authentication in place."},
 				Examples: []string{"gregale sandbox egress address list", "gregale sandbox egress address list --json"}},
+		},
+	},
+	{
+		// ADR-20261230143000.
+		Name:    "sandbox-network-policy",
+		DocSlug: "sandbox-network-policy",
+		Short:   "Name egress rules once and give them to many web sessions",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List network policies and how many sandboxes use each"},
+			{Name: subGet, Short: "Show a network policy", Positionals: []string{"<name>"}},
+			{Name: "set", Short: "Create a network policy or replace its rules", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable)", Value: "RULE"},
+				{Name: "report-only", Short: "do not enforce the rules: the traffic log marks what they would have refused", Bool: true},
+			}, Notes: []string{"The rules replace the policy whole. Running sandboxes on the policy take them within seconds, which closes connections the new rules refuse; paused ones take them when they resume. The rules must stay inside the account's egress policy. Ports and address ranges need a paid plan."},
+				Examples: []string{"gregale sandbox network policy set ci --allow github.com --allow registry.npmjs.org", "gregale sandbox session create --policy ci"}},
+			{Name: subRm, Short: "Delete a network policy that no open sandbox uses", Positionals: []string{"<name>"}},
 		},
 	},
 	{
@@ -8229,6 +8265,18 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent offer page set --seller-name Acme --accent-color '#1a73e8' --logo logo.png", "gregale agent offer page set --domain agents.example.com",
 						"gregale agent offer page set --public-name acme --signup-plan starter"}},
+				// ADR-20261231165000.
+				{Name: "widget", Short: "Show the widget that puts your agents on your own sites", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "widget-set", Short: "Choose the sites that show your agents, and what visitors may do",
+					Notes: []string{"Flags you leave out keep what is set. --site is repeatable and replaces the list.",
+						"Paste the printed script tag into your pages. Visitors sign in with a link by email when you have a public page, or your site signs them in with the link of gregale agent offer link create.",
+						"--visitor-messages lets people send 1 to 3 messages before they sign in. You pay for the models of those."},
+					Flags: []cliFlag{{Name: "site", Short: "origin that may show the widget; repeatable", Value: "ORIGIN"},
+						{Name: "visitor-messages", Short: "messages a visitor may send before signing in: 0 (the default) to 3", Value: "N"},
+						{Name: "visitor-messages-per-day", Short: "messages all such visitors may send in one UTC day (default 100)", Value: "N"},
+						{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent offer widget set --site https://www.example.com", "gregale agent offer widget set --visitor-messages 2 --visitor-messages-per-day 50"}},
+				{Name: "widget-delete", Short: "Take the widget off every site", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "ratings", Short: "Show what customers think of an offered agent", Positionals: []string{"<agent>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "signups", Short: "List the customers who signed up on your public page", Flags: []cliFlag{{Name: "standing", Short: "only trial, card, approved or held", Value: "STANDING"}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "signup-approve", Short: "Let a customer who signed up start paid runs", Positionals: []string{"<tenant-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
@@ -8501,7 +8549,7 @@ var cliCommands = []cliCommand{
 				{Name: "start", Short: "Start a run of a deployed agent and follow it", Positionals: []string{"<agent>"},
 					Notes: []string{
 						"With --fanout or --variants the task is tried several times side by side. Tries that fail the agent's checks or --test are dropped, one of the rest is kept, and only its result is delivered.",
-						"--pick escalate makes one try at a time instead, and starts the next only when the one before did not pass.",
+						"--pick escalate makes one try at a time instead, and starts the next only when the one before did not pass. The next one is told why; --retry fresh keeps it from knowing.",
 						"Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.",
 						"--test runs in a machine of its own on a copy of the try's files, without models or tools.",
 					},
@@ -8514,6 +8562,7 @@ var cliCommands = []cliCommand{
 						{Name: "variants", Short: "comma-separated harness presets the tries take turns on", Value: "PRESET,..."},
 						{Name: "test", Short: "shell command that must pass on a try's files", Value: "COMMAND"},
 						{Name: "pick", Short: "how to pick among tries that passed (default cheapest)", Value: "RULE", ClosedSet: []string{"cheapest", "first", "escalate", "judge"}},
+						{Name: "retry", Short: "what a later try hears of the ones that failed, with --pick escalate (default feedback)", Value: "WHAT", ClosedSet: []string{"feedback", "fresh"}},
 						{Name: "judge-instructions", Short: "what the judge should look for (with --pick judge)", Value: "TEXT"},
 						{Name: "fanout-budget", Short: "model spend cap in US dollars for all tries together", Value: "USD"},
 						{Name: "no-wait", Short: "return once the run is queued", Bool: true},
@@ -11664,18 +11713,18 @@ var cliCommands = []cliCommand{
 				{Name: "create", Short: "Bind the app to a queue", Positionals: []string{"<slug>"}, Flags: []cliFlag{
 					{Name: "name", Short: "binding name", Value: "NAME", Req: true},
 					{Name: "queue-name", Short: "queue to bind", Value: "QUEUE", Req: true},
-					{Name: "mode", Short: "delivery mode", Value: "MODE", ClosedSet: []string{"pull", "push"}},
-					{Name: "workload-class", Short: "consumer workload class", Value: "CLASS", ClosedSet: []string{"worker", "job", "http"}},
+					{Name: "mode", Short: "delivery mode (default push for a function, pull otherwise)", Value: "MODE", ClosedSet: []string{"pull", "push"}},
+					{Name: "workload-class", Short: "consumer workload class (default http for a function, worker otherwise)", Value: "CLASS", ClosedSet: []string{"worker", "job", "http"}},
 					{Name: "max-concurrency", Short: "maximum concurrent deliveries", Value: "N"},
 				}},
-				{Name: "update", Short: "Update a queue binding", Positionals: []string{"<slug>", "<binding-id>"}, Flags: []cliFlag{
+				{Name: "update", Short: "Update a queue binding", Positionals: []string{"<slug>", "<binding-id|name>"}, Flags: []cliFlag{
 					{Name: "queue-name", Short: "queue to bind", Value: "QUEUE"},
 					{Name: "mode", Short: "delivery mode", Value: "MODE", ClosedSet: []string{"pull", "push"}},
 					{Name: "workload-class", Short: "consumer workload class", Value: "CLASS", ClosedSet: []string{"worker", "job", "http"}},
 					{Name: "max-concurrency", Short: "maximum concurrent deliveries", Value: "N"},
 					{Name: "enabled", Short: "turn delivery on or off", Value: "BOOL", ClosedSet: []string{"true", "false"}},
 				}},
-				{Name: "rm", Short: "Retire a queue binding", Positionals: []string{"<slug>", "<binding-id>"}},
+				{Name: "rm", Short: "Retire a queue binding", Positionals: []string{"<slug>", "<binding-id|name>"}},
 			}},
 		},
 	},

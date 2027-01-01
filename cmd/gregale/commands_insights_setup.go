@@ -14,6 +14,8 @@ import (
 	"golang.org/x/term"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/insights"
+	"github.com/onebox-faas/faas/pkg/flags"
 )
 
 const (
@@ -74,6 +76,9 @@ func cmdInsightSetup(args []string) int {
 	if !flagWasSet(fs, "wait") && !insightSetupWaits() {
 		*f.wait = 0
 	}
+	if err := checkInsightSetup(&f); err != nil {
+		return printErr("Analytics setup not started", err)
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -86,13 +91,37 @@ func insightSetupWaits() bool {
 	return !jsonOutput && !nonInteractive && stdinIsTerminal() && term.IsTerminal(int(os.Stdout.Fd()))
 }
 
-func runInsightSetup(ctx context.Context, client *Client, f insightSetupFlags) int {
-	receipt, err := insightSetup(ctx, client, f)
-	if err != nil {
-		return printErr("Analytics setup failed", err)
+// checkInsightSetup refuses what the API would refuse, before anything is
+// created, and normalizes the origins as the API stores them.
+func checkInsightSetup(f *insightSetupFlags) error {
+	if len(f.origins) > api.AnalyticsIngestKeyOriginsMax {
+		return fmt.Errorf("a browser key takes at most %d origins", api.AnalyticsIngestKeyOriginsMax)
 	}
-	before, err := insightEventsSeen(ctx, client, receipt.Project, receipt.Environment)
+	for i, raw := range f.origins {
+		origin, err := api.NormalizeWebOrigin(raw)
+		if err != nil {
+			return fmt.Errorf("origin: %w", err)
+		}
+		f.origins[i] = origin
+	}
+	if !flags.ValidEventName(*f.keyName) {
+		return fmt.Errorf("key name %q must start with a lowercase letter, then up to 63 of a-z 0-9 _ . -", *f.keyName)
+	}
+	_, _, err := insights.EventNames(insightSetupNames(*f))
+	return err
+}
+
+func insightSetupNames(f insightSetupFlags) api.RegisterInsightEventNamesRequest {
+	return api.RegisterInsightEventNamesRequest{Events: append([]string{insightSetupPageEvent}, f.events...),
+		Properties: append([]string{insightSetupPageProperty}, f.properties...)}
+}
+
+func runInsightSetup(ctx context.Context, client *Client, f insightSetupFlags) int {
+	receipt, before, err := insightSetup(ctx, client, f)
 	if err != nil {
+		if receipt.ProjectCreated {
+			err = fmt.Errorf("%w (project %s was created and is empty; run setup again, or delete it: gregale project rm %s --yes)", err, receipt.Project, receipt.Project)
+		}
 		return printErr("Analytics setup failed", err)
 	}
 	if !jsonOutput {
@@ -103,37 +132,51 @@ func runInsightSetup(ctx context.Context, client *Client, f insightSetupFlags) i
 			_, _ = fmt.Fprintf(osStdout, "\nWaiting up to %s for the first event (Ctrl-C stops waiting; the setup stays)...\n", *f.wait)
 		}
 		receipt.FirstEvent, err = waitInsightEvent(ctx, client, receipt, before, *f.wait)
-		if err != nil {
-			return printErr("Could not check for events", err)
+	}
+	// The key's text is shown only once, so a failed wait still prints it.
+	if jsonOutput {
+		if code := jsonOut(writeJSON(receipt)); code != 0 {
+			return code
 		}
 	}
+	if err != nil {
+		return printErr("The setup is complete, but checking for events failed", err)
+	}
 	if jsonOutput {
-		return jsonOut(writeJSON(receipt))
+		return 0
 	}
 	return printInsightSetupResult(receipt, *f.wait > 0)
 }
 
-func insightSetup(ctx context.Context, client *Client, f insightSetupFlags) (insightSetupReceipt, error) {
+// insightSetup also returns the events seen before the page script exists.
+// The key comes last: nothing that can fail follows it.
+func insightSetup(ctx context.Context, client *Client, f insightSetupFlags) (insightSetupReceipt, map[string]time.Time, error) {
 	receipt := insightSetupReceipt{Project: *f.project, Environment: *f.environment}
 	if _, err := client.GetProject(ctx, receipt.Project); isNotFound(err) {
+		if receipt.Environment != "production" {
+			return receipt, nil, fmt.Errorf("project %s does not exist, and a new project has only the production environment; leave --environment out", receipt.Project)
+		}
 		if _, err := client.CreateProject(ctx, api.CreateProjectRequest{Slug: receipt.Project}); err != nil {
-			return receipt, fmt.Errorf("create project %s: %w", receipt.Project, err)
+			return receipt, nil, fmt.Errorf("create project %s: %w", receipt.Project, err)
 		}
 		receipt.ProjectCreated = true
 	} else if err != nil {
-		return receipt, fmt.Errorf("read project %s: %w", receipt.Project, err)
+		return receipt, nil, fmt.Errorf("read project %s: %w", receipt.Project, err)
 	}
-	names, err := client.RegisterProjectInsightEventNames(ctx, receipt.Project, receipt.Environment, api.RegisterInsightEventNamesRequest{
-		Events: append([]string{insightSetupPageEvent}, f.events...), Properties: append([]string{insightSetupPageProperty}, f.properties...)})
+	names, err := client.RegisterProjectInsightEventNames(ctx, receipt.Project, receipt.Environment, insightSetupNames(f))
 	if err != nil {
-		return receipt, fmt.Errorf("register event names: %w", err)
+		return receipt, nil, fmt.Errorf("register event names: %w", err)
 	}
 	receipt.Events, receipt.Properties = names.Events, names.Properties
+	before, err := insightEventsSeen(ctx, client, receipt.Project, receipt.Environment)
+	if err != nil {
+		return receipt, nil, fmt.Errorf("read events: %w", err)
+	}
 	if receipt.Key, receipt.KeyReused, err = insightSetupKey(ctx, client, f); err != nil {
-		return receipt, err
+		return receipt, nil, err
 	}
 	receipt.Snippet = insightSnippet(client.BaseURL(), receipt.Key)
-	return receipt, nil
+	return receipt, before, nil
 }
 
 // insightSetupKey reuses the browser key an earlier setup created for the
@@ -149,9 +192,9 @@ func insightSetupKey(ctx context.Context, client *Client, f insightSetupFlags) (
 			continue
 		}
 		for _, origin := range f.origins {
-			if !slices.Contains(k.AllowedOrigins, strings.ToLower(strings.TrimSuffix(strings.TrimSpace(origin), "/"))) {
-				return k, false, fmt.Errorf("browser key %s allows %s, not %s; pass --key-name NAME for a second key, or delete this one first: gregale insight key delete %s --project %s",
-					k.Name, strings.Join(k.AllowedOrigins, ", "), origin, k.ID, *f.project)
+			if !slices.Contains(k.AllowedOrigins, origin) {
+				return k, false, fmt.Errorf("browser key %s allows %s, not %s; pass --key-name NAME for a second key, or delete this one first: gregale insight key delete %s --project %s%s",
+					k.Name, strings.Join(k.AllowedOrigins, ", "), origin, k.ID, *f.project, insightEnvironmentArg(*f.environment))
 			}
 		}
 		return k, true, nil
@@ -165,7 +208,9 @@ func insightSetupKey(ctx context.Context, client *Client, f insightSetupFlags) (
 }
 
 // insightSnippet is the visitor snippet of docs/flags.md, with the key in it.
-// The visitor id is random and stays in the page's storage; no cookies.
+// The visitor id is random and stays in the page's storage; no cookies. It
+// sends no time: an event goes out at once, and a device with a wrong clock
+// would have its events refused.
 func insightSnippet(baseURL string, key api.AnalyticsIngestKey) string {
 	text := key.Key
 	if text == "" {
@@ -188,8 +233,7 @@ func insightSnippet(baseURL string, key api.AnalyticsIngestKey) string {
       fetch("{{URL}}", {
         method: "POST", keepalive: true,
         headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
-        body: JSON.stringify({ events: [{ name: name, subject: id, properties: properties || {},
-                                          at: new Date().toISOString() }] })
+        body: JSON.stringify({ events: [{ name: name, subject: id, properties: properties || {} }] })
       }).catch(function () {});
     };
   })("{{KEY}}");

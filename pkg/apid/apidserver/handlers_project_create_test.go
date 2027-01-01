@@ -77,3 +77,45 @@ func TestCreateProjectLimit(t *testing.T) {
 		t.Fatalf("create past the limit = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// A project created empty takes the repository of its first deploy; one with
+// a repository or an app keeps what it has.
+func TestFirstDeployBindsRepositoryToEmptyProject(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	store, acct := *e.Store(), *e.Acct()
+	project := func(slug, repo string, install int64) state.Project {
+		t.Helper()
+		p, err := store.CreateProject(t.Context(), state.Project{AccountID: acct.ID, Slug: slug, RepoFullName: repo, InstallID: install, ProductionBranch: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	deploy := func(into state.Project, repo string) (state.Project, *api.Problem) {
+		return apidserver.BindFirstDeployRepositoryForTest(*e.S(), t.Context(), into, state.Project{RepoFullName: repo, InstallID: 42, ProductionBranch: "release"})
+	}
+	empty := project("empty", "", 0)
+	if got, problem := deploy(empty, ""); problem != nil || got.RepoFullName != "" {
+		t.Fatalf("deploy without a repository = %+v %v", got, problem)
+	}
+	got, problem := deploy(empty, "acme/site")
+	if problem != nil || got.RepoFullName != "acme/site" || got.InstallID != 42 || got.ProductionBranch != "release" {
+		t.Fatalf("first deploy = %+v %v; want the repository", got, problem)
+	}
+	if stored, err := store.ProjectByID(t.Context(), empty.ID); err != nil || stored.RepoFullName != "acme/site" {
+		t.Fatalf("stored = %+v %v", stored, err)
+	}
+	if got, problem := deploy(got, "acme/other"); problem != nil || got.RepoFullName != "acme/site" {
+		t.Fatalf("later deploy = %+v %v; want the first repository kept", got, problem)
+	}
+	if _, problem := deploy(project("second", "", 0), "acme/site"); problem == nil || problem.Status != http.StatusConflict {
+		t.Fatalf("repository of another project = %+v; want 409", problem)
+	}
+	used := project("used", "", 0)
+	if _, err := store.CreateApp(t.Context(), state.App{AccountID: acct.ID, ProjectID: used.ID, Slug: "used-web"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, problem := deploy(used, "acme/used"); problem != nil || got.RepoFullName != "" {
+		t.Fatalf("project with an app = %+v %v; want it unchanged", got, problem)
+	}
+}

@@ -69,6 +69,10 @@ type AgentRunIdentity struct {
 	TenantID     string
 	AgentID      string
 	AgentVersion int
+	// SandboxID and InstanceID are set in place of the run's fields when the
+	// gateway's caller is a sandbox session (SandboxIdentity).
+	SandboxID  string
+	InstanceID string
 }
 
 // AgentRunGrant is what an agent run may do with one integration: the

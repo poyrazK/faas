@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -55,4 +56,42 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request, acct stat
 
 func projectExists(slug string) *api.Problem {
 	return api.NewProblem(http.StatusConflict, "project_exists", "Project exists", fmt.Sprintf("a project named %s already exists", slug))
+}
+
+// bindFirstDeployRepository gives a project created empty the repository and
+// branch of its first deploy, as an insert would have. A project that has a
+// repository or apps keeps what it has (ADR-20261231200000).
+func (s *server) bindFirstDeployRepository(ctx context.Context, existing, deploy state.Project) (state.Project, *api.Problem) {
+	if deploy.RepoFullName == "" || existing.RepoFullName != "" || existing.InstallID != 0 {
+		return existing, nil
+	}
+	apps, err := s.store.AppsForProject(ctx, existing.AccountID, existing.ID)
+	if err != nil {
+		return existing, api.ErrCapacity("could not read the project's services")
+	}
+	if len(apps) > 0 {
+		return existing, nil
+	}
+	branch := deploy.ProductionBranch
+	if branch == "" {
+		branch = existing.ProductionBranch
+	}
+	bound, err := s.store.UpdateProjectBinding(ctx, existing.AccountID, existing.ID, deploy.RepoFullName, branch, deploy.InstallID)
+	if errors.Is(err, state.ErrConflict) {
+		owner, ok := s.projectOwningRepo(ctx, state.Project{AccountID: existing.AccountID, Slug: existing.Slug, RepoFullName: deploy.RepoFullName, InstallID: deploy.InstallID})
+		if ok {
+			return existing, repositoryHasProject(deploy.RepoFullName, owner.Slug)
+		}
+	}
+	if err != nil {
+		return existing, api.ErrCapacity("could not link the repository to the project")
+	}
+	return bound, nil
+}
+
+// repositoryHasProject: an account has one project per repository
+// (projects_account_install_repo_uniq).
+func repositoryHasProject(repo, slug string) *api.Problem {
+	return api.NewProblem(http.StatusConflict, api.CodeValidation, "Repository already has a project",
+		fmt.Sprintf("%s is already deployed as project %q; deploy to it with --project-slug %s, or delete that project first", repo, slug, slug))
 }

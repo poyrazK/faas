@@ -86,6 +86,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/logarchive"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/muxroute"
 	"github.com/onebox-faas/faas/pkg/operations"
 	"github.com/onebox-faas/faas/pkg/operations/generaladmission"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -4989,15 +4990,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// H2C is negotiated natively on the listener. No wrapper
 		// needed — the deprecated golang.org/x/net/http2/h2c package
 		// is gone.
-		deps.synth.SetHandler(unifiedMux)
-		publicListenerHandler = unifiedMux
+		keepPath := muxroute.KeepPath(unifiedMux, publicHandler)
+		deps.synth.SetHandler(keepPath)
+		publicListenerHandler = keepPath
 	} else if realtimeControlProxy != nil {
 		// Legacy/test wiring without SynthServer still needs the private
 		// control hop; keep ordinary customer routing as the catch-all.
 		mux := http.NewServeMux()
 		mux.Handle("/", publicHandler)
 		mux.Handle("/v1/internal/realtime/", realtimeControlProxy)
-		publicListenerHandler = mux
+		publicListenerHandler = muxroute.KeepPath(mux, publicHandler)
 	}
 	if deps.runtimeIngressIdentity != nil {
 		publicListenerHandler = ingress.Wrap(publicListenerHandler, deps.runtimeIngressIdentity)

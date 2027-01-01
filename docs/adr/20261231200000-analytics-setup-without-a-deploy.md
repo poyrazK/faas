@@ -25,7 +25,9 @@ report.
 
 1. **`POST /v1/projects/create {slug}`** (and the organization path) creates an
    empty project with its protected `production` environment, the same row a
-   first deploy creates. A later deploy into the slug reuses it. It needs the
+   first deploy creates. A later deploy into the slug reuses it, and the first
+   one gives it its repository and branch while it has no repository and no
+   apps, as if that deploy had created it. It needs the
    permission a deploy needs. A taken slug answers 409 `project_exists`. An
    account or organization may hold `ProjectsMaxPerAccount` (500) projects when
    it creates one this way, because no app limit bounds empty projects. Deploys
@@ -38,6 +40,9 @@ report.
 3. **`gregale insight setup`** does the steps in order: project, names, browser
    key, page script, and in a terminal it waits for the first event. It can be
    run again: it reuses the project, the names and the key with the same name.
+   It checks its input before it creates anything and creates the key last,
+   because the key's text is shown once. The script sends no event time, so a
+   visitor whose device clock is wrong is still counted.
 4. **`gregale insight suggest`** builds a first funnel and retention report from
    the events of the last 7 days. The funnel runs from the most to the least
    common event; it is a starting point the customer edits, and the output says

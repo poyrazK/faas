@@ -5971,14 +5971,15 @@ Change a running session&#39;s domain rules and brokered credentials
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--report-only] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
+`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--report-only] [--clear-rules] [--policy <NAME>] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
 | `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
 | `--report-only` | do not enforce --allow and --deny: the traffic log marks what they would have refused; the account&#39;s policy stays enforced |  |
-| `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
+| `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy and its network policy |  |
+| `--policy <NAME>` | use this network policy, or none to take the session off its policy; the session&#39;s own rules go unless --allow or --deny give them again |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
@@ -6244,7 +6245,7 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--paused-retention <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--connector <NAME:SERVICE[,SERVICE]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--policy <NAME>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--paused-retention <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--connector <NAME:SERVICE[,SERVICE]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6259,6 +6260,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--volume <SPEC>` | attach a named volume NAME:/path[:rw\|:ro[@VERSION]] (repeatable) |  |
 | `--label <K=V>` | label K=V (repeatable) |  |
 | `--network <MODE>` | egress: none, registries (default) or web | one of `none` · `registries` · `web` |
+| `--policy <NAME>` | use this network policy (see sandbox network policy); uses web |  |
 | `--egress-proxy <NAME>` | a web session leaves through this egress proxy (see sandbox browser proxies) |  |
 | `--static-egress <KIND>` | leave from a published address you can allowlist (see sandbox egress address list); uses web unless --network says registries | one of `shared` |
 | `--browser` | boot the sandbox browser in the session |  |
@@ -8228,6 +8230,55 @@ gregale sandbox egress address list --json
 ```
 
 A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
+
+### sandbox network
+
+Name egress rules once and give them to many web sessions
+
+#### sandbox network policy
+
+Name egress rules once and give them to many web sessions
+
+`gregale sandbox network policy <list|get|set|delete>`
+
+##### sandbox network policy list
+
+List network policies and how many sandboxes use each
+
+`gregale sandbox network policy list`
+
+##### sandbox network policy get
+
+Show a network policy
+
+`gregale sandbox network policy get <name>`
+
+##### sandbox network policy set
+
+Create a network policy or replace its rules
+
+`gregale sandbox network policy set [--allow <RULE>] [--deny <RULE>] [--report-only] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable) |  |
+| `--deny <RULE>` | deny a domain or a public range on every port (repeatable) |  |
+| `--report-only` | do not enforce the rules: the traffic log marks what they would have refused |  |
+
+Examples:
+
+```sh
+gregale sandbox network policy set ci --allow github.com --allow registry.npmjs.org
+gregale sandbox session create --policy ci
+```
+
+The rules replace the policy whole. Running sandboxes on the policy take them within seconds, which closes connections the new rules refuse; paused ones take them when they resume. The rules must stay inside the account&#39;s egress policy. Ports and address ranges need a paid plan.
+
+##### sandbox network policy delete
+
+Delete a network policy that no open sandbox uses
+
+`gregale sandbox network policy delete <name>`
 
 ### sandbox connector
 
@@ -16076,39 +16127,28 @@ Set or clear one app&#39;s own daily AI token limit
 
 ### ai integration
 
-list · delete
+List or remove AI integrations
 
 #### ai integration list
 
-List AI integrations, or remove one (rm)
+List AI integrations
 
-`gregale ai integration list [--yes] <list|rm> [<integration-id>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--yes` | rm: remove without asking |  |
-
-Examples:
-
-```sh
-gregale ai integration list list
-gregale ai integration list rm <integration-id> --yes
-```
+`gregale ai integration list`
 
 #### ai integration delete
 
-List AI integrations, or remove one (rm)
+Remove an AI integration
 
-`gregale ai integration delete [--yes] <list|rm> [<integration-id>]`
+`gregale ai integration delete [--yes] <integration-id>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--yes` | rm: remove without asking |  |
+| `--yes` | remove without asking |  |
 
 Examples:
 
 ```sh
-gregale ai integration delete rm <integration-id> --yes
+gregale ai integration delete <integration-id> --yes
 ```
 
 ### ai request-policy
@@ -20000,15 +20040,15 @@ Bind the app to a queue
 |---|---|---|
 | `--name <NAME>` | binding name | required |
 | `--queue-name <QUEUE>` | queue to bind | required |
-| `--mode <MODE>` | delivery mode | one of `pull` · `push` |
-| `--workload-class <CLASS>` | consumer workload class | one of `worker` · `job` · `http` |
+| `--mode <MODE>` | delivery mode (default push for a function, pull otherwise) | one of `pull` · `push` |
+| `--workload-class <CLASS>` | consumer workload class (default http for a function, worker otherwise) | one of `worker` · `job` · `http` |
 | `--max-concurrency <N>` | maximum concurrent deliveries |  |
 
 #### queue bindings update
 
 Update a queue binding
 
-`gregale queue bindings update [--queue-name <QUEUE>] [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] [--enabled <BOOL>] <slug> <binding-id>`
+`gregale queue bindings update [--queue-name <QUEUE>] [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] [--enabled <BOOL>] <slug> <binding-id|name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -20022,7 +20062,7 @@ Update a queue binding
 
 Retire a queue binding
 
-`gregale queue bindings rm <slug> <binding-id>`
+`gregale queue bindings rm <slug> <binding-id|name>`
 
 
 ## dlq
@@ -25529,7 +25569,7 @@ start · list · get · compare · choose · trace · approval · approve · den
 
 Start a run of a deployed agent and follow it
 
-`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
+`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--retry <WHAT>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -25541,6 +25581,7 @@ Start a run of a deployed agent and follow it
 | `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
 | `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |
 | `--pick <RULE>` | how to pick among tries that passed (default cheapest) | one of `cheapest` · `first` · `escalate` · `judge` |
+| `--retry <WHAT>` | what a later try hears of the ones that failed, with --pick escalate (default feedback) | one of `feedback` · `fresh` |
 | `--judge-instructions <TEXT>` | what the judge should look for (with --pick judge) |  |
 | `--fanout-budget <USD>` | model spend cap in US dollars for all tries together |  |
 | `--no-wait` | return once the run is queued |  |
@@ -25556,7 +25597,7 @@ gregale agent run start fixer --variants codex,claude-code --test "npm test" --p
 
 With --fanout or --variants the task is tried several times side by side. Tries that fail the agent&#39;s checks or --test are dropped, one of the rest is kept, and only its result is delivered.
 
---pick escalate makes one try at a time instead, and starts the next only when the one before did not pass.
+--pick escalate makes one try at a time instead, and starts the next only when the one before did not pass. The next one is told why; --retry fresh keeps it from knowing.
 
 Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.
 

@@ -198,6 +198,7 @@ type AgentConversation struct {
 	CustomerFilesID        pgtype.UUID
 	OfferRevision          pgtype.Int4
 	AiBudgetMillicents     pgtype.Int8
+	Visitor                bool
 }
 
 type AgentConversationDraft struct {
@@ -990,15 +991,18 @@ type AgentOfferRevision struct {
 }
 
 type AgentPageSession struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	TenantID      pgtype.UUID
-	SellerName    string
-	Scopes        []string
-	LinkSha256    pgtype.Text
-	SessionSha256 pgtype.Text
-	ExpiresAt     pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	TenantID       pgtype.UUID
+	SellerName     string
+	Scopes         []string
+	LinkSha256     pgtype.Text
+	SessionSha256  pgtype.Text
+	ExpiresAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	Site           pgtype.Text
+	Visitor        bool
+	ConversationID pgtype.UUID
 }
 
 type AgentPlatformCurrent struct {
@@ -1838,6 +1842,16 @@ type AgentWebhookReceipt struct {
 	ReceivedAt     pgtype.Timestamptz
 	EventBody      []byte
 	DeliveredAt    pgtype.Timestamptz
+}
+
+type AgentWidget struct {
+	AccountID             pgtype.UUID
+	WidgetKey             string
+	Sites                 []string
+	VisitorMessages       int32
+	VisitorMessagesPerDay int32
+	VisitorTenantID       pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
 }
 
 type ApiConsumer struct {
@@ -2732,6 +2746,17 @@ type SandboxJobWaiter struct {
 	Deadline  pgtype.Timestamptz
 }
 
+type SandboxMcpGrant struct {
+	SandboxID              pgtype.UUID
+	Servers                []byte
+	CallsPerDay            int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+	CallsDay               pgtype.Date
+	CallsCount             int32
+	RefusedCalls           int64
+}
+
 type SandboxNamedVolume struct {
 	ID                 pgtype.UUID
 	AccountID          pgtype.UUID
@@ -2767,6 +2792,18 @@ type SandboxNamedVolumeVersion struct {
 	CreatedAt     pgtype.Timestamptz
 	StoredAt      pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxNetworkPolicy struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+	Revision    int64
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type SandboxPipelineAppPolicy struct {
@@ -2994,6 +3031,11 @@ type SandboxSession struct {
 	EgressDeny                  []string
 	EgressReportAllow           []string
 	EgressReportDeny            []string
+	NetworkPolicyID             pgtype.UUID
+	NetworkPolicyRevision       int64
+	OwnEgressAllow              []string
+	OwnEgressDeny               []string
+	OwnEgressReport             bool
 	Browser                     bool
 	Record                      bool
 	RecordRecipient             pgtype.Text

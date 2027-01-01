@@ -1094,8 +1094,10 @@ gregale insight suggest --project my-site
 ```
 
 It orders the events of the last 7 days from the most to the least common into
-a funnel, and shows how many people come back each week. `--save` keeps both as
-`starter-funnel` and `starter-retention`.
+a funnel, and shows how many people come back each week. With more than 20
+events it compares the 20 most recent ones and says so. `--save` keeps both as
+`starter-funnel` and `starter-retention`; a report already saved under that name
+is left as it is.
 
 #### Browser events
 
@@ -1109,7 +1111,8 @@ background and never throws:
     function flush() {
       timer = null;
       if (!queue.length) return;
-      var body = JSON.stringify({ events: queue.splice(0, 100) });
+      var body = JSON.stringify({ events: queue.splice(0, 100),
+                                   sent_at: new Date().toISOString() });
       fetch("https://api.gregale.dev/v1/events", {
         method: "POST", keepalive: true, body: body,
         headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" }
@@ -1148,8 +1151,7 @@ a `subject`: a random identifier your page keeps for that visitor.
       fetch("https://api.gregale.dev/v1/events", {
         method: "POST", keepalive: true,
         headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
-        body: JSON.stringify({ events: [{ name: name, subject: id, properties: properties || {},
-                                          at: new Date().toISOString() }] })
+        body: JSON.stringify({ events: [{ name: name, subject: id, properties: properties || {} }] })
       }).catch(function () {});
     };
   })("gik_p_YOUR_KEY");

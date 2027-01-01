@@ -1,0 +1,57 @@
+name: sandbox-sync-sdks
+
+# The sandbox SDKs on macOS and Windows; the other suites run them on Linux
+# only. Windows has other paths, no execute bit and locks open files. The CLI
+# is not built for it (ADR-172). Advisory: not a required check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
+    paths:
+      - ".github/workflows/sandbox-sync-sdks.yml"
+      - "sdk/sandbox-e2b/**"
+      - "sdk/sandbox-e2b-python/**"
+      - "!sdk/**/*.md"
+  schedule:
+    - cron: "40 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: sandbox-sync-sdks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  sdks:
+    if: github.event.pull_request.draft != true
+    name: sandbox SDKs on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: sdk/sandbox-e2b
+      # Where the shell leaves the pattern as it is, node finds no test and passes.
+      - run: |
+          set -o pipefail
+          npm test | tee "$RUNNER_TEMP/npm-test.txt"
+          ! grep -qE 'tests 0$' "$RUNNER_TEMP/npm-test.txt"
+        shell: bash
+        working-directory: sdk/sandbox-e2b
+      - run: python -m unittest discover -s tests
+        if: ${{ !cancelled() }}
+        working-directory: sdk/sandbox-e2b-python
+        env:
+          PYTHONPATH: src
+          PYTHONDONTWRITEBYTECODE: "1"

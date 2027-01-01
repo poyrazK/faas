@@ -110,7 +110,8 @@ func printAnalyticsIngestKeyCreated(k api.AnalyticsIngestKey) {
 	}
 	_, _ = fmt.Fprintln(osStdout, "Keep it secret: it is shown only now. Send events with:")
 	_, _ = fmt.Fprintln(osStdout, `  curl -X POST https://api.gregale.dev/v1/events -H "Authorization: Bearer $KEY" \`)
-	_, _ = fmt.Fprintln(osStdout, `    -d '{"events":[{"name":"order_completed","customer_ref":"acct_42","value":4900}]}'`)
+	_, _ = fmt.Fprintln(osStdout, `    -d '{"events":[{"name":"order_completed","customer_ref":"CUSTOMER_REF","value":4900}]}'`)
+	_, _ = fmt.Fprintln(osStdout, "CUSTOMER_REF is the external_ref of a customer this project knows (gregale api tenant list); events for any other are dropped as unknown_customer.")
 }
 
 func cmdInsightSettings(args []string) int {

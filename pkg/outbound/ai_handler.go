@@ -53,6 +53,7 @@ func (b *observedBody) Read(p []byte) (int, error) {
 		b.observer.draft.Write(p[:n])
 	}
 	if errors.Is(err, io.EOF) {
+		b.observer.answer.ended = true
 		b.observer.draft.end()
 	}
 	return n, err
@@ -155,6 +156,9 @@ type aiSettlement struct {
 	// settle at its admission estimate instead of zero (ADR-996).
 	reserve  aiReservation
 	billable bool
+	// outlivesCaller marks a call the provider runs to its end after the
+	// caller leaves, or whose body could not be read to tell.
+	outlivesCaller bool
 	// media and characters let a speech call settle its input characters,
 	// which the binary audio response does not report (ADR-997).
 	media      aiMediaKind
@@ -286,6 +290,10 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 	if first := observer.FirstByteAt(); !first.IsZero() && first.After(upstreamStarted) {
 		timeToFirstByte = first.Sub(upstreamStarted)
 	}
+	cut := false
+	if usage, cut = observer.cutAIUsage(settlement, usage); cut {
+		usage.Known, outcome = true, AIUsageOutcomeUnknown // Known while it is priced.
+	}
 	usage, outcome = speechUsage(integration, settlement, status, usage, outcome)
 	usage, outcome = videoUsage(settlement, status, usage, outcome)
 	if outcome != AIUsageOutcomeError {
@@ -297,11 +305,14 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		// ADR 20261027132936: a call no price counts is visible.
 		h.Metrics.ObserveAIUnpriced(metricIntegrationID)
 	}
-	if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
+	if cut {
+		usage.Known = false
+		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
+	} else if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
 		usage, cost = estimated, aiExactCost{Millicents: estimatedCost}
 		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	}
-	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, timeToFirstByte: timeToFirstByte, capture: observer.capture,
+	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, cut: cut, timeToFirstByte: timeToFirstByte, capture: observer.capture,
 		runCapture: observer.runCapture, runRequest: observer.runRequest}
 	if outcome != AIUsageOutcomeError {
 		settled.toolCalls, settled.toolSignature = observer.toolCalls()
@@ -315,9 +326,11 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 
 // settledAIUsage is one call's usage as it is recorded.
 type settledAIUsage struct {
-	usage           AIUsage
-	outcome         AIUsageOutcome
-	cost            aiExactCost
+	usage   AIUsage
+	outcome AIUsageOutcome
+	cost    aiExactCost
+	// cut marks an estimate of the answer a cut stream received.
+	cut             bool
 	timeToFirstByte time.Duration
 	capture         *aiContentCapture
 	runCapture      *runModelCapture
@@ -348,7 +361,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	if token, ok := accessTokenFromContext(ctx); ok && token.development != nil {
 		d := token.development
 		d.status, d.cost = settlement.status, cost
-		if outcome == AIUsageOutcomeUnknown || (outcome == AIUsageOutcomeKnown && cost <= 0) {
+		if (outcome == AIUsageOutcomeUnknown && !settled.cut) || (outcome != AIUsageOutcomeError && cost <= 0) {
 			d.cost = max(d.cost, d.reserved)
 		}
 	}
