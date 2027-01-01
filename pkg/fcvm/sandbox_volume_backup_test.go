@@ -1,8 +1,10 @@
 package fcvm
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,6 +47,36 @@ func volumeFixture(t *testing.T) (*SandboxVolumes, storage.StorageBackend, strin
 	return v, store, path, write
 }
 
+// volumeSum and volumeHead read a volume without holding it in memory: each is
+// a sparse file of a GiB or more.
+func volumeSum(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func volumeHead(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, len("at-pause"))
+	if _, err := io.ReadFull(f, head); err != nil {
+		t.Fatal(err)
+	}
+	return string(head)
+}
+
 func backupFiles(t *testing.T, path, pattern string) []string {
 	t.Helper()
 	m, err := filepath.Glob(path + pattern)
@@ -76,7 +108,7 @@ func TestSandboxVolumeBackupAndRestore(t *testing.T) {
 	if m, ok := v.LastBackup(backupAccount, backupSandbox); !ok || m.ID != "b2" {
 		t.Fatalf("last backup = %v %v", m.ID, ok)
 	}
-	want, _ := os.ReadFile(path)
+	want := volumeSum(t, path)
 	if err := v.Remove(backupAccount, backupSandbox); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +119,7 @@ func TestSandboxVolumeBackupAndRestore(t *testing.T) {
 	if err != nil || restored != path {
 		t.Fatalf("restore = %q, %v", restored, err)
 	}
-	if got, _ := os.ReadFile(path); !bytes.Equal(got, want) {
+	if volumeSum(t, path) != want {
 		t.Fatal("the restored volume differs")
 	}
 	write(900<<20, "third")
@@ -129,9 +161,8 @@ func TestSandboxVolumePendingBackupSurvivesAndKeepsTheNewest(t *testing.T) {
 	if _, err := v.RestoreBackup(ctx, store, backupAccount, backupSandbox, "pause"); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(path)
-	if !bytes.HasPrefix(got, []byte("at-pause")) {
-		t.Fatalf("restored %q", got[:8])
+	if got := volumeHead(t, path); got != "at-pause" {
+		t.Fatalf("restored %q", got)
 	}
 }
 
@@ -181,9 +212,8 @@ func TestSandboxVolumeForkClonesTheLocalBackup(t *testing.T) {
 	write(0, "changed!")
 	readsPause := func(name, path string) {
 		t.Helper()
-		got, _ := os.ReadFile(path)
-		if !bytes.HasPrefix(got, []byte("at-pause")) {
-			t.Fatalf("%s reads %q", name, got[:8])
+		if got := volumeHead(t, path); got != "at-pause" {
+			t.Fatalf("%s reads %q", name, got)
 		}
 	}
 	// Nothing is in the store yet: the pending clone is the only copy.
