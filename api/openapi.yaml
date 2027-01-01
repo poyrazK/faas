@@ -164396,6 +164396,15 @@ components:
         continued_from_step: { type: integer, minimum: 0, description: "The step of `continued_from` this run went back to. Absent when it continues from that run's end." }
         tool_calls_after_step: { type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell." }
         checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
+        script:
+          type: object
+          description: "The script the run follows in place of its agent's harness, as it was when the run was created. Only reading one run returns it."
+          required: [name, revision, state]
+          properties:
+            name: { type: string }
+            revision: { type: integer, minimum: 1 }
+            state: { type: string, enum: [running, completed, stopped, interrupted] }
+            stopped_at_step: { type: string, description: "The step at which a stopped script was. The run's outcome says why." }
         input_untrusted: { type: boolean, description: True when the run started with text an outsider may have written. Only reading one run sets it. }
 
     HostedAgentRunOutcomeCheck:
