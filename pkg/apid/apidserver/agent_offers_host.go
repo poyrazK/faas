@@ -262,3 +262,8 @@ func (s *server) agentPageCall() http.HandlerFunc {
 	guarded := s.recordCustomerErrors(s.capabilityAllowed(s.requireVerificationNotOverdue(s.agentOffers.PageCall)))
 	return s.agentOffers.WithPageSession(guarded)
 }
+
+// agentWidgetCall is agentPageCall for the widget on a seller's site.
+func (s *server) agentWidgetCall(serve accountHandler) http.HandlerFunc {
+	return s.agentOffers.WithWidgetSession(s.recordCustomerErrors(s.capabilityAllowed(s.requireVerificationNotOverdue(serve))))
+}
