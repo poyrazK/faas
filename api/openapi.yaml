@@ -47222,7 +47222,7 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '502':
-          description: GitHub could not be reached.
+          description: GitHub could not be reached, so no pull request was opened.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -167649,6 +167649,7 @@ components:
         file: { type: string }
         line: { type: integer, minimum: 1 }
     OpenReleaseRevertRequest:
+      description: "The change to revert."
       type: object
       required: [commit_sha]
       properties:

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The change to revert.
+ */
 export type OpenReleaseRevertRequest = {
   /**
    * A change the release brought, as release-cause names it.

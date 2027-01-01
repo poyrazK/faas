@@ -11,6 +11,8 @@ T = TypeVar("T", bound="OpenReleaseRevertRequest")
 
 @_attrs_define
 class OpenReleaseRevertRequest:
+    """The change to revert."""
+
     commit_sha: str
     """A change the release brought, as release-cause names it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -5851,7 +5851,7 @@ export class DeploymentsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        502: `GitHub could not be reached.`,
+        502: `GitHub could not be reached, so no pull request was opened.`,
       },
     });
   }
