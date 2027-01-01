@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"text/tabwriter"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -64,6 +65,9 @@ func printAgentContextUsage(u api.AgentContextUsage) {
 			f.TokensSent, usageRate(f.SuccessRateUsed), usageRate(f.SuccessRateUnused), usageFinding(f))
 	}
 	_ = tw.Flush()
+	if slices.ContainsFunc(u.Files, func(f api.AgentContextFileUsage) bool { return f.Finding == api.AgentContextUsageUnused }) {
+		_, _ = fmt.Fprintln(osStdout, "\nReads from a /context drive are not seen: if your agents use one, a file shown as unused may be in use.")
+	}
 	if len(u.Unanswered) > 0 {
 		_, _ = fmt.Fprintln(osStdout, "\nAsked and not answered (gregale agent context needs list):")
 		for _, n := range u.Unanswered {

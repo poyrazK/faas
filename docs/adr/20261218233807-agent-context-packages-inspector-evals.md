@@ -501,10 +501,10 @@ The inspector (§5) explains one run. The owner of a package asks another questi
 - **One version at a time**, the live one by default, so a file's size is exact. A run counts for the version it first saw. The version has several resolutions once a dependency it follows moved, and a file's `runs` counts only the runs whose resolution had it.
 - **Used** means read, or injected. An inject event without a path names a resolution, and every pinned file of it was sent. A rule for some tasks (amendment 16) has an event of its own when it joins a run, so it counts only in the runs that got it, for the call it joined and every injected call of the run after that. That is an estimate: a run whose conversations share a key may have calls without the rule. `tokens_sent` is the file's estimated tokens times the injected calls, whether the provider cached them or not.
 - **Success with and without a file** compares the runs that used it with the runs that had it and did not. Runs without an outcome are left out (§4). It is a correlation: a file that agents open only for hard tasks looks bad.
-- **Findings** need `AgentContextUsageFindingRunsMin` 20 runs: `unused`; `pin` for a file that at least 80 % of runs read themselves; `large` for an injected file of 2,000 tokens or more.
+- **Findings** need `AgentContextUsageFindingRunsMin` 20 runs: `unused`; `pin` for a file outside `rules/` that at least 80 % of runs read themselves; `large` for an injected file of 2,000 tokens or more.
 - **Unanswered** are the open needs (§6) of the same runs. Search text is not stored (§5), so a search that found nothing shows only when the agent recorded a need.
 - **Bounds.** The window is at most the plan's run retention. The newest `AgentContextUsageRunsMax` 1,000 runs count, and the answer says when it reached that.
-- **Not seen.** Reads from a `/context` drive are plain file reads in the guest and leave no event, so runs that use a drive make its files look unused.
+- **Not seen.** Reads from a `/context` drive are plain file reads in the guest and leave no event, so runs that use a drive make its files look unused. The CLI says so below the files.
 
 ## Amendment 16 (2026-12-30): rules that apply to some tasks
 

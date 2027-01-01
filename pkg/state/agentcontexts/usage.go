@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts/sqlc"
 )
@@ -69,7 +71,7 @@ func (s *Store) Usage(ctx context.Context, accountID, name string, version int, 
 			return err
 		}
 		needs, err = s.q.UsageNeeds(ctx, tx, sqlc.UsageNeedsParams{AccountID: acct, Since: from, PackageID: pkg.ID, Version: int32(version),
-			Lim: api.AgentContextUsageNeedsMax})
+			RunsLim: api.AgentContextUsageRunsMax, Lim: api.AgentContextUsageNeedsMax})
 		return err
 	})
 	if err != nil {
@@ -158,7 +160,8 @@ func (u *fileUsage) view() api.AgentContextFileUsage {
 	switch {
 	case f.RunsInjected == 0 && f.RunsRead == 0:
 		f.Finding = api.AgentContextUsageUnused
-	case !f.Pinned && f.RunsRead*100 >= f.Runs*api.AgentContextUsagePinReadPercent:
+	// Pinning a rule would send it with the calls it is not for.
+	case !f.Pinned && !strings.HasPrefix(f.Path, agentcontext.RulesDir) && f.RunsRead*100 >= f.Runs*api.AgentContextUsagePinReadPercent:
 		f.Finding = api.AgentContextUsagePin
 	case f.RunsInjected > 0 && f.Tokens >= api.AgentContextUsageLargePinnedTokens:
 		f.Finding = api.AgentContextUsageLarge

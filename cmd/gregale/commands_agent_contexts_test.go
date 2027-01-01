@@ -299,7 +299,7 @@ func TestAgentContextUsage(t *testing.T) {
 		t.Fatalf("usage: %d, query %q", code, f.query)
 	}
 	for _, want := range []string{"frontend@2: 40 runs", "75% succeeded (20 reported an outcome)", "250000", "large, and sent with every call",
-		"base@1/knowledge/old.md", "no run used it", "refund policy: 4 times in 3 runs"} {
+		"base@1/knowledge/old.md", "no run used it", "/context drive", "refund policy: 4 times in 3 runs"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("usage lacks %q: %s", want, out)
 		}

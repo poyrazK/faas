@@ -1184,7 +1184,8 @@ GROUP BY res.id;
 -- What the runs UsageRuns counts read and got injected, by pinned resolution
 -- and file. An inject event without a path names a resolution: it sent every
 -- pinned file. One with a path is a rule that joined the run, which later
--- calls get too.
+-- calls get too. Runs that got the same set of resolutions are counted
+-- together, so a file list is read once and not for every run.
 WITH picked AS MATERIALIZED (
   SELECT r.id, r.resolution_id
   FROM agent_context_resolutions res JOIN agent_context_runs r ON r.resolution_id = res.id
@@ -1203,34 +1204,62 @@ rules AS (
     FROM agent_context_run_events e
     WHERE e.kind = 'inject' AND e.run_id IN (SELECT run_id FROM events WHERE kind = 'inject' AND path <> '')) j
   WHERE j.path <> ''),
-used AS (
-  SELECT e.run_id, e.package, e.version, e.path, 0::bigint AS injected, e.n AS reads, e.last_at
-  FROM events e WHERE e.kind = 'read'
-  UNION ALL
-  SELECT e.run_id, (f.value->>'package')::text, (f.value->>'version')::integer, (f.value->>'path')::text, e.n, 0::bigint, e.last_at
-  FROM events e
-  JOIN agent_context_resolutions res ON res.id = e.resolution_id
-  CROSS JOIN LATERAL jsonb_array_elements(res.body->'files') f
-  WHERE e.kind = 'inject' AND e.path = '' AND (f.value->>'pinned')::boolean
-  UNION ALL
-  SELECT r.run_id, r.package, r.version, r.path, 1 + r.later, 0::bigint, r.last_at FROM rules r),
-per_run AS (
+runs AS MATERIALIZED (
+  SELECT p.id, p.resolution_id, o.run_id IS NOT NULL AS has_outcome, coalesce(o.result = 'success', false) AS success,
+    coalesce(s.sent, '{}') AS sent
+  FROM picked p LEFT JOIN agent_context_run_outcomes o ON o.run_id = p.id
+  LEFT JOIN (SELECT e.run_id, array_agg(DISTINCT e.resolution_id ORDER BY e.resolution_id) AS sent FROM events e
+    WHERE e.kind = 'inject' AND e.path = '' AND e.resolution_id IS NOT NULL GROUP BY e.run_id) s ON s.run_id = p.id),
+sent_runs AS (
+  SELECT resolution_id, sent, count(*) AS runs, count(*) FILTER (WHERE has_outcome) AS runs_with_outcome, count(*) FILTER (WHERE success) AS successes
+  FROM runs WHERE sent <> '{}' GROUP BY resolution_id, sent),
+sent_calls AS (
+  SELECT r.resolution_id, r.sent, e.resolution_id AS sent_id, sum(e.n) AS calls, max(e.last_at) AS last_at
+  FROM runs r JOIN events e ON e.run_id = r.id AND e.kind = 'inject' AND e.path = '' AND e.resolution_id IS NOT NULL
+  GROUP BY r.resolution_id, r.sent, e.resolution_id),
+pinned AS MATERIALIZED (
+  SELECT res.id, (f.value->>'package')::text AS package, (f.value->>'version')::integer AS version, (f.value->>'path')::text AS path
+  FROM agent_context_resolutions res CROSS JOIN LATERAL jsonb_array_elements(res.body->'files') f
+  WHERE res.id IN (SELECT sent_id FROM sent_calls) AND (f.value->>'pinned')::boolean),
+sent_files AS MATERIALIZED (
+  SELECT c.resolution_id, c.sent, f.package, f.version, f.path, sum(c.calls) AS calls, max(c.last_at) AS last_at
+  FROM sent_calls c JOIN pinned f ON f.id = c.sent_id
+  GROUP BY c.resolution_id, c.sent, f.package, f.version, f.path),
+own AS (
   SELECT run_id, package, version, path, sum(injected) AS injected, sum(reads) AS reads, max(last_at) AS last_at
-  FROM used GROUP BY run_id, package, version, path)
-SELECT p.resolution_id::uuid AS resolution_id, u.package::text AS package, u.version::integer AS version, u.path::text AS path,
-  count(*)::bigint AS runs, count(o.run_id)::bigint AS runs_with_outcome,
-  (count(o.run_id) FILTER (WHERE o.result = 'success'))::bigint AS successes,
-  (count(*) FILTER (WHERE u.injected > 0))::bigint AS runs_injected, sum(u.injected)::bigint AS calls_injected,
-  (count(*) FILTER (WHERE u.reads > 0))::bigint AS runs_read, max(u.last_at)::timestamptz AS last_at
-FROM per_run u
-JOIN picked p ON p.id = u.run_id
-LEFT JOIN agent_context_run_outcomes o ON o.run_id = u.run_id
-GROUP BY p.resolution_id, u.package, u.version, u.path;
+  FROM (
+    SELECT e.run_id, e.package, e.version, e.path, 0::bigint AS injected, e.n AS reads, e.last_at FROM events e WHERE e.kind = 'read'
+    UNION ALL
+    SELECT r.run_id, r.package, r.version, r.path, 1 + r.later, 0::bigint, r.last_at FROM rules r) u
+  GROUP BY run_id, package, version, path),
+used AS (
+  SELECT f.resolution_id, f.package, f.version, f.path, s.runs, s.runs_with_outcome, s.successes, s.runs AS runs_injected,
+    f.calls AS calls_injected, 0::bigint AS runs_read, f.last_at
+  FROM sent_files f JOIN sent_runs s ON s.resolution_id = f.resolution_id AND s.sent = f.sent
+  UNION ALL
+  -- A run that also got the file with a resolution is counted above.
+  SELECT r.resolution_id, o.package, o.version, o.path, count(*) FILTER (WHERE f.path IS NULL),
+    count(*) FILTER (WHERE f.path IS NULL AND r.has_outcome), count(*) FILTER (WHERE f.path IS NULL AND r.success),
+    count(*) FILTER (WHERE f.path IS NULL AND o.injected > 0), sum(o.injected), count(*) FILTER (WHERE o.reads > 0), max(o.last_at)
+  FROM own o JOIN runs r ON r.id = o.run_id
+  LEFT JOIN sent_files f ON f.resolution_id = r.resolution_id AND f.sent = r.sent AND f.package = o.package AND f.version = o.version AND f.path = o.path
+  GROUP BY r.resolution_id, o.package, o.version, o.path)
+SELECT u.resolution_id::uuid AS resolution_id, u.package::text AS package, u.version::integer AS version, u.path::text AS path,
+  sum(u.runs)::bigint AS runs, sum(u.runs_with_outcome)::bigint AS runs_with_outcome, sum(u.successes)::bigint AS successes,
+  sum(u.runs_injected)::bigint AS runs_injected, sum(u.calls_injected)::bigint AS calls_injected,
+  sum(u.runs_read)::bigint AS runs_read, max(u.last_at)::timestamptz AS last_at
+FROM used u
+GROUP BY u.resolution_id, u.package, u.version, u.path;
 
 -- name: UsageNeeds :many
--- The open needs of a root version's runs, by topic.
+-- The open needs of the runs UsageRuns counts, by topic.
+WITH picked AS MATERIALIZED (
+  SELECT r.id
+  FROM agent_context_resolutions res JOIN agent_context_runs r ON r.resolution_id = res.id
+  WHERE res.account_id = @account_id AND res.root_package_id = @package_id AND res.root_version = @version
+    AND r.created_at >= @since::timestamptz
+  ORDER BY r.created_at DESC, r.id DESC LIMIT @runs_lim)
 SELECT n.topic_key, max(n.topic)::text AS topic, count(*)::bigint AS needs, count(DISTINCT n.run_key)::bigint AS runs
-FROM agent_context_needs n JOIN agent_context_resolutions res ON res.id = n.resolution_id
-WHERE n.account_id = @account_id AND n.status = 'open' AND n.created_at >= @since::timestamptz
-  AND res.root_package_id = @package_id AND res.root_version = @version
+FROM agent_context_needs n
+WHERE n.account_id = @account_id AND n.status = 'open' AND n.run_id IN (SELECT id FROM picked)
 GROUP BY n.topic_key ORDER BY count(*) DESC, n.topic_key LIMIT @lim;

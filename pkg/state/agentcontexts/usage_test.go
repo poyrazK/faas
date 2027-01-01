@@ -86,7 +86,7 @@ func TestUsageCountsEachFileOverTheVersionsRuns(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE agent_context_runs SET created_at = now() - interval '2 hours' WHERE run_key = 'old-run'`); err != nil {
 		t.Fatal(err)
 	}
-	for _, run := range []string{"run-1", "run-2"} {
+	for _, run := range []string{"run-1", "run-2", "old-run"} { // old-run is not counted.
 		if _, err := s.RecordNeed(ctx, acct, run, "", api.AgentContextNeedRequest{Topic: "Refund policy", Question: "How long can a customer ask?"}); err != nil {
 			t.Fatal(err)
 		}
@@ -207,5 +207,65 @@ func usageCountsRules(t *testing.T, s *agentcontexts.Store) {
 	}
 	if len(want) != 0 {
 		t.Errorf("not reported: %v", want)
+	}
+	// A rule that most runs read is not to be pinned: every call would get it.
+	for i := range api.AgentContextUsageFindingRunsMin {
+		if err := s.RecordRead(ctx, acct, fmt.Sprintf("reader-%d", i), agentcontexts.ReadEvent{Kind: api.AgentContextEventRead, Resolution: res,
+			Package: "ruled", Version: 1, Path: "rules/never.md"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, err = s.Usage(ctx, acct, "ruled", 1, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range u.Files {
+		if f.Path == "rules/never.md" && (f.RunsRead != api.AgentContextUsageFindingRunsMin || f.Finding != "") {
+			t.Errorf("a rule that is read = %+v", f)
+		}
+	}
+	usageCountsARunOnce(t, s)
+}
+
+// A run that read a file and also got it with two resolutions is one run.
+func usageCountsARunOnce(t *testing.T, s *agentcontexts.Store) {
+	t.Helper()
+	ctx := context.Background()
+	push := func(name, manifest, body string) api.AgentContextResolution {
+		t.Helper()
+		if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, name, map[string]string{"context.yaml": manifest, "instructions/" + name + ".md": body}), "", true); err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.Resolve(ctx, acct, name, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	push("low", "description: a\n", "One.\n")
+	first := push("top", "requires: [low@live]\n", "Top.\n")
+	push("low", "description: a\n", "Two.\n")
+	second, err := s.Resolve(ctx, acct, "top", 1)
+	if err != nil || second.ID == first.ID {
+		t.Fatalf("second resolution = %+v, %v", second, err)
+	}
+	for _, e := range []agentcontexts.ReadEvent{{Kind: api.AgentContextEventInject, Resolution: first}, {Kind: api.AgentContextEventInject, Resolution: second},
+		{Kind: api.AgentContextEventRead, Resolution: first, Path: "instructions/top.md"}} {
+		e.Package, e.Version = "top", 1
+		if err := s.RecordRead(ctx, acct, "both", e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.SetOutcome(ctx, acct, "both", api.AgentContextOutcomeRequest{Result: api.AgentContextOutcomeSuccess}); err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.Usage(ctx, acct, "top", 1, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range u.Files {
+		if f.Path == "instructions/top.md" && (f.Runs != 1 || f.RunsInjected != 1 || f.CallsInjected != 2 || f.RunsRead != 1 ||
+			f.SuccessRateUsed == nil || *f.SuccessRateUsed != 1 || f.SuccessRateUnused != nil) {
+			t.Errorf("top.md = %+v", f)
+		}
 	}
 }
