@@ -21627,18 +21627,6 @@ Count an event per day or hour
 
 Count units that complete steps in order within a window
 
-`gregale insight funnel [get] [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--window <DURATION>] <step> <step> [<step>...]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
-| `--env <slug>` | named environment (default production) (also --environment) |  |
-| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
-| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
-| `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
-| `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
-
 #### insight funnel get
 
 Count units that complete steps in order within a window
@@ -21654,6 +21642,107 @@ Count units that complete steps in order within a window
 | `--unit <UNIT>` | customer (default) or subject |  |
 | `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
+
+#### insight funnel explain
+
+Show what customers did instead of a funnel&#39;s next step
+
+`gregale insight funnel explain [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--cursor <CURSOR>] [--window <DURATION>] [--step <N>] [--next <EVENT>] <step> <step> [<step>...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 7 days) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--cursor <CURSOR>` | the cursor a longer list ended with (also --after) |  |
+| `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
+| `--step <N>` | explain the loss after this step, from 1 (default: the largest loss) |  |
+| `--next <EVENT>` | list the customers whose next event was this one; none for no further event |  |
+
+Examples:
+
+```sh
+gregale insight funnel explain signup add_to_cart order_completed --project shop
+gregale insight funnel explain signup order_completed --next help_opened --project shop
+```
+
+Ranks the first event each customer sent after the step they stopped at. Customers who still have time left to convert are counted apart. --next lists the customers behind one row.
+
+### insight path
+
+Show what customers do in the 30 minutes after an event
+
+#### insight path get
+
+Show what customers do in the 30 minutes after an event
+
+`gregale insight path get [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--cursor <CURSOR>] [--then <EVENT>]... [--stopped] <event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 7 days) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--cursor <CURSOR>` | the cursor a longer list ended with (also --after) |  |
+| `--then <EVENT>` | list the customers who did this next (repeatable, up to 3) |  |
+| `--stopped` | only customers who did nothing after that |  |
+
+Examples:
+
+```sh
+gregale insight path get signup --project shop
+gregale insight path get signup --then import_started --stopped --project shop
+```
+
+Follows each customer from their first such event for up to 3 more events. --then lists the customers on one branch.
+
+### insight account
+
+list · get
+
+#### insight account list
+
+List the customers who sent an event, over at most 7 days
+
+`gregale insight account list [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--cursor <CURSOR>] [--where <KEY:VALUE>]... <event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 7 days) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--cursor <CURSOR>` | the cursor a longer list ended with (also --after) |  |
+| `--where <KEY:VALUE>` | property filter KEY:VALUE (repeatable) |  |
+
+Examples:
+
+```sh
+gregale insight account list order_completed --project shop
+```
+
+#### insight account get
+
+List one customer&#39;s events, newest first
+
+`gregale insight account get [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--cursor <CURSOR>] [--event <EVENT>] <customer-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 7 days) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--cursor <CURSOR>` | the cursor a longer list ended with (also --after) |  |
+| `--event <EVENT>` | only this event |  |
+
+Examples:
+
+```sh
+gregale insight account get 7b0c6f0e-3c0e-4f0e-9a53-0e6f6f2f4f11 --project shop
+```
 
 ### insight retention
 
@@ -22086,6 +22175,52 @@ gregale insight suggest --project my-site --save
 ```
 
 Reads the events of the last 7 days and orders the funnel from the most to the least common one. Request events are left out.
+
+### insight accounts
+
+See which customers are behind a number
+
+#### insight accounts list
+
+List the customers who sent an event, over at most 7 days
+
+`gregale insight accounts list [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--cursor <CURSOR>] [--where <KEY:VALUE>]... <event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 7 days) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--cursor <CURSOR>` | the cursor a longer list ended with (also --after) |  |
+| `--where <KEY:VALUE>` | property filter KEY:VALUE (repeatable) |  |
+
+Examples:
+
+```sh
+gregale insight account list order_completed --project shop
+```
+
+#### insight accounts get
+
+List one customer&#39;s events, newest first
+
+`gregale insight accounts get [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--cursor <CURSOR>] [--event <EVENT>] <customer-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 7 days) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--cursor <CURSOR>` | the cursor a longer list ended with (also --after) |  |
+| `--event <EVENT>` | only this event |  |
+
+Examples:
+
+```sh
+gregale insight account get 7b0c6f0e-3c0e-4f0e-9a53-0e6f6f2f4f11 --project shop
+```
 
 ### insight cohorts
 
@@ -25445,10 +25580,11 @@ If it stops halfway, run the same command again.
 
 Bring an agent&#39;s files up to the newest starter and keep your changes
 
-`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+`gregale agent update [--app <NAME>] [--path <DIR>] [--dry-run] [--replace-changed]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--app <NAME>` | an agent that Gregale deployed itself |  |
 | `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
 | `--dry-run` | show what would change and change nothing |  |
 | `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
@@ -25461,6 +25597,8 @@ gregale agent update --path ./support
 ```
 
 Works on files only. Deploy the agent afterwards.
+
+An agent that Gregale deployed itself, made from a website&#39;s address, has no files here. Name it with --app, and Gregale deploys the newest starter to it.
 
 agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
 

@@ -100,7 +100,7 @@ func TestInsightFunnelExplain(t *testing.T) {
 	f.funnels = 0
 	code, out, _ = run(append(steps, "--step", "1", "--next", "none")...)
 	if code != 0 || f.funnels != 0 || f.dropOff.Step != 1 || f.dropOff.AccountsFor == nil || *f.dropOff.AccountsFor != "" ||
-		!strings.Contains(out, insightTestCustomer) || !strings.Contains(out, "--after "+insightTestCustomer+" --from 2026-12-25T12:00:00Z --until 2027-01-01T12:00:00Z") || strings.Contains(out, "\x1b") {
+		!strings.Contains(out, insightTestCustomer) || !strings.Contains(out, "--cursor "+insightTestCustomer+" --from 2026-12-25T12:00:00Z --until 2027-01-01T12:00:00Z") || strings.Contains(out, "\x1b") {
 		t.Fatalf("accounts = %d %q; request %+v", code, out, f.dropOff)
 	}
 
@@ -165,7 +165,7 @@ func TestInsightAccounts(t *testing.T) {
 
 	code, out, _ = run("insight", "account", "get", insightTestCustomer, "--event", "order_completed", "--after", "newer")
 	if code != 0 || !strings.Contains(f.activity, "event=order_completed") || !strings.Contains(f.activity, "cursor=newer") || !strings.Contains(f.activity, "from=") ||
-		!strings.Contains(out, "plan=pro") || !strings.Contains(out, "--after older") || strings.Contains(out, "\x1b") {
+		!strings.Contains(out, "plan=pro") || !strings.Contains(out, "--cursor older") || strings.Contains(out, "\x1b") {
 		t.Fatalf("get = %d %q; query %s", code, out, f.activity)
 	}
 	code, out, _ = run("insight", "account", "get", insightTestCustomer, "--json")

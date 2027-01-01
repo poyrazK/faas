@@ -82,7 +82,7 @@ func cmdInsightDropOff(args []string) int {
 		return 1
 	}
 	if *f.after != "" && (*next == "" || *step == 0) {
-		printCommandValidation(os.Stderr, "gregale insight funnel explain: --after needs the --next and --step of the list it continues\n")
+		printCommandValidation(os.Stderr, "gregale insight funnel explain: --cursor needs the --next and --step of the list it continues\n")
 		return 1
 	}
 	req := api.InsightFunnelDropOffRequest{Funnel: api.InsightFunnelRequest{From: from, Until: until, Window: *window}, Step: *step, After: *f.after}
@@ -164,7 +164,7 @@ func insightDash(s string) string {
 // ago" has moved by the time the next page is read.
 func printInsightNextPage(cursor string, from, until time.Time) {
 	if cursor != "" {
-		_, _ = fmt.Fprintf(osStdout, "More: add --after %s --from %s --until %s\n", cursor, from.Format(time.RFC3339Nano), until.Format(time.RFC3339Nano))
+		_, _ = fmt.Fprintf(osStdout, "More: add --cursor %s --from %s --until %s\n", cursor, from.Format(time.RFC3339Nano), until.Format(time.RFC3339Nano))
 	}
 }
 
@@ -192,7 +192,7 @@ func cmdInsightPaths(args []string) int {
 	}
 	listing := len(then) > 0 || *stopped
 	if *f.after != "" && !listing {
-		printCommandValidation(os.Stderr, "gregale insight path get: --after needs the --then or --stopped of the list it continues\n")
+		printCommandValidation(os.Stderr, "gregale insight path get: --cursor needs the --then or --stopped of the list it continues\n")
 		return 1
 	}
 	ctx := context.Background()
