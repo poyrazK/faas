@@ -66234,6 +66234,10 @@ components:
           description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
           type: string
           enum: [warn, block]
+        api_change_check:
+          description: "Preview. What a deploy does about API changes that break clients: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -69112,6 +69116,10 @@ components:
           description: "Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."
           type: [string, "null"]
           enum: [warn, block, null]
+        api_change_check:
+          description: "Preview. warn shows them and deploys; block refuses the deploy. Omit for no change."
+          type: [string, "null"]
+          enum: [warn, block, null]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -70176,6 +70184,10 @@ components:
           default: false
         migration_check:
           description: "Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or lock its tables, block refuses them."
+          type: string
+          enum: [warn, block]
+        api_change_check:
+          description: "Preview. The API change check of new deploys: warn reports API changes that break clients, block refuses them."
           type: string
           enum: [warn, block]
         release_policy:
@@ -71883,6 +71895,9 @@ components:
         accept_migration_risks:
           type: boolean
           description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
+        accept_api_changes:
+          type: boolean
+          description: "Preview. Deploy although the app's api_change_check is block and the source brings API changes that break clients."
         override_freeze:
           type: string
           minLength: 1
@@ -84913,6 +84928,9 @@ components:
         accept_migration_risks:
           type: boolean
           description: "Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block."
+        accept_api_changes:
+          type: boolean
+          description: "Preview. Accept this ref's API changes that break clients when the app's api_change_check is block."
         override_freeze:
           type: string
           minLength: 1

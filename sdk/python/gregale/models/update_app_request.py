@@ -7,6 +7,18 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.resource_profile import ResourceProfile, check_resource_profile
+from ..models.update_app_request_api_change_check_type_1 import (
+    UpdateAppRequestApiChangeCheckType1,
+    check_update_app_request_api_change_check_type_1,
+)
+from ..models.update_app_request_api_change_check_type_2_type_1 import (
+    UpdateAppRequestApiChangeCheckType2Type1,
+    check_update_app_request_api_change_check_type_2_type_1,
+)
+from ..models.update_app_request_api_change_check_type_3_type_1 import (
+    UpdateAppRequestApiChangeCheckType3Type1,
+    check_update_app_request_api_change_check_type_3_type_1,
+)
 from ..models.update_app_request_app_protocol import UpdateAppRequestAppProtocol, check_update_app_request_app_protocol
 from ..models.update_app_request_consumer_auth_mode_type_1 import (
     UpdateAppRequestConsumerAuthModeType1,
@@ -372,6 +384,14 @@ class UpdateAppRequest:
         | UpdateAppRequestMigrationCheckType3Type1
     ) = UNSET
     """Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."""
+    api_change_check: (
+        None
+        | Unset
+        | UpdateAppRequestApiChangeCheckType1
+        | UpdateAppRequestApiChangeCheckType2Type1
+        | UpdateAppRequestApiChangeCheckType3Type1
+    ) = UNSET
+    """Preview. warn shows them and deploys; block refuses the deploy. Omit for no change."""
     release_policy: (
         None
         | Unset
@@ -866,6 +886,18 @@ class UpdateAppRequest:
         else:
             migration_check = self.migration_check
 
+        api_change_check: None | str | Unset
+        if isinstance(self.api_change_check, Unset):
+            api_change_check = UNSET
+        elif isinstance(self.api_change_check, str):
+            api_change_check = self.api_change_check
+        elif isinstance(self.api_change_check, str):
+            api_change_check = self.api_change_check
+        elif isinstance(self.api_change_check, str):
+            api_change_check = self.api_change_check
+        else:
+            api_change_check = self.api_change_check
+
         release_policy: None | str | Unset
         if isinstance(self.release_policy, Unset):
             release_policy = UNSET
@@ -1163,6 +1195,8 @@ class UpdateAppRequest:
             field_dict["old_tab_protection"] = old_tab_protection
         if migration_check is not UNSET:
             field_dict["migration_check"] = migration_check
+        if api_change_check is not UNSET:
+            field_dict["api_change_check"] = api_change_check
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -2135,6 +2169,54 @@ class UpdateAppRequest:
 
         migration_check = _parse_migration_check(d.pop("migration_check", UNSET))
 
+        def _parse_api_change_check(
+            data: object,
+        ) -> (
+            None
+            | Unset
+            | UpdateAppRequestApiChangeCheckType1
+            | UpdateAppRequestApiChangeCheckType2Type1
+            | UpdateAppRequestApiChangeCheckType3Type1
+        ):
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                api_change_check_type_1 = check_update_app_request_api_change_check_type_1(data)
+
+                return api_change_check_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                api_change_check_type_2_type_1 = check_update_app_request_api_change_check_type_2_type_1(data)
+
+                return api_change_check_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                api_change_check_type_3_type_1 = check_update_app_request_api_change_check_type_3_type_1(data)
+
+                return api_change_check_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                None
+                | Unset
+                | UpdateAppRequestApiChangeCheckType1
+                | UpdateAppRequestApiChangeCheckType2Type1
+                | UpdateAppRequestApiChangeCheckType3Type1,
+                data,
+            )
+
+        api_change_check = _parse_api_change_check(d.pop("api_change_check", UNSET))
+
         def _parse_release_policy(
             data: object,
         ) -> (
@@ -2561,6 +2643,7 @@ class UpdateAppRequest:
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
             old_tab_protection=old_tab_protection,
             migration_check=migration_check,
+            api_change_check=api_change_check,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             min_instances=min_instances,
