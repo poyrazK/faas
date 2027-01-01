@@ -97,8 +97,9 @@ func (r localGitRepo) trackedButIgnored(ctx context.Context, m *wsync.Matcher) [
 	if err := r.stream(ctx, nil, &out, "ls-files", "-z"); err != nil {
 		return nil
 	}
+	kept := m.Walk()
 	return slices.DeleteFunc(strings.Split(out.String(), "\x00"), func(p string) bool {
-		if p == "" || !m.Ignored(p, false) {
+		if p == "" || !kept.Ignored(p, false) {
 			return true
 		}
 		info, err := os.Lstat(filepath.Join(r.dir, filepath.FromSlash(p)))
