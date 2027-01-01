@@ -131,6 +131,9 @@ Each run opens its own desktop, and all of them start with the same files, so
 have the goal name the one a run is about. `--inputs` also takes `@FILE`.
 `download` saves what each ended run left in a folder named after its number.
 
+`batches get` also counts the succeeded runs that did not reach their goal, as
+`goal_not_reached`.
+
 Runs over your plan's active-run limit wait for a place, up to a day. `batches
 cancel` ends the waiting and the active ones. A finished batch is kept for 30
 days.
@@ -185,6 +188,11 @@ An active run is `queued`, `thinking`, `acting` or `waiting_for_person`. It
 ends `succeeded`, `failed` or `cancelled`. A run that needs a person, for
 example to sign in, waits with the reason and how to open the desktop. It goes
 on once they hand the desktop back, and fails after 30 minutes without help.
+
+`succeeded` means the run ended with an answer. Whether it did what you asked
+is `goal_reached`: `true`, `false` with the reason in `goal_problem`, or absent
+when the model did not say. It is the model's own judgement, so check results
+that matter. The CLI exits 1 when a run fails or did not reach its goal.
 
 While a run is active, the session refuses other desktop actions.
 

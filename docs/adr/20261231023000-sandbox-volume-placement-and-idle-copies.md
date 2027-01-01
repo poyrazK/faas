@@ -7,6 +7,8 @@ Date: 2026-12-31
 Amends: ADR-20261230101742 (volume disk budget), ADR-20261122132055 §4
 (a volume's copy on its node).
 
+Amended by: ADR-20270101200000 (copies apps read go before these).
+
 ## Context
 
 ADR-20261230101742 gave each node a budget for the volumes of live sessions

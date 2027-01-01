@@ -80,6 +80,14 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 					TrialList: []api.AgentContextSuiteTrial{{N: 2, Arm: "candidate", State: "failed", Task: "dialog"}}}})
 		case "DELETE /v1/agent-context-packages/frontend/git/checks":
 			w.WriteHeader(http.StatusNoContent)
+		case "GET /v1/agent-context-packages/frontend/usage":
+			f.query = r.URL.RawQuery
+			rate := 0.75
+			_ = json.NewEncoder(w).Encode(api.AgentContextUsage{Package: "frontend", Version: 2, Runs: 40, RunsWithOutcome: 20, SuccessRate: &rate,
+				Files: []api.AgentContextFileUsage{
+					{Package: "frontend", Version: 2, Path: "instructions/ui.md", Tokens: 2500, Pinned: true, Runs: 40, RunsInjected: 40, CallsInjected: 100, TokensSent: 250000, SuccessRateUsed: &rate, Finding: "large"},
+					{Package: "base", Version: 1, Path: "knowledge/old.md", Tokens: 10, Runs: 40, Finding: "unused"}},
+				Unanswered: []api.AgentContextUsageNeed{{Topic: "refund policy", Count: 4, Runs: 3}}})
 		case "PUT /v1/agent-context-packages/frontend/semantic-search":
 			var req api.AgentContextSemanticSearchRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
@@ -157,6 +165,26 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			v := 5
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "ready",
 				PullRequest: &api.AgentContextPullRequest{Number: 7, URL: "https://github.com/acme/shop/pull/7"}})
+		case "POST /v1/agent-context-packages/frontend/proposals/p-1/redraft":
+			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-2", Package: "frontend", BaseVersion: 5, Status: "drafting"})
+		case "POST /v1/agent-context-packages/frontend/suggestions":
+			var req api.AgentContextSuggestionRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			out := api.AgentContextSuggestion{Package: "frontend", BaseVersion: 4, State: "estimate", Model: req.Model, Failures: 6, Questions: 2,
+				MaxFixes: *req.MaxFixes, TestCalls: *req.TestCalls}
+			if cost := int64(12000); req.DryRun {
+				out.Estimate = &api.AgentContextSuggestionCost{UnexplainedFailures: 3, ModelCallsMax: 9, CostMillicentsMax: &cost}
+			} else {
+				out.ID, out.State = "s-1", "running"
+				w.WriteHeader(http.StatusAccepted)
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case "GET /v1/agent-context-packages/frontend/suggestions/s-1":
+			v, pass := 5, true
+			_ = json.NewEncoder(w).Encode(api.AgentContextSuggestion{ID: "s-1", Package: "frontend", BaseVersion: 4, State: "done", Fixes: []api.AgentContextSuggestedFix{
+				{Reason: "four runs used alert()", Runs: []string{"a", "b"}, Proposal: api.AgentContextProposal{ID: "p-1", BaseVersion: 4, Version: &v, Status: "ready", Correction: "Never use alert()."},
+					Test: &api.AgentContextEvaluation{State: "done", Pass: &pass, Wins: 2, Ties: 1}},
+				{Topics: []string{"refund policy"}, Proposal: api.AgentContextProposal{ID: "p-3", Status: "failed", ErrorCode: "agent_context_draft_no_diff", Correction: "Refunds take 5 days."}}}})
 		case "POST /v1/agent-context-packages/frontend/proposals/p-1/promote":
 			v := 5
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "promoted"})
@@ -279,6 +307,58 @@ func TestAgentContextReadListSearchPromote(t *testing.T) {
 	}
 	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "package", "search", "frontend", "x", "--version", "zero"); code != 1 {
 		t.Fatalf("bad --version accepted: %d", code)
+	}
+}
+
+// adr: 20261218233807
+func TestAgentContextUsage(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	code, out := runAgentContextCLI(t, srv, "agent", "package", "usage", "frontend", "--version", "2", "--days", "7")
+	if code != 0 || f.query != "days=7&version=2" {
+		t.Fatalf("usage: %d, query %q", code, f.query)
+	}
+	for _, want := range []string{"frontend@2: 40 runs", "75% succeeded (20 reported an outcome)", "250000", "large, and sent with every call",
+		"base@1/knowledge/old.md", "no run used it", "/context drive", "refund policy: 4 times in 3 runs"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("usage lacks %q: %s", want, out)
+		}
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "package", "usage", "frontend", "--version", "zero"); code != 1 {
+		t.Fatalf("bad --version accepted: %d", code)
+	}
+}
+
+// adr: 20261218233807
+func TestAgentContextSuggest(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	ask := []string{"agent", "package", "suggest", "frontend", "--integration", "int-1", "--model", "m"}
+	code, out := runAgentContextCLI(t, srv, append(ask, "--dry-run")...)
+	if code != 0 || !strings.Contains(out, "6 failed runs and 2 unanswered questions") || !strings.Contains(out, "3 more failed runs have no note") ||
+		!strings.Contains(out, "at most 3 fixes, tested on 5 past calls each") || !strings.Contains(out, "$0.12") {
+		t.Fatalf("estimate: %d %q", code, out)
+	}
+	// Nobody can answer the question here, so nothing starts without --yes.
+	f.calls = nil
+	if code, _ := runAgentContextCLI(t, srv, ask...); code == 0 || len(f.calls) != 1 {
+		t.Fatalf("without --yes: %d, calls %v", code, f.calls)
+	}
+	if code, out := runAgentContextCLI(t, srv, append(ask, "--yes", "--no-wait")...); code != 0 || !strings.Contains(out, "suggest frontend --show s-1") {
+		t.Fatalf("no wait: %d %q", code, out)
+	}
+	code, out = runAgentContextCLI(t, srv, "agent", "package", "suggest", "frontend", "--show", "s-1")
+	for _, want := range []string{"1. Never use alert().", "why: four runs used alert()", "not worse than live on past calls (better 2, same 1, worse 0)",
+		"proposals promote frontend p-1", "questions about refund policy", "failed: agent_context_draft_no_diff", "proposals redraft frontend"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("show lacks %q: %d %s", want, code, out)
+		}
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "proposals", "redraft", "frontend", "p-1"); code != 0 || !strings.Contains(out, "p-2") {
+		t.Fatalf("redraft: %d %q", code, out)
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "package", "suggest", "frontend", "--model", "m"); code != 1 {
+		t.Fatalf("a request without an integration was accepted: %d", code)
 	}
 }
 

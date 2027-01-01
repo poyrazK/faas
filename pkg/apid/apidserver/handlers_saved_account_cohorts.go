@@ -58,7 +58,7 @@ func (s *server) listSavedAccountCohorts(w http.ResponseWriter, r *http.Request,
 
 func (s *server) createSavedAccountCohort(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	sc, ok := s.insightsScope(w, r, acct)
-	if !ok {
+	if !ok || !s.advancedAnalyticsAllows(w, acct) {
 		return
 	}
 	store, writable := s.store.(state.SavedAccountCohortStore)

@@ -69,7 +69,7 @@ func (s *server) listAnalyticsDashboards(w http.ResponseWriter, r *http.Request,
 
 func (s *server) createAnalyticsDashboard(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	scope, _, store, ok := s.analyticsDashboardScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, acct) {
+	if !ok || !s.analyticsPlanAllows(w, acct) {
 		return
 	}
 	var req api.AnalyticsDashboardCreateRequest
@@ -120,7 +120,7 @@ func writeDashboardChanged(w http.ResponseWriter) {
 
 func (s *server) updateAnalyticsDashboard(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	scope, reports, store, ok := s.analyticsDashboardScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, acct) {
+	if !ok || !s.analyticsPlanAllows(w, acct) {
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("dashboard"))
