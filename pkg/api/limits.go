@@ -26718,9 +26718,15 @@ var VisualChecksEnabled = [4]bool{false, true, true, true}
 const AppVolumeRollbackDeploymentsKept = 5
 
 // VolumeReadCacheDefaultGB is how much of a node's disk the volume versions
-// its apps read may take (FAAS_VMMD_VOLUME_READ_CACHE_GB; 0 boots no app
-// with volumes there). It holds the largest volume a plan allows.
-const VolumeReadCacheDefaultGB = 200
+// its apps and jobs read may take, within sandbox_volume_node_budget_gb
+// (FAAS_VMMD_VOLUME_READ_CACHE_GB; 0 boots no app with volumes there). It
+// holds the volumes one app may attach on any plan, all full. Copies no VM
+// reads make room for sessions and jobs, down to VolumeReadCacheKeptGB, so an
+// app that scaled to zero still wakes on a busy node (ADR-20270101200000).
+const (
+	VolumeReadCacheDefaultGB = 40
+	VolumeReadCacheKeptGB    = 20
+)
 
 // AppVolumeCopyNodes is how many nodes a deployment's volume versions are
 // copied to before its first boot: a second one keeps a wake off a node that

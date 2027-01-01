@@ -549,6 +549,9 @@ type Engine struct {
 	// jobVolumes holds the volumes of job runs; nil: none.
 	jobVolumes    JobVolumeStore
 	jobVolumePins jobVolumePins
+	// jobVolumeFullNodes is the node that refused a run's last boot for volume
+	// disk.
+	jobVolumeFullNodes jobVolumePins
 	// deploymentVolumePins is the node a deployment's volumes are copied to
 	// after the nodes that had them were full.
 	deploymentVolumePins jobVolumePins

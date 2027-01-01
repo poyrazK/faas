@@ -175,6 +175,9 @@ passes over full nodes; a session that fits none waits and is tried again.
   shows how full a node is; `vmmd_sandbox_volume_refusals_total` counts the
   sessions it turned away (`sandbox: no disk for the session's volumes` in
   vmmd's log says which check refused).
+- The copies jobs write and the ones apps read are in the same budget
+  (ADR-20270101200000): `vmmd_volume_read_cache_used_bytes` is the part running
+  apps hold.
 - Raise the budget only when the node has the disk: budget plus floor must stay
   below the free space the node cache keeps (15% of the disk).
 - Copies of volumes no session uses take what live sessions leave of the budget
