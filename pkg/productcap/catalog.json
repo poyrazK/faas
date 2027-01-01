@@ -165,6 +165,7 @@
         "/v1/account/platform-tenants/{}/agent-schedules",
         "/v1/account/agent-page",
         "/v1/account/agent-signups",
+        "/v1/account/agent-widget",
         "/v1/account/platform-tenants/{}/agent-standing",
         "/v1/account/platform-tenants/{}/agents-link",
         "/v1/customer-agents",
