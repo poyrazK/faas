@@ -234,8 +234,9 @@ faas_sandbox_previews: true
 # ADR-20261224140700 §6: IP allowlists (allowed_ips) on sandbox ports. Turn
 # this on only once gatewayd-public and every node's gatewayd-internal run a
 # release that enforces them: an older gateway ignores the list and serves
-# the port to anyone.
-faas_sandbox_preview_allowlist: false
+# the port to anyone. 2026-12-30 (owner OK, apid
+# zzz-sandbox-preview-allowlist.conf): every gateway runs rc.425.
+faas_sandbox_preview_allowlist: true
 
 # ADR-20261225220552: Pro and Scale accounts serve sandbox previews on their
 # own domains. Turn it on only once gatewayd-public, every gatewayd-internal
