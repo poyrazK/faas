@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxprivate"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -86,8 +88,8 @@ func startSandboxPrivate(ctx context.Context, dialer SandboxDialer, instance str
 // SandboxPrivateDialer opens gatewayd-internal's sandbox socket.
 type SandboxPrivateDialer func(ctx context.Context) (net.Conn, error)
 
-// RegisterSandboxPrivateRelay sends each private connection of a session's
-// guest to the gateway. NOT safe to call concurrently with Wake; production
+// RegisterSandboxPrivateRelay sends each private connection of a session's or
+// a hosted agent run's guest to the gateway. NOT safe to call concurrently with Wake; production
 // wires it before serving traffic.
 func (m *Manager) RegisterSandboxPrivateRelay(ctx context.Context, v *JailerVMM, nodeID string, dial SandboxPrivateDialer) error {
 	budget := newMirrorBudget(api.SandboxPrivateConnsPerSession, api.SandboxPrivateConnsPerAccount)
@@ -99,13 +101,11 @@ func (m *Manager) RegisterSandboxPrivateRelay(ctx context.Context, v *JailerVMM,
 // relaySandboxPrivate relays one guest stream. A refusal is the guest's
 // doing, not the node's: it closes the stream and reports no failure.
 func (m *Manager) relaySandboxPrivate(ctx context.Context, nodeID string, dial SandboxPrivateDialer, budget *mirrorBudget, lease Lease, conn net.Conn) (string, error) {
-	if lease.AccountID == "" || !m.ownsSandboxCLILease(lease) || !lease.sandboxCLI.privateDials.Allow() {
+	header, ok := m.privateCaller(lease)
+	if !ok || !budget.take(lease.Instance, header.AccountID) {
 		return "", nil
 	}
-	if !budget.take(lease.Instance, lease.AccountID) {
-		return "", nil
-	}
-	defer budget.give(lease.Instance, lease.AccountID)
+	defer budget.give(lease.Instance, header.AccountID)
 	timeout := api.SandboxPrivateConnectTimeoutSec * time.Second
 	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return "read", err
@@ -122,15 +122,42 @@ func (m *Manager) relaySandboxPrivate(ctx context.Context, nodeID string, dial S
 		return "connect", fmt.Errorf("fcvm: sandbox private relay: %w", err)
 	}
 	defer func() { _ = up.Close() }()
-	if err := sandboxprivate.WriteHeader(up, sandboxprivate.Header{SandboxID: lease.sandboxCLI.sessionID, AccountID: lease.AccountID,
-		NodeID: nodeID, Instance: lease.Instance, Name: d.Name, Port: d.Port}); err != nil {
+	header.NodeID, header.Instance, header.Name, header.Port = nodeID, lease.Instance, d.Name, d.Port
+	if err := sandboxprivate.WriteHeader(up, header); err != nil {
 		return "write", err
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		return "read", err
 	}
-	sandboxprivate.Splice(&bufferedConn{Conn: conn, r: r}, up)
+	guest, host := &bufferedConn{Conn: conn, r: r}, &bufferedConn{Conn: up, r: up}
+	if relay := m.agentPrivateOpened(lease.Instance); relay != nil {
+		// A run paused while it waits on the model resumes for an answer.
+		defer relay.Close()
+		guest.r, host.r = relay.Reader(ctx, guest.r, false), relay.Reader(ctx, host.r, true)
+	}
+	sandboxprivate.Splice(guest, host)
 	return "", nil
+}
+
+// privateCaller names the session or the hosted agent run whose VM opened a
+// private stream, and counts the stream against its rate. Not ok refuses it.
+func (m *Manager) privateCaller(lease Lease) (sandboxprivate.Header, bool) {
+	if lease.sandboxCLI != nil {
+		return sandboxprivate.Header{SandboxID: lease.sandboxCLI.sessionID, AccountID: lease.AccountID},
+			lease.AccountID != "" && m.ownsSandboxCLILease(lease) && lease.sandboxCLI.privateDials.Allow()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst := m.live[lease.Instance]
+	if inst == nil || !inst.AgentRunOnly || inst.AgentRunRelay == nil || inst.AccountID == "" || inst.Lease.Slot != lease.Slot ||
+		lease.processGeneration == 0 || m.processGenerations[lease.Instance] != lease.processGeneration ||
+		m.instanceStops[lease.Instance] != nil || m.pendingCleanup[lease.Instance] != nil {
+		return sandboxprivate.Header{}, false
+	}
+	if inst.privateDials == nil {
+		inst.privateDials = rate.NewLimiter(api.SandboxPrivateDialsPerSecond, api.SandboxPrivateDialBurst)
+	}
+	return sandboxprivate.Header{AgentRunID: inst.AgentRunRelay.RunID, AccountID: inst.AccountID}, inst.privateDials.Allow()
 }
 
 // bufferedConn reads what r buffered before the rest of the connection.

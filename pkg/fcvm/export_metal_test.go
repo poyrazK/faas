@@ -57,3 +57,6 @@ func SandboxRootExecForTest(t *testing.T, m *Manager, instance, sandboxID, scrip
 
 // MetalSandboxMemMiBForTest is the session memory the sandbox metal tests boot with.
 func MetalSandboxMemMiBForTest(t *testing.T) int { return metalSandboxMemMiB(t) }
+
+// AgentRunLayerForTest builds the platform agent layer drive.
+func AgentRunLayerForTest(t *testing.T) string { return agentRunLayer(t) }

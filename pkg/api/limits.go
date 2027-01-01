@@ -26150,6 +26150,11 @@ const (
 	SandboxPrivateConnectTimeoutSec = 10
 )
 
+// AgentPrivateRecheckSec is how often a gateway checks again that a hosted
+// agent run may keep an open connection that can change something
+// (ADR-20261230130000 §3). Runs share the sandbox sessions' other limits.
+const AgentPrivateRecheckSec = 5
+
 // SandboxConnectorsMax bounds the connectors an account registers to let its
 // sandbox sessions reach services of its own network (ADR-20261226073706).
 // Free registers none.
