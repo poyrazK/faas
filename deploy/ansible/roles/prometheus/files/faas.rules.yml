@@ -4417,7 +4417,7 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/tenant-abuse.md"
 
       # ADR-368: imaged refused a deploy whose image carries abuse tooling
-      # (a miner, mass scanner or flood tool).
+      # (a miner, mass scanner, flood tool or phishing kit).
       - alert: FaasImageAbuseBlocked
         expr: sum by (category) (increase(imaged_abuse_scan_findings_total{action="block"}[15m])) > 0
         labels:

@@ -83,7 +83,8 @@ func TestAdmissionSharedMethodsSessionsAndCancellation(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = ss.Close() })
-			other, err := mcp.NewClient(&mcp.Implementation{Name: "admission-second-session", Version: "1"}, nil).Connect(h.ctx, ct, nil)
+			other, err := mcp.NewClient(&mcp.Implementation{Name: "admission-second-session", Version: "1"}, nil).Connect(h.ctx, ct,
+				&mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"}) // the last one with ping
 			if err != nil {
 				t.Fatal(err)
 			}

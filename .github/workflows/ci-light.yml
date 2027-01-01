@@ -895,7 +895,7 @@ jobs:
           set -euo pipefail
           ran=0
           # dirs:target; an adapter reruns when the shim it wraps changes.
-          for sdk in analytics-browser:test-analytics-browser agents-sandbox:test-agents-sandbox sandbox-e2b:test-sandbox-e2b sandbox-e2b-python:test-sandbox-e2b-python \
+          for sdk in analytics-browser:test-analytics-browser issues-browser:test-issues-browser agents-sandbox:test-agents-sandbox sandbox-e2b:test-sandbox-e2b sandbox-e2b-python:test-sandbox-e2b-python \
             'openai-agents-gregale|sandbox-e2b-python:test-openai-agents-gregale' \
             'langchain-gregale|sandbox-e2b-python:test-langchain-gregale' 'mastra-sandbox|sandbox-e2b:test-mastra-sandbox' \
             'deepagents-sandbox|sandbox-e2b:test-deepagents-sandbox' 'acp-sandbox|sandbox-e2b:test-acp-sandbox' \
