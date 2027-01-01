@@ -8,7 +8,8 @@ Amends: ADR-20261122132055 (persistent sessions: `SandboxVolumeMaxGB`),
 ADR-20261209094558 §2.6 (named volumes: limits).
 
 Amended by: ADR-20261231023000 (the scheduler sees the budget, and idle copies
-are removed when their disk is needed).
+are removed when their disk is needed), ADR-20270101200000 (the copies apps read
+and jobs write share the budget).
 
 ## Context
 

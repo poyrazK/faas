@@ -102,7 +102,7 @@ func (v *SandboxVolumes) Claim(claims []SandboxVolumeClaim) (release func(), err
 	if len(want) == 0 {
 		return func() {}, nil
 	}
-	b := &v.budget
+	b := v.budget
 	b.claiming.Lock()
 	defer b.claiming.Unlock()
 	if err := v.roomFor(want, true); err != nil {
