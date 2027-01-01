@@ -21,7 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/purchase"
 )
 
-const agentPurchasesUsage = "usage: gregale agent purchase <list|get|wallet list|wallet add|wallet pause|wallet resume|wallet remove|policy list|policy set|policy clear> [args]"
+const agentPurchasesUsage = "usage: gregale agent purchase <list|get|wallet list|wallet create|wallet pause|wallet resume|wallet delete|policy list|policy set|policy clear> [args]"
 
 type agentPurchaseVerb struct {
 	args           int
@@ -41,7 +41,7 @@ var agentPurchaseVerbs = map[string]agentPurchaseVerb{
 	"wallets": {usage: "wallet list", run: func(ctx context.Context, c *Client, _ *agentPurchaseFlags) (any, error) {
 		return c.ListPaymentConnections(ctx)
 	}},
-	"wallet-add": {need: []string{"provider"}, optional: []string{"tenant"}, usage: "wallet add --provider fake [--tenant UUID]",
+	"wallet-create": {need: []string{"provider"}, optional: []string{"tenant"}, usage: "wallet create --provider fake [--tenant UUID]",
 		run: func(ctx context.Context, c *Client, f *agentPurchaseFlags) (any, error) {
 			return c.CreatePaymentConnection(ctx, api.CreatePaymentConnectionRequest{Provider: f.provider, Tenant: f.tenant})
 		}},
@@ -51,7 +51,7 @@ var agentPurchaseVerbs = map[string]agentPurchaseVerb{
 	"wallet-resume": {args: 1, usage: "wallet resume <wallet-id>", run: func(ctx context.Context, c *Client, f *agentPurchaseFlags) (any, error) {
 		return c.ResumePaymentConnection(ctx, f.arg)
 	}},
-	"wallet-remove": {args: 1, usage: "wallet remove <wallet-id>", run: func(ctx context.Context, c *Client, f *agentPurchaseFlags) (any, error) {
+	"wallet-delete": {args: 1, usage: "wallet delete <wallet-id>", run: func(ctx context.Context, c *Client, f *agentPurchaseFlags) (any, error) {
 		return agentOfferDone{OK: true, Message: "Wallet removed. Its purchases stay listed."}, c.DeletePaymentConnection(ctx, f.arg)
 	}},
 	"policies": {usage: "policy list", run: func(ctx context.Context, c *Client, _ *agentPurchaseFlags) (any, error) {
@@ -186,7 +186,7 @@ func printAgentPurchases(w io.Writer, out any) error {
 		}
 	case api.PaymentConnectionList:
 		if len(v.Items) == 0 {
-			_, err := fmt.Fprintln(w, "No wallets. Add a test one: gregale agent purchase wallet add --provider fake")
+			_, err := fmt.Fprintln(w, "No wallets. Create a test one: gregale agent purchase wallet create --provider fake")
 			return err
 		}
 		printWallets(tw, v.Items)

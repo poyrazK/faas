@@ -677,10 +677,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent purchase list", "agents purchases list"}, // ADR-20261231203032
 	{"agent purchase get", "agents purchases get"},
 	{"agent purchase wallet list", "agents purchases wallets"},
-	{"agent purchase wallet add", "agents purchases wallet-add"},
+	{"agent purchase wallet create", "agents purchases wallet-create"},
 	{"agent purchase wallet pause", "agents purchases wallet-pause"},
 	{"agent purchase wallet resume", "agents purchases wallet-resume"},
-	{"agent purchase wallet remove", "agents purchases wallet-remove"},
+	{"agent purchase wallet delete", "agents purchases wallet-delete"},
 	{"agent purchase policy list", "agents purchases policies"},
 	{"agent purchase policy set", "agents purchases policy-set"},
 	{"agent purchase policy clear", "agents purchases policy-clear"},

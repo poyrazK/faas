@@ -320,6 +320,16 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers signup-hold` | `gregale agent offer signup hold` |
 | `gregale agents offers signups` | `gregale agent offer signup list` |
 | `gregale agents pull` | `gregale agent pull` |
+| `gregale agents purchases get` | `gregale agent purchase get` |
+| `gregale agents purchases list` | `gregale agent purchase list` |
+| `gregale agents purchases policies` | `gregale agent purchase policy list` |
+| `gregale agents purchases policy-clear` | `gregale agent purchase policy clear` |
+| `gregale agents purchases policy-set` | `gregale agent purchase policy set` |
+| `gregale agents purchases wallet-add` | `gregale agent purchase wallet add` |
+| `gregale agents purchases wallet-pause` | `gregale agent purchase wallet pause` |
+| `gregale agents purchases wallet-remove` | `gregale agent purchase wallet remove` |
+| `gregale agents purchases wallet-resume` | `gregale agent purchase wallet resume` |
+| `gregale agents purchases wallets` | `gregale agent purchase wallet list` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |
 | `gregale agents remotes revoke` | `gregale agent remote revoke` |

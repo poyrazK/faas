@@ -8170,14 +8170,14 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "get", Short: "Show one purchase", Positionals: []string{"<purchase-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "wallets", Short: "List the wallets agents pay from", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
-				{Name: "wallet-add", Short: "Connect a wallet", Flags: []cliFlag{
+				{Name: "wallet-create", Short: "Connect a wallet", Flags: []cliFlag{
 					{Name: "provider", Short: "fake: a wallet without money, on a test network", Value: "PROVIDER", ClosedSet: []string{"fake"}, Req: true},
 					{Name: "tenant", Short: "platform tenant the wallet belongs to; it pays only in that tenant's runs", Value: "UUID"},
 					{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "wallet-pause", Short: "Stop new payments from a wallet", Positionals: []string{"<wallet-id>"},
 					Notes: []string{"Payments already signed can still be taken for up to a minute."}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "wallet-resume", Short: "Let a paused wallet pay again", Positionals: []string{"<wallet-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
-				{Name: "wallet-remove", Short: "Remove a wallet for good", Positionals: []string{"<wallet-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "wallet-delete", Short: "Remove a wallet for good", Positionals: []string{"<wallet-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "policies", Short: "List purchase policies and what is used of their limits", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "policy-set", Short: "Set what agents may buy",
 					Notes: []string{"Replaces the whole policy of its scope: a flag you leave out is not kept from before.",
