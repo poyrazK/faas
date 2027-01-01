@@ -27,18 +27,18 @@ func event(seq int64, after time.Duration, kind, data string) api.AgentRunEvent 
 func failedRun() (api.AgentRun, []api.AgentRunEvent) {
 	started, finished := at, at.Add(20*time.Second)
 	return api.AgentRun{ID: runID, Agent: "triage", AgentVersion: 3, State: "failed", QueuedAt: at.Add(-time.Second), StartedAt: &started, FinishedAt: &finished,
-		Outcome: &api.AgentRunOutcome{Code: "harness_failed"}}, []api.AgentRunEvent{
-		event(1, 0, api.AgentRunEventState, `{"state":"running"}`),
-		event(2, 2*time.Second, api.AgentRunEventModelCall, `{"provider":"anthropic","model":"claude","outcome":"known","input_tokens":10,"duration_ms":1000,"tool_calls":[{"id":"t1","name":"Bash"},{"id":"t2","name":"Edit"},{"id":"t3","name":"Read"}]}`),
-		event(3, 3*time.Second, api.AgentRunEventToolStarted, `{"call_id":"c1","tool":"web_fetch"}`),
-		event(4, 4*time.Second, api.AgentRunEventToolFinished, `{"call_id":"c1","tool":"web_fetch","status":"ok"}`),
-		event(5, 5*time.Second, api.AgentRunEventApprovalRequested, `{"approval_id":"a1","tool":"merge"}`),
-		event(6, 8*time.Second, api.AgentRunEventApprovalClosed, `{"approval_id":"a1","tool":"merge","outcome":"denied"}`),
-		event(7, 9*time.Second, api.AgentRunEventToolRefused, `{"tool":"merge","reason":"denied"}`),
-		event(8, 12*time.Second, api.AgentRunEventModelCall, `{"model":"claude","outcome":"error","duration_ms":2000,"tool_results":[{"id":"t1"},{"id":"t2","error":true}]}`),
-		event(9, 14*time.Second, api.AgentRunEventModelCall, `{"model":"claude","outcome":"known","duration_ms":1000,"tool_results":[{"id":"t1"},{"id":"t2","error":true}]}`),
-		event(10, 15*time.Second, api.AgentRunEventToolStarted, `{"call_id":"c2","tool":"web_fetch"}`),
-	}
+			Outcome: &api.AgentRunOutcome{Code: "harness_failed"}}, []api.AgentRunEvent{
+			event(1, 0, api.AgentRunEventState, `{"state":"running"}`),
+			event(2, 2*time.Second, api.AgentRunEventModelCall, `{"provider":"anthropic","model":"claude","outcome":"known","input_tokens":10,"duration_ms":1000,"tool_calls":[{"id":"t1","name":"Bash"},{"id":"t2","name":"Edit"},{"id":"t3","name":"Read"}]}`),
+			event(3, 3*time.Second, api.AgentRunEventToolStarted, `{"call_id":"c1","tool":"web_fetch"}`),
+			event(4, 4*time.Second, api.AgentRunEventToolFinished, `{"call_id":"c1","tool":"web_fetch","status":"ok"}`),
+			event(5, 5*time.Second, api.AgentRunEventApprovalRequested, `{"approval_id":"a1","tool":"merge"}`),
+			event(6, 8*time.Second, api.AgentRunEventApprovalClosed, `{"approval_id":"a1","tool":"merge","outcome":"denied"}`),
+			event(7, 9*time.Second, api.AgentRunEventToolRefused, `{"tool":"merge","reason":"denied"}`),
+			event(8, 12*time.Second, api.AgentRunEventModelCall, `{"model":"claude","outcome":"error","duration_ms":2000,"tool_results":[{"id":"t1"},{"id":"t2","error":true}]}`),
+			event(9, 14*time.Second, api.AgentRunEventModelCall, `{"model":"claude","outcome":"known","duration_ms":1000,"tool_results":[{"id":"t1"},{"id":"t2","error":true}]}`),
+			event(10, 15*time.Second, api.AgentRunEventToolStarted, `{"call_id":"c2","tool":"web_fetch"}`),
+		}
 }
 
 func TestBuild(t *testing.T) {
