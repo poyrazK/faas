@@ -400,6 +400,8 @@ func TestRollbackStatusRunsWithoutDatabaseRollbacks(t *testing.T) {
 	t.Setenv("FAAS_TOKEN", "test-token")
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
 	api.setHidden("database-rollbacks")
+	// A run is refused only on a cached account view; help reads it.
+	runCLI(t, "help", "--all")
 	const id = "6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41"
 	if _, _, stderr := runCLI(t, "release", "rollback", "status", "my-api", "--operation", id); strings.Contains(stderr, "unknown command") {
 		t.Fatalf("--operation was refused: %q", stderr)
