@@ -60,12 +60,13 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
 
 - **What carries over:** `run` steps with their variables, shell, directory and
   timeout; conditions such as `github.ref == 'refs/heads/main'`; values that steps pass
-  on with `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`; the matrix; caches and
+  on with `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`; the versions of `setup-node`
+  and `setup-python`; the matrix; caches and
   artifact directories inside the repository; and the pull requests, pushes, paths and
   schedule that start the workflow.
-- **What does not:** actions other than checkout, cache and upload-artifact, steps with
-  an unsupported expression, service containers, tool versions, and the approvals of a
-  GitHub environment. The command lists each one and why. Read that list before you save
+- **What does not:** actions other than checkout, cache, upload-artifact, setup-node and
+  setup-python, steps with an unsupported expression, service containers, and the
+  approvals of a GitHub environment. The command lists each one and why. Read that list before you save
   the job.
 - **Secrets:** steps that use `${{ secrets.NAME }}` are left out, unless you say where the
   job finds them with `--secrets PROJECT/ENVIRONMENT`. The command then prints how to
@@ -75,6 +76,12 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
 - **Another machine:** the default sandbox is Alpine Linux with Node.js 22 and
   Python 3, not Ubuntu. Install what is missing with `sudo apk add` in a step, or use a
   template.
+- **Tool versions:** `setup-node` and `setup-python` become steps that install the version,
+  also one from the matrix. They always take the newest release, so `3.12.4` becomes the
+  newest Python 3.12. Node.js comes from the PyPI package
+  [nodejs-wheel](https://pypi.org/project/nodejs-wheel/), which its community maintains, and
+  has 20, and 22 and later. This needs the default sandbox and its `registries` network. To
+  save the time in each run, use a template that has the version.
 - **Conditions:** a step whose condition is false says `Skipped` in its log and passes.
 - **No Git history:** the sandbox has the files of the commit, so `git log` and
   `git diff` do not work.

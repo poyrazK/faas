@@ -627,3 +627,22 @@ Behind `FAAS_SANDBOX_JOB_TRIGGER_SECRETS`, off until it is tested on production:
 
 The column has a default, so an older release ignores it. The older one still refuses a
 definition with secrets, so a mixed deployment fails closed.
+
+## Amendment 13 (2027-01-01): tool versions in the import
+
+The import left out `setup-python` always, and `setup-node` for any version except 22. Such a
+job then tested the wrong version, or failed because Alpine's Python refuses `pip install`.
+
+- **Both actions become a step that installs the version.** The actions themselves still do not
+  run (amendment 9). The version may come from the matrix, `.nvmrc`, `.node-version`,
+  `.python-version` or `pyproject.toml`.
+- **The step uses only hosts that the `registries` network allows.** Python comes from uv's builds
+  on GitHub, in a virtual environment. Node.js comes from `nodejs-wheel` on PyPI, a community
+  package with builds for Alpine Linux, because nodejs.org is not in that list. The import's notes
+  name the package, so that a person can decide against it.
+- **Always the newest release** of a Node.js major or a Python minor version. Neither source has
+  every exact release, and a job that stops for a missing patch release helps nobody.
+
+Not chosen: opening `registries` to nodejs.org and its unofficial Alpine builds. That changes the
+network of every sandbox for the sake of one step. A template stays the faster way, because it
+installs the version once.

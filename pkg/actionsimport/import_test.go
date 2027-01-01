@@ -102,7 +102,7 @@ func TestConvertTypicalWorkflow(t *testing.T) {
 	for _, s := range r.Spec.Steps {
 		names = append(names, s.Name+"/"+s.If)
 	}
-	if want := []string{"npm-ci/", "unit-tests/", "unit-tests-2/always", "publish/"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"set-up-node.js/", "npm-ci/", "unit-tests/", "unit-tests-2/always", "publish/"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("steps %v, want %v", names, want)
 	}
 	want := api.SandboxJobTrigger{BaseBranches: []string{"main"}, PushBranches: []string{"main"}, MergeResult: true,
@@ -113,7 +113,7 @@ func TestConvertTypicalWorkflow(t *testing.T) {
 		t.Errorf("trigger %+v, want %+v", r.Trigger, want)
 	}
 	for _, note := range [][]string{
-		{"setup-node", "Node.js 22"}, {"npm cache"}, {"Hobby 5"}, {`"Report" is left out`, "secret API_KEY"},
+		{"setup-node", "other than 22", "nodejs-wheel"}, {"npm cache"}, {"Hobby 5"}, {`"Report" is left out`, "secret API_KEY"},
 		{"codecov", "left out"}, {`"release/**"`}, {`"0 4 * * 0"`}, {"default branch"},
 	} {
 		if !hasNote(r, note...) {
