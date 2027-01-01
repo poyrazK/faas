@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AcceptVisualCheckRequest } from '../models/AcceptVisualCheckRequest.js';
 import type { ActivateManagedPostgresMigrationRequest } from '../models/ActivateManagedPostgresMigrationRequest.js';
 import type { ActiveProductionRollout } from '../models/ActiveProductionRollout.js';
 import type { AdvanceCanaryRequest } from '../models/AdvanceCanaryRequest.js';
@@ -177,10 +178,13 @@ import type { SetDeploymentCheckPolicyRequest } from '../models/SetDeploymentChe
 import type { SetReleaseApprovalPolicyRequest } from '../models/SetReleaseApprovalPolicyRequest.js';
 import type { SetReleaseAutomationRequest } from '../models/SetReleaseAutomationRequest.js';
 import type { SetReleaseNotesDeliveryRequest } from '../models/SetReleaseNotesDeliveryRequest.js';
+import type { SetVisualCheckRequest } from '../models/SetVisualCheckRequest.js';
 import type { SourceRefDeployRequest } from '../models/SourceRefDeployRequest.js';
 import type { SourceTarballDeployRequest } from '../models/SourceTarballDeployRequest.js';
 import type { UnfinishedWork } from '../models/UnfinishedWork.js';
 import type { UpdateDeploymentTrafficRequest } from '../models/UpdateDeploymentTrafficRequest.js';
+import type { VisualCheck } from '../models/VisualCheck.js';
+import type { VisualCheckSettings } from '../models/VisualCheckSettings.js';
 import type { WorkerRolloutObservation } from '../models/WorkerRolloutObservation.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
@@ -5387,6 +5391,241 @@ export class DeploymentsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Show which pages are compared when an app is released.
+   * `enabled` is false when the app's releases are not checked.
+   * @returns VisualCheckSettings The app's visual check settings.
+   * @throws ApiError
+   */
+  public static getVisualCheckSettings({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<VisualCheckSettings> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/visual-check',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Compare an app's pages in each production release.
+   * Turns the check on or replaces its settings. Needs the admin scope and a plan with sandbox browsers. After each production release goes live, a sandbox browser opens the pages in the serving release and in the new one; its time counts as the account's sandbox usage. With `hold`, a release that looks different stays in its first canary stage until someone accepts it.
+   * @returns VisualCheckSettings The saved visual check settings.
+   * @throws ApiError
+   */
+  public static setVisualCheckSettings({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SetVisualCheckRequest,
+  }): CancelablePromise<VisualCheckSettings> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/visual-check',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Stop comparing an app's pages.
+   * Needs the admin scope. A release held by its visual check goes on at the canary's next step.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteVisualCheckSettings({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/visual-check',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Show what looks different in a release.
+   * 404 when the release was not checked: the check was off, or the release never went live in production.
+   * @returns VisualCheck The release's visual check.
+   * @throws ApiError
+   */
+  public static getVisualCheck({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<VisualCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/visual-check',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Accept how a release looks.
+   * A release held by its visual check goes on at the canary's next step. The first acceptance stands. 409 `visual_check_not_ready` while the pages are still compared.
+   * @returns VisualCheck The accepted visual check.
+   * @throws ApiError
+   */
+  public static acceptVisualCheck({
+    id,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    requestBody?: AcceptVisualCheckRequest,
+  }): CancelablePromise<VisualCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/visual-check/accept',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Download a picture of a checked page.
+   * A JPEG of the whole page. `difference` is the page in the new release with what changed in red. Pictures are deleted 30 days after the check once the release no longer serves.
+   * @returns binary The picture.
+   * @throws ApiError
+   */
+  public static getVisualCheckPicture({
+    id,
+    page,
+    picture,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * The page's place in the check, from 1.
+     */
+    page: number,
+    /**
+     * Which picture of the page.
+     */
+    picture: 'before' | 'after' | 'difference',
+  }): CancelablePromise<Blob> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      responseType: 'blob',
+      method: 'GET',
+      url: '/v1/deployments/{id}/visual-check/pages/{page}/{picture}',
+      path: {
+        'id': id,
+        'page': page,
+        'picture': picture,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });

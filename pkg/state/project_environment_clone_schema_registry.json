@@ -149,6 +149,55 @@
     "kind": "operational"
   },
   {
+    "table": "app_visual_checks",
+    "columns": [
+      "account_id",
+      "app_id",
+      "enabled_at",
+      "hold_since",
+      "max_difference",
+      "paths",
+      "updated_at",
+      "updated_by",
+      "width"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_visual_checks",
+    "columns": [
+      "accept_comment",
+      "accepted_at",
+      "accepted_by",
+      "account_id",
+      "app_id",
+      "attempts",
+      "base_deployment_id",
+      "created_at",
+      "deployment_id",
+      "detail",
+      "finished_at",
+      "max_difference",
+      "next_attempt_at",
+      "pages",
+      "paths",
+      "pictures_deleted_at",
+      "state",
+      "width"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "visual_check_orphaned_pictures",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deployment_id",
+      "pages"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "deployment_migration_checks",
     "columns": [
       "accepted",
