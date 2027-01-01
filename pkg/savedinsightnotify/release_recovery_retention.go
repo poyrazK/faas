@@ -86,7 +86,7 @@ func (r *Runner) captureReleaseRetention(ctx context.Context, store releaseReten
 		return retry(err, Interval, failed)
 	}
 	result, err := insights.CompareReleaseRecoveryValidationRetention(queryCtx, store, claim.Cohort.EnvironmentID,
-		review, recovery, request, api.Plan(claim.Plan).AnalyticsRetentionDays(), now)
+		review, recovery, request, advancedRetentionDays(claim.Plan), now)
 	switch {
 	case errors.Is(err, insights.ErrReleaseRecoveryRetentionBaselineArchived):
 		return finish(nil, "The event history for the fully pre-fix baseline expired before the comparison could be saved.")

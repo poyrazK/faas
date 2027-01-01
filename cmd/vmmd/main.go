@@ -1221,7 +1221,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// must not own either background activity.
 	mgr.WithLifecycleContext(ctx)
 	mgr.WithFlatTenantCgroups(cfg.FlatTenantCgroups)
-	startVolumeReads(mgr, cfg.VolumeReadCacheGB, log)
+	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
+	startVolumeReads(mgr, sandboxVolumes, cfg.VolumeReadCacheGB, ops.Registry(), log)
 	// ADR-20261205174347 amendment 2: sessions yield CPU to apps.
 	mgr.WithSandboxCPUSlice(cfg.SandboxCPUSlice)
 	mgr.WithPrivateNetworkMembers(privateNetworkMemberSource(store, identityNodeID), privateNetworkMemberRelease(store, identityNodeID))
@@ -2310,7 +2311,6 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		vmmdgrpc.StreamWorkers(),
 		grpc.MaxRecvMsgSize(agentrunproto.MaxStartMessageBytes), // an agent run's start
 	)...)
-	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
 	sandboxVolumes.EnableFileWrites(jailer)
 	limitSandboxVolumeDisk(sandboxVolumes, jailer, ops.Registry())
 	impl := vmmdgrpc.NewWithCPUAndNetAndActivity(signalAdapter{mgr}, ops, fcVersion, log, cpuCache, netCache, activityTracker).

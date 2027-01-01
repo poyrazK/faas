@@ -95,6 +95,8 @@ func TestNodeWakeBreaker_OpensAfterConsecutiveRefusals(t *testing.T) {
 func TestNodeWakeBreaker_CountsOnlyPlatformFailures(t *testing.T) {
 	setupFailure := sched.NewVMMWakeNotStarted(api.NewProblem(http.StatusInternalServerError, "internal", "vmmd operation failed",
 		"wake i: network setup: netns add: file exists"))
+	// The node still boots every app that reads no volume (ADR-20270101200000).
+	volumeDisk := sched.NewVMMWakeNotStarted(api.NewProblem(http.StatusServiceUnavailable, "internal", api.NodeVolumeDiskFullTitle, "full"))
 	for _, tc := range []struct {
 		name     string
 		failures []error // node 0's answers, in order; nil serves
@@ -102,6 +104,7 @@ func TestNodeWakeBreaker_CountsOnlyPlatformFailures(t *testing.T) {
 	}{
 		{name: "three base generation refusals", failures: []error{generationRefusal(), generationRefusal(), generationRefusal()}, wantOpen: true},
 		{name: "three network setup failures before the VM started", failures: []error{setupFailure, setupFailure, setupFailure}, wantOpen: true},
+		{name: "a node without volume disk is healthy", failures: []error{volumeDisk, volumeDisk, volumeDisk, volumeDisk}},
 		{name: "customer startup crashes never count",
 			failures: []error{appCrash(), appCrash(), appCrash(), appCrash()}},
 		{name: "an internal error may have started a VM",

@@ -46,7 +46,7 @@ func (c *converter) secret(expr, name string) (string, error) {
 	}
 	switch {
 	case c.secretsFrom == "":
-		return "", fmt.Errorf("it needs the secret %s, and jobs that GitHub starts have no secrets", name)
+		return "", fmt.Errorf("it needs the secret %s. To keep the step, import the job with --secrets", name)
 	case name == "GITHUB_TOKEN":
 		return "", fmt.Errorf("it needs GITHUB_TOKEN, which GitHub gives only to its own runners. Store a token of your own as a secret with another name, and use that")
 	case !secretReference.MatchString(expr):

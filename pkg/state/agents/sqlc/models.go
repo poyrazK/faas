@@ -2543,6 +2543,8 @@ type SandboxDesktopRun struct {
 	FilesError       pgtype.Text
 	FilesDeletedAt   pgtype.Timestamptz
 	InputFiles       []byte
+	GoalReached      pgtype.Bool
+	GoalProblem      pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {
