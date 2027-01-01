@@ -334,7 +334,8 @@ SELECT EXISTS (SELECT 1 FROM customer_outreach_opt_outs o WHERE o.tenant_id = $1
                  AND m.trigger = $3::text
                  AND m.status = 'failed' AND m.finished_at > $6::timestamptz
                  AND NOT EXISTS (SELECT 1 FROM customer_outreach_keys k
-                                 WHERE k.app_id = m.app_id AND k.updated_at > m.finished_at))::boolean AS failed_recent
+                                 WHERE k.account_id = m.account_id AND (m.app_id IS NULL OR k.app_id = m.app_id)
+                                   AND k.updated_at > m.finished_at))::boolean AS failed_recent
 `
 
 type GetCustomerOutreachBlocksParams struct {
@@ -359,7 +360,8 @@ type GetCustomerOutreachBlocksRow struct {
 // one of the same trigger since trigger_since. Of a message being sent it is
 // not yet known whether it arrives, so it counts. message_id is left out.
 // failed_recent is one of the same trigger that failed since failed_since,
-// unless its app has a newer key.
+// unless its app has a newer key. One that failed before its app was known
+// (no_key) waits for a newer key of any of the account's apps.
 func (q *Queries) GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg GetCustomerOutreachBlocksParams) (GetCustomerOutreachBlocksRow, error) {
 	row := db.QueryRow(ctx, getCustomerOutreachBlocks,
 		arg.TenantID,
