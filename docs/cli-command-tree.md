@@ -980,6 +980,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-sessions traffic` | `gregale sandbox session traffic list` |
 | `gregale sandbox-sessions workspace baseline` | `gregale sandbox session workspace capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
+| `gregale sandbox-templates tag` | `gregale sandbox template tag set` |
+| `gregale sandbox-templates untag` | `gregale sandbox template tag delete` |
+| `gregale sandbox-templates versions` | `gregale sandbox template version list` |
 | `gregale sandbox-tools billing-policy-delete` | `gregale sandbox tool billing-policy delete` |
 | `gregale sandbox-tools billing-policy-set` | `gregale sandbox tool billing-policy set` |
 | `gregale sandbox-tools billing-policy` | `gregale sandbox tool billing-policy get` |
