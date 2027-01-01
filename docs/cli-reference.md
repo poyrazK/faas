@@ -25385,10 +25385,11 @@ If it stops halfway, run the same command again.
 
 Bring an agent&#39;s files up to the newest starter and keep your changes
 
-`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+`gregale agent update [--app <NAME>] [--path <DIR>] [--dry-run] [--replace-changed]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--app <NAME>` | an agent that Gregale deployed itself |  |
 | `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
 | `--dry-run` | show what would change and change nothing |  |
 | `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
@@ -25401,6 +25402,8 @@ gregale agent update --path ./support
 ```
 
 Works on files only. Deploy the agent afterwards.
+
+An agent that Gregale deployed itself, made from a website&#39;s address, has no files here. Name it with --app, and Gregale deploys the newest starter to it.
 
 agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
 
@@ -27097,6 +27100,31 @@ gregale agent trace settings --record-content on
 ```
 
 Prompts, answers and tool results are dropped on arrival unless --record-content is on. Recorded text is redacted and deleted after 7 days.
+
+### agent summaries
+
+List what ended runs used and why they failed: agent runs, sandboxes, jobs and outside traces
+
+`gregale agent summaries [--kind <KIND>] [--name <NAME>] [--result <RESULT>] [--reason <REASON>] [--limit <N>] [--cursor <CURSOR>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--kind <KIND>` | only agent_run, sandbox, sandbox_job or agent_trace |  |
+| `--name <NAME>` | only this agent, sandbox preset or saved job |  |
+| `--result <RESULT>` | only succeeded, failed, stopped or unknown |  |
+| `--reason <REASON>` | only runs that failed for this reason, such as out_of_memory or timeout |  |
+| `--limit <N>` | how many runs to list (default 20, at most 100) |  |
+| `--cursor <CURSOR>` | list runs older than an earlier page, by its cursor (also --before) |  |
+| `--json` | Print JSON, with each run&#39;s hosts |  |
+
+Examples:
+
+```sh
+gregale agent summaries --result failed
+gregale agent summaries --kind sandbox_job --reason out_of_memory
+```
+
+Summaries appear a few minutes after a run ends and are kept as long as your plan keeps logs. A closed sandbox has the result unknown, because only you know whether it did its work.
 
 ### agent failure
 
