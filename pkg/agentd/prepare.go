@@ -109,6 +109,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if presetCommand && len(claim.ResultSchema) > 0 {
 		notes = append(notes, agentharness.ResultSchemaNote)
 	}
+	if presetCommand && env[agentrunproto.ReturnKeptOutputsEnv] != "" {
+		notes = append(notes, agentharness.KeptOutputsNote)
+	}
 	if note := deliveryNotes(claim.Deliveries); presetCommand && note != "" {
 		notes = append(notes, note)
 	}

@@ -148,7 +148,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
 		}
 		if result.Status != agentrunproto.StatusSucceeded {
-			addPartialOutputs(log, &result, req, restored)
+			addPartialOutputs(log, stderr, &result, req, restored)
 			return result, nil
 		}
 		outputs, err := agentOutputsWithKept(agentOutputDir, req, restored, false)
@@ -159,7 +159,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		}
 		if outputs.failureCode != "" {
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, outputs.failureCode
-			addPartialOutputs(log, &result, req, restored)
+			addPartialOutputs(log, stderr, &result, req, restored)
 			return result, nil
 		}
 		if req.Changes != nil && baseline != nil {
@@ -168,6 +168,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				log.Warn("agent run: repository changes", "err", err)
 			}
 		}
+		noteDroppedOutputs(stderr, outputs.dropped)
 		result.Result, result.Files = outputs.result, outputs.files
 		return result, nil
 	}
@@ -231,7 +232,7 @@ func repairAgentResult(turn agentTurn, req agentrunproto.Request, started time.T
 
 // addPartialOutputs gives a run that did not succeed what it left in output/,
 // when the host asked for it. It never changes how the run ended.
-func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agentrunproto.Request, restored map[string]fs.FileInfo) {
+func addPartialOutputs(log *slog.Logger, stderr io.Writer, result *agentrunproto.Result, req agentrunproto.Request, restored map[string]fs.FileInfo) {
 	if !req.PartialOutputs || result.FailureCode == agentrunproto.FailureInfra {
 		return
 	}
@@ -240,6 +241,7 @@ func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agent
 		log.Warn("agent run: collect partial outputs", "err", err)
 		return
 	}
+	noteDroppedOutputs(stderr, outputs.dropped)
 	result.Result, result.Files = outputs.result, outputs.files
 }
 

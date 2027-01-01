@@ -283,6 +283,9 @@ func TestPrepareReturnsKeptOutputs(t *testing.T) {
 		if err != nil || req.Env[agentrunproto.ReturnKeptOutputsEnv] != tc.want {
 			t.Errorf("%s: %q, %v; want %q", name, req.Env[agentrunproto.ReturnKeptOutputsEnv], err, tc.want)
 		}
+		if told := strings.Contains(strings.Join(req.Command, " "), agentharness.KeptOutputsNote); told != (tc.want == "1") {
+			t.Errorf("%s: the agent is told of the files it returns: %v", name, told)
+		}
 	}
 }
 

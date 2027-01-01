@@ -297,10 +297,11 @@ func TestAgentOutputsWithKept(t *testing.T) {
 		env      string
 		maxFiles int
 		want     []string
+		dropped  []string
 	}{
-		{"", 9, []string{"new.md"}},
-		{"1", 9, []string{"new.md", "a.md", "z.md"}}, // big.md does not fit in 16 bytes beside new.md
-		{"1", 2, []string{"new.md", "a.md"}},
+		{"", 9, []string{"new.md"}, nil},
+		{"1", 9, []string{"new.md", "a.md", "z.md"}, []string{"big.md"}}, // big.md does not fit in 16 bytes beside new.md
+		{"1", 2, []string{"new.md", "a.md"}, []string{"big.md", "z.md"}},
 	} {
 		req := agentRequest() // at most 16 bytes
 		req.MaxOutputFiles, req.Env = tc.maxFiles, map[string]string{agentrunproto.ReturnKeptOutputsEnv: tc.env}
@@ -310,10 +311,18 @@ func TestAgentOutputsWithKept(t *testing.T) {
 			for _, f := range out.files {
 				got = append(got, f.Name)
 			}
-			if err != nil || out.failureCode != "" || !slices.Equal(got, tc.want) {
-				t.Errorf("env %q, %d files, partial %v: %v, %q, %v; want %v", tc.env, tc.maxFiles, partial, got, out.failureCode, err, tc.want)
+			if err != nil || out.failureCode != "" || !slices.Equal(got, tc.want) || !slices.Equal(out.dropped, tc.dropped) {
+				t.Errorf("env %q, %d files, partial %v: %v, dropped %v, %q, %v; want %v, dropped %v", tc.env, tc.maxFiles, partial, got, out.dropped, out.failureCode, err, tc.want, tc.dropped)
 			}
 		}
+	}
+	var log strings.Builder
+	if noteDroppedOutputs(&log, nil); log.Len() != 0 {
+		t.Errorf("nothing was dropped: %q", log.String())
+	}
+	noteDroppedOutputs(&log, slices.Repeat([]string{"big.md"}, droppedOutputsNamed+2))
+	if got := log.String(); strings.Count(got, `"big.md"`) != droppedOutputsNamed || !strings.HasSuffix(got, " and 2 more\n") {
+		t.Errorf("the run's log says %q", got)
 	}
 }
 

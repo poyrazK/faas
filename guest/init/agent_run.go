@@ -113,6 +113,8 @@ type agentOutputs struct {
 	result      json.RawMessage
 	files       []agentrunproto.OutputFile
 	failureCode string
+	// dropped are files of the earlier run that no longer fit.
+	dropped []string
 }
 
 // collectAgentOutputs reads dir after the harness has exited: result.json
@@ -200,7 +202,8 @@ func collectAgentOutputs(dir string, req agentrunproto.Request, restored map[str
 
 // agentOutputsWithKept is collectAgentOutputs, and for a run that continues
 // one that did not succeed also what that one had left in dir. Those files
-// come last and only as far as they fit, so they never fail the run.
+// come last and only as far as they fit, so they never fail the run; dropped
+// names the rest.
 func agentOutputsWithKept(dir string, req agentrunproto.Request, restored map[string]fs.FileInfo, partial bool) (agentOutputs, error) {
 	out, err := collectAgentOutputs(dir, req, restored, partial)
 	if err != nil || out.failureCode != "" || len(restored) == 0 || req.Env[agentrunproto.ReturnKeptOutputsEnv] != "1" {
@@ -219,21 +222,40 @@ func agentOutputsWithKept(dir string, req agentrunproto.Request, restored map[st
 		left -= f.Size
 	}
 	for _, name := range slices.Sorted(maps.Keys(restored)) {
-		if len(out.files) == req.MaxOutputFiles {
-			break
-		}
 		info, err := root.Lstat(name)
 		if err != nil || name == agentResultName || !unchangedOutput(fs.FileInfoToDirEntry(info), restored[name]) || agentrunproto.ValidRelativePath(name) != nil {
 			continue
 		}
+		if len(out.files) == req.MaxOutputFiles {
+			out.dropped = append(out.dropped, name)
+			continue
+		}
 		data, tooBig, err := readBounded(root, name, left)
 		if err != nil || tooBig {
+			out.dropped = append(out.dropped, name)
 			continue
 		}
 		left -= len(data)
 		out.files = append(out.files, agentrunproto.NewOutputFile(name, data))
 	}
 	return out, nil
+}
+
+// droppedOutputsNamed is how many dropped files the run's log names.
+const droppedOutputsNamed = 10
+
+// noteDroppedOutputs says in the run's log which files of the earlier run it
+// does not return.
+func noteDroppedOutputs(log io.Writer, dropped []string) {
+	if len(dropped) == 0 {
+		return
+	}
+	more := ""
+	if n := len(dropped) - droppedOutputsNamed; n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	_, _ = fmt.Fprintf(log, "gregale: not returned, past the run's output limits: files the earlier run left in output/: %q%s\n",
+		dropped[:min(len(dropped), droppedOutputsNamed)], more)
 }
 
 // restoredOutputs lists the regular files a restored workspace put in dir, by

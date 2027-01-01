@@ -555,7 +555,8 @@ The same happens with a preset when the earlier run ended before it called a mod
   others are on its disk, but count as the earlier run's.
 - If the earlier run did not succeed, its files were never delivered. The new run then also
   returns those it leaves as they were, after its own and as far as they fit its output
-  limits. A turn of a conversation does not.
+  limits; its log names the rest. A preset's agent is told to finish or delete what is
+  incomplete. A turn of a conversation does not return them.
 - Anything outside those directories is lost: installed system packages,
   running processes and caches. So are files whose names are not valid UTF-8.
 - Removing the GitHub App afterwards does not delete kept files, and the run can
