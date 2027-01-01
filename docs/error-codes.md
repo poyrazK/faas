@@ -4922,19 +4922,13 @@ HTTP 409 Conflict · Validation window locked
 
 HTTP 404 Not Found · Not a change of this release
 
-See [Find the change that broke a release](release-cause.md).
-
 ### `release_revert_github_unavailable`
 
-HTTP 502 Bad Gateway · GitHub unavailable
-
-See [Find the change that broke a release](release-cause.md).
+HTTP 503 Service Unavailable · GitHub unavailable
 
 ### `release_revert_refused`
 
 HTTP 409 Conflict · Change not reverted
-
-See [Find the change that broke a release](release-cause.md).
 
 ### `release_scheduled`
 
