@@ -125,8 +125,9 @@ func (r localGitRepo) ignoredFile(ctx context.Context, commit string, matcher *w
 	if err := r.stream(ctx, nil, &out, "ls-tree", "-r", "-z", "--name-only", commit); err != nil {
 		return "", err
 	}
+	kept := matcher.Walk()
 	for name := range strings.SplitSeq(strings.TrimSuffix(out.String(), "\x00"), "\x00") {
-		if name != "" && matcher.Ignored(name, false) {
+		if name != "" && kept.Ignored(name, false) {
 			return name, nil
 		}
 	}

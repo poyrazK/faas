@@ -59,6 +59,7 @@ node_modules/
 sdk/data/dist/
 sdk/auth/dist/
 sdk/analytics-browser/dist/
+sdk/issues-browser/dist/
 
 # Manifest-derived Ansible inventory (generated; never hand-edit)
 /deploy/ansible/.generated/
