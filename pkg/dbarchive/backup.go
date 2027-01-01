@@ -143,7 +143,7 @@ func (s *LocalStore) putBackup(_ context.Context, databaseID string, r io.Reader
 	if _, err := os.Stat(final); err == nil {
 		return BackupManifest{}, ErrConflict
 	}
-	tmp, err := os.CreateTemp(dir, "."+id+".*.tmp")
+	tmp, err := os.CreateTemp(dir, "."+id+".*"+tmpSuffix)
 	if err != nil {
 		return BackupManifest{}, err
 	}
@@ -192,13 +192,27 @@ func (s *LocalStore) putBackup(_ context.Context, databaseID string, r io.Reader
 	if err := quota.reserve(int64(len(raw))); err != nil {
 		return BackupManifest{}, err
 	}
-	if err := writeFileSync(filepath.Join(dir, id+".json"), raw); err != nil {
-		return BackupManifest{}, err
-	}
+	// The data first: the manifest makes the backup, and one without its
+	// data would stop the uploads of every later backup.
 	if err := os.Rename(tmp.Name(), final); err != nil {
 		return BackupManifest{}, err
 	}
+	if err := writeManifest(dir, id, raw); err != nil {
+		_ = os.Remove(final)
+		return BackupManifest{}, err
+	}
 	return manifest, syncDir(dir)
+}
+
+// writeManifest puts a whole manifest in place or none: a full disk cuts a
+// plain write short.
+func writeManifest(dir, id string, raw []byte) error {
+	tmp := filepath.Join(dir, "."+id+".json"+tmpSuffix)
+	defer func() { _ = os.Remove(tmp) }()
+	if err := writeFileSync(tmp, raw); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, id+".json"))
 }
 
 // readBackupLabel scans a base tar for backup_label.

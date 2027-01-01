@@ -34,6 +34,40 @@
     group: root
     mode: "0755"
 
+# vmmd's unit lists these in ReadWritePaths, and systemd refuses to start it
+# (226/NAMESPACE) while one is missing. On other hosts the control-plane and
+# compute roles create them; a database node runs neither.
+- name: database_vmmd — create the directories the vmmd unit binds
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/faas/secrets, group: root, mode: "0700"}
+    - {path: /var/log/faas, group: faas, mode: "0770"}
+    - {path: /var/lib/faas, group: faas, mode: "0750"}
+    - {path: /var/lib/faas/cache, group: faas, mode: "2770"}
+
+# /run is empty after every boot, so tmpfiles recreates these before vmmd.
+- name: database_vmmd — install the runtime directory rule
+  ansible.builtin.copy:
+    dest: /etc/tmpfiles.d/faas-database-node.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (database_vmmd). vmmd's unit binds both paths.
+      d /run/faas 0775 root faas -
+      d /run/netns 0755 root root -
+  register: database_vmmd_tmpfiles
+
+- name: database_vmmd — create the runtime directories now
+  ansible.builtin.command:
+    argv: [systemd-tmpfiles, --create, /etc/tmpfiles.d/faas-database-node.conf]
+  changed_when: database_vmmd_tmpfiles.changed
+
 # Database VM cgroups live under faas.slice/faas-db.slice (dbvm's parent).
 # Declaring the slice keeps it systemd-owned and fences all databases.
 - name: database_vmmd — write faas-db.slice (hard fence)

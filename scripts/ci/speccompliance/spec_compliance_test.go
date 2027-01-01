@@ -781,6 +781,10 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-network-policies":                                    true, // ADR-20261230143000, dark behind FAAS_SANDBOX_NETWORK_POLICIES
+	"GET /v1/sandbox-network-policies/{name}":                             true,
+	"PUT /v1/sandbox-network-policies/{name}":                             true,
+	"DELETE /v1/sandbox-network-policies/{name}":                          true,
 	"GET /v1/sandbox-preview-policy":                                      true, // ADR-20261224140700, dark behind FAAS_SANDBOX_PREVIEW_ALLOWLIST
 	"PUT /v1/sandbox-preview-policy":                                      true,
 	"GET /v1/sandbox-preview-domains":                                     true,
@@ -969,6 +973,7 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/agent-telemetry/{name}":                                    true,
 	"DELETE /v1/agent-telemetry/{name}":                                   true,
 	"GET /v1/agents/{agent}/stats":                                        true,
+	"GET /v1/agents/{agent}/scoring":                                      true,
 	"GET /v1/agents/{agent}/rollout":                                      true,
 	"POST /v1/agents/{agent}/rollout":                                     true,
 	"GET /v1/agent-runs/{id}/inputs":                                      true,

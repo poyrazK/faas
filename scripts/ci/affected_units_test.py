@@ -1010,7 +1010,7 @@ class RepositoryContractTest(unittest.TestCase):
         host = self.host()
         inert = [p for p in self.deploy_paths() if au.deploy_class(p, self.config, host)[0] == "inert"]
         trees = [p for p in self.config["deploy_classes"]["inert"] if p.endswith("/")]
-        for workflow in ("release.yml", "release-units.yml", "cd-controlplane.yml", "cd-compute.yml",
+        for workflow in ("release.yml", "release-units.yml", "cd-controlplane.yml", "cd-compute.yml", "cd-database.yml",
                          "cd-platform.yml", "cd-edge-units.yml", "cd-edge-node.yml", "cd-unit-watch.yml"):
             path = REPO / ".github/workflows" / workflow
             if not path.exists():

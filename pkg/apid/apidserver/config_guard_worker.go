@@ -22,6 +22,9 @@ const configGuardActor = "gregale:config-guard"
 // process died between begin and finish).
 const configGuardAbandonAfter = 5 * time.Minute
 
+// configGuardBootRows bounds the failed boots one evaluation reads.
+const configGuardBootRows = 50
+
 // configGuardSweep evaluates every watching guard once. One failing guard
 // does not stop the others.
 func (s *server) configGuardSweep(ctx context.Context, now time.Time) error {
@@ -87,6 +90,13 @@ func (s *server) evaluateConfigGuard(ctx context.Context, store state.ConfigRevi
 		}
 	}
 	if sample.NewRequests == 0 {
+		decision, failed, err := s.judgeConfigGuardBoots(ctx, g, now)
+		if err != nil {
+			return err
+		}
+		if failed {
+			return s.failConfigGuard(ctx, store, g, decision, now)
+		}
 		if now.Sub(g.LastChangeAt) >= api.ConfigGuardMaxWait {
 			return s.closeConfigGuard(ctx, store, g, state.ConfigGuardNoTraffic, configguard.NoTraffic(), now)
 		}
@@ -99,16 +109,81 @@ func (s *server) evaluateConfigGuard(ctx context.Context, store state.ConfigRevi
 	}
 	decision, failed := configguard.Judge(sample)
 	if failed {
-		if !g.Restorable {
-			decision.Summary += "; the change deleted or rotated a secret, so it is not restored automatically"
-			return s.closeConfigGuard(ctx, store, g, state.ConfigGuardRegressed, decision, now)
-		}
-		return s.restoreConfigGuard(ctx, store, g, decision, now)
+		return s.failConfigGuard(ctx, store, g, decision, now)
 	}
 	if g.WindowEndsAt != nil && now.After(g.WindowEndsAt.Add(api.RollbackOn5xxTelemetryGrace)) {
 		return s.closeConfigGuard(ctx, store, g, state.ConfigGuardClean, decision, now)
 	}
 	return nil
+}
+
+// failConfigGuard restores a failed change, or records the regression when
+// the change cannot be undone.
+func (s *server) failConfigGuard(ctx context.Context, store state.ConfigRevisionStore, g state.ConfigGuard, decision configguard.Decision, now time.Time) error {
+	if !g.Restorable {
+		decision.Summary += "; the change deleted or rotated a secret, so it is not restored automatically"
+		return s.closeConfigGuard(ctx, store, g, state.ConfigGuardRegressed, decision, now)
+	}
+	return s.restoreConfigGuard(ctx, store, g, decision, now)
+}
+
+// judgeConfigGuardBoots judges a change by the live deployment's failed
+// boots. Another deployment's boots are its own release's evidence, and so are
+// those of a deployment that went live after the guard opened: it has no baseline,
+// and its release may be what broke it.
+func (s *server) judgeConfigGuardBoots(ctx context.Context, g state.ConfigGuard, now time.Time) (configguard.Decision, bool, error) {
+	boots, ok := s.store.(state.FailureAlertDetailer)
+	if !ok {
+		return configguard.Decision{}, false, nil
+	}
+	scopes := []string{g.Scope}
+	if g.Scope == "default" {
+		// A default-scope value also reaches production (ADR-1451 amendment 1).
+		scopes = append(scopes, "production")
+	}
+	live := map[string]bool{}
+	for _, scope := range scopes {
+		deployment, err := s.store.LiveDeploymentForScope(ctx, g.AppID, scope)
+		if errors.Is(err, state.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return configguard.Decision{}, false, fmt.Errorf("read guarded deployment: %w", err)
+		}
+		if !deploymentLiveAfter(deployment, g.OpenedAt) {
+			live[deployment.ID] = true
+		}
+	}
+	count := func(since, until time.Time) (int, error) {
+		rows, err := boots.ListAppBootFailures(ctx, g.AppID, since, until, configGuardBootRows)
+		if err != nil {
+			return 0, fmt.Errorf("read guard boot failures: %w", err)
+		}
+		n := 0
+		for _, row := range rows {
+			if live[row.DeploymentID] {
+				n++
+			}
+		}
+		return n, nil
+	}
+	after, err := count(g.LastChangeAt, now)
+	if err != nil || after < api.ConfigGuardMinFailedBoots {
+		return configguard.Decision{}, false, err
+	}
+	before, err := count(g.OpenedAt.Add(-api.ConfigGuardBaseline), g.OpenedAt)
+	if err != nil {
+		return configguard.Decision{}, false, err
+	}
+	decision, failed := configguard.JudgeBoots(before, after)
+	return decision, failed, nil
+}
+
+// deploymentLiveAfter reports whether d was created, finished its rollout or
+// was promoted after at.
+func deploymentLiveAfter(d state.Deployment, at time.Time) bool {
+	return d.CreatedAt.After(at) || d.RolloutCompletedAt != nil && d.RolloutCompletedAt.After(at) ||
+		d.PromotedAt != nil && d.PromotedAt.After(at)
 }
 
 func (s *server) closeConfigGuard(ctx context.Context, store state.ConfigRevisionStore, g state.ConfigGuard, status string, decision configguard.Decision, now time.Time) error {

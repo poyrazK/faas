@@ -49,7 +49,7 @@ func buildTestServer(t *testing.T) (h http.Handler, key string, store *state.Mem
 	if _, err = store.CreateAPIKey(context.Background(), acct.ID, hash, "build-test", api.ScopesAdminOnly); err != nil {
 		t.Fatal(err)
 	}
-	srv := apidserver.NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "gregale.dev", apidserver.NoopNotifier{})
+	srv := apidserver.NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "gregale.dev", apidserver.NoopNotifier{}).WithListenersEnabled(true, true)
 	return srv.Handler(), pt, store, acct
 }
 

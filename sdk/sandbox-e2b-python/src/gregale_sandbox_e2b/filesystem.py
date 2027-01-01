@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import socket
 import threading
 from dataclasses import dataclass
@@ -357,13 +358,24 @@ class WatchHandle:
         # the thread then closes the response.
         sock = _response_socket(self._res)
         if sock is not None:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            _wake_reader(sock)
         else:
             self._res.close()
         self._thread.join(timeout=5)
+
+
+def _wake_reader(sock: socket.socket) -> None:
+    """Ends a read of sock that another thread is blocked in."""
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    if os.name == "nt":
+        # There only closing the handle is sure to end a blocked read.
+        try:
+            socket.close(sock.detach())
+        except OSError:
+            pass
 
 
 def _response_socket(res: Any) -> Optional[socket.socket]:

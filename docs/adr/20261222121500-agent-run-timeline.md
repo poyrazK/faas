@@ -328,3 +328,60 @@ Off until the platform flag `agent_run_scores` is on for the account. Limits:
 
 Rejected: a public link without a token, which lets anyone who learns a run's ID
 vote; and free text labels, which cannot be averaged or compared.
+
+## Amendment 8 (2026-12-29): a model grades a sample of runs
+
+Scores need someone to give them, and most runs get none. The owner decided that
+a model the account chooses grades a sample of runs, and that Gregale acts on the
+grades: an alert, and a gradual rollout that goes back.
+
+1. **`scoring` on an agent version**, off by default: `model`, `provider` (one of
+   the version's own integrations), 1 to 5 `criteria` (a score name and a rubric),
+   `sample` (percent of succeeded runs, 10 by default) and a required monthly
+   budget. Dev and test runs are not graded.
+2. **Queued with the run's end, graded in outboundd**, like agent memory
+   (ADR-20261224201500): one leased row per run in `agent_run_gradings`, one call
+   to the account's own integration under the caller `agent_scoring`. A grader
+   agent run was the first design. It would start a VM for every grade and show
+   up among the customer's runs, for a task that needs one model call.
+3. **What the model reads** (owner decision): the version's instructions, the
+   run's prompt and inputs, and its result or reply; the steps between only when
+   the version records content. In a rollout both versions must record it, or the
+   grades would compare different evidence. Of a fan-out these are the winner's
+   steps. Deleting a conversation erases the reasons given for its runs.
+4. **A grade is a score with source `auto`**, so statistics, `score_below` and
+   alerts use it without a second system. A key or a visitor cannot write that
+   source.
+5. **Two limits.** `AgentScoringRunsPerDay` (0/50/500/5 000 per account) bounds
+   our work, and the monthly budget bounds the customer's bill. An account has
+   one run leased at a time, held by an advisory lock while it is claimed, so the
+   budget is exceeded by about one call. Accounts take turns, `AgentScoringWorkers`
+   at once in each outboundd, and a run whose call failed waits
+   `AgentScoringRetrySec` without holding up the others. A model
+   without a price is refused, because no budget could hold it.
+   `agent_scoring_days` counts both apart from the runs. `GET
+   /v1/agents/{agent}/scoring` shows them, and why runs were not graded.
+6. **Rollouts** (ADR-20261223120000 §11) gain `max_score_drop`. While one runs,
+   every run of both versions is graded by the new version's scoring: the same
+   rubric on the same days is the only fair comparison. The version goes back when
+   the average of any criterion fell by more than the drop, with at least
+   `AgentRolloutScoreRunsMin` graded runs on each side. The version does not take
+   all runs while grades of the runs that decided it are due, for at most
+   `AgentScoringSettleSec`; runs that end later extend nothing. Without
+   enough grades, scores decide nothing: a missing grade must not block a release.
+7. **Alert `agent_run_score_avg`**: the average of the runs scored in the window,
+   of every source, `lt` or `lte`, silent below `AgentRunScoreAlertRunsMin` runs.
+
+**Security.** Run content may tell the grader what to answer. The prompt marks it
+as data and the grader has no tools, so the worst result is a wrong score. That is
+why a grade never starts, stops or changes a run by itself; only an agent that
+sets `max_score_drop` lets grades choose between two versions its owner released.
+Reasons are redacted before they are stored and expire like other comments.
+
+Off until `faas_agent_scoring` (`FAAS_OUTBOUND_AGENT_SCORING`) and the platform
+flag `agent_auto_scoring` are on, with `agent_run_scores`. While outboundd's switch
+is off, queued runs end as `expired` once it is on again.
+
+Rejected: grading failed runs, whose failure is already counted; and a fixed
+Gregale model at our cost, which reads customer content the customer did not send
+there.

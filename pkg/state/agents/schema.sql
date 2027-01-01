@@ -175,6 +175,7 @@ CREATE TABLE agent_versions (
  memory jsonb,
  checkpoints boolean NOT NULL DEFAULT false,
  loop_limit integer,
+ scoring jsonb,
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
@@ -486,6 +487,11 @@ CREATE TABLE sandbox_sessions (
  egress_deny text[],
  egress_report_allow text[],
  egress_report_deny text[],
+ network_policy_id uuid,
+ network_policy_revision bigint NOT NULL DEFAULT 0,
+ own_egress_allow text[],
+ own_egress_deny text[],
+ own_egress_report boolean NOT NULL DEFAULT false,
  browser boolean NOT NULL DEFAULT false,
  record boolean NOT NULL DEFAULT false,
  record_recipient text,
@@ -1185,6 +1191,18 @@ CREATE TABLE sandbox_browser_recording_segments (
  created_at timestamptz NOT NULL DEFAULT now(),
  sealed boolean NOT NULL DEFAULT false,
  PRIMARY KEY (recording_id, n)
+);
+CREATE TABLE sandbox_network_policies (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ allow_rules text[] NOT NULL DEFAULT '{}',
+ deny_rules text[] NOT NULL DEFAULT '{}',
+ enforcement text NOT NULL DEFAULT 'enforce',
+ revision bigint NOT NULL DEFAULT 1,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, name)
 );
 CREATE TABLE sandbox_egress_proxies (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2970,6 +2988,28 @@ CREATE TABLE agent_run_loops (
  stopped_at timestamptz,
  PRIMARY KEY (run_id, tool)
 );
+CREATE TABLE agent_run_gradings (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ rubric_version integer NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ reason text,
+ attempts integer NOT NULL DEFAULT 0,
+ claimed_until timestamptz,
+ claimed_at timestamptz,
+ next_attempt_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz
+);
+CREATE TABLE agent_scoring_days (
+ agent_id uuid NOT NULL,
+ day date NOT NULL,
+ account_id uuid NOT NULL,
+ graded integer NOT NULL DEFAULT 0,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ PRIMARY KEY (agent_id, day)
+);
 CREATE TABLE agent_run_scores (
  run_id uuid NOT NULL,
  name text NOT NULL,
@@ -3255,6 +3295,8 @@ CREATE TABLE agent_rollouts (
  share_percent integer,
  runs_wanted integer,
  max_spend_increase integer,
+ max_score_drop integer,
+ settling_since timestamptz,
  runs_admitted bigint NOT NULL DEFAULT 0,
  runs_new bigint NOT NULL DEFAULT 0,
  evidence jsonb,

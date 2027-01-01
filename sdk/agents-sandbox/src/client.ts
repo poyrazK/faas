@@ -58,6 +58,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   egressProxy?: string;
   /**
+   * Use one of the account's named network policies (gregale sandbox network
+   * policy). An edit of the policy reaches the running session. Implies
+   * network web.
+   */
+  networkPolicy?: string;
+  /**
    * Leave from a published static address (GET /v1/sandbox-egress-addresses):
    * 'shared' is the pool on paid plans, 'dedicated' the account's own address.
    * Implies network web; not with egressProxy.
@@ -769,6 +775,11 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
   // ADR-20261206194509: logins load into a browser, so refuse before a VM boots.
   if (options.storageState !== undefined && !options.browser) throw new TypeError('storageState needs browser: true');
   let network = options.network;
+  if (options.networkPolicy) {
+    // A named network policy is for web sessions (ADR-20261230143000 §2).
+    if (network !== undefined && network !== 'web') throw new TypeError("networkPolicy needs network 'web'");
+    network = 'web';
+  }
   if (options.egressProxy) {
     // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
     if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
@@ -791,7 +802,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     volumes: volumesWire(options.volumes),
     ram_mb: options.ramMb,
     network: network
-      ? { mode: network, egress_proxy: options.egressProxy || undefined, static_egress: options.staticEgress || undefined }
+      ? { mode: network, policy: options.networkPolicy || undefined, egress_proxy: options.egressProxy || undefined, static_egress: options.staticEgress || undefined }
       : undefined,
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,

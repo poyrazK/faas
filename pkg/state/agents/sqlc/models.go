@@ -1162,6 +1162,8 @@ type AgentRollout struct {
 	SharePercent     pgtype.Int4
 	RunsWanted       pgtype.Int4
 	MaxSpendIncrease pgtype.Int4
+	MaxScoreDrop     pgtype.Int4
+	SettlingSince    pgtype.Timestamptz
 	RunsAdmitted     int64
 	RunsNew          int64
 	Evidence         []byte
@@ -1445,6 +1447,21 @@ type AgentRunFanoutMember struct {
 	Reason      pgtype.Text
 }
 
+type AgentRunGrading struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	RubricVersion int32
+	State         string
+	Reason        pgtype.Text
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
 type AgentRunIssue struct {
 	RunID             pgtype.UUID
 	AccountID         pgtype.UUID
@@ -1645,6 +1662,14 @@ type AgentSandboxTaskCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentScoringDay struct {
+	AgentID         pgtype.UUID
+	Day             pgtype.Date
+	AccountID       pgtype.UUID
+	Graded          int32
+	SpentMillicents int64
+}
+
 type AgentSignupLink struct {
 	ID            pgtype.UUID
 	AccountID     pgtype.UUID
@@ -1795,6 +1820,7 @@ type AgentVersion struct {
 	Memory                []byte
 	Checkpoints           bool
 	LoopLimit             pgtype.Int4
+	Scoring               []byte
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
@@ -2743,6 +2769,18 @@ type SandboxNamedVolumeVersion struct {
 	DeletedAt     pgtype.Timestamptz
 }
 
+type SandboxNetworkPolicy struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+	Revision    int64
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type SandboxPipelineAppPolicy struct {
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
@@ -2968,6 +3006,11 @@ type SandboxSession struct {
 	EgressDeny                  []string
 	EgressReportAllow           []string
 	EgressReportDeny            []string
+	NetworkPolicyID             pgtype.UUID
+	NetworkPolicyRevision       int64
+	OwnEgressAllow              []string
+	OwnEgressDeny               []string
+	OwnEgressReport             bool
 	Browser                     bool
 	Record                      bool
 	RecordRecipient             pgtype.Text

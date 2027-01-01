@@ -49,6 +49,9 @@ type SandboxForkAdmission struct {
 	// AllowWriters forks a session that writes named volumes too: each fork
 	// gets a private copy of each (ADR-20261227150000 §4).
 	AllowWriters bool
+	// Rules are the current rules of the source's named network policy, or
+	// nil without one (ADR-20261230143000 §3).
+	Rules *SandboxPolicyRules
 }
 
 // ForkSandbox queues a's forks and returns them. A paused source's forks
@@ -139,7 +142,7 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 		}
 		ids = append(ids, id)
 	}
-	return ids, nil
+	return ids, s.setPolicyRules(ctx, tx, ids, a.Rules)
 }
 
 // forkable: a running or paused source with a capture to fork, not a task

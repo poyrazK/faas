@@ -105,3 +105,40 @@ func TestAppVolumeCommands(t *testing.T) {
 		t.Fatalf("forced refresh: %q", out)
 	}
 }
+
+func TestAppVolumeCommandsJSON(t *testing.T) {
+	stdout, _ := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			_ = json.NewEncoder(w).Encode(api.RefreshAppVolumesResponse{UpToDate: true})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.AppVolumeList{Volumes: []api.AppVolume{{Name: "models", MountPath: "/models"}, {Name: "words", MountPath: "/words"}}})
+	})
+	saved := *main.JsonOutput
+	*main.JsonOutput = true
+	t.Cleanup(func() { *main.JsonOutput = saved })
+
+	if code := main.CmdAppVolumes([]string{"list", "api"}); code != 0 {
+		t.Fatalf("list = %d", code)
+	}
+	var names []string
+	for line := range strings.Lines(stdout.String()) {
+		var v api.AppVolume
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatalf("list line %q: %v", line, err)
+		}
+		names = append(names, v.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"models", "words"}) {
+		t.Fatalf("listed %v", names)
+	}
+	stdout.Reset()
+	if code := main.CmdAppVolumes([]string{"refresh", "api"}); code != 0 {
+		t.Fatalf("refresh = %d", code)
+	}
+	var out api.RefreshAppVolumesResponse
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || !out.UpToDate {
+		t.Fatalf("refresh printed %q: %v", stdout, err)
+	}
+}
