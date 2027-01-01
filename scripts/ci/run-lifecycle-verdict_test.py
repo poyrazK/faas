@@ -53,9 +53,18 @@ class CoverageTests(unittest.TestCase):
         self.write("python-data", gate.SOURCE, tests[:-1])
         with self.assertRaises(ValueError): gate.python_data_verdict(self.host, self.root, exits)
 
+    def test_load_journey_requires_all_cases(self):
+        tests = ["TestSourceLoadMetal"] + ["TestSourceLoadMetal/" + name for name in gate.LOAD_CASES]
+        exits = {"load": 0, "leakcheck_before": 0, "leakcheck_after": 0}
+        self.write("load", gate.SOURCE, tests)
+        self.assertTrue(gate.load_verdict(self.host, self.root, exits)["functional_pass"])
+        self.write("load", gate.SOURCE, tests[:-1])
+        with self.assertRaises(ValueError): gate.load_verdict(self.host, self.root, exits)
+
     def test_network_journey_requires_all_cases(self):
         tests = ["TestSourceNetworkAllowlistMetal"] + ["TestSourceNetworkAllowlistMetal/" + name for name in gate.NETWORK_CASES]
         tests += ["TestSourceNetworkDefaultShapesMetal"] + ["TestSourceNetworkDefaultShapesMetal/" + name for name in gate.NETWORK_SHAPE_CASES]
+        tests += ["TestSourceNetworkPlannedRestartMetal"] + ["TestSourceNetworkPlannedRestartMetal/" + name for name in gate.NETWORK_RESTART_CASES]
         exits = {"network": 0, "leakcheck_before": 0, "leakcheck_after": 0}
         self.write("network", gate.SOURCE, tests)
         self.assertTrue(gate.network_verdict(self.host, self.root, exits)["functional_pass"])

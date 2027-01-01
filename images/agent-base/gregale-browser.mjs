@@ -4906,23 +4906,33 @@ export class Recorder {
     writeJSONAtomic(join(this.area, 'state.json'), { next: this.next, bytes: this.bytes, truncated: this.truncated });
   }
 
+  // pause records, once, that a person took control.
+  pause() {
+    if (!this.paused) {
+      this.paused = true;
+      recordEvent('paused', { reason: 'human_control' }, this.area, this.now());
+    }
+  }
+
+  // wait is how many milliseconds too soon a frame would come now.
+  wait() {
+    return Math.max(0, this.lastFrameAt + 1000 / this.cfg.fps - this.t());
+  }
+
   // frame writes one screencast frame (base64 JPEG) unless a person holds
   // control, the recording is past its size, it comes sooner than fps
   // allows (unless fresh), or it repeats the last frame. It reports whether it was kept.
   frame(data, { fresh = false } = {}) {
     const t = this.t();
     if (this.humanControl()) {
-      if (!this.paused) {
-        this.paused = true;
-        recordEvent('paused', { reason: 'human_control' }, this.area, this.now());
-      }
+      this.pause();
       return false;
     }
     if (this.paused) {
       this.paused = false;
       recordEvent('resumed', {}, this.area, this.now());
     }
-    if (this.truncated || (!fresh && t - this.lastFrameAt < 1000 / this.cfg.fps)) {
+    if (this.truncated || (!fresh && this.wait() > 0)) {
       return false;
     }
     const hash = createHash('sha256').update(data).digest('hex');
@@ -5077,7 +5087,7 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
     }
     const cdp = cdpSession(ws);
     const mine = { target: active.id, ws, cdp, mask: cardMask(cdp, frameIndex(cdp), 'record'), epoch: 0, fresh: false, missed: false, shown: false,
-      waiting: null, work: Promise.resolve() };
+      waiting: null, late: null, work: Promise.resolve() };
     cast = mine;
     cdp.on('Page.screencastFrame', (p) => {
       // Acknowledging after a frame interval is how Chromium is kept from
@@ -5111,22 +5121,71 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
   const keep = async (c) => {
     const { data, epoch, at } = c.waiting;
     c.waiting = null;
-    if (!heldControl()) {
-      if ((await c.mask.check(at, 2_500, { settle: CARD_RECORD_SETTLE_MS })) !== true) {
-        c.missed = true; // the next step covers, and asks for a new frame
-        return;
+    c.late = null;
+    if (heldControl()) {
+      // Nothing checked this frame, so it is not kept even if the person is
+      // done by now: cover asks for a new one.
+      c.missed = true;
+      try {
+        rec.pause();
+      } catch {
+        // A full area loses events, never the browser.
       }
-      if (cast !== c || epoch !== c.epoch) {
-        return;
-      }
+      return;
+    }
+    if ((await c.mask.check(at, 2_500, { settle: CARD_RECORD_SETTLE_MS })) !== true) {
+      c.missed = true; // the next step covers, and asks for a new frame
+      return;
+    }
+    if (cast !== c || epoch !== c.epoch) {
+      return;
     }
     try {
       if (rec.frame(data, { fresh: c.fresh })) {
         c.fresh = false;
+      } else if (rec.wait() > 0) {
+        later(c, { data, epoch });
       }
     } catch {
       // A full area loses frames, never the browser.
     }
+  };
+  // later keeps a frame that came too soon once fps allows, unless a newer
+  // one comes: it may be the page's last change, which Chromium does not
+  // send again. Its card details were checked when it came. One from before
+  // a person took control or the screencast started again is dropped.
+  const later = (c, late) => {
+    c.late = late;
+    setTimeout(() => {
+      c.work = c.work.then(() => {
+        if (c.late === late) {
+          settle(c);
+        }
+      }).catch(() => {});
+    }, Math.ceil(rec.wait()) + 5).unref();
+  };
+  // settle keeps the held frame, if it is still one to keep.
+  const settle = (c, fresh = false) => {
+    const late = c.late;
+    c.late = null;
+    if (late && cast === c && late.epoch === c.epoch && !heldControl()) {
+      rec.frame(late.data, { fresh });
+    }
+  };
+  // flush closes the last segment, for recording-take --final, with the
+  // frames that already came: the one being checked, for up to a second,
+  // and the one held for fps.
+  const flush = async () => {
+    const c = cast;
+    if (c) {
+      await Promise.race([c.work, new Promise((r) => setTimeout(r, 1000).unref())]);
+      try {
+        settle(c, true);
+      } catch {
+        // A full area loses frames, never the browser.
+      }
+    }
+    rec.tick();
   };
   // cover keeps the dots on whenever no person holds control, so the one
   // typing sees their input. When they covered something, or frames were
@@ -5134,6 +5193,7 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
   // epoch tells the earlier ones, which all come before stop's answer.
   const cover = async (c) => {
     if (heldControl()) {
+      c.late = null;
       c.shown = c.shown || (await c.mask.uncoverAll());
       return;
     }
@@ -5156,10 +5216,18 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
     return c.work;
   };
   let busy = false;
+  let flushing = false;
   const timer = setInterval(() => {
     // Segments close on time however long the page takes to answer.
     try {
-      rec?.tick();
+      if (rec && !flushing && existsSync(join(area, 'flush'))) {
+        flushing = true;
+        flush().catch(() => {}).finally(() => {
+          flushing = false;
+        });
+      } else if (!flushing) {
+        rec?.tick();
+      }
     } catch {
       // A full area loses frames, never the browser.
     }
