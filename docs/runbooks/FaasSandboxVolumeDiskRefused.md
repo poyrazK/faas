@@ -16,10 +16,18 @@ The alert is `info`: it holds no rollout, and running sessions are not touched.
    - `bytes promised, … budget`: the node's budget is used up.
    - `bytes free, … floor`: the disk is too full, whatever the budget says.
 2. Compare `vmmd_sandbox_volume_claimed_bytes` with
-   `vmmd_sandbox_volume_budget_bytes` on every node. The scheduler does not see
-   the budget: one node can refuse while another has room.
+   `vmmd_sandbox_volume_budget_bytes` on every node. The scheduler passes over
+   full nodes (ADR-20261231023000), so refusals mean that no node with room
+   could take the session: the others lack volume disk, memory or a shape it
+   needs, or it is bound to this node: its volume's copy here may hold files
+   that no stored backup does.
 3. For the floor, see what holds the disk: `df -h /srv/fc` and
    `du -sh /srv/fc/sandbox-volumes /srv/fc/cache`.
+4. `vmmd_sandbox_volume_idle_bytes` is what copies of volumes no session uses
+   take. vmmd removes the longest unused each minute when their disk is needed.
+   `vmmd_sandbox_volume_idle_kept` counts those it could not remove: no stored
+   backup is known to hold everything in them. **Do not delete these by hand:**
+   each may be the only copy of a customer's files.
 
 ## Fix
 
