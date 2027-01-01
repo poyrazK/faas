@@ -90,3 +90,9 @@ vmmd_agent_runs: true
 # FAAS_SCHEDD_AGENT_RUN_NODES publishes; until then its sessions are charged
 # ram_mb + 8 MB once their start grace ends.
 schedd_sandbox_measured_charge: true
+
+# vmmd_sandbox_live_move (ADR-20270101150000): vmmd takes rounds of a running
+# session and hands it to another node. On every agent-pool node before
+# schedd's faas_schedd_sandbox_live_move (group_vars/control_plane/agent_runs.yml),
+# which is what starts moves.
+vmmd_sandbox_live_move: false

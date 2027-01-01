@@ -1083,3 +1083,42 @@ Verify, on an account with an outbound integration for a test MCP server:
 Off: set `faas_sandbox_mcp: false` and converge, then `vmmd_sandbox_mcp: false`. New sessions cannot name
 servers, and running ones get 404 at once. To cut off one session, revoke the
 API key that created it or delete it.
+
+## 17. Live moves
+
+ADR-20270101150000. With this on, a draining node's sessions are copied to
+another node while they run and continue there after a short pause, with the
+calls into them. Off, persistent sessions go through the shared store and
+ephemeral ones end with `node_evacuated`.
+
+Before the first switch, run the two-node move on real hosts with `make
+test-metal` and `make leakcheck`; the unit tests do not cover Firecracker.
+
+Turn on in this order, converging each before the next:
+
+1. The release with its migrations on the control plane (agentd, schedd) and
+   on every compute node.
+2. `vmmd_sandbox_live_move: true` in
+   `group_vars/compute_nodes/vmmd_sandbox_density.yml`. It starts nothing.
+3. `faas_sandbox_resumable_calls: true` for the compute nodes. New calls into
+   sessions then continue after a move. Sessions whose guest-init is older keep
+   plain calls.
+4. `faas_schedd_sandbox_live_move: true` in
+   `group_vars/control_plane/agent_runs.yml`.
+
+Check with a test session on a node you drain: keep a `gregale sandbox session
+port-forward` open, drain the node, and confirm that the connection carries on
+and that `schedd_sandbox_moves_total{outcome="moved"}` rises.
+`schedd_sandbox_move_hand_over_seconds` is the pause's own copy. `no_target`
+means no other node had room or a compatible CPU.
+
+A drain reaches `maintenance` without waiting for sessions. Before you power a
+node off, this must return nothing:
+
+```sql
+SELECT id, kind, state FROM sandbox_sessions
+WHERE node_id = '<node id>' AND state NOT IN ('closed', 'failed', 'expired', 'paused');
+```
+
+To turn it off, set the switches to false in the opposite order. A move already
+under way ends as an ordinary evacuation.

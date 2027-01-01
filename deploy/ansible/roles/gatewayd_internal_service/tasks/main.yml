@@ -185,6 +185,26 @@
     state: absent
   when: not (faas_sandbox_previews | default(false) | bool)
 
+- name: gatewayd_internal_service — install the sandbox resumable calls drop-in
+  notify: restart faas-gatewayd-internal
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-gatewayd-internal.service.d/99-faas-sandbox-resumable-calls.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible. ADR-20270101150000 section 5.
+      [Service]
+      Environment=FAAS_SANDBOX_RESUMABLE_CALLS=1
+  when: faas_sandbox_resumable_calls | default(false) | bool
+
+- name: gatewayd_internal_service — remove the sandbox resumable calls drop-in when off
+  notify: restart faas-gatewayd-internal
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-gatewayd-internal.service.d/99-faas-sandbox-resumable-calls.conf
+    state: absent
+  when: not (faas_sandbox_resumable_calls | default(false) | bool)
+
 - name: gatewayd_internal_service — create realtimed drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/system/faas-realtimed.service.d

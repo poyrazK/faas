@@ -378,7 +378,7 @@ A session that has ended answers `ended_in_error` and an `outcome` with a `code`
 | `retention` | `expired` | It stayed paused past its retention: its own `paused_retention_s`, or its plan's. |
 | `vm_lost` | `failed` | Its VM ended unexpectedly. |
 | `lease_lost` | `failed` | The platform lost track of its VM. |
-| `node_evacuated` | `failed` | Its node stopped serving sessions. |
+| `node_evacuated` | `failed` | Its node stopped serving sessions, and it could not continue on another. |
 | `unsupported_node` | `failed` | Its node could not start it from the checkpoint's disk alone. |
 | `base_unsupported` | `failed` | Its node could not boot its base. |
 | `rejected` | `failed` | It is outside the account's plan. |
