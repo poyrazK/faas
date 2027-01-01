@@ -134,8 +134,12 @@ func sourceDirPositional(fs *flag.FlagSet) (string, bool) {
 	if fs.NArg() != 1 {
 		return "", false
 	}
-	info, err := os.Stat(fs.Arg(0))
-	return fs.Arg(0), err == nil && info.IsDir()
+	return fs.Arg(0), isDirectory(fs.Arg(0))
+}
+
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // acceptSourceDirArgument takes the source directory of a command with --path
@@ -154,7 +158,7 @@ func acceptSourceDirArgument(fs *flag.FlagSet) error {
 		}
 	})
 	dir, rest := fs.Arg(0), fs.Args()[1:]
-	if info, err := os.Stat(dir); sourceNamed || err != nil || !info.IsDir() {
+	if sourceNamed || !isDirectory(dir) {
 		return nil
 	}
 	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {

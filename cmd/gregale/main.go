@@ -226,7 +226,7 @@ func run(args []string) (status int) {
 	// reference renders, so it names the same verbs at every depth.
 	if words, ok := treeHelpWords(typed); ok {
 		if cliTreeTopicHidden(cliTreeTopic{Path: leadingTreeWords(words)}) {
-			return unknownCommand(strings.Join(leadingTreeWords(words), " "))
+			return unavailableHelp(strings.Join(leadingTreeWords(words), " "), args)
 		}
 		if printTreeManifestHelp(osStdout, words) {
 			return 0
@@ -236,7 +236,7 @@ func run(args []string) (status int) {
 	// --help`, whose topic is another page.
 	if topic, ok := cliTreeHelpTopic(args); ok && slices.Equal(typed, args) {
 		if cliTreeTopicHidden(topic) {
-			return unknownCommand(strings.Join(leadingTreeWords(typed), " "))
+			return unavailableHelp(strings.Join(leadingTreeWords(typed), " "), args)
 		}
 		printCliTreeHelp(osStdout, topic)
 		return 0
@@ -1044,6 +1044,15 @@ func unavailableCommand(name, capabilityID string) int {
 	}
 	message += ". See what your account has: gregale feature list"
 	return printErr("Command not available", commandDiagnosticError(message, cliUnknownCommand, strings.Fields(name)))
+}
+
+// unavailableHelp answers a help request for a hidden tree topic, as running
+// args would be answered.
+func unavailableHelp(name string, args []string) int {
+	if _, capability, hidden := hiddenCommandCapability(args, true); hidden {
+		return unavailableCommand(name, capability)
+	}
+	return unknownCommand(name)
 }
 
 func unknownCommand(name string) int {
