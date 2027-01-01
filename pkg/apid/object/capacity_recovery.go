@@ -37,7 +37,7 @@ func (s *Service) ReconcileObjectCapacity(ctx context.Context, observe func(stri
 			return e
 		}
 		if j.State == "scanning" {
-			b, e := buckets.GetObjectBucket(ctx, j.AccountID, j.AppID, j.BucketID)
+			b, e := s.maintenanceBucket(ctx, buckets, j.AccountID, j.AppID, j.BucketID)
 			if e == nil {
 				j, e = s.scanObjectCapacity(ctx, st, b, j)
 			}
