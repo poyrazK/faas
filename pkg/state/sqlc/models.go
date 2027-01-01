@@ -2068,6 +2068,8 @@ type AgentPurchase struct {
 	DecidedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	PolicyIds        []pgtype.UUID
+	ApprovalID       pgtype.UUID
+	CheckedAt        pgtype.Timestamptz
 	ReservedOn       pgtype.Date
 	SignedPayment    []byte
 	Nonce            pgtype.Text

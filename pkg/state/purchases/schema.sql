@@ -1,4 +1,4 @@
--- Compile-time projection of migrations 20261231174926168 and 20261231174926268, and of the columns read
+-- Compile-time projection of migrations 20270101124131100 and 20270101124131200, and of the columns read
 -- from the parent tables. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY);
 CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, personal_owner_account_id uuid, deleted_pending boolean NOT NULL);
