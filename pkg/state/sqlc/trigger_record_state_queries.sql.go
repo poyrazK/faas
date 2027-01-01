@@ -95,3 +95,35 @@ func (q *Queries) RedeliverTriggerRecordsFromStorage(ctx context.Context, db DBT
 	_, err := db.Exec(ctx, redeliverTriggerRecordsFromStorage, arg.TriggerID, arg.ItemIdentifiers)
 	return err
 }
+
+const rescueOverdueTriggerRecords = `-- name: RescueOverdueTriggerRecords :execrows
+update trigger_records set operator_replay = true
+where id in (
+  (select r.id from trigger_records r
+    where r.trigger_id = $1 and r.state in ('pending', 'retry')
+      and r.next_fire_at < $2::timestamptz and not r.operator_replay and r.work_policy_name is null
+    order by r.next_fire_at limit 100)
+  union all
+  (select r.id from trigger_records r
+    where r.trigger_id = $1 and r.state = 'claimed'
+      and r.claim_expires_at < $2::timestamptz and not r.operator_replay and r.work_policy_name is null
+    order by r.claim_expires_at limit 100)
+)
+`
+
+type RescueOverdueTriggerRecordsParams struct {
+	TriggerID     pgtype.UUID
+	OverdueBefore pgtype.Timestamptz
+}
+
+// Unfinished records the broker should have handed over again by
+// overdue_before and has not (ADR-20261231200000): they go on from storage.
+// One it hands over later is settled without running again. A record of a work
+// policy may wait for its lane, so it is left alone.
+func (q *Queries) RescueOverdueTriggerRecords(ctx context.Context, db DBTX, arg RescueOverdueTriggerRecordsParams) (int64, error) {
+	result, err := db.Exec(ctx, rescueOverdueTriggerRecords, arg.TriggerID, arg.OverdueBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
