@@ -79,7 +79,11 @@ func tree(t *testing.T, dirs agentrunproto.WorkspaceDirs) map[string]string {
 				found[top+"/"+rel] = "link " + content
 				return nil
 			}
-			found[top+"/"+rel] = info.Mode().String() + " " + info.ModTime().UTC().Format(time.RFC3339) + " " + content
+			at := info.ModTime().UTC().Format(time.RFC3339)
+			if top == "home" && rel == ".codex" {
+				at = "any time" // only the sessions folder below it is saved
+			}
+			found[top+"/"+rel] = info.Mode().String() + " " + at + " " + content
 			return nil
 		})
 		if err != nil {
