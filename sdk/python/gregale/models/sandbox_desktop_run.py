@@ -57,6 +57,10 @@ class SandboxDesktopRun:
     files_expire_at: datetime.datetime | Unset = UNSET
     recipe: SandboxBrowserRunRecipe | Unset = UNSET
     """How the repeat of a saved browser run went."""
+    goal_reached: bool | Unset = UNSET
+    """Whether the model said the run reached its goal."""
+    goal_problem: str | Unset = UNSET
+    """What kept the run from its goal."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -134,6 +138,10 @@ class SandboxDesktopRun:
         if not isinstance(self.recipe, Unset):
             recipe = self.recipe.to_dict()
 
+        goal_reached = self.goal_reached
+
+        goal_problem = self.goal_problem
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -183,6 +191,10 @@ class SandboxDesktopRun:
             field_dict["files_expire_at"] = files_expire_at
         if recipe is not UNSET:
             field_dict["recipe"] = recipe
+        if goal_reached is not UNSET:
+            field_dict["goal_reached"] = goal_reached
+        if goal_problem is not UNSET:
+            field_dict["goal_problem"] = goal_problem
 
         return field_dict
 
@@ -289,6 +301,10 @@ class SandboxDesktopRun:
         else:
             recipe = SandboxBrowserRunRecipe.from_dict(_recipe)
 
+        goal_reached = d.pop("goal_reached", UNSET)
+
+        goal_problem = d.pop("goal_problem", UNSET)
+
         sandbox_desktop_run = cls(
             id=id,
             sandbox_id=sandbox_id,
@@ -317,6 +333,8 @@ class SandboxDesktopRun:
             files_error=files_error,
             files_expire_at=files_expire_at,
             recipe=recipe,
+            goal_reached=goal_reached,
+            goal_problem=goal_problem,
         )
 
         sandbox_desktop_run.additional_properties = d

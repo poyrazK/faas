@@ -133,28 +133,33 @@ type SandboxDesktopRunStep struct {
 // SandboxDesktopRun is a run as GET /v1/sandboxes/{id}/runs/{run_id}
 // answers it (§7).
 type SandboxDesktopRun struct {
-	ID            string                  `json:"id"`
-	SandboxID     string                  `json:"sandbox_id"`
-	State         string                  `json:"state"`
-	Goal          string                  `json:"goal"`
-	IntegrationID string                  `json:"integration_id"`
-	Model         string                  `json:"model"`
-	View          string                  `json:"view,omitempty"`
-	Confirm       string                  `json:"confirm,omitempty"`
-	StartURL      string                  `json:"start_url,omitempty"`
-	Schema        json.RawMessage         `json:"schema,omitempty"`
-	MaxSteps      int                     `json:"max_steps"`
-	Steps         int                     `json:"steps"`
-	Answer        *string                 `json:"answer,omitempty"`
-	Data          json.RawMessage         `json:"data,omitempty"`
-	Error         *SandboxDesktopRunError `json:"error,omitempty"`
-	Help          *SandboxDesktopRunHelp  `json:"help,omitempty"`
-	Usage         SandboxDesktopRunUsage  `json:"usage"`
-	CreatedAt     time.Time               `json:"created_at"`
-	FinishedAt    *time.Time              `json:"finished_at,omitempty"`
-	ResultURL     string                  `json:"result_url"`
-	Existing      bool                    `json:"existing,omitempty"`
-	Trace         []SandboxDesktopRunStep `json:"trace,omitempty"`
+	ID            string          `json:"id"`
+	SandboxID     string          `json:"sandbox_id"`
+	State         string          `json:"state"`
+	Goal          string          `json:"goal"`
+	IntegrationID string          `json:"integration_id"`
+	Model         string          `json:"model"`
+	View          string          `json:"view,omitempty"`
+	Confirm       string          `json:"confirm,omitempty"`
+	StartURL      string          `json:"start_url,omitempty"`
+	Schema        json.RawMessage `json:"schema,omitempty"`
+	MaxSteps      int             `json:"max_steps"`
+	Steps         int             `json:"steps"`
+	Answer        *string         `json:"answer,omitempty"`
+	Data          json.RawMessage `json:"data,omitempty"`
+	// GoalReached is whether the model said it reached the goal (amendment
+	// 12), absent when it did not say. A succeeded run may have false: the
+	// model ended it with an answer and without the goal. GoalProblem is why.
+	GoalReached *bool                   `json:"goal_reached,omitempty"`
+	GoalProblem string                  `json:"goal_problem,omitempty"`
+	Error       *SandboxDesktopRunError `json:"error,omitempty"`
+	Help        *SandboxDesktopRunHelp  `json:"help,omitempty"`
+	Usage       SandboxDesktopRunUsage  `json:"usage"`
+	CreatedAt   time.Time               `json:"created_at"`
+	FinishedAt  *time.Time              `json:"finished_at,omitempty"`
+	ResultURL   string                  `json:"result_url"`
+	Existing    bool                    `json:"existing,omitempty"`
+	Trace       []SandboxDesktopRunStep `json:"trace,omitempty"`
 	// Files are what a one-call run left in its output folder (amendment 8);
 	// FilesLeftOut counts what was there and not kept, and FilesError is why
 	// none could be saved. Contents can be read until FilesExpireAt.

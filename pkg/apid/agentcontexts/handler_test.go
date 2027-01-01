@@ -40,6 +40,7 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("PUT /v1/agent-context-packages/{name}/live", h.SetLive)
 	route("POST /v1/agent-context-packages/{name}/rollback", h.Rollback)
 	route("GET /v1/agent-context-packages/{name}/diff", h.Diff)
+	route("GET /v1/agent-context-packages/{name}/usage", h.Usage)
 	route("POST /v1/agent-context-packages/{name}/versions/{version}/resolve", h.Resolve)
 	route("GET /v1/agent-context-packages/{name}/versions/{version}/index", h.Index)
 	route("GET /v1/agent-context-packages/{name}/versions/{version}/files/{path...}", h.File)

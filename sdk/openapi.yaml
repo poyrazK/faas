@@ -91618,6 +91618,8 @@ components:
         files_error: {type: string}
         files_expire_at: {type: string, format: date-time}
         recipe: {$ref: '#/components/schemas/SandboxBrowserRunRecipe'}
+        goal_reached: {type: boolean, description: Whether the model said the run reached its goal.}
+        goal_problem: {type: string, description: What kept the run from its goal.}
     RedisCacheBindingInfo:
       type: object
       required: [app, source]

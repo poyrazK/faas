@@ -39,5 +39,13 @@ export type SandboxDesktopRun = {
   files_error?: string;
   files_expire_at?: string;
   recipe?: SandboxBrowserRunRecipe;
+  /**
+   * Whether the model said the run reached its goal.
+   */
+  goal_reached?: boolean;
+  /**
+   * What kept the run from its goal.
+   */
+  goal_problem?: string;
 };
 

@@ -74,6 +74,10 @@ type SandboxDesktopRun struct {
 	HelpAskedAt *time.Time
 	Answer      *string
 	Data        json.RawMessage
+	// GoalReached is what the model said when it ended the run (amendment 12),
+	// nil when it did not say; GoalProblem is why it did not reach the goal.
+	GoalReached *bool
+	GoalProblem string
 	ErrorCode   string
 	ErrorDetail string
 	Usage       api.SandboxDesktopRunUsage
@@ -421,6 +425,7 @@ func accountRunRow(row sqlc.ListAccountSandboxRunsRow) sqlc.ListSandboxDesktopRu
 		RecipeRevision: row.RecipeRevision, RecipeSteps: row.RecipeSteps, SkipAnswer: row.SkipAnswer,
 		ReplayStopStep: row.ReplayStopStep, ReplayStopReason: row.ReplayStopReason, Files: row.Files,
 		FilesLeftOut: row.FilesLeftOut, FilesError: row.FilesError, FilesDeletedAt: row.FilesDeletedAt,
+		GoalReached: row.GoalReached, GoalProblem: row.GoalProblem,
 	}
 }
 
@@ -447,6 +452,9 @@ func desktopRunFrom(row sqlc.ListSandboxDesktopRunsRow) SandboxDesktopRun {
 	if row.Answer.Valid {
 		a := row.Answer.String
 		r.Answer = &a
+	}
+	if row.GoalReached.Valid {
+		r.GoalReached, r.GoalProblem = &row.GoalReached.Bool, row.GoalProblem
 	}
 	if row.FinishedAt.Valid {
 		t := row.FinishedAt.Time.UTC()
@@ -603,6 +611,8 @@ var errClaimLost = errors.New("agents: the run's claim is gone")
 type SandboxDesktopRunOutcome struct {
 	Answer      *string
 	Data        json.RawMessage
+	GoalReached *bool
+	GoalProblem string
 	ErrorCode   string
 	ErrorDetail string
 	Usage       api.SandboxDesktopRunUsage
@@ -615,6 +625,8 @@ type desktopRunEnding struct {
 	Data        json.RawMessage `json:"data,omitempty"`
 	ErrorCode   string          `json:"error_code,omitempty"`
 	ErrorDetail string          `json:"error_detail,omitempty"`
+	GoalReached *bool           `json:"goal_reached,omitempty"`
+	GoalProblem *string         `json:"goal_problem,omitempty"`
 }
 
 // holdEndingDesktopRun hands a claimed run with an output folder to agentd,
@@ -628,6 +640,12 @@ func (s *Store) holdEndingDesktopRun(ctx context.Context, c ClaimedSandboxDeskto
 	e := desktopRunEnding{State: p.State, Data: p.Data, ErrorCode: p.ErrorCode.String, ErrorDetail: p.ErrorDetail.String}
 	if p.Answer.Valid {
 		e.Answer = &p.Answer.String
+	}
+	if p.GoalReached.Valid {
+		e.GoalReached = &p.GoalReached.Bool
+	}
+	if p.GoalProblem.Valid {
+		e.GoalProblem = &p.GoalProblem.String
 	}
 	ending, err := json.Marshal(e)
 	if err != nil {
@@ -758,6 +776,10 @@ func (s *Store) FinishClaimedSandboxDesktopRun(ctx context.Context, c ClaimedSan
 	}
 	if o.ErrorCode != "" {
 		params.Data = nil
+	}
+	if o.GoalReached != nil {
+		params.GoalReached = pgtype.Bool{Bool: *o.GoalReached, Valid: true}
+		params.GoalProblem = pgtype.Text{String: o.GoalProblem, Valid: !*o.GoalReached && o.GoalProblem != ""}
 	}
 	if held, err := s.holdEndingDesktopRun(ctx, c, params); err != nil || held {
 		return held, err
