@@ -609,7 +609,11 @@ func (n *natsPoller) BrokerStats(ctx context.Context, _ sqlc.Trigger) BrokerStat
 	if n == nil || n.consumer == nil {
 		return BrokerStats{Available: false}
 	}
-	info, err := n.consumer.Info(ctx)
+	var conn *nats.Conn
+	if n.broker != nil {
+		conn = n.broker.conn
+	}
+	info, _, err := natsLookup(ctx, conn, natsConsumerInfoSubject(n.stream, n.durable), n.consumer.Info)
 	if err != nil {
 		return BrokerStats{Available: false}
 	}

@@ -45,16 +45,17 @@ func (b *natsBroker) setPosition(stream, durable string, p natsPosition) {
 // used to be updated with the trigger's own start, which the server refuses
 // for a consumer its owner had created to start elsewhere.
 func openNATSConsumer(ctx context.Context, broker *natsBroker, cfg natsConfig) (jetstream.Consumer, error) {
-	lookup, cancel := context.WithTimeout(ctx, natsLookupTimeout)
-	existing, err := broker.js.Consumer(lookup, cfg.Stream, cfg.Durable)
-	cancel()
+	existing, denied, err := natsLookup(ctx, broker.conn, natsConsumerInfoSubject(cfg.Stream, cfg.Durable),
+		func(ctx context.Context) (jetstream.Consumer, error) {
+			return broker.js.Consumer(ctx, cfg.Stream, cfg.Durable)
+		})
 	switch {
+	case denied:
+		return upsertNATSConsumer(ctx, broker, cfg)
 	case err == nil:
 		return adoptNATSConsumer(ctx, broker, cfg, existing.CachedInfo())
 	case errors.Is(err, jetstream.ErrConsumerNotFound):
 		return createNATSConsumer(ctx, broker, cfg)
-	case natsAPIDenied(broker.conn, "$JS.API.CONSUMER.INFO."+cfg.Stream+"."+cfg.Durable, err):
-		return upsertNATSConsumer(ctx, broker, cfg)
 	}
 	return nil, fmt.Errorf("nats_poller: open consumer %s/%s: %w", cfg.Stream, cfg.Durable, err)
 }
@@ -131,10 +132,9 @@ func natsResumeSequence(ctx context.Context, broker *natsBroker, cfg natsConfig)
 	if !ok {
 		return 0, nil
 	}
-	lookup, cancel := context.WithTimeout(ctx, natsLookupTimeout)
-	defer cancel()
-	stream, err := broker.js.Stream(lookup, cfg.Stream)
-	if natsAPIDenied(broker.conn, "$JS.API.STREAM.INFO."+cfg.Stream, err) {
+	stream, denied, err := natsLookup(ctx, broker.conn, "$JS.API.STREAM.INFO."+cfg.Stream,
+		func(ctx context.Context) (jetstream.Stream, error) { return broker.js.Stream(ctx, cfg.Stream) })
+	if denied {
 		// Whether the stream is still the same one cannot be told.
 		return 0, nil
 	}
@@ -148,14 +148,45 @@ func natsResumeSequence(ctx context.Context, broker *natsBroker, cfg natsConfig)
 	return position.next, nil
 }
 
-// natsLookupTimeout bounds one lookup. The server does not answer one the
-// NATS user may not make.
+// natsLookupTimeout bounds one lookup.
 const natsLookupTimeout = 5 * time.Second
 
-// natsAPIDenied reports that a request to subject got no answer, err, because
-// the NATS user may not publish there. The server says so on the connection.
-func natsAPIDenied(conn *nats.Conn, subject string, err error) bool {
-	if conn == nil || !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, nats.ErrTimeout) {
+func natsConsumerInfoSubject(stream, durable string) string {
+	return "$JS.API.CONSUMER.INFO." + stream + "." + durable
+}
+
+// natsLookup runs ask, a request to subject. The server does not answer one
+// the NATS user may not make: it reports that on the connection. denied says
+// it did, without waiting out the timeout, which would take the time the
+// dispatch tick has for the trigger's messages.
+func natsLookup[T any](ctx context.Context, conn *nats.Conn, subject string, ask func(context.Context) (T, error)) (answer T, denied bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, natsLookupTimeout)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		answer, err = ask(ctx)
+	}()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return answer, err != nil && natsDenied(conn, subject), err
+		case <-ticker.C:
+			if natsDenied(conn, subject) {
+				cancel()
+				<-done
+				return answer, err != nil, err
+			}
+		}
+	}
+}
+
+// natsDenied reports that the connection's last error is the server refusing
+// a request to subject.
+func natsDenied(conn *nats.Conn, subject string) bool {
+	if conn == nil {
 		return false
 	}
 	last := conn.LastError()
