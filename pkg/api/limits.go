@@ -16068,6 +16068,16 @@ const (
 	AgentContextRunSweepBatch     = 500
 	AgentContextTurnBodyMaxBytes  = 8 << 20
 	AgentContextRunTurnsMax       = 10_000
+
+	// The usage report (amendment 14): the newest runs it covers, the open
+	// topics it names, and when it calls a file unused, worth pinning (the
+	// share of runs that read it) or large.
+	AgentContextUsageRunsMax           = 1000
+	AgentContextUsageNeedsMax          = 10
+	AgentContextUsageFindingRunsMin    = 20
+	AgentContextUsagePinReadPercent    = 80
+	AgentContextUsageLargePinnedTokens = 2000
+
 	// Opt-in injection (ADR-20261218233807 §3): the most pinned text a call
 	// may inject (about 32,000 tokens), and how long outboundd reuses a
 	// rendered resolution of name@live before resolving it again.
