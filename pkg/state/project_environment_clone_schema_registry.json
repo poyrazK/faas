@@ -32113,6 +32113,44 @@
     "kind": "operational"
   },
   {
+    "table": "agent_context_suggestion_fixes",
+    "columns": [
+      "evaluation_id",
+      "n",
+      "proposal_id",
+      "reason",
+      "run_keys",
+      "suggestion_id",
+      "test_error",
+      "test_state",
+      "topics"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_suggestions",
+    "columns": [
+      "account_id",
+      "base_version",
+      "claimed_until",
+      "created_at",
+      "drafts",
+      "error_code",
+      "evidence",
+      "failures",
+      "finished_at",
+      "fixes_max",
+      "id",
+      "integration_id",
+      "model",
+      "package_id",
+      "questions",
+      "state",
+      "test_samples"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_context_turns",
     "columns": [
       "cached_input_tokens",

@@ -86,7 +86,7 @@ func (s *server) previewFunnelReleaseComparison(w http.ResponseWriter, r *http.R
 	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
 	defer cancel()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	retentionDays := api.Plan(scope.acct.Plan).AnalyticsRetentionDays()
+	retentionDays := s.analyticsRetentionDays(scope.acct)
 	var out api.InsightFunnelReleaseComparison
 	var err error
 	if scope.alert != nil {

@@ -153,6 +153,9 @@ func (r *observeRelease) savedInsights(ctx context.Context, si state.SavedInsigh
 		return false
 	}
 	subject := platformflags.Subject{AccountID: si.AccountID, Plan: string(owner.plan)}
+	if owner.plan == api.PlanFree && !r.flags.Enabled(platformflags.FreeProductAnalytics, subject) {
+		return false // no event quota (ADR-20261210122852 am. 5)
+	}
 	return r.allows("saved-insights", subject) && r.allows("product-analytics", subject)
 }
 
