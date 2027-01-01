@@ -388,6 +388,44 @@ func TestOverdueBrokerRecordsGoOnFromStorage(t *testing.T) {
 	}
 }
 
+// adr: 20261231200000 — a record stored without its payload, whose dead
+// letter a restart cut short, is dead-lettered and not delivered as "{}".
+func TestStoredRecordWithoutPayloadIsDeadLettered(t *testing.T) {
+	for _, metadata := range []string{`{"payload_omitted_bytes":2000000}`, `{"payload_missing":true}`} {
+		t.Run(metadata, func(t *testing.T) {
+			broker := newScriptedBroker()
+			f := newDeliveryFixture(t, broker, 10, 1<<20)
+			sched.InstallPollerFactory(t, string(api.TriggerKindNATS), func(sqlc.Trigger) (sched.TriggerSource, error) { return broker, nil })
+			ctx := context.Background()
+			var err error
+			f.trigger, err = f.store.CreateTriggerIfUnderQuota(ctx, strings.ReplaceAll(f.trigger.AppID.String(), "-", ""), string(api.TriggerKindNATS), "stored", true,
+				[]byte(`{}`), "", 10, 1000, 5, 1<<20, "commit", api.MustLimitsFor(api.PlanScale))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := f.store.InsertTriggerRecord(ctx, f.trigger.ID.String(), "big", []byte(`{}`), nil, []byte(metadata))
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := f.store.ClaimTriggerRecordsByItems(ctx, f.trigger.ID.String(), []string{"big"})
+			if err != nil || len(claimed) != 1 {
+				t.Fatalf("claim = %+v, %v", claimed, err)
+			}
+			if err := f.store.RetryClaimedTriggerRecord(ctx, id, claimed[0].ClaimGeneration, "stopped", time.Now().Add(-10*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			f.dispatch(t)
+			if got := f.dispatched(); len(got) != 0 {
+				t.Errorf("the app was sent %v", got)
+			}
+			rows, err := f.store.ListTriggerRecordsForTrigger(ctx, f.trigger.ID.String(), 10)
+			if err != nil || len(rows) != 1 || rows[0].State != "dead_letter" {
+				t.Fatalf("records = %+v, %v, want one dead letter", rows, err)
+			}
+		})
+	}
+}
+
 // adr: 20261231100000 — after a downgrade a broker trigger the plan no longer
 // includes kept consuming. It is not polled, and its health says why.
 func TestBrokerTriggerOffPlanIsNotPolled(t *testing.T) {

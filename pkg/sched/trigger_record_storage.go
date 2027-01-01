@@ -31,6 +31,8 @@ const (
 	// payloadMissingKey marks a dead-lettered record whose broker dropped it
 	// before Gregale could store it.
 	payloadMissingKey = "payload_missing"
+	// payloadOmittedKey holds the size of a payload too large to keep.
+	payloadOmittedKey = "payload_omitted_bytes"
 	recordKeyKey      = "key"
 	recordKeyB64Key   = "key_base64"
 	recordSubjectKey  = "subject"
@@ -206,11 +208,39 @@ func (l *Loop) settleMissingTriggerRecords(ctx context.Context, store storeLike,
 		}
 	}
 	if len(lost) > 0 {
-		l.deadLetterTriggerRecords(ctx, store, t, poller, lost, triggerReasonPoisonRecord,
-			`{"error":"the broker removed this record before it was delivered"}`)
+		l.deadLetterTriggerRecords(ctx, store, t, poller, lost, triggerReasonPoisonRecord, recordRemovedDetail)
 	}
 	return present
 }
+
+// settleStoredWithoutPayload takes the stored records that were kept without
+// their payload out of a replay and dead-letters them. They were on their way
+// there when the scheduler stopped; the app would have been sent "{}".
+func (l *Loop) settleStoredWithoutPayload(ctx context.Context, store storeLike, t sqlc.Trigger, poller triggerSource, stored []SourceRecord) []SourceRecord {
+	whole := stored[:0:0]
+	var omitted, missing []SourceRecord
+	for _, rec := range stored {
+		switch {
+		case rec.Metadata[payloadOmittedKey] != nil:
+			omitted = append(omitted, rec)
+		case rec.Metadata[payloadMissingKey] != nil:
+			missing = append(missing, rec)
+		default:
+			whole = append(whole, rec)
+		}
+	}
+	if len(omitted) > 0 {
+		l.deadLetterTriggerRecords(ctx, store, t, poller, omitted, triggerReasonPayloadTooLarge,
+			fmt.Sprintf(`{"payload_max_bytes":%d}`, t.PayloadMaxBytes))
+	}
+	if len(missing) > 0 {
+		l.deadLetterTriggerRecords(ctx, store, t, poller, missing, triggerReasonPoisonRecord, recordRemovedDetail)
+	}
+	return whole
+}
+
+// recordRemovedDetail is the dead letter detail of a record lost at its broker.
+const recordRemovedDetail = `{"error":"the broker removed this record before it was delivered"}`
 
 // missingRecordsFromStorage reports which of items have a record, and has the
 // unfinished ones delivered from storage.

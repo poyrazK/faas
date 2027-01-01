@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"context"
 	"net"
 	"time"
 
@@ -61,4 +62,23 @@ func (l *Loop) RescueOverdueTriggerRecordsNow() {
 	l.triggerPollersMu.Lock()
 	defer l.triggerPollersMu.Unlock()
 	clear(l.triggerRescues)
+}
+
+// NATSUnsettled is how many messages src has read that are not settled.
+func NATSUnsettled(src TriggerSource) int {
+	n := src.(*pooledNATSPoller).triggerSource.(*natsPoller)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.open)
+}
+
+// NATSResumeSequence is where a consumer last seen at next is created again.
+func NATSResumeSequence(ctx context.Context, rawURL, stream string, next uint64) (uint64, error) {
+	broker, err := newNATSBrokerWithDialer(rawURL, &net.Dialer{Timeout: 5 * time.Second})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = broker.Close() }()
+	broker.setPosition(stream, "faas", natsPosition{next: next, at: time.Now()})
+	return natsResumeSequence(ctx, broker, natsConfig{Stream: stream, Durable: "faas"})
 }

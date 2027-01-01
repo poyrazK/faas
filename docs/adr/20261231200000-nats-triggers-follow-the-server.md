@@ -37,15 +37,23 @@ ones. These did not work:
 2. **The progress signal passes through the wrapper.**
 3. **A lost connection fails the poll,** with the connection's error.
 4. **A deleted consumer goes on where it was.** The scheduler remembers the first
-   message not settled while it runs. It starts from the beginning of the stream
-   when it does not know the position, or when the stream was created again.
+   message not settled while it runs, counting those an earlier poller left
+   unsettled at the server. It starts from the beginning of the stream when it
+   does not know the position, or when the stream was created again. If it cannot
+   look the stream up it tries again later.
 5. **An existing durable consumer keeps its settings,** except the subject, the
    ack wait, the delivery limit and the inactivity limit. A consumer that an old
    release created as ephemeral is replaced at its position, since the server
-   removes it when idle even after it is made durable.
+   removes it when idle even after it is made durable. One whose ack policy is not
+   `explicit` is refused: `all` settles messages that are not stored yet, `none`
+   forgets a message as it is sent.
 6. **The subject is delivered** as `X-Gregale-Record-Subject`.
 7. **Messages read before an error are delivered.** The next poll reports it.
-8. **The tests embed the official NATS server,** so CI runs a real one.
+8. **A NATS user that may not look up consumers or streams keeps working** the way
+   it did before: the consumer is created or updated without a lookup.
+9. **A record stored without its payload is never delivered.** If the scheduler
+   stopped before such a record was dead-lettered, the replay dead-letters it.
+10. **The tests embed the official NATS server,** so CI runs a real one.
 
 ## Consequences
 

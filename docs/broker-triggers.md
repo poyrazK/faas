@@ -104,12 +104,19 @@ is not retried this way.
 
 You can create the `durable` consumer yourself, for example to start with new
 messages only. The trigger keeps its settings, except the subject filter, the ack
-wait (30 seconds), the delivery limit (none) and the inactivity limit (none).
+wait (30 seconds), the delivery limit (none) and the inactivity limit (none). Its
+ack policy must be `explicit`: with any other one messages could be lost, so the
+trigger refuses it and its health says why.
 
 If the consumer is deleted, the trigger creates it again and goes on after the
 last message it handled. If the stream was created again too, or the consumer was
 deleted while Gregale's scheduler was restarting, it reads the stream from the
 start.
+
+If you restrict the trigger's NATS user, let it publish to
+`$JS.API.CONSUMER.INFO.<stream>.<durable>` and `$JS.API.STREAM.INFO.<stream>`.
+Without them the trigger still works, but it cannot use a consumer you created
+with another start, show its backlog, or go on where a deleted consumer was.
 
 ## Filters
 

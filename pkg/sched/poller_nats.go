@@ -180,6 +180,11 @@ type natsPoller struct {
 	// open holds the stream sequences not settled yet, last the highest read.
 	open map[string]uint64
 	last uint64
+	// floor is the sequence up to which the server has all settled, as last
+	// seen; handedOut is the highest it had handed out to an earlier poller
+	// with messages still unsettled.
+	floor     uint64
+	handedOut uint64
 }
 
 // natsMsg is the minimal interface we need from a JetStream
@@ -296,7 +301,7 @@ func newNATSPoller(broker *natsBroker, t sqlc.Trigger) (triggerSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &natsPoller{
+	n := &natsPoller{
 		broker:   broker,
 		consumer: consumer,
 		stream:   cfg.Stream,
@@ -304,8 +309,9 @@ func newNATSPoller(broker *natsBroker, t sqlc.Trigger) (triggerSource, error) {
 		durable:  cfg.Durable,
 		batchMax: 100,
 		inFlight: map[string]natsMsg{},
-		last:     consumer.CachedInfo().AckFloor.Stream,
-	}, nil
+	}
+	n.startAtLocked(consumer.CachedInfo())
+	return n, nil
 }
 
 // natsConsumerConfig is the durable consumer a NATS trigger reads. It
@@ -607,6 +613,9 @@ func (n *natsPoller) BrokerStats(ctx context.Context, _ sqlc.Trigger) BrokerStat
 	if err != nil {
 		return BrokerStats{Available: false}
 	}
+	n.mu.Lock()
+	n.settledToLocked(info.AckFloor.Stream)
+	n.mu.Unlock()
 	return BrokerStats{
 		Lag:       int64(info.NumPending),
 		Depth:     int64(info.NumPending + uint64(info.NumAckPending)),

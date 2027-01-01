@@ -579,6 +579,9 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 	}
 
 	res.Records = l.settleMissingTriggerRecords(ctx, store, t, poller, res.Records)
+	if storedReplay {
+		res.Records = l.settleStoredWithoutPayload(ctx, store, t, poller, res.Records)
+	}
 
 	// 3. Batch close: batch_size_max / payload_max_bytes. A broker record
 	// left out goes back for the next batch; one larger than the payload cap
