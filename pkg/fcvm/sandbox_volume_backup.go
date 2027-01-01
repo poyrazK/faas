@@ -70,6 +70,8 @@ type PendingVolumeBackup struct {
 	// backup: a fork's version belongs to its forks and is deleted with
 	// them, and the volume still needs a version of its own.
 	Aside bool
+	// takenBefore is the volume's taken mark before this backup's.
+	takenBefore string
 }
 
 // lockVolume serializes uploads, restores and removals of one volume.
@@ -104,6 +106,17 @@ func (v *SandboxVolumes) PrepareBackup(accountID, sandboxID, id string) (*Pendin
 	}
 	// Best effort: without the mark a resume here restores the backup from
 	// the store once it is uploaded, as before.
+	before := v.markTaken(path, id)
+	return &PendingVolumeBackup{v: v, AccountID: accountID, SandboxID: sandboxID, ID: id, TakenAt: taken, volume: path, clone: clone,
+		takenBefore: before}, nil
+}
+
+// markTaken makes id the newest backup this node cloned the volume at path
+// for, and returns the one before.
+func (v *SandboxVolumes) markTaken(path, id string) (before string) {
+	v.marking.Lock()
+	defer v.marking.Unlock()
+	before = takenMark(path)
 	mark, stale := path+volumeBackupTakenSuffix, path+volumeLoadingTakenSuffix
 	if volumeLoading(path) {
 		mark, stale = stale, mark
@@ -111,7 +124,43 @@ func (v *SandboxVolumes) PrepareBackup(accountID, sandboxID, id string) (*Pendin
 	if os.WriteFile(mark+".tmp", []byte(id), 0o600) == nil && os.Rename(mark+".tmp", mark) == nil {
 		_ = os.Remove(stale)
 	}
-	return &PendingVolumeBackup{v: v, AccountID: accountID, SandboxID: sandboxID, ID: id, TakenAt: taken, volume: path, clone: clone}, nil
+	return before
+}
+
+// takenMark is the newest backup this node cloned the volume at path for.
+func takenMark(path string) string {
+	suffixes := []string{volumeBackupTakenSuffix, volumeLoadingTakenSuffix}
+	if volumeLoading(path) {
+		slices.Reverse(suffixes)
+	}
+	for _, suffix := range suffixes {
+		if raw, err := os.ReadFile(path + suffix); err == nil { //nolint:forbidigo // a node-owned file beside the volume.
+			return string(raw)
+		}
+	}
+	return ""
+}
+
+// unmark puts back the taken mark from before a backup that nobody will ask
+// the volume for by its ID; a later backup's mark stays. With the mark left,
+// the volume would read as holding what no stored backup does (backedUpWhole).
+func (p *PendingVolumeBackup) unmark() {
+	p.v.marking.Lock()
+	defer p.v.marking.Unlock()
+	if takenMark(p.volume) != p.ID {
+		return
+	}
+	for _, suffix := range []string{volumeBackupTakenSuffix, volumeLoadingTakenSuffix} {
+		mark := p.volume + suffix
+		if raw, err := os.ReadFile(mark); err != nil || string(raw) != p.ID { //nolint:forbidigo // a node-owned file beside the volume.
+			continue
+		}
+		if p.takenBefore == "" {
+			_ = os.Remove(mark)
+		} else if os.WriteFile(mark+".tmp", []byte(p.takenBefore), 0o600) == nil {
+			_ = os.Rename(mark+".tmp", mark)
+		}
+	}
 }
 
 // cloneVolume clones the volume at path for backup id. A volume still
@@ -164,8 +213,12 @@ func (p *PendingVolumeBackup) Upload(ctx context.Context, store storage.StorageB
 	return SandboxVolumeBackup{Manifest: m, Stats: st, Incremental: prev != nil && changed != nil}, nil
 }
 
-// Discard removes the pending clone.
+// Discard removes the pending clone. The volume stays marked as backup ID,
+// which a paused session may ask for.
 func (p *PendingVolumeBackup) Discard() {
+	if p.Aside {
+		p.unmark()
+	}
 	_ = os.Remove(p.clone)
 	_ = os.Remove(p.volume + volumeLoadingPartialInfix + p.ID)
 }
@@ -179,6 +232,7 @@ func (v *SandboxVolumes) Backup(ctx context.Context, store storage.StorageBacken
 	b, err := p.Upload(ctx, store)
 	if err != nil {
 		p.Discard()
+		p.unmark()
 	}
 	return b, err
 }
@@ -198,12 +252,14 @@ func (v *SandboxVolumes) BackupChanged(ctx context.Context, store storage.Storag
 	if prev != nil && changed != nil && len(changed) == 0 && time.Since(manifestKeptAt(p.volume)) < unchangedMax {
 		if info, err := os.Stat(p.clone); err == nil && info.Size() == prev.SizeBytes {
 			p.Discard()
+			p.unmark()
 			return SandboxVolumeBackup{Manifest: *prev, Incremental: true, Unchanged: true}, nil
 		}
 	}
 	b, err := p.Upload(ctx, store)
 	if err != nil {
 		p.Discard()
+		p.unmark()
 	}
 	return b, err
 }

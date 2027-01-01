@@ -14,7 +14,8 @@ import (
 // Prod hunt 2026-11-28: a stopping outboundd waited 25 s and exited under AI
 // calls that may run 30 minutes; their leases expired unsettled and their
 // spend never reached the caps. DrainAICalls ends the calls still running
-// before the grace ends, and each settles at its reservation.
+// before the grace ends, and each settles at the answer it received
+// (ADR-20261231150000).
 func TestDrainAICallsSettlesCallsStillRunning(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -78,8 +79,8 @@ func TestDrainAICallsSettlesCallsStillRunning(t *testing.T) {
 		t.Fatalf("drain returned after %s with %d calls in flight", time.Since(started), handler.aiDrain.inflight.Load())
 	}
 	totals := waitForAIUsage(t, backend, func(totals AIUsageTotals) bool { return totals.UsageUnknownRequests == 1 })
-	if totals.OutputTokens < 100 {
-		t.Fatalf("a call cut at shutdown settled at %+v; want its reservation", totals)
+	if totals.OutputTokens != 1 || totals.InputTokens == 0 {
+		t.Fatalf("a call cut at shutdown settled at %+v; want its one token", totals)
 	}
 	<-streamed
 }

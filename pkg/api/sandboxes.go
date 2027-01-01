@@ -550,6 +550,9 @@ type CreateSandboxRequest struct {
 	// Private lets the session call the account's internal apps by name and
 	// join a group of sessions that reach each other (ADR-20261223130000 §1).
 	Private *SandboxPrivate `json:"private,omitempty"`
+	// MCP lets the session call tools of the account's own MCP servers at
+	// SandboxMCPURL, without their credentials (ADR-20261231093237).
+	MCP *SandboxMCP `json:"mcp,omitempty"`
 	// RegistryCredentials brokers a project's stored private-registry
 	// credentials to the session's Docker Engine (ADR-20261207161113 §12):
 	// docker pull authenticates with placeholders the egress proxy swaps.
@@ -563,6 +566,9 @@ type SandboxImageSource struct {
 	Image        string
 	Pull         string
 	RegistryAuth *ImageRunRegistryAuth
+	// PublicOnly refuses an image the account cached with a registry
+	// credential: an agent named it, and supplies none.
+	PublicOnly bool
 }
 
 // SandboxPresetTemplate is the preset recorded for a session booted from a
@@ -1445,6 +1451,9 @@ type Sandbox struct {
 	// Private is what the session may reach privately (ADR-20261223130000
 	// §1). Lists leave it out.
 	Private *SandboxPrivate `json:"private,omitempty"`
+	// MCP is what the session may call at its URL, for a session created
+	// with mcp (ADR-20261231093237). Lists leave it out.
+	MCP *SandboxMCP `json:"mcp,omitempty"`
 	// Record says the browser session is recorded (ADR-20261201081510 §2),
 	// and MaxActions is its own action cap (ADR-20261203195815 §4), absent
 	// for the plan's.

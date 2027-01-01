@@ -634,6 +634,7 @@ sql:
       - "pkg/state/release_freeze_queries.sql"
       - "pkg/state/release_gate_queries.sql"
       - "pkg/state/release_notes_queries.sql"
+      - "pkg/state/visual_check_queries.sql"
       - "pkg/state/release_notes_delivery_queries.sql"
       - "pkg/state/migration_check_queries.sql"
       - "pkg/state/old_tab_queries.sql"

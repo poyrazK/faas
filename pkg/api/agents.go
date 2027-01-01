@@ -71,6 +71,9 @@ const (
 	// CodeAgentRunCheckpointsUnavailable: runs cannot take checkpoints or go
 	// back to a step on this platform yet.
 	CodeAgentRunCheckpointsUnavailable = "agent_run_checkpoints_unavailable"
+	// CodeAgentEnvironmentsUnavailable: a preset cannot run in the agent's own
+	// image yet (ADR-20261231150500).
+	CodeAgentEnvironmentsUnavailable = "agent_environments_unavailable"
 	// CodeAgentRunContentNotFound: the event has no recorded content, or it
 	// has expired.
 	CodeAgentRunContentNotFound = "agent_run_content_not_found"
@@ -1125,6 +1128,20 @@ func ErrAgentSandboxCap(limit string, max, observed int) *Problem {
 		fmt.Sprintf("%s may hold %d open sandboxes (%s); this request needs %d. Close one first, or a person raises the cap with gregale mcp connection limits.", who, max, limit, observed)).
 		WithLimit(int64(max), int64(observed)).
 		WithDocs(AgentGuardrailsDocsURL)
+}
+
+// ErrSandboxCreateRate refuses new sandbox sessions past the account's pace
+// (SandboxCreatesPerMinute): a 429 that clears by itself.
+func ErrSandboxCreateRate(plan Plan, perMinute int, retryAfter time.Duration) *Problem {
+	secs := int64((retryAfter + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return NewProblem(http.StatusTooManyRequests, CodeAgentLimit, "Sandbox limit reached",
+		fmt.Sprintf("The %s plan starts %d new sandbox sessions a minute; retry after %d s (limit SandboxCreatesPerMinute). Open sessions are not affected.", plan, perMinute, secs)).
+		WithLimit(int64(perMinute), int64(perMinute)+1).
+		WithHeader("Retry-After", strconv.FormatInt(secs, 10)).
+		WithDocs(docsBase + "/plans")
 }
 
 // ErrAgentWriteRateLimited refuses an agent connection's write beyond its

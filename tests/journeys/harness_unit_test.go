@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -395,6 +396,25 @@ func TestHarnessProblemCode(t *testing.T) {
 	} {
 		if got := (cliResult{stderr: []byte(stderr)}).problemCode(); got != want {
 			t.Errorf("problemCode(%q) = %q, want %q", stderr, got, want)
+		}
+	}
+}
+
+func TestHarnessCLIHomeIsTheOneTheCLIGets(t *testing.T) {
+	t.Setenv("HOME", "/home/operator")
+	for name, tc := range map[string]struct {
+		login       bool
+		token, want string
+	}{
+		"own login":              {true, "", "/home/operator"},
+		"token":                  {false, "fp_x", "/tmp/journey-home"},
+		"own login, other token": {true, "fp_x", "/tmp/journey-home"},
+		"signed out":             {false, "", "/tmp/journey-home"},
+	} {
+		tg := &target{useLogin: tc.login, home: "/tmp/journey-home"}
+		home, err := tg.cliHome(tc.token)
+		if env := tg.cliEnv(tc.token); err != nil || home != tc.want || !slices.Contains(env, "HOME="+home) {
+			t.Errorf("%s: home %q, %v; want %q, as in the CLI's environment", name, home, err, tc.want)
 		}
 	}
 }
