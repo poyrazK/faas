@@ -401,7 +401,7 @@ func TestVMMRouter_RefreshDropsCacheAndReloadsTargets(t *testing.T) {
 
 	// Cache slot is empty; targets map carries the new URL.
 	if got := r.Client("node-a"); got != nil {
-		t.Errorf("after Refresh: cache[ node-a ] = %v, want nil (drop is unconditional)", got)
+		t.Errorf("after Refresh: cache[ node-a ] = %v, want nil (the target changed)", got)
 	}
 
 	// Next CreateColdBoot dials against the fresh URL.
@@ -413,6 +413,31 @@ func TestVMMRouter_RefreshDropsCacheAndReloadsTargets(t *testing.T) {
 	}
 	if _, ok := targets["unix:///run/faas/new.sock"]; !ok {
 		t.Error("expected a fresh fake for the new target_url")
+	}
+}
+
+// A node row also changes when the node reports CPU pressure, every 15 s. The
+// dialed client must survive that: closing it ends the agent runs and sandbox
+// sessions streaming on it.
+func TestVMMRouter_RefreshOfUnchangedTargetKeepsClient(t *testing.T) {
+	targets := map[string]*fakeRouterVMM{}
+	var dials atomic.Int32
+	var mu sync.Mutex
+	r := NewVMMRouter([]ComputeNodeInfo{{ID: "node-a", Name: "a.faas", TargetURL: "unix:///run/faas/a.sock"}},
+		trackingDial(&targets, &dials, &mu), nil)
+	if _, err := r.CreateColdBoot(context.Background(), "node-a", "i-pre", AppSpec{}); err != nil {
+		t.Fatalf("pre-dial CreateColdBoot: %v", err)
+	}
+	dialed := r.Client("node-a")
+	r.RefreshNode("node-a", "unix:///run/faas/a.sock", "a.faas")
+	r.Refresh("node-a", "unix:///run/faas/a.sock")
+	if got := r.Client("node-a"); got == nil || got != dialed {
+		t.Errorf("client after an unchanged refresh = %v, want the dialed one", got)
+	}
+	// Another name moves the identity the dial requires of vmmd.
+	r.RefreshNode("node-a", "unix:///run/faas/a.sock", "b.faas")
+	if got := r.Client("node-a"); got != nil {
+		t.Errorf("client after the node's name changed = %v, want none", got)
 	}
 }
 

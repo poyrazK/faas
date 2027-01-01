@@ -433,10 +433,17 @@ func (r *VMMRouter) Client(nodeID string) VMM {
 	return r.cache[nodeID]
 }
 
-// Refresh (Tier A3) drops the dialed client for nodeID and updates
-// the in-memory target_url from the live compute_nodes row. Called
-// by the router_watcher on every compute_node_changed pg_notify
-// payload; the next resolveFor lazy-dials against the fresh URL.
+// Refresh (Tier A3) updates the in-memory target_url from the live
+// compute_nodes row and, when the target or the node's name changed,
+// drops the dialed client; the next resolveFor lazy-dials against the
+// fresh URL. Called by the router_watcher on every compute_node_changed
+// pg_notify payload.
+//
+// Most of those payloads change neither: a node under CPU pressure writes
+// cpu_pressure_until every 15 s. Its client stays. Dropping it closed the
+// connection routerCloseGrace later and ended every agent run and sandbox
+// session still streaming on it, so none outlived about five minutes on a
+// busy node. gRPC reconnects a broken connection by itself.
 //
 // targetURL is the canonical compute_nodes.target_url at notify
 // time. Pass an empty string when the row is no longer in the
@@ -445,10 +452,8 @@ func (r *VMMRouter) Client(nodeID string) VMM {
 //
 // Concurrent resolves in flight when Refresh lands keep the client
 // they already hold (Close is a best-effort tear-down; the caller
-// will see the new URL on the next RPC and re-dial anyway). The
-// cache eviction is unconditional on entry — even a Refresh that
-// later errors out leaves an empty cache slot, so a transient PG
-// blip cannot prolong the use of a stale dialed client.
+// will see the new URL on the next RPC and re-dial anyway).
+
 // routerCloseGrace is how long an evicted vmmd client stays open before
 // Refresh closes it, so an RPC already in flight can finish.
 //
@@ -498,6 +503,9 @@ func (r *VMMRouter) Refresh(nodeID, targetURL string) {
 func (r *VMMRouter) RefreshNode(nodeID, targetURL, name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if target, known := r.targets[nodeID]; known && target == targetURL && r.names[nodeID] == name {
+		return
+	}
 	r.names[nodeID] = name
 	if cli, ok := r.cache[nodeID]; ok && cli != nil {
 		delete(r.cache, nodeID)
