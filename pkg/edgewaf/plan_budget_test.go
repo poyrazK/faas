@@ -86,3 +86,16 @@ func TestDecodeUsesPlanBudget(t *testing.T) {
 		t.Errorf("check after the burst was spent = %+v, want skipped for budget", res)
 	}
 }
+
+// A Free app's in-path budget recovers within one burst's refill, however
+// costly the work was: until then its block rule lets requests through.
+func TestInlineDebtIsOneBurst(t *testing.T) {
+	i, clock := newClockedInspector(&recordingObserver{})
+	_, charge := i.AdmitInlineDecode("app", api.PlanFree)
+	charge(10 * time.Second)
+	l := api.EdgeWAFLimitsFor(api.PlanFree)
+	clock.advance(time.Duration(l.InlineMsBurst/l.InlineMsPerSecond)*time.Second + 100*time.Millisecond)
+	if !i.admitInline("app", api.PlanFree, 1) {
+		t.Error("in-path checks still skipped after one burst's refill")
+	}
+}

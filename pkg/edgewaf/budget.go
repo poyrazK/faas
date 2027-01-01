@@ -46,12 +46,14 @@ var (
 )
 
 // planRates are an app's in-path and off-path budgets on its plan (ADR-831
-// amendment 31). A small budget keeps the full one's debt: one 64 KiB body can
-// cost a second, and forgiving all but a small burst of it would let a few
-// Free apps with large bodies hold the workers.
+// amendment 31). A small off-path budget keeps the full one's debt: one 64 KiB
+// body can cost a second, and forgiving all but a small burst of it would let
+// a few Free apps with large bodies hold the workers. In-path checks score 2
+// KiB at most, and while their budget is in debt a block rule lets requests
+// through, so their debt stays one burst of the plan's.
 func planRates(plan api.Plan) (inline, sampled budgetRate) {
 	l := api.EdgeWAFLimitsFor(plan)
-	return budgetRate{perSecond: float64(l.InlineMsPerSecond), burst: float64(l.InlineMsBurst), debt: inlineRate.burst},
+	return budgetRate{perSecond: float64(l.InlineMsPerSecond), burst: float64(l.InlineMsBurst)},
 		budgetRate{perSecond: float64(l.SampledMsPerSecond), burst: float64(l.SampledMsBurst), debt: sampleRate.burst}
 }
 

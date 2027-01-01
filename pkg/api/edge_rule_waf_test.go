@@ -126,11 +126,14 @@ func TestEdgeWAFPlanLimits(t *testing.T) {
 		if prob := a.Validate(); prob != nil {
 			t.Fatal(prob)
 		}
-		if got := a.ValidateForPlan(plan) == nil; got != allowed {
+		if got := a.ValidateForPlan(plan, 0) == nil; got != allowed {
 			t.Errorf("paranoia level 2 on %s allowed = %v, want %v", plan, got, allowed)
 		}
+		if prob := a.ValidateForPlan(plan, 2); prob != nil {
+			t.Errorf("a stored paranoia level 2 on %s refused: %v", plan, prob)
+		}
 		a.ParanoiaLevel = 1
-		if prob := a.ValidateForPlan(plan); prob != nil {
+		if prob := a.ValidateForPlan(plan, 0); prob != nil {
 			t.Errorf("paranoia level 1 on %s refused: %v", plan, prob)
 		}
 	}

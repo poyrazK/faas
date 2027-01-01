@@ -2054,10 +2054,13 @@ its load test).
 
 - The budgets live in `Limits.EdgeWAF`. The gateway applies the app's current
   plan to each check, so an upgrade or downgrade needs no rule change. A
-  level 2 rule kept through a downgrade runs at level 1.
-- A small budget keeps the full budget's debt. One 64 KiB body can cost a
+  level 2 rule kept through a downgrade runs at level 1 and keeps its stored
+  level on updates, so its exclusions stay editable.
+- A small sampled budget keeps the full budget's debt. One 64 KiB body can cost a
   second of worker time; with a debt of one Free burst most of that would be
-  forgiven, and a few Free apps with large bodies could hold both workers.
+  forgiven, and a few Free apps with large bodies could hold both workers. In-path debt
+  stays one burst of the plan: those checks are bounded to 2 KiB, and while in
+  debt a `block` rule lets requests through (10 s at most on Free).
 - Rules stay opt-in, and no plan gets one by default. The offer to switch to
   `block` reads seven days of detections on every plan that gets suggestions,
   though Hobby can list only three.
@@ -2096,5 +2099,6 @@ release and the gateways', an N-1 gateway gives a new Free or Hobby rule the
 full budget; rolling the gateways back brings that back for as long as it
 lasts.
 Tests: `TestPlanBudgets`, `TestSmallPlanPaysForCostlyCheck`,
-`TestDecodeUsesPlanBudget` (pkg/edgewaf), `TestEdgeWAFPlanLimits` (pkg/api),
-`TestWAFSamplePlan` (pkg/gateway).
+`TestDecodeUsesPlanBudget`, `TestInlineDebtIsOneBurst` (pkg/edgewaf), `TestEdgeWAFPlanLimits` (pkg/api),
+`TestWAFSamplePlan` (pkg/gateway),
+`TestEdgeWAFLevelTwoRuleAfterDowngrade` (pkg/apid/apidserver).
