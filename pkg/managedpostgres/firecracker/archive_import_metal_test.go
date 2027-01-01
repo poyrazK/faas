@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -20,10 +19,7 @@ import (
 )
 
 func TestMetalRestorePortableVectorArchive(t *testing.T) {
-	workdir, base := os.Getenv("FAAS_DBVM_WORKDIR"), os.Getenv("FAAS_DBVM_VECTOR_BASE")
-	if workdir == "" || base == "" {
-		t.Skip("set FAAS_DBVM_WORKDIR and FAAS_DBVM_VECTOR_BASE to a PostgreSQL 16 base with managed pgvector")
-	}
+	workdir, base := metalVectorBase(t)
 	stack := newMetalStackWith(t, workdir, map[int]string{vectorSourceMajor: base})
 	p, connect := stack.p, connectThroughProxy(stack.proxyAddr)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)

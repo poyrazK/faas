@@ -85,9 +85,9 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 		vars["vmmd_prepared_networks"] != want {
 		t.Errorf("vmmd_prepared_networks = %v, want %d while sessions share the pool", vars["vmmd_prepared_networks"], want)
 	}
-	// Amendment 6: one canary node until the owner adds the next.
-	if nodes, _ := vars["vmmd_sandbox_core_scheduling_nodes"].([]any); len(nodes) != 1 || nodes[0] != "bhs-3.faas" {
-		t.Errorf("vmmd_sandbox_core_scheduling_nodes = %v, want only bhs-3.faas", vars["vmmd_sandbox_core_scheduling_nodes"])
+	// Amendment 6: on per node, by the owner's word.
+	if nodes, _ := vars["vmmd_sandbox_core_scheduling_nodes"].([]any); len(nodes) != 2 || nodes[0] != "bhs-2.faas" || nodes[1] != "bhs-3.faas" {
+		t.Errorf("vmmd_sandbox_core_scheduling_nodes = %v, want bhs-2.faas and bhs-3.faas", vars["vmmd_sandbox_core_scheduling_nodes"])
 	}
 	wantCanary := "{{ (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_sandbox_core_scheduling_nodes }}"
 	if vars["vmmd_sandbox_core_scheduling"] != wantCanary {

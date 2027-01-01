@@ -104,6 +104,7 @@ func scheddServerVerifier(nodeVerifier wire.NodeVerifier) wire.NodeVerifier {
 	serviceVerifier := wire.NewInmemNodeVerifier()
 	serviceVerifier.Set([]string{
 		"agentd.faas", // ADR-20261027090013: agent runs and sandbox sessions (pkg/pki FeatureAgentd)
+		"apid.faas",   // ADR-1027: provisions databases when schedd listens on TCP
 		"gatewayd.faas",
 		"meterd.faas",
 		"pgproxyd.faas", // ADR-1027: wakes databases, records activity
@@ -812,6 +813,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	// Workloads reach this installation's API through GREGALE_API_URL:
 	// FAAS_PUBLIC_API_URL, else api.<platform domain> (ADR-20261026100000).
+	if pool != nil {
+		volumes := agentstore.New(pool)
+		engine.WithDeploymentVolumes(volumes).WithJobVolumes(volumes)
+	}
 	engine.WithPublicAPIURL(hostidentity.PublicAPIURL(os.Getenv("FAAS_PUBLIC_API_URL"), os.Getenv))
 	engine.WithWorkloadS3(os.Getenv("FAAS_PUBLIC_S3_ENDPOINT"), os.Getenv("FAAS_PUBLIC_S3_REGION"))
 	if leaseGuard != nil {

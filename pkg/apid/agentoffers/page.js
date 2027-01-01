@@ -140,6 +140,11 @@
     return run.charge.amount_millicents ? money(run.charge.amount_millicents) : "No charge";
   }
 
+  const checkText = { passed: "The result passed the seller's checks", failed: "The result did not pass the seller's checks",
+    unavailable: "The result could not be checked" };
+  const disputeText = { open: "You disputed this charge. It stays on your bill until the seller answers.",
+    accepted: "The seller accepted your dispute. The run costs you nothing.", rejected: "The seller did not accept your dispute." };
+
   // --- the start form ---------------------------------------------------
 
   // field builds one input for a property of the agent's input_schema. read
@@ -556,7 +561,7 @@
   // --- webhook ----------------------------------------------------------
 
   const webhookEvents = [["platform_tenant.agent_run.finished", "A run finished"], ["platform_tenant.agent_schedule.paused", "A schedule was paused"],
-    ["platform_tenant.agent_limit.reached", "You reached a limit"]];
+    ["platform_tenant.agent_limit.reached", "You reached a limit"], ["platform_tenant.agent_charge.dispute_decided", "The seller answered a dispute"]];
 
   async function loadWebhook() {
     const view = shown;
@@ -606,9 +611,16 @@
   // --- home -------------------------------------------------------------
 
   function priceLines(pricing) {
-    if (pricing.model !== "usage") return [money(pricing.price_millicents || 0) + " per successful run"];
+    if (pricing.model !== "usage") {
+      const price = money(pricing.price_millicents || 0) + " per successful run";
+      return pricing.charge_failed_checks ? [price, "A result that fails the seller's checks costs what the run used, never more than that price"] : [price];
+    }
     const most = typeof pricing.max_run_millicents === "number" ? "Priced by use, at most " + money(pricing.max_run_millicents) + " a run" : "Priced by use";
-    return [most, pricing.charge_failed_runs ? "Runs that fail or are cancelled are charged for what they used" : "Only successful runs are charged"];
+    const lines = [most, pricing.charge_failed_runs ? "Runs that fail or are cancelled are charged for what they used" : "Only successful runs are charged"];
+    if (pricing.charge_failed_checks !== pricing.charge_failed_runs) {
+      lines.push(pricing.charge_failed_checks ? "A result that fails the seller's checks is charged too" : "A result that fails the seller's checks is free");
+    }
+    return lines;
   }
 
   // trialEnded: the customer signed up itself, used the agent's free runs and
@@ -815,8 +827,9 @@
     clearTimeout(timer);
     fail("");
     $("events").replaceChildren();
+    $("dispute-reason").value = "";
     $("approvals").replaceChildren();
-    for (const part of ["result-section", "approvals-section", "inputs-section", "rating-section", "cancel"]) $(part).hidden = true;
+    for (const part of ["result-section", "approvals-section", "inputs-section", "rating-section", "dispute-section", "cancel"]) $(part).hidden = true;
     let after = 0;
     let waiting = "";
     let drawn = false;
@@ -871,7 +884,8 @@
       $("run-title").textContent = run.title || run.agent;
       stateBadge($("run-state"), run);
       facts($("run-facts"), [["Requested", when(run.queued_at)], run.started_at && ["Started", when(run.started_at)],
-        run.finished_at && ["Finished", when(run.finished_at)], cost(run) && ["Charge", cost(run)]]);
+        run.finished_at && ["Finished", when(run.finished_at)], cost(run) && ["Charge", cost(run)],
+        checkText[run.outcome_check_status] && ["Checks", checkText[run.outcome_check_status]]]);
       if (run.conversation_id) $("run-facts").append(el("dt", { textContent: "Conversation" }), el("dd", {}, el("a", { href: "#chat=" + run.conversation_id, textContent: "Open" })));
       $("cancel").hidden = finished(run) || !run.started_by_customer || Boolean(run.cancel_requested_at) || !may("run");
       $("cancel").onclick = async () => {
@@ -886,6 +900,29 @@
       $("sent-files").replaceChildren(...(run.files || []).map((f) => el("li", { textContent: f.name + " (" + f.size.toLocaleString() + " bytes)" })));
       $("inputs-section").hidden = !run.inputs;
       if (run.can_rate && !rated) drawRating(run.rating);
+      drawDispute(run.charge || {});
+    }
+
+    // Redrawing leaves what is being typed alone.
+    function drawDispute(charge) {
+      const dispute = charge.dispute;
+      const open = Boolean(charge.can_dispute) && may("run");
+      $("dispute-section").hidden = !dispute && !open;
+      $("dispute-form").hidden = !open;
+      $("dispute-facts").replaceChildren();
+      $("dispute-note").textContent = dispute ? disputeText[dispute.state] : "Tell the seller why this run should cost nothing. You can do this once.";
+      if (dispute) facts($("dispute-facts"), [["You wrote", dispute.reason], dispute.reply && ["The seller replied", dispute.reply]]);
+      $("dispute-form").onsubmit = async (event) => {
+        event.preventDefault();
+        $("dispute-send").disabled = true;
+        const res = await self("POST", runPath(id) + "/dispute", { reason: $("dispute-reason").value.trim() });
+        $("dispute-send").disabled = false;
+        if (view !== shown) return;
+        if (res.ok) {
+          $("dispute-reason").value = "";
+          drawRun(res.data);
+        } else $("dispute-note").textContent = res.error;
+      };
     }
 
     function drawRating(rating) {

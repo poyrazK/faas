@@ -33,7 +33,7 @@ func TestMetalMajorUpgradeThroughService(t *testing.T) {
 		t.Fatal(err)
 	}
 	bases := map[int]string{}
-	for _, major := range []int{14, 17} {
+	for _, major := range []int{15, 17} {
 		path := dbvm.BasePath(filepath.Join(workdir, "major-bases"), major, dbvm.PostgresImages[major], digest)
 		if _, err := os.Stat(path); err != nil {
 			if err := dbvm.BuildBase(ctx, dbvm.PostgresImages[major], guestInit, path); err != nil {
@@ -58,8 +58,8 @@ func TestMetalMajorUpgradeThroughService(t *testing.T) {
 		t.Fatal(err)
 	}
 	account := uuid.NewString()
-	spec14 := devSpec()
-	spec14.PostgresMajor = 14
+	spec15 := devSpec()
+	spec15.PostgresMajor = 15
 	// settle reconciles until the database is ready and done reports true.
 	settle := func(id string, done func(managedpostgres.Database) bool) managedpostgres.Database {
 		t.Helper()
@@ -74,15 +74,15 @@ func TestMetalMajorUpgradeThroughService(t *testing.T) {
 			time.Sleep(200 * time.Millisecond)
 		}
 	}
-	// create makes a PostgreSQL 14 database with a credential and runs sql
+	// create makes a PostgreSQL 15 database with a credential and runs sql
 	// through pgproxy.
 	create := func(name, sql string) (managedpostgres.Database, managedpostgres.CredentialMaterial) {
 		t.Helper()
-		created, err := svc.Create(ctx, managedpostgres.CreateRequest{AccountID: account, Name: name, Spec: spec14})
+		created, err := svc.Create(ctx, managedpostgres.CreateRequest{AccountID: account, Name: name, Spec: spec15})
 		if err != nil {
 			t.Fatal(err)
 		}
-		database := settle(created.ID, func(d managedpostgres.Database) bool { return d.Spec == spec14 })
+		database := settle(created.ID, func(d managedpostgres.Database) bool { return d.Spec == spec15 })
 		t.Cleanup(func() { _ = st.sched.Delete(context.WithoutCancel(ctx), database.ProviderResourceID) })
 		writer, err := st.p.IssueCredentials(ctx, managedpostgres.CredentialRequest{ProviderResourceID: database.ProviderResourceID,
 			IdentityKey: name + "-writer", IdempotencyKey: name + "-writer", Access: managedpostgres.CredentialMigration})
@@ -98,7 +98,7 @@ func TestMetalMajorUpgradeThroughService(t *testing.T) {
 	}
 
 	database, writer := create("orders", "CREATE TABLE notes AS SELECT g AS id, repeat('x', 100) AS body FROM generate_series(1, 5000) g")
-	if v := serverMajor(writer); v != "14" {
+	if v := serverMajor(writer); v != "15" {
 		t.Fatalf("created on %s", v)
 	}
 	request := managedpostgres.UpgradeMajorRequest{AccountID: account, DatabaseID: database.ID, RequestID: uuid.NewString(), PostgresMajor: 17}
@@ -122,7 +122,7 @@ func TestMetalMajorUpgradeThroughService(t *testing.T) {
 	}
 
 	// PostgreSQL refuses a cluster with a reg* column: the upgrade ends
-	// failed for good and the database serves on 14 as before.
+	// failed for good and the database serves on 15 as before.
 	blocked, blockedWriter := create("blocked", "CREATE TABLE blocker (r regprocedure); INSERT INTO blocker VALUES ('now()')")
 	refusedRequest := managedpostgres.UpgradeMajorRequest{AccountID: account, DatabaseID: blocked.ID, RequestID: uuid.NewString(), PostgresMajor: 17}
 	if _, err := svc.UpgradeMajor(ctx, refusedRequest); err != nil {
@@ -136,13 +136,13 @@ func TestMetalMajorUpgradeThroughService(t *testing.T) {
 	if refused.State != managedpostgres.ResizeFailed || refused.ErrorCode != "upgrade_refused" {
 		t.Fatalf("refused upgrade = %+v", refused)
 	}
-	if d, err := svc.Get(ctx, account, blocked.ID); err != nil || d.Spec != spec14 || d.State != managedpostgres.StateReady {
+	if d, err := svc.Get(ctx, account, blocked.ID); err != nil || d.Spec != spec15 || d.State != managedpostgres.StateReady {
 		t.Fatalf("after the refusal the database is %+v, %v", d, err)
 	}
-	if v := serverMajor(blockedWriter); v != "14" {
+	if v := serverMajor(blockedWriter); v != "15" {
 		t.Fatalf("server after the refusal = %s", v)
 	}
-	t.Logf("upgraded a PostgreSQL 14 database to 17 through the managed PostgreSQL service in %v; a refused upgrade ended failed (%s)",
+	t.Logf("upgraded a PostgreSQL 15 database to 17 through the managed PostgreSQL service in %v; a refused upgrade ended failed (%s)",
 		took.Round(time.Millisecond), refused.ErrorCode)
 }
 

@@ -367,7 +367,7 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 	for _, r := range rows {
 		offers = append(offers, &Offer{AgentName: r.AgentName, OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, Version: int(r.AgentVersion),
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
-			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns,
+			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, FailedChecks: failedChecksFrom(r.ChargeFailedChecks),
 			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart,
 			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat,
 			ChatPricing: r.ChatPricing, ChatMessagesMax: int(r.ChatMessagesMax)}})
@@ -434,6 +434,9 @@ type CustomerRun struct {
 	FinishedAt        *time.Time
 	// Charge is nil until the run is charged, minutes after it finishes.
 	Charge *CustomerRunCharge
+	// CheckStatus is passed, failed or unavailable when the version's required
+	// outcome checks ran, else empty.
+	CheckStatus string
 }
 
 // CustomerRunCharge is what a run cost its tenant.
@@ -441,6 +444,16 @@ type CustomerRunCharge struct {
 	AmountMillicents int64
 	Reason           string
 	Waived           bool
+	// Dispute is the tenant's dispute of the charge.
+	Dispute *CustomerRunDispute
+}
+
+// CustomerRunDispute is a tenant's dispute of a charge and the seller's
+// answer.
+type CustomerRunDispute struct {
+	State, Reason, Reply string
+	OpenedAt             time.Time
+	DecidedAt            *time.Time
 }
 
 // Terminal reports whether the run has ended.
@@ -542,7 +555,7 @@ func (s *Store) DecideCustomerApproval(ctx context.Context, accountID, tenantID,
 func customerRunFrom(row sqlc.GetCustomerAgentRunRow) (CustomerRun, error) {
 	run := CustomerRun{ID: row.ID, AgentName: row.AgentName, Title: row.Title, State: row.State, OutcomeCode: row.OutcomeCode.String,
 		CustomerStarted: row.CustomerStarted, CancelRequestedAt: optTime(row.CancelRequestedAt), QueuedAt: row.QueuedAt.Time,
-		StartedAt: optTime(row.StartedAt), FinishedAt: optTime(row.FinishedAt), ConversationID: row.ConversationID}
+		StartedAt: optTime(row.StartedAt), FinishedAt: optTime(row.FinishedAt), ConversationID: row.ConversationID, CheckStatus: row.CheckStatus}
 	if row.CustomerStarted {
 		var err error
 		if run.Files, err = sentFiles(row.Files); err != nil {
@@ -556,6 +569,10 @@ func customerRunFrom(row sqlc.GetCustomerAgentRunRow) (CustomerRun, error) {
 	}
 	if row.ChargeReason.Valid {
 		run.Charge = &CustomerRunCharge{AmountMillicents: row.ChargeMillicents.Int64, Reason: row.ChargeReason.String, Waived: row.ChargeWaived}
+		if row.DisputeState != "" {
+			run.Charge.Dispute = &CustomerRunDispute{State: row.DisputeState, Reason: row.DisputeReason, Reply: row.DisputeReply,
+				OpenedAt: row.DisputedAt.Time, DecidedAt: optTime(row.DisputeDecidedAt)}
+		}
 	}
 	return run, nil
 }

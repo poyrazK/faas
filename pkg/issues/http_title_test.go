@@ -22,6 +22,8 @@ func TestNormalize_HTTPIssueTitle(t *testing.T) {
 		{"generic 5xx", api.IssueEvent{ExceptionType: "unhandled", Message: "/", Route: "/", HTTPStatus: 500}, "HTTP 500 Internal Server Error on /"},
 		{"route template over path", api.IssueEvent{ExceptionType: "unhandled", Message: "/cart/42", Route: "/cart/{id}", HTTPStatus: 502}, "HTTP 502 Bad Gateway on /cart/{id}"},
 		{"client error", api.IssueEvent{ExceptionType: "client_error", Message: "/missing", HTTPStatus: 404}, "HTTP 404 Not Found on /missing"},
+		{"timeout across routes", api.IssueEvent{ExceptionType: api.IssueUpstreamErrorClass, Message: "/", HTTPStatus: 504, GroupingStrategy: HTTPStatusStrategy},
+			"HTTP 504 Gateway Timeout (the app, or a service it calls, did not answer in time)"},
 		{"specific class kept", api.IssueEvent{ExceptionType: "wake_failed", Route: "/", HTTPStatus: 503}, "HTTP 503 Service Unavailable on / (wake_failed)"},
 	}
 	for _, tt := range tests {

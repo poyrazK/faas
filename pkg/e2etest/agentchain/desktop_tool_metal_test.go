@@ -300,6 +300,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		// Runs read their screenshots from the artifact store, as on the control plane.
 		"FAAS_AGENTD_SANDBOX_WORKSPACES=1",
 		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"),
+		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"),
 		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"), "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
 	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: the first desktop
 	// cold-boots, schedd captures its shape once it closes, and the second

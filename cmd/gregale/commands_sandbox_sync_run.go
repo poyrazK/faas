@@ -165,7 +165,7 @@ func (c *sandboxSyncRunCommand) run(ctx context.Context, client *Client, id stri
 // execute is run without a word of its own: its output is printed as it
 // comes, or kept in capture.
 func (c *sandboxSyncRunCommand) execute(ctx context.Context, client *Client, id string, timeout time.Duration, capture *sandboxCommandCapture) (code int, started bool, err error) {
-	session, err := openSandboxCommandSession(ctx, client, id)
+	session, err := openSandboxSessionNoResume(ctx, client, id)
 	if err != nil {
 		return 1, false, fmt.Errorf("reach the sandbox session: %w", err)
 	}

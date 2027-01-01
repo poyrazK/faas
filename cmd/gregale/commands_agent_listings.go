@@ -102,6 +102,13 @@ func cmdAgentListings(args []string) int {
 	return printAgentHeldHandoffs([]api.AgentHeldHandoff{h}, "")
 }
 
+// printAgentOrgRequired names the one missing flag: the shared usage line
+// opens with create's, which said nothing about list (prod hunt r162).
+func printAgentOrgRequired(noun, verb string) int {
+	printCommandValidation(os.Stderr, "gregale agent %s %s needs --org SLUG; `gregale org list` shows your organizations\n", noun, verb)
+	return 1
+}
+
 func cmdAgentAllowances(args []string) int {
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, agentAllowancesUsage, "agents")
@@ -116,6 +123,9 @@ func cmdAgentAllowances(args []string) int {
 		return 1
 	}
 	known := slices.Contains([]string{"create", "list", "update", "revoke"}, verb)
+	if known && *org == "" {
+		return printAgentOrgRequired("allowance", verb)
+	}
 	changes := verb == "create" || verb == "update"
 	if !known || (verb == "list" && fs.NArg() != 0) || (verb != "list" && fs.NArg() != 1) || *org == "" || (!changes && (flagWasSet(fs, "approval") || flagWasSet(fs, "monthly-limit"))) ||
 		(verb == "update" && !flagWasSet(fs, "approval") && !flagWasSet(fs, "monthly-limit")) {

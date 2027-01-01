@@ -310,7 +310,12 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 				res.Dirs[rel] = false
 			}
 			if opts.ReadIgnoreFiles {
-				return readIgnoreFiles(root, name, rel, m, &res)
+				err := readIgnoreFiles(root, name, rel, m, &res)
+				if opts.SkipUnreadable && errors.Is(err, errClosedDir) {
+					res.skipUnreadable(rel)
+					return fs.SkipDir
+				}
+				return err
 			}
 			return nil
 		}
@@ -402,19 +407,23 @@ func (r *ScanResult) excludeUnreadable() error {
 	}
 	more, err := NewMatcher(lines)
 	if err != nil {
-		return err
+		return r.Unreadable().tooMany(err)
 	}
 	r.Matcher = r.Rules.clone()
-	return r.Matcher.add(more)
+	if err := r.Matcher.add(more); err != nil {
+		return r.Unreadable().tooMany(err)
+	}
+	return nil
 }
 
 // readIgnoreFiles adds the ignore files of the directory name to m.
 func readIgnoreFiles(root *os.Root, name, rel string, m *Matcher, res *ScanResult) error {
 	for _, base := range RootIgnoreFiles {
-		data, err := root.ReadFile(path.Join(name, base))
+		data, err := readNestedIgnore(root, path.Join(name, base))
 		if err != nil {
-			// One that is missing, a directory or unreadable is skipped, as
-			// git does.
+			return err
+		}
+		if data == nil {
 			continue
 		}
 		if err := m.addIgnoreFile(rel, base, data); err != nil {
