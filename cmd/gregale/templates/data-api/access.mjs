@@ -77,7 +77,7 @@ export function serverSubject(value) {
   return { subject: value }
 }
 
-// The customer a trusted backend acts for, which becomes the gregale_tenant
+// The customer a trusted backend acts for, which becomes the gregale_server_tenant
 // claim (ADR-20270101112429). Only a server key may name one.
 export function serverTenant(value) {
   const named = serverSubject(value)

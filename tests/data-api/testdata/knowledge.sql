@@ -29,7 +29,7 @@ $$;
 -- X-Gregale-Tenant header becomes, or a signed-in user's org_id claim.
 CREATE OR REPLACE FUNCTION api.gregale_kb_knowledge_tenant() RETURNS text
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
-  SELECT nullif(CASE c ->> 'gregale_access' WHEN 'server' THEN c ->> 'gregale_tenant' WHEN 'user' THEN c ->> 'org_id' END, '')
+  SELECT nullif(CASE c ->> 'gregale_access' WHEN 'server' THEN c ->> 'gregale_server_tenant' WHEN 'user' THEN c ->> 'org_id' END, '')
   FROM (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb AS c) claims
 $$;
 

@@ -13,7 +13,7 @@ const migration = await readFile(process.env.KNOWLEDGE_SQL ?? new URL('./testdat
 
 const backend = { gregale_access: 'server', gregale_server_key: 'a' }
 const user = (sub, org_id, extra = {}) => ({ gregale_access: 'user', sub, ...(org_id ? { org_id } : {}), ...extra })
-const tenantKey = (gregale_tenant, sub) => ({ ...backend, ...(gregale_tenant ? { gregale_tenant } : {}), ...(sub ? { sub } : {}) })
+const tenantKey = (gregale_server_tenant, sub) => ({ ...backend, ...(gregale_server_tenant ? { gregale_server_tenant } : {}), ...(sub ? { sub } : {}) })
 
 async function setup(t) {
   const db = new PGlite({ extensions: { vector } })
@@ -68,7 +68,7 @@ test('each caller finds only the documents it may read', async t => {
     ['the same group name in another tenant', user('bob', 'globex'), ['refund globex all', 'refund shared']],
     ['the same subject in another tenant', user('alice', 'globex'), ['refund globex alice', 'refund globex all', 'refund shared']],
     ['a user without a tenant', user('alice'), ['refund shared']],
-    ['a user who claims the gateway\'s tenant claim', user('alice', null, { gregale_tenant: 'acme' }), ['refund shared']],
+    ['a user who claims the gateway\'s tenant claim', user('alice', null, { gregale_server_tenant: 'acme' }), ['refund shared']],
     ['a server key that forgot the tenant', tenantKey(), ['refund shared']],
     ['a server key for acme', tenantKey('acme'), ['refund acme all', 'refund shared']],
     ['a server key for alice at acme', tenantKey('acme', 'alice'), ['refund acme alice', 'refund acme all', 'refund shared']],

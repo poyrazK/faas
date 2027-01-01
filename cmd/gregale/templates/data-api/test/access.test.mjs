@@ -124,7 +124,7 @@ test('only listed GET/HEAD relation reads can be anonymous', () => {
 
 const claimsOf = authorization => JSON.parse(Buffer.from(authorization.split(' ')[1].split('.')[1], 'base64url').toString())
 
-async function fixture(t, env = {}, verify = async () => ({ sub: 'private-subject', exp: 9999999999, gregale_access: 'server', gregale_server_key: 'a', gregale_tenant: 'forged' })) {
+async function fixture(t, env = {}, verify = async () => ({ sub: 'private-subject', exp: 9999999999, gregale_access: 'server', gregale_server_key: 'a', gregale_server_tenant: 'forged', gregale_tenant: 'own' })) {
   const config = runtimeConfig({ ...baseEnv, DATA_API_PUBLIC_READ: 'api.products,api.categories', DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_B_SHA256: hash(keyB), ...env })
   config.fingerprint = 'a'.repeat(64)
   config.functions = [{ schema: 'api', name: 'save_note' }, { schema: 'api', name: 'ship_order' }, { schema: 'api', name: 'search_products' }]
@@ -243,8 +243,8 @@ test('server keys sign server claims, may act for a subject and stay out of brow
   assert.equal(state.calls.at(-1).claims.gregale_agent, 'support-bot')
   // The customer a backend acts for (ADR-20270101112429).
   assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': 'acme' } })).status, 200)
-  assert.equal(state.calls.at(-1).claims.gregale_tenant, 'acme')
-  assert.equal(state.calls[1].claims.gregale_tenant, undefined)
+  assert.equal(state.calls.at(-1).claims.gregale_server_tenant, 'acme')
+  assert.equal(state.calls[1].claims.gregale_server_tenant, undefined)
   assert.equal((await send('/openapi.json', { headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
   for (const [headers, status, code] of [
     [{ Authorization: `Bearer ${keyA}`, Origin: 'https://app.example' }, 403, 'server_key_browser_forbidden'],
@@ -276,7 +276,8 @@ test('application JWTs cannot claim another access kind or server slot', async t
   assert.equal(state.calls[0].claims.gregale_access, 'user')
   assert.equal(state.calls[0].claims.gregale_server_key, undefined)
   assert.equal(state.calls[0].claims.gregale_agent, undefined, 'only a server key may name an MCP agent')
-  assert.equal(state.calls[0].claims.gregale_tenant, undefined, 'only a server key may name a tenant')
+  assert.equal(state.calls[0].claims.gregale_server_tenant, undefined, 'only a server key may name a tenant')
+  assert.equal(state.calls[0].claims.gregale_tenant, 'own', 'a claim of the application\'s own token stays')
   assert.equal(state.calls[0].claims.sub, 'private-subject')
 })
 

@@ -367,8 +367,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         delete claims.gregale_agent
         if (agent !== null) claims.gregale_agent = agent
         // The tenant a server key names (ADR-20270101112429), never a user's.
-        delete claims.gregale_tenant
-        if (tenant !== null) claims.gregale_tenant = tenant
+        delete claims.gregale_server_tenant
+        if (tenant !== null) claims.gregale_server_tenant = tenant
         // A caller cannot extend or enable the internal SQL retry deadline.
         delete claims.gregale_sql_deadline
         delete claims.gregale_pipeline_request
