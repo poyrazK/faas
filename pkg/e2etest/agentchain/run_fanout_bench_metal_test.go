@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,12 +38,21 @@ type benchTask struct {
 	Name, File, Prompt, Test string
 }
 
+// A benchmark fan-out has benchCount tries. A try and the test after it may
+// each take benchTimeoutSec.
+const (
+	benchCount      = 3
+	benchTimeoutSec = 600
+)
+
 // benchTry is one candidate, with the file it wrote, for scoring later.
+// SolutionError says why Solution could not be read; do not score such a try
+// as a wrong answer.
 type benchTry struct {
-	Task, Retry, RunID, State, Verdict, Reason, Detail, Solution string
-	Rep, Try                                                     int
-	SpendMillicents, ModelCalls                                  int64
-	Seconds                                                      float64
+	Task, Retry, RunID, State, Verdict, Reason, Detail, Solution, SolutionError string
+	Rep, Try                                                                    int
+	SpendMillicents, ModelCalls                                                 int64
+	Seconds                                                                     float64
 }
 
 func TestMetalFanoutBenchmark(t *testing.T) {
@@ -61,14 +70,24 @@ func TestMetalFanoutBenchmark(t *testing.T) {
 	}
 	key := read(keyFile)
 	number := func(name string, fallback int64) int64 {
-		n, err := strconv.ParseInt(os.Getenv(name), 10, 64)
-		if err != nil {
+		value := os.Getenv(name)
+		if value == "" {
 			return fallback
+		}
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || n < 1 {
+			t.Fatalf("%s=%q is not a whole number above 0", name, value)
 		}
 		return n
 	}
 	reps, firstRep := int(number("FAAS_E2E_FANOUT_BENCH_REPS", 1)), int(number("FAAS_E2E_FANOUT_BENCH_FIRST_REP", 1))
 	budget, until := number("FAAS_E2E_FANOUT_BENCH_BUDGET_MILLICENTS", 100_000), time.Now().Add(time.Duration(number("FAAS_E2E_FANOUT_BENCH_MINUTES", 20))*time.Minute)
+	runBudget := number("FAAS_E2E_FANOUT_BENCH_RUN_MILLICENTS", 20_000)
+	parallel := number("FAAS_E2E_FANOUT_BENCH_PARALLEL", 5)
+	purse := newBenchPurse(budget, benchCount*runBudget)
+	if purse.each > budget {
+		t.Fatalf("a fan-out may spend %d millicents, more than the budget of %d", purse.each, budget)
+	}
 	var tasks []benchTask
 	for _, line := range strings.Split(read(tasksFile), "\n") {
 		var task benchTask
@@ -99,8 +118,8 @@ func TestMetalFanoutBenchmark(t *testing.T) {
 		AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1"}, AIProvider: "anthropic"}, &integration)
 	c.client.do(http.MethodPut, "/v1/outbound/integrations/"+integration.ID+"/credential", api.PutOutboundCredentialRequest{Authorization: key}, nil)
 	c.client.do(http.MethodPost, "/v1/agents", api.CreateAgentRequest{Name: "coder", AgentVersionSpec: api.AgentVersionSpec{
-		Harness: api.AgentHarness{Preset: "claude-code"}, PromptTemplate: "{{prompt}}", TimeoutSec: 600,
-		Integrations: map[string]string{"anthropic": integration.ID}, AIBudgetMillicents: number("FAAS_E2E_FANOUT_BENCH_RUN_MILLICENTS", 20_000),
+		Harness: api.AgentHarness{Preset: "claude-code"}, PromptTemplate: "{{prompt}}", TimeoutSec: benchTimeoutSec,
+		Integrations: map[string]string{"anthropic": integration.ID}, AIBudgetMillicents: runBudget,
 		KeepWorkspace: true}}, nil)
 
 	out, err := os.OpenFile(outFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -114,17 +133,20 @@ func TestMetalFanoutBenchmark(t *testing.T) {
 		rep   int
 	}
 	jobs := make(chan job)
-	var spent atomic.Int64
 	var mu sync.Mutex
 	var workers sync.WaitGroup
-	for range number("FAAS_E2E_FANOUT_BENCH_PARALLEL", 5) {
+	for range parallel {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
 			for j := range jobs {
-				for _, try := range benchRun(ctx, t, c, j.benchTask, j.retry) {
+				tries, err := benchRun(ctx, c, j.benchTask, j.retry, purse.each)
+				if err != nil {
+					t.Errorf("%s rep %d %s: %v", j.Name, j.rep, j.retry, err)
+				}
+				purse.settle(tries, err)
+				for _, try := range tries {
 					try.Rep = j.rep
-					spent.Add(try.SpendMillicents)
 					line, err := json.Marshal(try)
 					if err != nil {
 						t.Error(err)
@@ -142,110 +164,204 @@ func TestMetalFanoutBenchmark(t *testing.T) {
 			}
 		}()
 	}
-	// A failed request ends its worker; without this the queue would wait for
-	// one forever.
-	gone := make(chan struct{})
-	go func() { workers.Wait(); close(gone) }()
 	// Both arms of a task run close together, so neither gets a better hour.
 queue:
 	for rep := firstRep; rep < firstRep+reps; rep++ {
 		for _, task := range tasks {
 			for _, retry := range []string{api.AgentFanoutRetryFeedback, api.AgentFanoutRetryFresh} {
-				if spent.Load() >= budget || time.Now().After(until) {
+				if !purse.reserve() || time.Now().After(until) {
 					t.Logf("stopped before rep %d of %s (%s)", rep, task.Name, retry)
 					break queue
 				}
-				select {
-				case jobs <- job{task, retry, rep}:
-				case <-gone:
-					t.Fatal("every worker stopped")
-				}
+				jobs <- job{task, retry, rep}
 			}
 		}
 	}
 	close(jobs)
 	workers.Wait()
-	t.Logf("spent %d millicents", spent.Load())
+	t.Logf("spent at most %d millicents", purse.spent)
 }
 
-// benchRun runs one escalation and reads what each try wrote.
-func benchRun(ctx context.Context, t *testing.T, c workspaceChain, task benchTask, retry string) []benchTry {
-	var run api.AgentRun
-	c.client.do(http.MethodPost, "/v1/agents/coder/runs", api.CreateAgentRunRequest{Prompt: &task.Prompt,
-		Fanout: &api.AgentFanout{Count: 3, Pick: api.AgentFanoutPickEscalate, Retry: retry, Test: task.Test}}, &run)
-	for deadline := time.Now().Add(40 * time.Minute); run.FinishedAt == nil; time.Sleep(2 * time.Second) {
-		if time.Now().After(deadline) {
-			t.Errorf("%s: run %s is still %s", task.Name, run.ID, run.State)
-			return nil
+// benchPurse keeps the benchmark inside its budget: every fan-out in flight
+// counts with the most it may spend, each.
+type benchPurse struct {
+	mu                         sync.Mutex
+	settled                    *sync.Cond
+	budget, each, spent, going int64
+}
+
+func newBenchPurse(budget, each int64) *benchPurse {
+	p := &benchPurse{budget: budget, each: each}
+	p.settled = sync.NewCond(&p.mu)
+	return p
+}
+
+// reserve waits until the budget covers one more fan-out. It is false when it
+// cannot any more.
+func (p *benchPurse) reserve() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for p.spent+(p.going+1)*p.each > p.budget {
+		if p.going == 0 {
+			return false
 		}
-		c.client.getRun(run.ID, &run)
+		p.settled.Wait()
+	}
+	p.going++
+	return true
+}
+
+// settle counts what a fan-out spent: all it was allowed to when reading it
+// failed.
+func (p *benchPurse) settle(tries []benchTry, err error) {
+	var spent int64
+	for _, try := range tries {
+		spent += try.SpendMillicents
+	}
+	if err != nil {
+		spent = p.each
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.spent += spent
+	p.going--
+	p.settled.Broadcast()
+}
+
+// benchRun runs one escalation and reads what each try wrote. With an error it
+// returns the tries that had ended.
+func benchRun(ctx context.Context, c workspaceChain, task benchTask, retry string, budget int64) ([]benchTry, error) {
+	var run api.AgentRun
+	if err := c.client.ask(http.MethodPost, "/v1/agents/coder/runs", api.CreateAgentRunRequest{Prompt: &task.Prompt, Fanout: &api.AgentFanout{
+		Count: benchCount, Pick: api.AgentFanoutPickEscalate, Retry: retry, Test: task.Test, AIBudgetMillicents: budget}}, &run); err != nil {
+		return nil, err
+	}
+	var failed error
+	// Every try and its test may use the whole timeout; the rest is for queues.
+	for deadline := time.Now().Add(2*benchCount*benchTimeoutSec*time.Second + 15*time.Minute); failed == nil && run.FinishedAt == nil; time.Sleep(2 * time.Second) {
+		err := c.client.ask(http.MethodGet, "/v1/agent-runs/"+run.ID, nil, &run)
+		if err == nil && run.FinishedAt == nil && time.Now().After(deadline) {
+			err = fmt.Errorf("run %s is still %s", run.ID, run.State)
+		}
+		if err != nil {
+			failed = errors.Join(err, c.client.ask(http.MethodDelete, "/v1/agent-runs/"+run.ID, nil, nil))
+		}
+	}
+	if run.Fanout == nil {
+		return nil, errors.Join(failed, fmt.Errorf("run %s has no fan-out", run.ID))
 	}
 	var tries []benchTry
 	for i, candidate := range run.Fanout.Candidates {
-		var member api.AgentRun
-		c.client.getRun(candidate.RunID, &member)
+		if failed != nil && candidate.Verdict == "" {
+			continue // it was still going when the fan-out was given up
+		}
 		try := benchTry{Task: task.Name, Retry: retry, Try: i + 1, RunID: candidate.RunID, State: candidate.State, Verdict: candidate.Verdict,
 			Reason: candidate.Reason, SpendMillicents: candidate.ModelSpendMillicents}
-		if member.Usage != nil {
-			try.ModelCalls = member.Usage.ModelCalls
-		}
-		if member.State != "succeeded" {
-			log := c.client.outputs(candidate.RunID).LogTail
-			if member.Outcome != nil {
-				try.Detail = member.Outcome.Message + "\n"
-			}
-			try.Detail += log[max(0, len(log)-1500):]
-			t.Logf("%s try %d: %s", task.Name, i+1, try.Detail)
-		}
-		if member.FinishedAt != nil {
-			try.Seconds = member.FinishedAt.Sub(member.QueuedAt).Seconds()
-		}
-		if member.Workspace != nil && member.Workspace.Status == api.AgentRunWorkspaceKept {
-			solution, err := workspaceFile(storedWorkspace(ctx, t, c.pool, c.storageRoot, candidate.RunID), "work/"+task.File)
-			if err != nil {
-				t.Logf("%s try %d left no %s: %v", task.Name, i+1, task.File, err)
-			}
-			try.Solution = solution
+		if err := c.readTry(ctx, &try, "work/"+task.File); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("try %d: %w", i+1, err))
 		}
 		tries = append(tries, try)
 	}
-	return tries
+	return tries, failed
 }
 
-// getRun reads a run, and asks again while a busy host answers 503.
-func (c apiClient) getRun(id string, out *api.AgentRun) {
-	c.t.Helper()
-	get := func() error {
-		req, err := http.NewRequest(http.MethodGet, c.base+"/v1/agent-runs/"+id, nil)
-		if err != nil {
+// readTry adds what the try's own run knows, and the file it wrote.
+func (c workspaceChain) readTry(ctx context.Context, try *benchTry, file string) error {
+	try.SolutionError = "the run could not be read"
+	var run api.AgentRun
+	if err := c.client.ask(http.MethodGet, "/v1/agent-runs/"+try.RunID, nil, &run); err != nil {
+		return err
+	}
+	if run.Usage != nil {
+		try.ModelCalls = run.Usage.ModelCalls
+	}
+	if run.FinishedAt != nil {
+		try.Seconds = run.FinishedAt.Sub(run.QueuedAt).Seconds()
+	}
+	try.Solution, try.SolutionError = c.solution(ctx, run, file)
+	if run.State == "succeeded" {
+		return nil
+	}
+	if run.Outcome != nil {
+		try.Detail = run.Outcome.Message + "\n"
+	}
+	var outputs api.AgentRunOutputs
+	if err := c.client.ask(http.MethodGet, "/v1/agent-runs/"+try.RunID+"/outputs", nil, &outputs); err != nil {
+		return err
+	}
+	try.Detail += outputs.LogTail[max(0, len(outputs.LogTail)-1500):]
+	return nil
+}
+
+// solution is the file the run left in its workspace, or why it cannot be
+// read. A run that wrote no such file has neither.
+func (c workspaceChain) solution(ctx context.Context, run api.AgentRun, file string) (content, problem string) {
+	if run.Workspace == nil {
+		return "", "no workspace was kept"
+	}
+	if run.Workspace.Status != api.AgentRunWorkspaceKept {
+		return "", "workspace " + run.Workspace.Status + ": " + run.Workspace.Reason
+	}
+	var accountID string
+	if err := c.pool.QueryRow(ctx, `SELECT account_id::text FROM agent_runs WHERE id = $1::uuid`, run.ID).Scan(&accountID); err != nil {
+		return "", err.Error()
+	}
+	content, err := workspaceFile(filepath.Join(c.storageRoot, agentrunproto.WorkspaceImageKey(accountID, run.ID)), file)
+	if err != nil && !errors.Is(err, errNotWritten) {
+		return "", err.Error()
+	}
+	return content, ""
+}
+
+// ask sends a request, and sends it again while a busy host answers 503. The
+// key keeps a repeated POST from starting a second run.
+func (c apiClient) ask(method, path string, body, out any) error {
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
 			return err
 		}
+	}
+	key := rand.Text()
+	send := func() (again bool, err error) {
+		req, err := http.NewRequest(method, c.base+path, bytes.NewReader(payload))
+		if err != nil {
+			return false, err
+		}
 		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Content-Type", "application/json")
+		if method == http.MethodPost {
+			req.Header.Set("Idempotency-Key", key)
+		}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
-			return err
+			return true, err
 		}
 		defer func() { _ = res.Body.Close() }()
 		raw, err := io.ReadAll(res.Body)
 		if err != nil {
-			return err
+			return true, err
 		}
-		if res.StatusCode != http.StatusOK {
-			return fmt.Errorf("%d %s", res.StatusCode, raw)
+		if res.StatusCode >= 300 {
+			return res.StatusCode == http.StatusServiceUnavailable, fmt.Errorf("%s %s = %d %s", method, path, res.StatusCode, raw)
 		}
-		return json.Unmarshal(raw, out)
+		if out == nil {
+			return false, nil
+		}
+		return false, json.Unmarshal(raw, out)
 	}
 	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(5 * time.Second) {
-		err := get()
-		if err == nil {
-			return
+		again, err := send()
+		if err == nil || !again || time.Now().After(deadline) {
+			return err
 		}
-		if time.Now().After(deadline) {
-			c.t.Fatalf("read run %s: %v", id, err)
-		}
-		c.t.Logf("read run %s, will ask again: %v", id, err)
+		c.t.Logf("will ask again: %v", err)
 	}
 }
+
+// errNotWritten: the workspace is fine and has no such file.
+var errNotWritten = errors.New("the run wrote no such file")
 
 // workspaceFile reads one file of a stored workspace.
 func workspaceFile(image, name string) (string, error) {
@@ -264,7 +380,7 @@ func workspaceFile(image, name string) (string, error) {
 	for files := tar.NewReader(archive); ; {
 		hdr, err := files.Next()
 		if errors.Is(err, io.EOF) {
-			return "", os.ErrNotExist
+			return "", errNotWritten
 		}
 		if err != nil {
 			return "", err
