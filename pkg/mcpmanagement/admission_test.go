@@ -102,7 +102,19 @@ func TestAdmissionSharedMethodsSessionsAndCancellation(t *testing.T) {
 			if _, err := other.ListTools(h.ctx, nil); err != nil {
 				t.Fatalf("discovery blocked: %v", err)
 			}
-			if err := other.Ping(h.ctx, nil); err != nil {
+			// Protocol 2026-07-28 has no ping; clients of older versions send it.
+			oldClient, oldServer := mcp.NewInMemoryTransports()
+			oldSession, err := h.manager.resourceServer.Connect(h.ctx, oldServer, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = oldSession.Close() })
+			older, err := mcp.NewClient(&mcp.Implementation{Name: "admission-older-session", Version: "1"}, nil).Connect(h.ctx, oldClient, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = older.Close() })
+			if err := older.Ping(h.ctx, nil); err != nil {
 				t.Fatalf("ping blocked: %v", err)
 			}
 			cancel()
