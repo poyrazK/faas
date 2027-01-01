@@ -298,6 +298,30 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 	}
 }
 
+// adr: 20261223080000 amendment 1 — only after a run that did not succeed, and
+// never for a conversation's turn, whose workspace holds every turn's files.
+func TestPrepareReturnsKeptOutputs(t *testing.T) {
+	prompt := "go on"
+	for name, tc := range map[string]struct {
+		unsuccessful bool
+		conversation string
+		want         string
+	}{
+		"after a success":     {false, "", ""},
+		"after a failure":     {true, "", "1"},
+		"a conversation turn": {true, "conv", ""},
+	} {
+		_, req, err := prepare(agentstore.Claim{RunID: "run-2", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Prompt: &prompt, ConversationID: tc.conversation,
+			Harness: agentstore.Harness{Preset: "claude-code"}, Continue: &agentstore.Continuation{FromRunID: "run-1", FromUnsuccessful: tc.unsuccessful}})
+		if err != nil || req.Env[agentrunproto.ReturnKeptOutputsEnv] != tc.want {
+			t.Errorf("%s: %q, %v; want %q", name, req.Env[agentrunproto.ReturnKeptOutputsEnv], err, tc.want)
+		}
+		if told := strings.Contains(strings.Join(req.Command, " "), agentharness.KeptOutputsNote); told != (tc.want == "1") {
+			t.Errorf("%s: the agent is told of the files it returns: %v", name, told)
+		}
+	}
+}
+
 // adr: 20261223080000 — a follow-up resumes the harness's own session with
 // the new prompt alone, wired like a first run; without a session it is a
 // fresh conversation on the same files.

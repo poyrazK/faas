@@ -1578,6 +1578,9 @@ type Manager struct {
 	// host policy so concurrent static-egress and SMTP allowlist changes
 	// cannot overwrite each other's fields.
 	hostPolicyMu sync.Mutex
+	// hostRenders shares one ruleset load between the updates waiting for it
+	// (host_policy_batch.go).
+	hostRenders hostRenderBatches
 	// agentEgress is the agent tunnel (ADR-20261117185346, agent_egress.go);
 	// its maps are guarded by mu. Zero keeps sandboxes on the tenant path.
 	agentEgress agentEgressState
@@ -1768,6 +1771,14 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 	if m.hostRenderer == nil {
 		return nil
 	}
+	return m.hostRenders.run(ctx, !ifChanged, func(ctx context.Context, force bool) error {
+		return m.loadHostPolicy(ctx, !force)
+	})
+}
+
+// loadHostPolicy projects the live and booting instances onto the host policy
+// and loads it. Only renderHostSMTPAllowlistRules calls it.
+func (m *Manager) loadHostPolicy(ctx context.Context, ifChanged bool) error {
 	m.hostPolicyMu.Lock()
 	defer m.hostPolicyMu.Unlock()
 	m.perAppAllowlistMu.RLock()

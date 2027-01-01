@@ -11,6 +11,12 @@ import (
 const ResultSchemaNote = "Write your result to /work/output/result.json. It must match the JSON Schema in /input/" + api.AgentResultSchemaFile +
 	", or the run fails."
 
+// KeptOutputsNote tells a preset's agent that what an earlier run left is
+// returned with its own files (ADR-20261223080000 amendment 1): one that was
+// stopped may have left half a file.
+const KeptOutputsNote = "Any files already in /work/output are from an earlier run that did not succeed, and are returned with yours. " +
+	"Check them: finish those that are incomplete and delete those that are no longer wanted."
+
 // deliveryShapes describe the result.json object of each GitHub delivery to
 // a preset's agent.
 var deliveryShapes = map[string]string{
