@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/time/rate"
 
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
@@ -510,6 +511,9 @@ type Instance struct {
 	agentEgressSecretHeld bool
 	// AgentRunRelay is the run principal of the VM's relay; host-only.
 	AgentRunRelay *AgentRunRelay `json:"-"`
+	// privateDials limits the run's new private connections
+	// (ADR-20261230130000 §2), made at the first. Guarded by Manager.mu.
+	privateDials *rate.Limiter
 	// ExecutionID is the Runs execution principal (the one-shot instance ID).
 	// The lease and grant list are host-only broker inputs and must never be
 	// serialized into guest-visible state.
@@ -5615,6 +5619,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
 		lease.sandboxDocker = req.sandboxDocker && !req.networkless()
 	}
+	lease.agentRun = req.agentRunOnly && req.agentRunRelay != nil
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest

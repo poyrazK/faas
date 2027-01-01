@@ -1,4 +1,4 @@
--- filename: 20270101194000300_outbound_ai_usage_estimates.sql
+-- filename: 20270101222210300_outbound_ai_usage_estimates.sql
 -- migration-compat: expand
 -- ADR-20261231150000 amendment 3: why the gateway estimated AI calls, by day.
 

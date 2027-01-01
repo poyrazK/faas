@@ -21627,6 +21627,7 @@
   {
     "table": "sandbox_connector_dials",
     "columns": [
+      "agent_run_id",
       "connector_id",
       "expires_at",
       "sandbox_id",

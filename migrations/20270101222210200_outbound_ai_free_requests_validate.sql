@@ -1,4 +1,4 @@
--- filename: 20270101194000200_outbound_ai_free_requests_validate.sql
+-- filename: 20270101222210200_outbound_ai_free_requests_validate.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

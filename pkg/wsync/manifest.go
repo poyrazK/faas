@@ -96,7 +96,7 @@ func ValidPath(p string) bool {
 // staging name), naming a file or link with a valid hash. A side that does
 // not trust the other drops the rest, so a pull cannot write a path its own
 // scan would never list, such as .git/hooks.
-func SyncableRemoteEntry(e Entry, m *Matcher) bool {
+func SyncableRemoteEntry(e Entry, m Ignorer) bool {
 	if !ValidPath(e.Path) || !ValidHash(e.Hash) || (e.Type != TypeFile && e.Type != TypeSymlink) {
 		return false
 	}

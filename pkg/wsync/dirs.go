@@ -36,7 +36,7 @@ func (d Dirs) List() []string {
 }
 
 // SyncableRemoteDir is SyncableRemoteEntry for a directory.
-func SyncableRemoteDir(p string, m *Matcher) bool {
+func SyncableRemoteDir(p string, m Ignorer) bool {
 	if m == nil {
 		m = &Matcher{}
 	}

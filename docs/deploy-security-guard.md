@@ -81,9 +81,9 @@ successful recovery records an audit event when the app is `active` again.
 ## Images that never deploy
 
 Separately from the policy, every image build is scanned for abuse tooling.
-An image that carries a cryptocurrency miner, a mass port scanner or a flood
-tool fails to deploy with `image_abuse_detected`, and the error names the rule
-and the file.
+An image that carries a cryptocurrency miner, a mass port scanner, a flood tool
+or a phishing kit fails to deploy with `image_abuse_detected`, and the error
+names the rule and the file.
 
 ## Related
 
