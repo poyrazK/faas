@@ -3060,6 +3060,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention/snapshot", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseRecoveryRetentionSnapshot))))
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.scheduleReleaseRecoveryRetention))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/accounts/cohort", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createReleaseRecoveryValidationCohort))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/event-names", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.registerInsightEventNames))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsIngestKeys)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsIngestKey))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeAnalyticsIngestKey))))
@@ -3225,6 +3226,23 @@ func (s *server) handler() http.Handler {
 	// ADR-20261227203000: strangers sign up on the seller's public page.
 	mux.HandleFunc("GET /v1/account/agent-signups", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListSignups))))
 	mux.HandleFunc("PUT /v1/account/platform-tenants/{id}/agent-standing", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutStanding))))
+	// ADR-20261231165000: the widget on a seller's sites.
+	mux.HandleFunc("GET /v1/account/agent-widget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetWidget))))
+	mux.HandleFunc("PUT /v1/account/agent-widget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutWidget))))
+	mux.HandleFunc("DELETE /v1/account/agent-widget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteWidget))))
+	mux.HandleFunc("GET /v1/customer-agents/widget.js", s.agentOffers.WidgetScript)
+	mux.HandleFunc("GET /v1/customer-agents/widget", s.agentOffers.Widget)
+	mux.HandleFunc("GET /v1/customer-agents/widget/public", s.agentOffers.WidgetView)
+	mux.HandleFunc("GET /v1/customer-agents/widget/logo", s.agentOffers.WidgetLogo)
+	mux.HandleFunc("POST /v1/customer-agents/widget/signup", s.agentOffers.WidgetSignup)
+	mux.HandleFunc("POST /v1/customer-agents/widget/session", s.agentOffers.OpenWidget)
+	mux.HandleFunc("GET /v1/customer-agents/widget/session", s.agentOffers.GetWidgetSession)
+	mux.HandleFunc("DELETE /v1/customer-agents/widget/session", s.agentOffers.CloseWidgetSession)
+	mux.HandleFunc("POST /v1/customer-agents/widget/page-link", s.agentWidgetCall(s.agentOffers.WidgetPageLink))
+	mux.HandleFunc("GET /v1/customer-agents/widget/self/{path...}", s.agentWidgetCall(s.agentOffers.WidgetCall))
+	mux.HandleFunc("POST /v1/customer-agents/widget/self/{path...}", s.agentWidgetCall(s.agentOffers.WidgetCall))
+	mux.HandleFunc("PUT /v1/customer-agents/widget/self/{path...}", s.agentWidgetCall(s.agentOffers.WidgetCall))
+	mux.HandleFunc("DELETE /v1/customer-agents/widget/self/{path...}", s.agentWidgetCall(s.agentOffers.WidgetCall))
 	mux.HandleFunc("GET /v1/customer-agents/public", s.agentOffers.PublicListing)
 	mux.HandleFunc("GET /v1/customer-agents/public/logo", s.agentOffers.PublicLogo)
 	mux.HandleFunc("POST /v1/customer-agents/signup", s.agentOffers.Signup)
@@ -4799,7 +4817,10 @@ func (s *server) handler() http.Handler {
 	// the caller picks where a secret is sent.
 	// Agents for websites (ADR-20261223163000 decisions 14 and 15).
 	mux.HandleFunc("POST /v1/web-agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.createWebAgent)))))
-	mux.HandleFunc("GET /v1/runtime/web-agent", s.webAgentLiveRoute())
+	mux.HandleFunc("GET /v1/runtime/web-agent", s.webAgentRuntimeRoute((*webagents.Handler).Live))
+	mux.HandleFunc("POST /v1/runtime/web-agent/test-runs/{run}/start", s.webAgentRuntimeRoute((*webagents.Handler).StartRun))
+	mux.HandleFunc("GET /v1/runtime/web-agent/test-runs/{run}", s.webAgentRuntimeRoute((*webagents.Handler).Job))
+	mux.HandleFunc("POST /v1/runtime/web-agent/test-runs/{run}/results", s.webAgentRuntimeRoute((*webagents.Handler).Report))
 	mux.HandleFunc("GET /v1/apps/{slug}/web-agent", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).Get)))))
 	mux.HandleFunc("PATCH /v1/apps/{slug}/web-agent", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).Change)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).Versions)))))
@@ -4808,6 +4829,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/apps/{slug}/web-agent/site", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).Forget)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/site/pages", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).ListPages)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/update", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.webAgentRoute((*webagents.Handler).Update))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/tests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).Tests)))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/web-agent/tests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).SetTests)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/test-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).TestRuns)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/test-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.webAgentRoute((*webagents.Handler).StartTest))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/test-runs/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).TestRun)))))
+	// It opens a page for the owner, as a secret request does, and takes the same scope.
+	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/key-requests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretRequestSurface...)(s.webAgentRoute((*webagents.Handler).RequestKey)))))
 	// Traces of agents that run outside Gregale (ADR-20261228150000). The
 	// intake asks for no MFA, as other telemetry pushes: exporters are programs.
 	mux.HandleFunc("POST /v1/agent-traces/v1/traces", s.authLimited(s.requireScope(api.ScopesTracesWriteSurface...)(s.agentTracesRoute((*agenttraces.Handler).Ingest))))
@@ -5379,6 +5407,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/project-migrations/{migration}/resume", s.authLimited(s.requireMFA(s.requireVerifiedEmail(s.requireScope(api.ScopesDeployWriteSurface...)(s.resumeProjectMigration)))))
 	mux.HandleFunc("POST /v1/projects/apply-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.applyCachedProjectPlan))))))
 	mux.HandleFunc("POST /v1/projects", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.projectApplySubmission)))))
+	mux.HandleFunc("POST /v1/projects/create", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.createProject))))))
 	s.registerOrganizationProjectRoutes(mux)
 	s.registerSecretGroupRoutes(mux)
 	s.registerSecretSyncRoutes(mux)
@@ -6958,6 +6987,7 @@ func (s *server) handler() http.Handler {
 	// Release diff (ADR-20261021101117).
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
 	s.registerReleaseNotesRoutes(mux)
+	s.registerVisualCheckRoutes(mux)
 	s.registerReleaseNotesDeliveryRoutes(mux)
 	s.registerMigrationCheckRoutes(mux)
 	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))

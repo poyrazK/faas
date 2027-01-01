@@ -196,7 +196,7 @@ func omitRecordPayload(rec SourceRecord) SourceRecord {
 	for k, v := range rec.Metadata {
 		meta[k] = v
 	}
-	meta["payload_omitted_bytes"] = len(rec.Payload)
+	meta[payloadOmittedKey] = len(rec.Payload)
 	rec.Payload, rec.Metadata = []byte("{}"), meta
 	return rec
 }

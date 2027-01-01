@@ -1208,6 +1208,14 @@ const (
 	// CodeReleaseApprovalCanaryRequired means the app requires approvals and
 	// the production release would take traffic without a canary to wait in.
 	CodeReleaseApprovalCanaryRequired = "release_approval_canary_required"
+	// CodeVisualCheckRequired means the release waits for its visual check to
+	// pass or to be accepted (ADR-20261229210000).
+	CodeVisualCheckRequired = "visual_check_required"
+	// CodeVisualCheckNotReady means the check still runs, so it cannot be
+	// accepted yet.
+	CodeVisualCheckNotReady = "visual_check_not_ready"
+	// CodePlanVisualChecksNotAllowed means the plan has no sandbox browsers.
+	CodePlanVisualChecksNotAllowed = "plan_visual_checks_not_allowed"
 	// CodeMigrationRisks means the app blocks risky SQL migrations and the
 	// source brings one (ADR-20261227090000).
 	CodeMigrationRisks = "migration_risks_found"

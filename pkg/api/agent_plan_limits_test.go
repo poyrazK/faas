@@ -22,6 +22,9 @@ func TestAgentPlanLimitsAgree(t *testing.T) {
 		if largest := max(api.AgentRunRAMMBMax[i], api.SandboxPersistentRAMMBMax[i]); memory < largest {
 			t.Errorf("%s: %d MB of memory does not hold one VM of %d MB", plan, memory, largest)
 		}
+		if pace := api.SandboxCreatesPerMinute[i]; pace < api.SandboxBatchCreateMax[i] || pace < api.SandboxForkMax[i] {
+			t.Errorf("%s: a pace of %d a minute refuses a batch of %d or a fork of %d outright", plan, pace, api.SandboxBatchCreateMax[i], api.SandboxForkMax[i])
+		}
 		if memory < live*1024 {
 			t.Errorf("%s: %d MB of memory does not hold %d VMs of 1 GB", plan, memory, live)
 		}

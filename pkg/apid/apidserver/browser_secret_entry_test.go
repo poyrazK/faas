@@ -209,3 +209,59 @@ func TestMCPSecretEntryRejectsBadRequestsAndStaleTickets(t *testing.T) {
 		t.Fatalf("a deleted app's request stored a value: %d", gone.Code)
 	}
 }
+
+// The same page takes an agent's model key, which goes to the AI integration
+// and never becomes a secret the app can read (ADR-20261223163000 decision 17).
+func TestSecretEntryStoresAnIntegrationsKey(t *testing.T) {
+	f := newSecretEntryFixture(t)
+	previous := outboundCredentialRecipient
+	outboundCredentialRecipient = setSecretRecipient
+	t.Cleanup(func() { outboundCredentialRecipient = previous })
+	store := f.server.apid.store.(state.OutboundBindingStore)
+	offer, err := store.CreateOutboundIntegration(t.Context(), state.OutboundIntegrationOffer{ID: "7d1c3c0e-3f0a-4d1b-9b55-0a3f4a1b2c3d", AccountID: f.account.ID,
+		OwnerKind: "customer", Enabled: true, CredentialSource: "customer_sealed", Name: "agent-billing-api", Origin: "https://api.anthropic.com",
+		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/v1"}, AIProvider: api.OutboundAIProviderAnthropic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured := func() bool {
+		t.Helper()
+		offers, err := store.ListOutboundIntegrationOffers(t.Context(), f.account.ID)
+		if err != nil || len(offers) != 1 {
+			t.Fatalf("offers = %+v, %v", offers, err)
+		}
+		return offers[0].CredentialConfigured
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	req, err := f.server.apid.mintSecretEntry(r.Context(), f.account, f.account, nil, f.app, "", api.SecretEntryRequest{Key: api.WebAgentKeyName, Reason: "To answer visitors"}, secretEntryTarget{integrationID: offer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = httptest.NewRequest("GET", req.EntryURL, nil)
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.session})
+	w := httptest.NewRecorder()
+	f.server.ServeHTTP(w, r)
+	csrf := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(w.Body.String())
+	if len(csrf) != 2 || !strings.Contains(w.Body.String(), "AI gateway") || strings.Contains(w.Body.String(), "can read it, so") || strings.Contains(w.Body.String(), " scope") {
+		t.Fatalf("page = %d %s", w.Code, w.Body)
+	}
+	cookie := ""
+	for _, c := range w.Result().Cookies() {
+		if c.Name == middleware.CookieNameAuthenticated {
+			cookie = c.Value
+		}
+	}
+	if bad := f.submit(req, cookie, csrf[1], f.session, "a\nb"); bad.Code != 400 || configured() {
+		t.Fatalf("not a key: %d %s", bad.Code, bad.Body)
+	}
+	saved := f.submit(req, cookie, csrf[1], f.session, secretEntryValue+"\n")
+	if saved.Code != 200 || !strings.Contains(saved.Body.String(), "Saved") || !configured() {
+		t.Fatalf("save=%d %s", saved.Code, saved.Body)
+	}
+	if code, status := f.status(t, req); code != 200 || status.Status != api.SecretEntrySet {
+		t.Fatalf("status=%d %+v", code, status)
+	}
+	if secrets, err := f.server.store.ListAppSecrets(t.Context(), f.account.ID, f.app.ID); err != nil || len(secrets) != 0 {
+		t.Fatalf("the app got the key: %+v, %v", secrets, err)
+	}
+}

@@ -19,6 +19,7 @@ import (
 // private network/mount namespaces. Unlike legacy fixtures, keyed snapshots
 // use real storage, requests carry a plan, and the helper is not a test binary.
 // This measures Manager.Wake, not the gateway's full request-wake SLO.
+// spec: §6.2 — restores of one snapshot never share an RNG stream.
 func TestMetalOptimizedRestore(t *testing.T) {
 	helper := os.Getenv("FAAS_TEST_VMMD_HELPER")
 	if helper == "" {
@@ -38,7 +39,12 @@ func TestMetalOptimizedRestore(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { _ = run.Run(context.Background(), []string{"ip", "link", "del", netns.TenantBridge}) })
-	store, err := storage.NewLocalStorageBackend(t.TempDir())
+	storeRoot := t.TempDir()
+	// Production provisions snap/; vmmd only creates the folders below it.
+	if err := os.Mkdir(filepath.Join(storeRoot, "snap"), 0o2770); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.NewLocalStorageBackend(storeRoot)
 	if err != nil {
 		t.Fatal(err)
 	}

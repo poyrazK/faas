@@ -85,6 +85,11 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureContext}, nil
 			}
 		}
+		if req.PresetBase != "" {
+			if err := mountAgentPresetBase(req.PresetBase); err != nil {
+				return agentPresetFailure(log, err), nil
+			}
+		}
 		home, err := prepareAgentRun(req)
 		if err != nil {
 			log.Error("agent run: prepare", "err", err)
@@ -93,7 +98,9 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		var baseline agentrunproto.CheckoutBaseline
 		if req.Checkout != nil {
 			var code string
-			if baseline, code, err = stageAgentCheckout(*req.Checkout, req.Changes != nil); err != nil {
+			checkout := *req.Checkout
+			checkout.KeepTimes = savesSinceCheckout(req) // a restore unpacks it again
+			if baseline, code, err = stageAgentCheckout(checkout, req.Changes != nil); err != nil {
 				log.Error("agent run: checkout", "err", err)
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: code,
 					FailureMessage: checkoutFailureMessage(err)}, nil
@@ -101,8 +108,14 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		}
 		dirs := agentrunproto.WorkspaceDirs{Work: agentWorkDir, Repo: filepath.Join(agentInputDir, agentrunproto.CheckoutDir), Home: home}
 		var restored map[string]fs.FileInfo
+		var checkoutState *agentrunproto.WorkspaceState // set: save only what changes from here on
+		if req.Checkout != nil && savesSinceCheckout(req) {
+			if checkoutState, err = agentrunproto.ScanCheckout(dirs, *req.KeepWorkspace, agentWorkspaceSkip, time.Now().Add(api.AgentRunWorkspaceSaveSec*time.Second)); err != nil {
+				log.Warn("agent run: the workspace is saved whole", "err", err)
+			}
+		}
 		if req.Restore != nil {
-			if restored, err = restoreAgentWorkspace(*req.Restore, dirs); err != nil {
+			if restored, checkoutState, err = restoreAgentWorkspace(req, dirs); err != nil {
 				log.Error("agent run: restore workspace", "err", err)
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureWorkspace}, nil
 			}
@@ -118,13 +131,19 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
 		env := agentRunDeadline(agentRunEnv(home, imageEnv, req.Env), req.Env, time.Now())
+		if req.PresetBase != "" {
+			env = agentPresetPath(env)
+			if err := checkAgentPresetShell("/", req.PresetBase, env); err != nil {
+				return agentPresetFailure(log, err), nil
+			}
+		}
 		argv := append([]string(nil), req.Command...)
 		argv[0] = resolveWorkloadCommandPath("/", argv[0], env)
 		proc := jobProcess{Argv: argv, Env: env, Dir: agentWorkDir,
 			Credential: &syscall.Credential{Uid: agentUID, Gid: agentUID, Groups: []uint32{}}}
 		finishCheckpoints := func() string { return "" }
 		if req.Checkpoints != nil {
-			finishCheckpoints = beginAgentCheckpoints(ctx, log, req, dirs, &proc)
+			finishCheckpoints = beginAgentCheckpoints(ctx, log, req, dirs, checkoutState, &proc)
 		}
 		signals := make(chan os.Signal, 1)
 		done := make(chan struct{})
@@ -145,13 +164,14 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		result.CheckpointsStopped = finishCheckpoints() // after the turn that fixes a result, whose calls are steps too
 		result.StartedAtUnixNano = started.UnixNano()
 		if req.KeepWorkspace != nil && result.FailureCode != agentrunproto.FailureInfra {
-			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
+			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs, checkoutState)
+			result.SavedFromCheckout = checkoutState != nil
 		}
 		if result.Status != agentrunproto.StatusSucceeded {
-			addPartialOutputs(log, &result, req, restored)
+			addPartialOutputs(log, stderr, &result, req, restored)
 			return result, nil
 		}
-		outputs, err := collectAgentOutputs(agentOutputDir, req, restored, false)
+		outputs, err := agentOutputsWithKept(agentOutputDir, req, restored, false)
 		if err != nil {
 			log.Error("agent run: collect outputs", "err", err)
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, agentrunproto.FailureInfra
@@ -159,7 +179,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		}
 		if outputs.failureCode != "" {
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, outputs.failureCode
-			addPartialOutputs(log, &result, req, restored)
+			addPartialOutputs(log, stderr, &result, req, restored)
 			return result, nil
 		}
 		if req.Changes != nil && baseline != nil {
@@ -168,9 +188,21 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				log.Warn("agent run: repository changes", "err", err)
 			}
 		}
+		noteDroppedOutputs(stderr, outputs.dropped)
 		result.Result, result.Files = outputs.result, outputs.files
 		return result, nil
 	}
+}
+
+// agentPresetFailure ends a run whose preset cannot run in the agent's own
+// image. Only a fault of the image is explained to the customer.
+func agentPresetFailure(log *slog.Logger, err error) agentrunproto.Result {
+	log.Error("agent run: preset in the agent's image", "err", err)
+	result := agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}
+	if errors.Is(err, errAgentImageUnsupported) {
+		result.FailureCode, result.FailureMessage = agentrunproto.FailureImageUnsupported, boundedFailure(err.Error())
+	}
+	return result
 }
 
 // agentTurn runs a harness command in the run's environment.
@@ -231,15 +263,16 @@ func repairAgentResult(turn agentTurn, req agentrunproto.Request, started time.T
 
 // addPartialOutputs gives a run that did not succeed what it left in output/,
 // when the host asked for it. It never changes how the run ended.
-func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agentrunproto.Request, restored map[string]fs.FileInfo) {
+func addPartialOutputs(log *slog.Logger, stderr io.Writer, result *agentrunproto.Result, req agentrunproto.Request, restored map[string]fs.FileInfo) {
 	if !req.PartialOutputs || result.FailureCode == agentrunproto.FailureInfra {
 		return
 	}
-	outputs, err := collectAgentOutputs(agentOutputDir, req, restored, true)
+	outputs, err := agentOutputsWithKept(agentOutputDir, req, restored, true)
 	if err != nil {
 		log.Warn("agent run: collect partial outputs", "err", err)
 		return
 	}
+	noteDroppedOutputs(stderr, outputs.dropped)
 	result.Result, result.Files = outputs.result, outputs.files
 }
 
@@ -335,14 +368,8 @@ func stageAgentCheckout(c agentrunproto.Checkout, keepBaseline bool) (agentrunpr
 		}
 		return nil, agentrunproto.FailureCheckout, err
 	}
-	err = filepath.WalkDir(dir, func(p string, _ fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		return os.Lchown(p, agentUID, agentUID)
-	})
-	if err != nil {
-		return nil, agentrunproto.FailureCheckout, fmt.Errorf("chown checkout: %w", err)
+	if err := agentrunproto.ChownTree(dir, agentUID); err != nil {
+		return nil, agentrunproto.FailureCheckout, err
 	}
 	if keepBaseline {
 		if err := saveAgentBaseline(agentWorkDir, base); err != nil {
@@ -350,6 +377,12 @@ func stageAgentCheckout(c agentrunproto.Checkout, keepBaseline bool) (agentrunpr
 		}
 	}
 	return base, "", nil
+}
+
+// savesSinceCheckout reports whether the run saves only what changed since its
+// checkout, which the next run unpacks again.
+func savesSinceCheckout(req agentrunproto.Request) bool {
+	return req.KeepWorkspace != nil && req.Env[agentrunproto.SinceCheckoutEnv] == "1"
 }
 
 // openAgentInputDrive opens the run's input drive.
@@ -371,40 +404,64 @@ func openAgentInputDrive() (*os.File, error) {
 
 // restoreAgentWorkspace verifies the input drive against the request and
 // puts the workspace the run continues from back where it was
-// (ADR-20261223080000). It returns the output files the earlier run left.
-func restoreAgentWorkspace(c agentrunproto.Checkout, dirs agentrunproto.WorkspaceDirs) (map[string]fs.FileInfo, error) {
+// (ADR-20261223080000). It returns the output files the earlier run left, and
+// the state of the checkout under that workspace when this run saves only what
+// changed since.
+func restoreAgentWorkspace(req agentrunproto.Request, dirs agentrunproto.WorkspaceDirs) (map[string]fs.FileInfo, *agentrunproto.WorkspaceState, error) {
+	c := *req.Restore
 	deadline := time.Now().Add(api.AgentRunWorkspaceRestoreSec * time.Second)
 	drive, err := openAgentInputDrive()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = drive.Close() }()
 	archive, err := agentrunproto.OpenInputArchive(drive, c)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := agentrunproto.ExtractWorkspace(archive, dirs, agentUID, c, deadline); err != nil {
-		return nil, err
+	var checkout *agentrunproto.WorkspaceState
+	if c.CheckoutBytes == 0 {
+		err = agentrunproto.ExtractWorkspace(archive, dirs, agentUID, c, deadline)
+	} else {
+		var keep *agentrunproto.KeepWorkspace
+		if savesSinceCheckout(req) {
+			keep = req.KeepWorkspace
+		}
+		checkout, err = agentrunproto.ExtractCheckoutChanges(archive, dirs, agentUID, c, keep, agentWorkspaceSkip, deadline)
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	// The earlier run may have removed or replaced the output directory.
 	if info, err := os.Lstat(agentOutputDir); err != nil || !info.IsDir() {
 		if err := errors.Join(os.RemoveAll(agentOutputDir), os.Mkdir(agentOutputDir, 0o755)); err != nil {
-			return nil, fmt.Errorf("create %s: %w", agentOutputDir, err)
+			return nil, nil, fmt.Errorf("create %s: %w", agentOutputDir, err)
 		}
 	}
 	if err := os.Chown(agentOutputDir, agentUID, agentUID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return restoredOutputs(agentOutputDir)
+	outputs, err := restoredOutputs(agentOutputDir)
+	return outputs, checkout, err
 }
 
 // saveAgentWorkspace archives what a follow-up run continues from, after
 // the harness has exited, however the run ended. result.json stays out: the
-// follow-up writes its own, or has none.
-func saveAgentWorkspace(log *slog.Logger, k agentrunproto.KeepWorkspace, dirs agentrunproto.WorkspaceDirs) func(io.Writer) (bool, error) {
+// follow-up writes its own, or has none. With checkout it archives only what
+// changed since that state.
+func saveAgentWorkspace(log *slog.Logger, k agentrunproto.KeepWorkspace, dirs agentrunproto.WorkspaceDirs, checkout *agentrunproto.WorkspaceState) func(io.Writer) (bool, error) {
 	return func(w io.Writer) (bool, error) {
 		deadline := time.Now().Add(api.AgentRunWorkspaceSaveSec * time.Second)
-		session, err := agentrunproto.WriteWorkspace(w, dirs, k, agentWorkspaceSkip, deadline)
+		var session bool
+		var err error
+		if checkout == nil {
+			session, err = agentrunproto.WriteWorkspace(w, dirs, k, agentWorkspaceSkip, deadline)
+		} else {
+			var state *agentrunproto.WorkspaceState
+			if state, err = agentrunproto.WriteWorkspaceChanges(w, dirs, k, agentWorkspaceSkip, checkout, deadline); err == nil {
+				session = state.Session()
+			}
+		}
 		if err != nil {
 			log.Warn("agent run: workspace not kept", "err", err)
 		}
@@ -415,14 +472,14 @@ func saveAgentWorkspace(log *slog.Logger, k agentrunproto.KeepWorkspace, dirs ag
 // beginAgentCheckpoints takes the run's first checkpoint and has the rest
 // taken before each model call. It returns what ends them, once the harness
 // has exited.
-func beginAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunproto.Request, dirs agentrunproto.WorkspaceDirs, proc *jobProcess) (finish func() string) {
+func beginAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunproto.Request, dirs agentrunproto.WorkspaceDirs, checkout *agentrunproto.WorkspaceState, proc *jobProcess) (finish func() string) {
 	cgroup, err := agentHarnessCgroup()
 	if err != nil {
 		log.Warn("agent run: no checkpoints", "err", err)
 		return func() string { return agentrunproto.CheckpointsFailed }
 	}
 	proc.Cgroup = cgroup
-	checkpoints := startAgentCheckpoints(ctx, log, req, dirs, agentCheckpointSpool, cgroupFreezer(cgroup))
+	checkpoints := startAgentCheckpoints(ctx, log, req, dirs, checkout, agentCheckpointSpool, cgroupFreezer(cgroup))
 	relayModelCalls.Store(newModelCallRelay(dialOutboundRelayHost, checkpoints.beforeModelCall, log))
 	return func() string { return checkpoints.finish(api.AgentRunWorkspaceSaveSec * time.Second) }
 }

@@ -1,7 +1,6 @@
 package fcvm
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -267,8 +266,7 @@ func TestVolumeLoadBackupNamesUnloadedChunks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := os.ReadFile(path)
-	if got, _ := os.ReadFile(out); !bytes.Equal(want, got) {
+	if volumeSum(t, out) != volumeSum(t, path) {
 		t.Fatal("the restored backup differs from the volume")
 	}
 }

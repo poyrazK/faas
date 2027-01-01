@@ -48,5 +48,13 @@ func (s *server) imageRunHandler() imagerun.Handler {
 			_, prob := s.storeJobRegistryCredential(ctx, acct, job, cred)
 			return prob
 		},
+		HasRegistryCredential: func(ctx context.Context, acct state.Account, job state.Job) (bool, error) {
+			store, ok := s.store.(state.JobRegistryCredentialStore)
+			if !ok {
+				return false, nil
+			}
+			creds, err := store.ListJobRegistryCredentials(ctx, acct.ID, job.ID)
+			return len(creds) > 0, err
+		},
 	}
 }

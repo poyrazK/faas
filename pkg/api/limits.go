@@ -4130,6 +4130,11 @@ const (
 	RolloutMetricDefaultMinUnits    = 100
 )
 
+// ProjectsMaxPerAccount bounds the projects an account or organization may
+// hold when it creates one without a deploy; a deploy is bounded by its apps
+// instead (ADR-20261231200000).
+const ProjectsMaxPerAccount = 500
+
 // Flag experiment bounds (ADR 20261115163113). The monthly conversion event
 // quota is per plan: Limits.FlagEventsPerMonth.
 const (
@@ -4368,6 +4373,18 @@ const (
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
 	OutboundAIUnknownModelOutputReserveTokens int64 = 32_768
 	OutboundAIReserveBytesPerToken            int64 = 4
+	// These estimate the output tokens of an answer whose stream was cut
+	// before its usage (ADR-20261231150000 am. 1), in bytes per 100 tokens of
+	// English letters and spaces, of digits and symbols, and of non-ASCII
+	// text. Claude also bills tokens around each tool call. Measured on billed
+	// Claude answers and with OpenAI's public tokenizers.
+	OutboundAIAnswerLetterBytesPer100Tokens       int64 = 500
+	OutboundAIAnswerSymbolBytesPer100Tokens       int64 = 150
+	OutboundAIAnswerWideBytesPer100Tokens         int64 = 300
+	OutboundAIClaudeAnswerLetterBytesPer100Tokens int64 = 300
+	OutboundAIClaudeAnswerSymbolBytesPer100Tokens int64 = 150
+	OutboundAIClaudeAnswerWideBytesPer100Tokens   int64 = 200
+	OutboundAIClaudeAnswerTokensPerToolCall       int64 = 100
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
@@ -13598,6 +13615,23 @@ const (
 	AgentSignupsPerDayDefault = 50
 	AgentSignupsPerDayMax     = 1000
 
+	// ADR-20261231165000: the widget on a seller's sites. AgentWidgetSitesMax
+	// bounds the origins of one seller. A visitor who has not signed in may
+	// send up to AgentVisitorMessagesMax messages of AgentVisitorMessageMaxBytes,
+	// and all visitors of a seller together ...PerDay in one UTC day. The
+	// limits per client address are per apid. The conversation is deleted
+	// AgentVisitorConversationRetentionDays after its last message.
+	AgentWidgetSitesMax                   = 10
+	AgentWidgetSiteMaxBytes               = 300
+	AgentWidgetPageURLMaxBytes            = 2048
+	AgentVisitorMessagesMax               = 3
+	AgentVisitorMessagesPerDayDefault     = 100
+	AgentVisitorMessagesPerDayMax         = 1000
+	AgentVisitorMessagesPerIPPerDay       = 20
+	AgentVisitorSessionsPerIPPerHour      = 10
+	AgentVisitorMessageMaxBytes           = 4000
+	AgentVisitorConversationRetentionDays = 1
+
 	// ADR-20261228160000: a public page shows an agent's ratings once
 	// AgentRatingPublicMinCustomers charged customers rated it in the last
 	// AgentRatingWindowDays.
@@ -13765,6 +13799,9 @@ var (
 	// AgentFanoutJudgeInstructionsMaxBytes what its judge is told.
 	AgentFanoutTestMaxBytes              = 4 << 10
 	AgentFanoutJudgeInstructionsMaxBytes = 8 << 10
+	// AgentFanoutFeedbackFileMaxBytes caps each file a later candidate of an
+	// escalation gets about an earlier one (amendment 5).
+	AgentFanoutFeedbackFileMaxBytes = 32 << 10
 	// AgentFanoutLoserWorkspaceHours is how long the files of candidates that
 	// did not win are kept, so that a person can choose another winner and
 	// continue from it (amendment 3). They count toward no plan limit.
@@ -14528,6 +14565,13 @@ var (
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
 	SandboxBatchCreateMax = [4]int{1, 5, 20, 50}
+	// SandboxCreatesPerMinute paces the sessions an account starts, by
+	// create, batch create, fork and checkpoint start together
+	// (ADR-20261226180000 amendment 1). The caps on open sessions do not
+	// bound churn: on 2026-12-26 a Free account opened and closed 25
+	// sessions in 23 s, each a VM start. A whole minute's sessions may start
+	// at once, so each plan's number holds its largest batch and fork.
+	SandboxCreatesPerMinute = [4]int{10, 60, 300, 1200}
 	// SandboxCheckpointsMax bounds an account's checkpoints
 	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
 	// backup until deleted, metered as sandbox storage. Failed ones count
@@ -14813,15 +14857,16 @@ var (
 	AgentImageLayerMaxMB = [4]int{0, 512, 1024, 2048}
 
 	// AgentRunWorkspaceMaxBytes caps a run's kept workspace, compressed
-	// (ADR-20261223080000); a larger one is not kept. Unpacked it is bounded
-	// like a checkout.
+	// (ADR-20261223080000); a larger one is not kept. Only what changed since
+	// the run's commit counts. Unpacked it is bounded like a checkout.
 	AgentRunWorkspaceMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 	// AgentRunWorkspacesKept is how many kept workspaces an account may
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 	// AgentRunCheckpointsMaxBytes caps all of one run's checkpoints together,
 	// compressed (ADR-20261224211500); past it the run takes no more. They
-	// must fit one input drive. An account keeps those of its newest
+	// must fit one input drive, together with the run's commit, which does not
+	// count. An account keeps those of its newest
 	// AgentRunWorkspacesKept runs.
 	AgentRunCheckpointsMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 
@@ -14885,6 +14930,19 @@ var (
 	// AgentToolCallsPerRunMax is one run's tool-call ceiling over the
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
+
+	// SandboxMCPCallsPerDayMax is one sandbox session's tool calls through its
+	// MCP gateway in one UTC day (ADR-20261231093237), by plan. It is a day's
+	// count because a persistent session has no end. The servers and tools a
+	// session names are bounded as an agent version's are.
+	SandboxMCPCallsPerDayMax = [4]int{0, 1_000, 5_000, 20_000}
+
+	// A session opens at most SandboxMCPDialsPerSecond connections to its MCP
+	// gateway after a burst, on every plan: each one makes vmmd sign an
+	// assertion and dial outboundd, which apps and agent runs share. An MCP
+	// client keeps its connection open between calls.
+	SandboxMCPDialsPerSecond = 5
+	SandboxMCPDialBurst      = 32
 
 	// AgentPresetDefaultToolCalls is the tool-call budget of the presets'
 	// default capability policy (ADR-20261027090016 amendment 4 rollout
@@ -26579,6 +26637,49 @@ const (
 	SandboxTelemetryErrorMaxBytes = 512
 )
 
+// Visual checks of releases (ADR-20261229210000).
+const (
+	// A check opens up to VisualCheckPathsMax pages three times each: once in
+	// the serving release and twice in the new one.
+	VisualCheckPathsMax     = 5
+	VisualCheckPathMaxBytes = 512
+	VisualCheckWidthDefault = 1280
+	VisualCheckWidthMin     = 320
+	VisualCheckWidthMax     = 1920
+	// VisualCheckHeight is the browser window's height; the picture is of the
+	// whole page.
+	VisualCheckHeight = 800
+	// VisualCheckSettleMS is how long a loaded page gets to finish drawing.
+	VisualCheckSettleMS = 1500
+	// VisualCheckMaxDifferenceDefault is in hundredths of a percent.
+	VisualCheckMaxDifferenceDefault = 2
+	VisualCheckCommentMaxBytes      = 1000
+	// VisualCheckHoldHours is how long a held release waits to be accepted
+	// before its rollout is aborted.
+	VisualCheckHoldHours = 24
+	// VisualCheckPictureDays is how long the pictures of a release that no
+	// longer serves are kept.
+	VisualCheckPictureDays = 30
+
+	VisualCheckIntervalSecs  = 10
+	VisualCheckLookbackHours = 24 * 30
+	// VisualCheckBatch is how many checks one apid runs at a time, each of
+	// another account.
+	VisualCheckBatch = 8
+	// VisualCheckTimeoutSecs bounds one check, its browser session included.
+	// The lease is longer, so no check still runs when another starts.
+	VisualCheckTimeoutSecs = 480
+	VisualCheckLeaseSecs   = 600
+	VisualCheckAttemptsMax = 4
+	// VisualCheckPixelsMax is the largest full-page picture: the widest page
+	// by SandboxScreenshotFullPageMaxPx.
+	VisualCheckPixelsMax = VisualCheckWidthMax * 16_384
+)
+
+// VisualChecksEnabled are the plans that may turn visual checks on: a check
+// uses sandbox browser time, which Free does not have.
+var VisualChecksEnabled = [4]bool{false, true, true, true}
+
 // AppVolumeRollbackDeploymentsKept is how many of an app's newest
 // superseded deployments, per scope, keep the volume versions they read,
 // so a rollback to one still has its data (ADR-20261228093500 §2).
@@ -26633,4 +26734,14 @@ const (
 	// The caps of a new agent's AI integration unless the request names others.
 	WebAgentDailyCostDefaultMillicents = 500_000 // $5
 	WebAgentVisitorDailyTokensDefault  = 200_000
+	// Tests of an agent (decision 16). Each question costs its owner two or
+	// more model calls, so the questions and the runs are few.
+	WebAgentTestsMax          = 20
+	WebAgentTestTextMaxBytes  = 2_000 // one question, or what is expected
+	WebAgentTestAnswerMaxSize = 8_000 // what is kept of an answer
+	WebAgentTestRunsPerHour   = 20    // for an account
+	WebAgentTestRunsKept      = 30    // for an agent
+	// WebAgentTestRunTimeout ends a run whose agent reported nothing for this
+	// long. One question may take 3 minutes.
+	WebAgentTestRunTimeout = 10 * time.Minute
 )

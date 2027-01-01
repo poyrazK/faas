@@ -28,6 +28,34 @@ func (q *Queries) AccountReads(ctx context.Context, db DBTX, arg AccountReadsPar
 	return column_1, err
 }
 
+const accountRuns = `-- name: AccountRuns :one
+SELECT count(*) FROM web_agent_test_runs r JOIN apps a ON a.id = r.app_id
+WHERE a.account_id = $1 AND r.created_at > $2::timestamptz
+`
+
+type AccountRunsParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+}
+
+func (q *Queries) AccountRuns(ctx context.Context, db DBTX, arg AccountRunsParams) (int64, error) {
+	row := db.QueryRow(ctx, accountRuns, arg.AccountID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const activeRuns = `-- name: ActiveRuns :one
+SELECT count(*) FROM web_agent_test_runs WHERE app_id = $1 AND state IN ('queued', 'running')
+`
+
+func (q *Queries) ActiveRuns(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, activeRuns, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const addPages = `-- name: AddPages :exec
 INSERT INTO web_agent_pages (app_id, position, url, title, text)
 SELECT $1::uuid, n - 1, ($2::text[])[n], ($3::text[])[n], ($4::text[])[n]
@@ -51,12 +79,104 @@ func (q *Queries) AddPages(ctx context.Context, db DBTX, arg AddPagesParams) err
 	return err
 }
 
+const addRun = `-- name: AddRun :one
+INSERT INTO web_agent_test_runs (app_id, revision, settings, tests, url, publish) VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at
+`
+
+type AddRunParams struct {
+	AppID    pgtype.UUID
+	Revision int64
+	Settings []byte
+	Tests    []byte
+	Url      string
+	Publish  bool
+}
+
+func (q *Queries) AddRun(ctx context.Context, db DBTX, arg AddRunParams) (WebAgentTestRun, error) {
+	row := db.QueryRow(ctx, addRun,
+		arg.AppID,
+		arg.Revision,
+		arg.Settings,
+		arg.Tests,
+		arg.Url,
+		arg.Publish,
+	)
+	var i WebAgentTestRun
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.State,
+		&i.Revision,
+		&i.Settings,
+		&i.Tests,
+		&i.Results,
+		&i.Url,
+		&i.Publish,
+		&i.PublishedRevision,
+		&i.InvocationID,
+		&i.Detail,
+		&i.CreatedAt,
+		&i.ActiveAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const claimRun = `-- name: ClaimRun :one
+UPDATE web_agent_test_runs SET state = 'running', active_at = now() WHERE app_id = $1 AND id = $2 AND state = 'queued' RETURNING id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at
+`
+
+type ClaimRunParams struct {
+	AppID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) ClaimRun(ctx context.Context, db DBTX, arg ClaimRunParams) (WebAgentTestRun, error) {
+	row := db.QueryRow(ctx, claimRun, arg.AppID, arg.ID)
+	var i WebAgentTestRun
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.State,
+		&i.Revision,
+		&i.Settings,
+		&i.Tests,
+		&i.Results,
+		&i.Url,
+		&i.Publish,
+		&i.PublishedRevision,
+		&i.InvocationID,
+		&i.Detail,
+		&i.CreatedAt,
+		&i.ActiveAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const deletePages = `-- name: DeletePages :exec
 DELETE FROM web_agent_pages WHERE app_id = $1
 `
 
 func (q *Queries) DeletePages(ctx context.Context, db DBTX, appID pgtype.UUID) error {
 	_, err := db.Exec(ctx, deletePages, appID)
+	return err
+}
+
+const dropOldRuns = `-- name: DropOldRuns :exec
+DELETE FROM web_agent_test_runs r WHERE r.app_id = $1 AND r.created_at < $2::timestamptz AND r.id NOT IN (
+    SELECT k.id FROM web_agent_test_runs k WHERE k.app_id = $1 ORDER BY k.created_at DESC LIMIT $3)
+`
+
+type DropOldRunsParams struct {
+	AppID  pgtype.UUID
+	Before pgtype.Timestamptz
+	Kept   int32
+}
+
+func (q *Queries) DropOldRuns(ctx context.Context, db DBTX, arg DropOldRunsParams) error {
+	_, err := db.Exec(ctx, dropOldRuns, arg.AppID, arg.Before, arg.Kept)
 	return err
 }
 
@@ -71,6 +191,38 @@ type DropOldVersionsParams struct {
 
 func (q *Queries) DropOldVersions(ctx context.Context, db DBTX, arg DropOldVersionsParams) error {
 	_, err := db.Exec(ctx, dropOldVersions, arg.AppID, arg.Revision)
+	return err
+}
+
+const endRun = `-- name: EndRun :exec
+UPDATE web_agent_test_runs SET state = 'error', detail = $3, finished_at = now()
+WHERE app_id = $1 AND id = $2 AND state = 'queued'
+`
+
+type EndRunParams struct {
+	AppID  pgtype.UUID
+	ID     pgtype.UUID
+	Detail string
+}
+
+func (q *Queries) EndRun(ctx context.Context, db DBTX, arg EndRunParams) error {
+	_, err := db.Exec(ctx, endRun, arg.AppID, arg.ID, arg.Detail)
+	return err
+}
+
+const endStaleRuns = `-- name: EndStaleRuns :exec
+UPDATE web_agent_test_runs SET state = 'error', detail = $2, finished_at = now()
+WHERE app_id = $1 AND state IN ('queued', 'running') AND active_at < $3::timestamptz
+`
+
+type EndStaleRunsParams struct {
+	AppID  pgtype.UUID
+	Detail string
+	Before pgtype.Timestamptz
+}
+
+func (q *Queries) EndStaleRuns(ctx context.Context, db DBTX, arg EndStaleRunsParams) error {
+	_, err := db.Exec(ctx, endStaleRuns, arg.AppID, arg.Detail, arg.Before)
 	return err
 }
 
@@ -89,8 +241,31 @@ func (q *Queries) Ensure(ctx context.Context, db DBTX, arg EnsureParams) error {
 	return err
 }
 
+const finishRun = `-- name: FinishRun :exec
+UPDATE web_agent_test_runs SET state = $3, published_revision = $4, detail = $5, finished_at = now() WHERE app_id = $1 AND id = $2
+`
+
+type FinishRunParams struct {
+	AppID             pgtype.UUID
+	ID                pgtype.UUID
+	State             string
+	PublishedRevision pgtype.Int8
+	Detail            string
+}
+
+func (q *Queries) FinishRun(ctx context.Context, db DBTX, arg FinishRunParams) error {
+	_, err := db.Exec(ctx, finishRun,
+		arg.AppID,
+		arg.ID,
+		arg.State,
+		arg.PublishedRevision,
+		arg.Detail,
+	)
+	return err
+}
+
 const get = `-- name: Get :one
-SELECT w.app_id, w.hosted, w.revision, w.settings, w.pages_revision, w.site_url, w.site_more, w.site_read_at, w.reads_hour, w.reads, w.seen_revision, w.seen_at, w.created_at, w.updated_at, (SELECT count(*) FROM web_agent_pages p WHERE p.app_id = w.app_id)::int AS pages
+SELECT w.app_id, w.hosted, w.revision, w.settings, w.pages_revision, w.site_url, w.site_more, w.site_read_at, w.reads_hour, w.reads, w.seen_revision, w.seen_at, w.created_at, w.updated_at, w.tests, (SELECT count(*) FROM web_agent_pages p WHERE p.app_id = w.app_id)::int AS pages
 FROM web_agents w WHERE w.app_id = $1
 `
 
@@ -109,6 +284,7 @@ type GetRow struct {
 	SeenAt        pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	Tests         []byte
 	Pages         int32
 }
 
@@ -130,6 +306,7 @@ func (q *Queries) Get(ctx context.Context, db DBTX, appID pgtype.UUID) (GetRow, 
 		&i.SeenAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Tests,
 		&i.Pages,
 	)
 	return i, err
@@ -160,6 +337,47 @@ func (q *Queries) LockAccountReads(ctx context.Context, db DBTX, accountID strin
 	return err
 }
 
+const lockAccountRuns = `-- name: LockAccountRuns :exec
+SELECT pg_advisory_xact_lock(hashtextextended('web-agent-test-runs:' || $1::text, 0))
+`
+
+func (q *Queries) LockAccountRuns(ctx context.Context, db DBTX, accountID string) error {
+	_, err := db.Exec(ctx, lockAccountRuns, accountID)
+	return err
+}
+
+const lockRun = `-- name: LockRun :one
+SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockRunParams struct {
+	AppID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) LockRun(ctx context.Context, db DBTX, arg LockRunParams) (WebAgentTestRun, error) {
+	row := db.QueryRow(ctx, lockRun, arg.AppID, arg.ID)
+	var i WebAgentTestRun
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.State,
+		&i.Revision,
+		&i.Settings,
+		&i.Tests,
+		&i.Results,
+		&i.Url,
+		&i.Publish,
+		&i.PublishedRevision,
+		&i.InvocationID,
+		&i.Detail,
+		&i.CreatedAt,
+		&i.ActiveAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const pages = `-- name: Pages :many
 SELECT url, title, text FROM web_agent_pages WHERE app_id = $1 ORDER BY position
 `
@@ -180,6 +398,83 @@ func (q *Queries) Pages(ctx context.Context, db DBTX, appID pgtype.UUID) ([]Page
 	for rows.Next() {
 		var i PagesRow
 		if err := rows.Scan(&i.Url, &i.Title, &i.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const run = `-- name: Run :one
+SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 AND id = $2
+`
+
+type RunParams struct {
+	AppID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) Run(ctx context.Context, db DBTX, arg RunParams) (WebAgentTestRun, error) {
+	row := db.QueryRow(ctx, run, arg.AppID, arg.ID)
+	var i WebAgentTestRun
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.State,
+		&i.Revision,
+		&i.Settings,
+		&i.Tests,
+		&i.Results,
+		&i.Url,
+		&i.Publish,
+		&i.PublishedRevision,
+		&i.InvocationID,
+		&i.Detail,
+		&i.CreatedAt,
+		&i.ActiveAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const runs = `-- name: Runs :many
+SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 ORDER BY created_at DESC LIMIT $2
+`
+
+type RunsParams struct {
+	AppID pgtype.UUID
+	Kept  int32
+}
+
+func (q *Queries) Runs(ctx context.Context, db DBTX, arg RunsParams) ([]WebAgentTestRun, error) {
+	rows, err := db.Query(ctx, runs, arg.AppID, arg.Kept)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WebAgentTestRun{}
+	for rows.Next() {
+		var i WebAgentTestRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.State,
+			&i.Revision,
+			&i.Settings,
+			&i.Tests,
+			&i.Results,
+			&i.Url,
+			&i.Publish,
+			&i.PublishedRevision,
+			&i.InvocationID,
+			&i.Detail,
+			&i.CreatedAt,
+			&i.ActiveAt,
+			&i.FinishedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -221,6 +516,36 @@ func (q *Queries) Seen(ctx context.Context, db DBTX, arg SeenParams) error {
 	return err
 }
 
+const setRunInvocation = `-- name: SetRunInvocation :exec
+UPDATE web_agent_test_runs SET invocation_id = $3 WHERE app_id = $1 AND id = $2
+`
+
+type SetRunInvocationParams struct {
+	AppID        pgtype.UUID
+	ID           pgtype.UUID
+	InvocationID string
+}
+
+func (q *Queries) SetRunInvocation(ctx context.Context, db DBTX, arg SetRunInvocationParams) error {
+	_, err := db.Exec(ctx, setRunInvocation, arg.AppID, arg.ID, arg.InvocationID)
+	return err
+}
+
+const setRunResults = `-- name: SetRunResults :exec
+UPDATE web_agent_test_runs SET results = $3, active_at = now() WHERE app_id = $1 AND id = $2
+`
+
+type SetRunResultsParams struct {
+	AppID   pgtype.UUID
+	ID      pgtype.UUID
+	Results []byte
+}
+
+func (q *Queries) SetRunResults(ctx context.Context, db DBTX, arg SetRunResultsParams) error {
+	_, err := db.Exec(ctx, setRunResults, arg.AppID, arg.ID, arg.Results)
+	return err
+}
+
 const setSettings = `-- name: SetSettings :exec
 UPDATE web_agents SET settings = $2, revision = revision + 1, updated_at = now() WHERE app_id = $1
 `
@@ -252,6 +577,20 @@ func (q *Queries) SetSite(ctx context.Context, db DBTX, arg SetSiteParams) error
 	return err
 }
 
+const setTests = `-- name: SetTests :exec
+UPDATE web_agents SET tests = $2 WHERE app_id = $1
+`
+
+type SetTestsParams struct {
+	AppID pgtype.UUID
+	Tests []byte
+}
+
+func (q *Queries) SetTests(ctx context.Context, db DBTX, arg SetTestsParams) error {
+	_, err := db.Exec(ctx, setTests, arg.AppID, arg.Tests)
+	return err
+}
+
 const takeRead = `-- name: TakeRead :exec
 UPDATE web_agents SET reads = CASE WHEN reads_hour = $2::timestamptz THEN reads + 1 ELSE 1 END, reads_hour = $2::timestamptz
 WHERE app_id = $1
@@ -265,6 +604,17 @@ type TakeReadParams struct {
 func (q *Queries) TakeRead(ctx context.Context, db DBTX, arg TakeReadParams) error {
 	_, err := db.Exec(ctx, takeRead, arg.AppID, arg.Hour)
 	return err
+}
+
+const tests = `-- name: Tests :one
+SELECT tests FROM web_agents WHERE app_id = $1
+`
+
+func (q *Queries) Tests(ctx context.Context, db DBTX, appID pgtype.UUID) ([]byte, error) {
+	row := db.QueryRow(ctx, tests, appID)
+	var tests []byte
+	err := row.Scan(&tests)
+	return tests, err
 }
 
 const version = `-- name: Version :one

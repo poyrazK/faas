@@ -122,7 +122,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
 		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-		"20261225193535100_agent_run_restarts.sql", "20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql",
+		"20261225193535100_agent_run_restarts.sql", "20261227122333100_agent_run_checkpoints.sql", "20270101095547100_agent_run_saved_checkouts.sql", "20261228001103100_agent_run_fanouts.sql",
 		"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",
 		"20261230100526100_agent_run_fanout_chosen.sql",
 		// ADR-20261227160000.
@@ -289,6 +289,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
 		"20261231205127100_sandbox_network_policies.sql",
+		"20270101071451593_sandbox_mcp.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
@@ -300,6 +301,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
+		"20261224201203800_agent_page_sessions.sql", "20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -372,6 +374,9 @@ type fakeSchedd struct {
 	// one; badWorkspace makes it report another digest.
 	workspace    []byte
 	badWorkspace bool
+	// sinceCheckout makes it save only what changed since the checkout when
+	// asked to; without it, it is a guest from before that.
+	sinceCheckout bool
 	// steps are the checkpoints the guest takes of a run asked for them;
 	// lost ends the stream after them, without a result.
 	steps []fakeStep
@@ -387,8 +392,9 @@ type fakeStep struct {
 	cut     bool // the last chunk never comes
 }
 
-func (f *fakeSchedd) sendSteps(stream scheddpb.Schedd_RunAgentServer) {
+func (f *fakeSchedd) sendSteps(stream scheddpb.Schedd_RunAgentServer, sinceCheckout bool) {
 	for _, s := range f.steps {
+		s.FromCheckout = sinceCheckout && s.Step == 0
 		if s.SHA256 == "" {
 			sum := sha256.Sum256([]byte(s.archive))
 			s.SHA256 = hex.EncodeToString(sum[:])
@@ -493,8 +499,9 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 		exit := int32(143)
 		result = agentrunproto.Result{Status: agentrunproto.StatusCancelled, ExitCode: exit}
 	}
+	sinceCheckout := f.sinceCheckout && run.Env[agentrunproto.SinceCheckoutEnv] == "1"
 	if run.Checkpoints != nil {
-		f.sendSteps(stream)
+		f.sendSteps(stream, sinceCheckout)
 		if f.lost {
 			return status.Error(codes.Unavailable, "vmmd went away")
 		}
@@ -509,7 +516,7 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 		if f.badWorkspace {
 			sum[0]++
 		}
-		result.Workspace = &agentrunproto.Workspace{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(f.workspace)), Session: true}
+		result.Workspace = &agentrunproto.Workspace{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(f.workspace)), Session: true, FromCheckout: sinceCheckout}
 	}
 	body, _ := json.Marshal(result)
 	return stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Result{Result: &scheddpb.AgentRunResult{Result: body}}})

@@ -281,7 +281,7 @@ func pullOutcomeChecks(checks []api.AgentOutcomeCheck) ([]gregalemanifest.AgentO
 
 // pulledFanout is the fanout section of an agent version.
 func pulledFanout(f api.AgentFanout) (*gregalemanifest.AgentFanoutConfig, error) {
-	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick,
+	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick, Retry: f.Retry,
 		BudgetUSD: manifestUSD(f.AIBudgetMillicents)}
 	for _, c := range f.Checks {
 		check := gregalemanifest.AgentTestExpectConfig{Pointer: c.Pointer, Contains: c.Contains, Exists: c.Exists}

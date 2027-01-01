@@ -17,6 +17,9 @@ import (
 )
 
 func (s fakeStore) PageSession(_ context.Context, secret string) (agentstore.PageSession, error) {
+	if s.f.session.ID != "" {
+		return s.f.session, nil
+	}
 	return agentstore.PageSession{ID: "session-" + secret, AccountID: "acct", TenantID: "tenant", Scopes: []string{api.ScopePlatformTenantAgentsRead}}, nil
 }
 

@@ -3819,6 +3819,20 @@ var cliCommands = []cliCommand{
 				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
 				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
 			}},
+			{Name: "visual-check", Short: "Compare pictures of an app's pages in each release with the one before it", Notes: []string{"Each check opens a sandbox browser, which counts as the account's sandbox usage."}, Examples: []string{"gregale release visual-check --app my-api --pages /,/pricing", "gregale release visual-check --app my-api --pages / --hold", "gregale release visual-check --app my-api --off"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug (defaults to linked project app)"},
+				{Name: "pages", Value: "PATHS", Short: "pages to compare, separated by commas"},
+				{Name: "width", Value: "PIXELS", Short: "browser width, 320 to 1920 (default 1280)"},
+				{Name: "allow-difference", Value: "PERCENT", Short: "percent of a page that may differ (default 0.02)"},
+				{Name: "hold", Bool: true, Short: "keep a changed release in its first canary stage until someone accepts it"},
+				{Name: "off", Bool: true, Short: "turn the check off"},
+			}},
+			{Name: "visual", Short: "Show what looks different in a release, or accept it", Examples: []string{"gregale release visual v42 --app my-api", "gregale release visual v42 --app my-api --save pictures", "gregale release visual v42 --app my-api --accept --comment \"new pricing page\""}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
+				{Name: "save", Value: "FOLDER", Short: "save the pictures before, after and of the difference"},
+				{Name: "accept", Bool: true, Short: "accept the changes, so a held release goes on"},
+				{Name: "comment", Value: "TEXT", Short: "with --accept, why"},
+			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
 				{Name: "routing-incident", Value: "ID", Short: "inspect delivery impact from this routing incident"},
@@ -7702,10 +7716,12 @@ var cliCommands = []cliCommand{
 			{Name: "update", Short: "Bring an agent's files up to the newest starter and keep your changes",
 				Notes: []string{
 					"Works on files only. Deploy the agent afterwards.",
+					"An agent that Gregale deployed itself, made from a website's address, has no files here. Name it with --app, and Gregale deploys the newest starter to it.",
 					"agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.",
 					"If you changed the agent's own code, nothing is changed and the command exits 1, unless you pass --replace-changed.",
 				},
 				Flags: []cliFlag{
+					{Name: "app", Short: "an agent that Gregale deployed itself", Value: "NAME"},
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					{Name: "dry-run", Short: "show what would change and change nothing", Bool: true},
 					{Name: "replace-changed", Short: "also replace agent code you changed; your version stays beside it as .old", Bool: true},
@@ -7782,6 +7798,56 @@ var cliCommands = []cliCommand{
 						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					},
 					Examples: []string{"gregale agent settings import https://www.example.com", "gregale agent settings import"}},
+			}},
+			{Name: "tests", Short: "Ask the agent your own questions before visitors get a change", Subcommands: []cliSub{
+				{Name: "list", Short: "Show the questions", Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent checks list"}},
+				{Name: "add", Short: "Add a question", Positionals: []string{"[<question>]"},
+					Notes: []string{
+						"Without --expect the agent must answer the question instead of saying that it does not know. A question that is there already gets the new --expect.",
+						"--missed adds what visitors asked and the agent could not answer in the last 30 days. It needs gregale agent connect questions.",
+						"An agent has at most 20 tests.",
+					},
+					Flags: []cliFlag{
+						{Name: "expect", Short: "what a good answer says, in your words", Value: "TEXT"},
+						{Name: "missed", Short: "add what visitors asked and the agent could not answer", Bool: true},
+						{Name: "app", Short: "the agent's app", Value: "NAME"},
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					},
+					Examples: []string{"gregale agent checks create \"Do you ship abroad?\" --expect \"Yes, to all of Europe\"", "gregale agent checks create --missed"}},
+				{Name: "remove", Short: "Remove a question", Positionals: []string{"<number>"}, Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent checks delete 2"}},
+				{Name: "run", Short: "Ask every question, with changed settings if you name some",
+					Notes: []string{
+						"Takes the settings of gregale agent settings set. Visitors do not get them, unless you pass --publish and every test passes. It exits 1 when one does not.",
+						"The model compares each answer with what you expect, so read the answers of a new test once yourself. A question costs two or more model calls, which count toward the agent's daily cost cap.",
+						"Tools marked signedIn or approve are not used. Your other tools in tools.js do run.",
+						"Needs Hobby or a higher plan, and an agent brought up to date with gregale agent update. 20 runs an hour.",
+					},
+					Flags: []cliFlag{
+						{Name: "name", Short: "the name in the chat", Value: "TEXT"},
+						{Name: "greeting", Short: "the first line in the chat", Value: "TEXT"},
+						{Name: "color", Short: "the chat's color, such as #1f6feb", Value: "#RRGGBB"},
+						{Name: "instructions", Short: "what the agent is told", Value: "TEXT"},
+						{Name: "instructions-file", Short: "file holding the instructions", Value: "PATH"},
+						{Name: "model", Short: "a Claude model", Value: "NAME"},
+						{Name: "site", Short: "site that may show the chat; replaces the list (repeat)", Value: "ORIGIN"},
+						{Name: "answers-file", Short: "JSON file holding a list of question and answer", Value: "PATH"},
+						{Name: "clear", Short: "name, greeting, color, instructions, model, sites or answers: take it from the files again (repeat)", Value: "SETTING"},
+						{Name: "publish", Short: "give visitors the settings when every test passes", Bool: true},
+						{Name: "no-wait", Short: "print the run without waiting for results", Bool: true},
+						{Name: "app", Short: "the agent's app", Value: "NAME"},
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					},
+					Examples: []string{"gregale agent checks run", "gregale agent checks run --instructions-file agent.md --publish", "gregale agent checks run --model claude-haiku-5-5"}},
+				{Name: "get", Short: "Show the latest run, or one you name", Positionals: []string{"[<run>]"}, Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent checks get"}},
 			}},
 			{Name: "questions", Short: "What visitors asked that the agent could not answer",
 				Notes: []string{
@@ -8251,6 +8317,18 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent offer page set --seller-name Acme --accent-color '#1a73e8' --logo logo.png", "gregale agent offer page set --domain agents.example.com",
 						"gregale agent offer page set --public-name acme --signup-plan starter"}},
+				// ADR-20261231165000.
+				{Name: "widget", Short: "Show the widget that puts your agents on your own sites", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "widget-set", Short: "Choose the sites that show your agents, and what visitors may do",
+					Notes: []string{"Flags you leave out keep what is set. --site is repeatable and replaces the list.",
+						"Paste the printed script tag into your pages. Visitors sign in with a link by email when you have a public page, or your site signs them in with the link of gregale agent offer link create.",
+						"--visitor-messages lets people send 1 to 3 messages before they sign in. You pay for the models of those."},
+					Flags: []cliFlag{{Name: "site", Short: "origin that may show the widget; repeatable", Value: "ORIGIN"},
+						{Name: "visitor-messages", Short: "messages a visitor may send before signing in: 0 (the default) to 3", Value: "N"},
+						{Name: "visitor-messages-per-day", Short: "messages all such visitors may send in one UTC day (default 100)", Value: "N"},
+						{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent offer widget set --site https://www.example.com", "gregale agent offer widget set --visitor-messages 2 --visitor-messages-per-day 50"}},
+				{Name: "widget-delete", Short: "Take the widget off every site", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "ratings", Short: "Show what customers think of an offered agent", Positionals: []string{"<agent>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "signups", Short: "List the customers who signed up on your public page", Flags: []cliFlag{{Name: "standing", Short: "only trial, card, approved or held", Value: "STANDING"}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "signup-approve", Short: "Let a customer who signed up start paid runs", Positionals: []string{"<tenant-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
@@ -8523,7 +8601,7 @@ var cliCommands = []cliCommand{
 				{Name: "start", Short: "Start a run of a deployed agent and follow it", Positionals: []string{"<agent>"},
 					Notes: []string{
 						"With --fanout or --variants the task is tried several times side by side. Tries that fail the agent's checks or --test are dropped, one of the rest is kept, and only its result is delivered.",
-						"--pick escalate makes one try at a time instead, and starts the next only when the one before did not pass.",
+						"--pick escalate makes one try at a time instead, and starts the next only when the one before did not pass. The next one is told why; --retry fresh keeps it from knowing.",
 						"Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.",
 						"--test runs in a machine of its own on a copy of the try's files, without models or tools.",
 					},
@@ -8536,6 +8614,7 @@ var cliCommands = []cliCommand{
 						{Name: "variants", Short: "comma-separated harness presets the tries take turns on", Value: "PRESET,..."},
 						{Name: "test", Short: "shell command that must pass on a try's files", Value: "COMMAND"},
 						{Name: "pick", Short: "how to pick among tries that passed (default cheapest)", Value: "RULE", ClosedSet: []string{"cheapest", "first", "escalate", "judge"}},
+						{Name: "retry", Short: "what a later try hears of the ones that failed, with --pick escalate (default feedback)", Value: "WHAT", ClosedSet: []string{"feedback", "fresh"}},
 						{Name: "judge-instructions", Short: "what the judge should look for (with --pick judge)", Value: "TEXT"},
 						{Name: "fanout-budget", Short: "model spend cap in US dollars for all tries together", Value: "USD"},
 						{Name: "no-wait", Short: "return once the run is queued", Bool: true},
@@ -9377,6 +9456,19 @@ var cliCommands = []cliCommand{
 		HelpNotes: []string{"Events come from the Flags SDK's track(). Breakdowns take flag:KEY, property:KEY or profile:KEY; a unit's flag value is the one on its anchor event, else its earliest event that carries the flag.",
 			"With --unit subject, --by profile:KEY and --where profile.KEY:VALUE use each user's current profile."},
 		Subcommands: []cliSub{
+			{Name: "setup", Short: "Set up visitor analytics on a website and print the page snippet", Notes: []string{
+				"Creates the project when it does not exist, registers page_viewed and your event names, creates a browser key and prints a script for your pages. In a terminal it then waits for the first event. Running it again changes nothing that is already set up."},
+				Examples: []string{"gregale insight setup --project my-site --origin https://shop.example", "gregale insight setup --project my-site --origin https://shop.example --event signup --property plan"}, Flags: []cliFlag{
+					{Name: "project", Short: "project slug, created when it does not exist (default: the linked checkout's)", Value: "slug"},
+					{Name: "environment", Short: "named environment (default production)", Value: "slug"},
+					{Name: "origin", Short: "page origin such as https://shop.example (repeatable, 1 to 10)", Value: "ORIGIN", Repeatable: true, Req: true},
+					{Name: "event", Short: "another event name your pages will send (repeatable)", Value: "NAME", Repeatable: true},
+					{Name: "property", Short: "another property key your events will carry (repeatable)", Value: "KEY", Repeatable: true},
+					{Name: "key-name", Short: "name of the browser key (default website)", Value: "NAME"},
+					{Name: "wait", Short: "wait this long for the first event (default 10m in a terminal, else 0)", Value: "DURATION"}}},
+			{Name: "suggest", Short: "Suggest a first funnel and retention report from your events", Notes: []string{
+				"Reads the events of the last 7 days and orders the funnel from the most to the least common one. Request events are left out."}, Examples: []string{"gregale insight suggest --project my-site", "gregale insight suggest --project my-site --save"}, Flags: append(insightCohortMetaScope(),
+				cliFlag{Name: "save", Short: "save both as starter-funnel and starter-retention", Bool: true})},
 			{Name: "events", Short: "Count an event per day or hour", Positionals: []string{"<event>"}, Flags: append(insightsMetaCommon(),
 				cliFlag{Name: "interval", Short: "day (default) or hour", Value: "INTERVAL"},
 				cliFlag{Name: "where", Short: "property filter KEY:VALUE (repeatable)", Value: "KEY:VALUE", Repeatable: true})},
@@ -12063,6 +12155,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "list", Short: "List projects in this account"},
 			{Name: "info", Short: "Show a project and its workloads", Positionals: []string{"<slug>"}},
+			{Name: "create", Aliases: []string{"new"}, Short: "Create an empty project without deploying", Notes: []string{"A first deploy creates its project too; create one ahead of it to count a website's visitors or to set the project up first."}, Positionals: []string{"<slug>"}, Examples: []string{"gregale project create my-site"}},
 			{Name: "environments", Aliases: []string{"envs"}, Short: "Manage project environments, releases and promotions", Subcommands: []cliSub{
 				{Name: "list", Aliases: []string{"ls"}, Short: "List environments", Positionals: []string{"<project-slug>"}},
 				{Name: "create", Short: "Create or clone an environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{

@@ -2087,6 +2087,10 @@ var SaveStoredWorkflowLiveSuite = saveStoredWorkflowLiveSuite
 var SaveStoredWorkflowResponsePlan = saveStoredWorkflowResponsePlan
 var SaveBucketUploadCheckpoint = saveBucketUploadCheckpoint
 var SaveCLIConfig = saveCLIConfig
+var CurrentProfile = currentProfile
+var LoadCLIConfig = loadCLIConfig
+var PinActiveProfile = pinActiveProfile
+var WarnIgnoredFunctionConfig = warnIgnoredFunctionConfig
 var SaveDeployIssueSourceMapsRecovery = saveDeployIssueSourceMapsRecovery
 var SaveExecutionArtifacts = saveExecutionArtifacts
 var SaveMCPNativeState = saveMCPNativeState
@@ -3982,6 +3986,14 @@ func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, reco
 	return terminal != nil, err
 }
 
+// SetWebAgentTestPollForTest makes `agent checks run` look sooner, and returns
+// what undoes that.
+func SetWebAgentTestPollForTest(every time.Duration) func() {
+	before := webAgentTestPoll
+	webAgentTestPoll = every
+	return func() { webAgentTestPoll = before }
+}
+
 // ParseSandboxSSH answers id|editor|folder|command.
 func ParseSandboxSSH(args []string) (string, error) {
 	o, err := parseSandboxSSH(args)
@@ -4043,6 +4055,14 @@ func StopSandboxRemoteControl(ctx context.Context, apiURL, id string) int {
 func ParseSandboxRemoteControl(args []string) error {
 	_, err := parseSandboxRemoteControl(args)
 	return err
+}
+
+// SetInsightSetupPoll shortens `insight setup`'s wait between looks for the
+// first event and returns a function that restores it.
+func SetInsightSetupPoll(d time.Duration) func() {
+	old := insightSetupPoll
+	insightSetupPoll = d
+	return func() { insightSetupPoll = old }
 }
 
 var CmdAppVolumes = cmdAppVolumes

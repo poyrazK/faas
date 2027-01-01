@@ -372,6 +372,7 @@ import "embed"
 //go:embed sandbox-docker.md
 //go:embed sandbox-folders.md
 //go:embed sandbox-images-in-code.md
+//go:embed sandbox-job-pull-requests.md
 //go:embed cold-wake.md
 //go:embed scale-to-zero-before-snapshot.md
 //go:embed scale-to-zero-faster-wakes.md
@@ -455,6 +456,7 @@ import "embed"
 //go:embed tracing.md
 //go:embed troubleshooting.md
 //go:embed verification-contracts.md
+//go:embed visual-checks.md
 //go:embed waf.md
 //go:embed waf-false-positives.md
 //go:embed wake-timeline.md
@@ -831,6 +833,7 @@ var Shipped = []ShippedPage{
 	{Slug: "sandbox-docker", File: "sandbox-docker.md"},
 	{Slug: "sandbox-folders", File: "sandbox-folders.md"},
 	{Slug: "sandbox-images-in-code", File: "sandbox-images-in-code.md"},
+	{Slug: "sandbox-job-pull-requests", File: "sandbox-job-pull-requests.md"},
 	{Slug: "scale-to-zero", File: "cold-wake.md"},
 	{Slug: "scale-to-zero-before-snapshot", File: "scale-to-zero-before-snapshot.md"},
 	{Slug: "scale-to-zero-faster-wakes", File: "scale-to-zero-faster-wakes.md"},
@@ -914,6 +917,7 @@ var Shipped = []ShippedPage{
 	{Slug: "tracing", File: "tracing.md"},
 	{Slug: "troubleshooting", File: "troubleshooting.md"},
 	{Slug: "verification-contracts", File: "verification-contracts.md", Capabilities: []string{"verification-contracts"}},
+	{Slug: "visual-checks", File: "visual-checks.md"},
 	{Slug: "waf", File: "waf.md"},
 	{Slug: "waf-false-positives", File: "waf-false-positives.md"},
 	{Slug: "wake-timeline", File: "wake-timeline.md"},

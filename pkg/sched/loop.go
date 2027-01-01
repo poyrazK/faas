@@ -106,6 +106,8 @@ type Loop struct {
 	triggerPollersMu     sync.Mutex
 	triggerPollers       map[string]triggerSource
 	triggerPollerConfigs map[string]string
+	// triggerRescues is when each trigger last looked for overdue records.
+	triggerRescues map[string]time.Time
 	// queuePushLanes holds each push-queue trigger's lane allowance
 	// (ADR-972). In memory and per schedd; a restart ramps from one lane.
 	queuePushLanes queuePushLaneAllowance

@@ -65,6 +65,11 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   grants that account a tool priced at $0.01 and calls it once: the charge
   stays on the first account's open sandbox tool statement for the month and
   is never invoiced. Both accounts need the `sandbox-tools` capability.
+- **Outreach draft** (optional): `TestCustomerOutreach/approved_draft_is_sent`
+  approves the draft named in `GREGALE_E2E_OUTREACH_MESSAGE` (from
+  `gregale api tenant outreach list --status draft`) and waits until it is
+  sent. **This mails the customer's owners and admins**, so name a draft for
+  a customer of your own. Without it the step skips and no email is sent.
 - **Blocked name** (optional): `TestAppNameBlocked` needs
   `GREGALE_E2E_BLOCKED_NAME`, an exact entry of the target's
   `app_name_blocklist` that no other entry's `*` pattern extends (so
@@ -381,8 +386,12 @@ unless all three are set:
 - `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
   the registry user and a read-only token for it.
 
-`TestRunsFreePlan` and `TestSandboxFreePlan` run only on a Free account;
-the `free-plan-journeys` workflow runs them daily on the Free fixture.
+`TestRunsFreePlan`, `TestSandboxFreePlan` and `TestWebAgentFreePlan` run only
+on a Free account; the `free-plan-journeys` workflow runs them daily on the
+Free fixture. `TestWebAgentFreePlan` skips while `ai_gateway_free_agents` is
+off for the account. It uses a stand-in Anthropic key; set
+`GREGALE_E2E_ANTHROPIC_KEY_FILE` to a file holding a real one to also get an
+answer from Claude, which Anthropic bills.
 
 ### Secret sync
 

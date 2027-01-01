@@ -112,6 +112,12 @@ HTTP 409 Conflict · Dashboard changed
 
 HTTP 409 Conflict · Dashboard limit reached
 
+### `analytics_event_name_limit`
+
+HTTP 409 Conflict · Event name limit reached
+
+See [Flags reference](flags-reference.md).
+
 ### `analytics_export_destination_limit`
 
 HTTP 409 Conflict · Export destination limit reached
@@ -121,6 +127,12 @@ See [Flags reference](flags-reference.md).
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_property_key_limit`
+
+HTTP 409 Conflict · Property key limit reached
 
 See [Flags reference](flags-reference.md).
 
@@ -3168,7 +3180,7 @@ The response's `title` and `detail` describe the failure.
 
 ### `outbound_credential_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable
 
 ### `outbound_execution_authorization_unavailable`
 
@@ -3874,6 +3886,12 @@ HTTP 402 Payment Required · Triggers unavailable on this plan
 
 See [Plans and pricing](plans.md).
 
+### `plan_visual_checks_not_allowed`
+
+HTTP 402 Payment Required · Visual checks unavailable on this plan
+
+See [Plans and pricing](plans.md).
+
 ### `plan_warm_pool_not_allowed`
 
 HTTP 403 Forbidden · Warm-pool capacity is not allowed on this plan
@@ -4297,6 +4315,14 @@ See [Release approvals, freezes and schedules](release-controls.md#protected-env
 HTTP 409 Conflict · Environment configuration changed
 
 Retry the command; it reads the latest configuration first.
+
+### `project_exists`
+
+HTTP 409 Conflict · Project exists
+
+### `project_limit`
+
+HTTP 409 Conflict · Project limit reached
 
 ### `project_promotion_queue_full`
 
@@ -6025,6 +6051,18 @@ HTTP 409 Conflict · Verification link from another Gregale
 Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.
 
 See [Authentication](auth.md#email-verification), [Errors](errors.md).
+
+### `visual_check_not_ready`
+
+HTTP 409 Conflict · Visual check still running
+
+Try again in a minute.
+
+### `visual_check_required`
+
+HTTP 409 Conflict · Release waiting for its visual check
+
+See [See what looks different in a release](visual-checks.md).
 
 ### `volume_no_version`
 

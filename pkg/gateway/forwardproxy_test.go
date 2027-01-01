@@ -563,6 +563,9 @@ func (f *fakeVmmdClient) CopySandboxCapture(context.Context, *vmmdpb.CopySandbox
 func (f *fakeVmmdClient) DeleteSandboxVolume(context.Context, *vmmdpb.DeleteSandboxVolumeRequest, ...grpc.CallOption) (*vmmdpb.DeleteSandboxVolumeResponse, error) {
 	panic("DeleteSandboxVolume: not stubbed")
 }
+func (f *fakeVmmdClient) SandboxVolumeRoom(context.Context, *vmmdpb.SandboxVolumeRoomRequest, ...grpc.CallOption) (*vmmdpb.SandboxVolumeRoomResponse, error) {
+	panic("SandboxVolumeRoom: not stubbed")
+}
 
 // All other RPCs panic — the forwarder only calls ForwardHTTPStream.
 func (f *fakeVmmdClient) CreateFromSnapshot(context.Context, *vmmdpb.CreateFromSnapshotRequest, ...grpc.CallOption) (*vmmdpb.WakeResponse, error) {

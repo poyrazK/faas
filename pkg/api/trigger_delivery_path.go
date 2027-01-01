@@ -14,6 +14,8 @@ const TriggerBatchSizeHeader = "X-Gregale-Batch-Size"
 // The key of a Kafka record delivered on its own (ADR-20261231180000): as it
 // is when it is printable ASCII, base64-encoded otherwise.
 const (
+	// TriggerRecordSubjectHeader carries a NATS message's subject.
+	TriggerRecordSubjectHeader   = "X-Gregale-Record-Subject"
 	TriggerRecordKeyHeader       = "X-Gregale-Record-Key"
 	TriggerRecordKeyBase64Header = "X-Gregale-Record-Key-Base64"
 )

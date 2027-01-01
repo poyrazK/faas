@@ -6,6 +6,7 @@
 //   POST /slack/events, /discord/interactions, /mcp
 //                     the agent in other places (slack.js, discord.js, mcp.js)
 //   POST /v1/work     what the app sends to itself for them (work.js)
+//   POST /v1/tests    Gregale starts a run of your test questions (tests.js)
 //   POST /v1/cleanup  the daily cron that deletes old questions (questions.js)
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
@@ -22,6 +23,7 @@ import { PageToolError, readPageTools } from "./page-tools.js";
 import { cleanupPath, createQuestions } from "./questions.js";
 import { createSlack } from "./slack.js";
 import { newConversation, openPending, openState, sealPending, sealState, userID, visitorID } from "./state.js";
+import { createAsk, testsPath } from "./tests.js";
 import { readUser, UserTokenError } from "./user.js";
 import { createWork, workPath } from "./work.js";
 
@@ -52,7 +54,7 @@ export function frameAncestors(origins) {
   return ["'self'", "http://localhost:*", ...origins].join(" ");
 }
 
-export function createApp({ client, secret, userSecret, config, system, tools: ownTools, pageOrigins = [], docs = [], slack, discord, handoff, questions: storage, gateway = false, limiter = new VisitorLimiter(), log = console, fetch = globalThis.fetch }) {
+export function createApp({ client, secret, userSecret, config, system, tools: ownTools, pageOrigins = [], docs = [], slack, discord, handoff, tests, questions: storage, gateway = false, limiter = new VisitorLimiter(), log = console, fetch = globalThis.fetch }) {
   if (typeof secret !== "string" || secret.length < 32) throw new Error("AGENT_SECRET must have at least 32 characters");
   if (userSecret && userSecret.length < 32) throw new Error("AGENT_USER_SECRET must have at least 32 characters");
   const questions = createQuestions(storage, { fetch, log });
@@ -177,21 +179,24 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
     }
   }
 
+  const asker = { client, config, system, tools: ownTools, gateway, limiter, log };
+
   // Paths with a POST of their own. serve reads the body and answers.
   const routes = { "/v1/chat": chat, [cleanupPath]: questions.cleanup, ...otherPlaces() };
 
   function otherPlaces() {
-    const answer = createAnswer({ client, config, system, tools: ownTools, gateway, limiter, log });
+    const answer = createAnswer(asker);
     const runners = {};
     const work = createWork({ secret, runners, log, fetch });
     const inSlack = createSlack({ ...slack, secret, answer, hand: work.hand, log, fetch });
     const inDiscord = createDiscord({ ...discord, secret, answer, hand: work.hand, fetch });
-    Object.assign(runners, { slack: inSlack.reply, discord: inDiscord.reply });
+    Object.assign(runners, { slack: inSlack.reply, discord: inDiscord.reply, ...(tests && { test: (job) => tests.run(job, work.hand) }) });
     return { "/slack/events": inSlack.events, "/discord/interactions": inDiscord.interactions, [workPath]: work.serve,
+      ...(tests && { [testsPath]: (req, res) => tests.start(req, res, work.hand) }),
       ...(config.mcp && { "/mcp": createMCP({ config, docs, tools: ownTools, secret, log }) }) };
   }
 
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     // Not new URL(): it throws on a path such as "//", which would end the
     // process for everyone.
     const path = req.url.split("?")[0];
@@ -212,6 +217,7 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
       "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
     res.end(req.method === "HEAD" ? undefined : asset.body);
   });
+  return Object.assign(server, { ask: createAsk({ ...asker, secret }) });
 }
 
 // signedInNote tells the model who it talks to. The user may have chosen the

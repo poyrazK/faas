@@ -972,6 +972,7 @@ type AgentConversation struct {
 	CustomerFilesID        pgtype.UUID
 	OfferRevision          pgtype.Int4
 	AiBudgetMillicents     pgtype.Int8
+	Visitor                bool
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
@@ -1865,15 +1866,18 @@ type AgentOfferRevision struct {
 }
 
 type AgentPageSession struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	TenantID      pgtype.UUID
-	SellerName    string
-	Scopes        []string
-	LinkSha256    pgtype.Text
-	SessionSha256 pgtype.Text
-	ExpiresAt     pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	TenantID       pgtype.UUID
+	SellerName     string
+	Scopes         []string
+	LinkSha256     pgtype.Text
+	SessionSha256  pgtype.Text
+	ExpiresAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	Site           pgtype.Text
+	Visitor        bool
+	ConversationID pgtype.UUID
 }
 
 // ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
@@ -2363,20 +2367,22 @@ type AgentRunChargeWaiver struct {
 
 // ADR-20261224211500: a run's workspace before each of its model calls, for each of its attempts. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.
 type AgentRunCheckpoint struct {
-	RunID       pgtype.UUID
-	Attempt     int32
-	Step        int32
-	AccountID   pgtype.UUID
-	Status      string
-	StorageKey  string
-	Sha256      string
-	SizeBytes   int64
-	HasSession  bool
-	ImageKey    pgtype.Text
-	ImageSha256 pgtype.Text
-	ImageBytes  pgtype.Int8
-	CreatedAt   pgtype.Timestamptz
-	ExpiresAt   pgtype.Timestamptz
+	RunID          pgtype.UUID
+	Attempt        int32
+	Step           int32
+	AccountID      pgtype.UUID
+	Status         string
+	StorageKey     string
+	Sha256         string
+	SizeBytes      int64
+	HasSession     bool
+	ImageKey       pgtype.Text
+	ImageSha256    pgtype.Text
+	ImageBytes     pgtype.Int8
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	CheckoutSha256 pgtype.Text
+	CheckoutBytes  pgtype.Int8
 }
 
 // ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.
@@ -2684,6 +2690,11 @@ type AgentRunWorkspace struct {
 	ConversationID pgtype.UUID
 	// ADR-20261224211500: why the run kept no further checkpoints before it ended.
 	CheckpointsStopped pgtype.Text
+	CheckoutSha256     pgtype.Text
+	CheckoutBytes      pgtype.Int8
+	ImageKey           pgtype.Text
+	ImageSha256        pgtype.Text
+	ImageBytes         pgtype.Int8
 }
 
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
@@ -2934,6 +2945,16 @@ type AgentWebhookReceipt struct {
 	ReceivedAt     pgtype.Timestamptz
 	EventBody      []byte
 	DeliveredAt    pgtype.Timestamptz
+}
+
+type AgentWidget struct {
+	AccountID             pgtype.UUID
+	WidgetKey             string
+	Sites                 []string
+	VisitorMessages       int32
+	VisitorMessagesPerDay int32
+	VisitorTenantID       pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
 }
 
 type AgentWorkArtifactUse struct {
@@ -5267,6 +5288,18 @@ type AppVerificationContract struct {
 	Revision       int64
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+}
+
+type AppVisualCheck struct {
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Paths         []string
+	Width         int32
+	MaxDifference int32
+	HoldSince     pgtype.Timestamptz
+	UpdatedBy     string
+	EnabledAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261228093500 §1: named volumes an app attaches read-only.
@@ -12996,7 +13029,7 @@ type LogEvent struct {
 	Fields        []byte
 }
 
-type LogEvents202612 struct {
+type LogEvents202701 struct {
 	ID            pgtype.UUID
 	OccurredAt    pgtype.Timestamptz
 	AccountID     pgtype.UUID
@@ -13019,7 +13052,7 @@ type LogEvents202612 struct {
 	Fields        []byte
 }
 
-type LogEvents202701 struct {
+type LogEvents202702 struct {
 	ID            pgtype.UUID
 	OccurredAt    pgtype.Timestamptz
 	AccountID     pgtype.UUID
@@ -21818,6 +21851,27 @@ type ReleaseSecretRekeyDocument struct {
 	Payload []byte
 }
 
+type ReleaseVisualCheck struct {
+	DeploymentID      pgtype.UUID
+	AppID             pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseDeploymentID  pgtype.UUID
+	Paths             []string
+	Width             int32
+	MaxDifference     int32
+	State             string
+	Detail            string
+	Pages             []byte
+	Attempts          int32
+	NextAttemptAt     pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	AcceptedAt        pgtype.Timestamptz
+	AcceptedBy        string
+	AcceptComment     string
+	PicturesDeletedAt pgtype.Timestamptz
+}
+
 // Per gateway node and app: the last analytics loss or late rollup and the requests still late (ADR-20261103113952 amendment 6); written only by apid.
 type RequestAnalyticsAppGap struct {
 	NodeName     string
@@ -22024,54 +22078,6 @@ type RequestTelemetry struct {
 	SubjectDigest []byte
 }
 
-type RequestTelemetry202612 struct {
-	ID                          pgtype.UUID
-	AccountID                   pgtype.UUID
-	AppID                       pgtype.UUID
-	DeploymentID                pgtype.UUID
-	Route                       string
-	Method                      string
-	Status                      int32
-	LatencyMs                   int32
-	ColdBoot                    bool
-	TraceID                     pgtype.Text
-	SpansSummary                []byte
-	ReceivedAt                  pgtype.Timestamptz
-	Count                       int32
-	UaFamily                    string
-	ReferrerHost                string
-	Country                     string
-	WakeID                      pgtype.Text
-	InstanceID                  pgtype.Text
-	GuestDurationMs             int32
-	GuestRuntime                string
-	GuestOutcome                string
-	GuestErrorClass             string
-	ConsumerID                  pgtype.UUID
-	NodeID                      string
-	Region                      string
-	CommitSha                   string
-	DeploymentTag               string
-	DeploymentCreatedAt         string
-	ImageDigest                 string
-	PlatformTenantID            pgtype.UUID
-	GuestCpuTimeMs              int32
-	GuestPeakRssMb              int32
-	GuestResourceUsageAvailable bool
-	FlagEvidence                []byte
-	ContentOutcome              string
-	TraceInferred               bool
-	PlatformRefusal             bool
-	DeploymentPinned            bool
-	LongLived                   bool
-	ExecutionPath               string
-	ExecutionWakeID             string
-	WakeWaitMs                  int32
-	LatencySumMs                pgtype.Int8
-	AdmittedMinute              pgtype.Timestamptz
-	SubjectDigest               []byte
-}
-
 type RequestTelemetry202701 struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
@@ -22121,6 +22127,54 @@ type RequestTelemetry202701 struct {
 }
 
 type RequestTelemetry202702 struct {
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	AppID                       pgtype.UUID
+	DeploymentID                pgtype.UUID
+	Route                       string
+	Method                      string
+	Status                      int32
+	LatencyMs                   int32
+	ColdBoot                    bool
+	TraceID                     pgtype.Text
+	SpansSummary                []byte
+	ReceivedAt                  pgtype.Timestamptz
+	Count                       int32
+	UaFamily                    string
+	ReferrerHost                string
+	Country                     string
+	WakeID                      pgtype.Text
+	InstanceID                  pgtype.Text
+	GuestDurationMs             int32
+	GuestRuntime                string
+	GuestOutcome                string
+	GuestErrorClass             string
+	ConsumerID                  pgtype.UUID
+	NodeID                      string
+	Region                      string
+	CommitSha                   string
+	DeploymentTag               string
+	DeploymentCreatedAt         string
+	ImageDigest                 string
+	PlatformTenantID            pgtype.UUID
+	GuestCpuTimeMs              int32
+	GuestPeakRssMb              int32
+	GuestResourceUsageAvailable bool
+	FlagEvidence                []byte
+	ContentOutcome              string
+	TraceInferred               bool
+	PlatformRefusal             bool
+	DeploymentPinned            bool
+	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
+}
+
+type RequestTelemetry202703 struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
 	AppID                       pgtype.UUID
@@ -23750,6 +23804,17 @@ type SandboxJobWaiter struct {
 	GroupName string
 	Ticket    int64
 	Deadline  pgtype.Timestamptz
+}
+
+type SandboxMcpGrant struct {
+	SandboxID              pgtype.UUID
+	Servers                []byte
+	CallsPerDay            int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+	CallsDay               pgtype.Date
+	CallsCount             int32
+	RefusedCalls           int64
 }
 
 // ADR-20261209094558 §2: an account's sandbox volume apart from any session; one writer, many read-only versions.
@@ -26219,6 +26284,13 @@ type UsageStatementInvoiceExport struct {
 	NextRefundCheckAt    pgtype.Timestamptz
 }
 
+type VisualCheckOrphanedPicture struct {
+	DeploymentID pgtype.UUID
+	AccountID    pgtype.UUID
+	Pages        []byte
+	CreatedAt    pgtype.Timestamptz
+}
+
 type WarmHint struct {
 	AppID     pgtype.UUID
 	NodeID    pgtype.UUID
@@ -26240,6 +26312,7 @@ type WebAgent struct {
 	SeenAt        pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	Tests         []byte
 }
 
 type WebAgentPage struct {
@@ -26248,6 +26321,24 @@ type WebAgentPage struct {
 	Url      string
 	Title    string
 	Text     string
+}
+
+type WebAgentTestRun struct {
+	ID                pgtype.UUID
+	AppID             pgtype.UUID
+	State             string
+	Revision          int64
+	Settings          []byte
+	Tests             []byte
+	Results           []byte
+	Url               string
+	Publish           bool
+	PublishedRevision pgtype.Int8
+	InvocationID      string
+	Detail            string
+	CreatedAt         pgtype.Timestamptz
+	ActiveAt          pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
 }
 
 type WebAgentVersion struct {

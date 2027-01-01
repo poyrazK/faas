@@ -440,7 +440,8 @@ SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
 
 -- name: AgentConnectionIntegration :one
 -- An integration that can serve a version's connection to the seller's own
--- MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+-- MCP server (ADR-20261027090017 amendment 1), or a sandbox session's
+-- (ADR-20261231093237): enabled, the account's own,
 -- not an AI one, and with a sealed credential.
 SELECT i.allowed_methods, i.allowed_path_prefixes
  FROM outbound_integrations i
@@ -3401,6 +3402,22 @@ WITH ended AS (
 gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
 SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended;
 
+-- name: EndActionsOfEndedSandboxSessions :many
+-- Ends the actions a session left open when it ended without its agentd: a
+-- queued one whose image cannot be had, that expired or was closed, and one
+-- whose VM was lost. Nothing else ends them, and an action still open is
+-- never delivered, so the agent's call would wait for good. It answers the
+-- sessions with an action apid delivers into a thread.
+WITH ended AS (
+  UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
+    delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
+   FROM sandbox_sessions sb
+   WHERE a.state <> 'done' AND sb.id=a.session_id AND sb.state IN ('closed','expired','failed')
+   RETURNING a.id, a.session_id, a.endpoint_id
+),
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
+SELECT DISTINCT session_id::text AS session_id FROM ended WHERE endpoint_id IS NOT NULL;
+
 -- name: SandboxActionThread :one
 -- ADR-20261117065818 §3: the thread a gregale_browser session answers (its
 -- first action's), its state, and how many actions it has had. A session
@@ -6000,6 +6017,53 @@ SELECT sqlc.arg(ticket_sha256)::bytea, c.id, sb.id, g.service, now() + make_inte
    )
    AND sb.close_requested_at IS NULL
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: InsertSandboxMCPGrant :exec
+INSERT INTO sandbox_mcp_grants (sandbox_id, servers, calls_per_day, issuer_key_id, issued_by_account_session, calls_day)
+VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(servers)::jsonb, sqlc.arg(calls_per_day)::integer,
+        nullif(sqlc.arg(issuer_key_id)::text, '')::uuid, sqlc.arg(issued_by_account_session)::boolean,
+        (now() AT TIME ZONE 'UTC')::date);
+
+-- name: SandboxMCPGrant :one
+SELECT servers, calls_per_day FROM sandbox_mcp_grants WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: LiveSandboxMCPGrant :one
+-- What the session on this instance may call now. No row means nothing. The
+-- key that allowed it must still be able to: its scopes are those of creating
+-- an agent that uses the same servers. Keep the placement, owner and issuer
+-- predicates in sync with AuthorizeSandboxConnectorDial.
+SELECT g.servers, g.calls_per_day, owner.plan, coalesce(sb.tenant_id::text, '')::text AS tenant_id
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_mcp_grants g ON g.sandbox_id=sb.id
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.requires_app_read
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'deploy:write']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.instance_id=sqlc.arg(instance_id)::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_instance_id=sqlc.arg(instance_id)::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: ReserveSandboxMCPCall :execrows
+-- Counts one call in the UTC day; no row means the day's calls are used.
+UPDATE sandbox_mcp_grants
+   SET calls_count=CASE WHEN calls_day=(now() AT TIME ZONE 'UTC')::date THEN calls_count+1 ELSE 1 END,
+       calls_day=(now() AT TIME ZONE 'UTC')::date
+ WHERE sandbox_id=sqlc.arg(session_id)::text::uuid
+   AND (calls_day<>(now() AT TIME ZONE 'UTC')::date OR calls_count<sqlc.arg(budget)::integer);
+
+-- name: CountRefusedSandboxMCPCall :exec
+UPDATE sandbox_mcp_grants SET refused_calls=refused_calls+1 WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
 
 -- name: PruneSandboxConnectorDials :exec
 -- Tickets are single use and seconds long; a minute covers clock skew.
@@ -10534,22 +10598,27 @@ VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg
 -- The run a claimed run continues and that run's workspace, whatever its
 -- expiry: a workspace a queued run needs is not deleted.
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
+  coalesce(w.checkout_sha256, '')::text AS checkout_sha256, coalesce(w.checkout_bytes, 0)::bigint AS checkout_bytes,
+  coalesce(w.image_key, '')::text AS image_key, coalesce(w.image_sha256, '')::text AS image_sha256, coalesce(w.image_bytes, 0)::bigint AS image_bytes,
+  (f.state <> 'succeeded')::boolean AS from_unsuccessful
  FROM agent_run_continuations c
+ JOIN agent_runs f ON f.id=c.from_run_id
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: ReserveAgentRunWorkspace :execrows
 -- Names a workspace's object before it is written, so an upload cut short
 -- is still found and deleted. Fenced by the run's lease. A lost attempt may
--- have reserved the same object already.
+-- have reserved one already, and not the same when only one of the two saved
+-- just its changes; pruning deletes either.
 INSERT INTO agent_run_workspaces (run_id, account_id, status, storage_key, expires_at, conversation_id)
 SELECT r.id, r.account_id, 'saving', sqlc.arg(storage_key)::text, now() + make_interval(days=>sqlc.arg(retention_days)::integer), m.conversation_id
   FROM agent_runs r LEFT JOIN agent_conversation_messages m ON m.run_id=r.id AND m.role='user'
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
-ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at
- WHERE agent_run_workspaces.status='saving' AND agent_run_workspaces.storage_key=excluded.storage_key;
+ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at, storage_key=excluded.storage_key
+ WHERE agent_run_workspaces.status='saving';
 
 -- name: KeepAgentRunWorkspace :one
 -- Session files alone are not a conversation: a harness that failed to start
@@ -10568,9 +10637,20 @@ UPDATE agent_run_workspaces SET status='kept',
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
         AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND (f.has_session OR k.has_session))),
-  checkpoints_stopped=sqlc.narg(checkpoints_stopped)::text
+  checkpoints_stopped=sqlc.narg(checkpoints_stopped)::text,
+  checkout_sha256=sqlc.narg(checkout_sha256)::text, checkout_bytes=sqlc.narg(checkout_bytes)::bigint
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving'
 RETURNING coalesce(conversation_id::text, '')::text AS conversation_id;
+
+-- name: ReserveAgentRunWorkspaceImage :execrows
+-- Names the input image of a workspace that holds only changes before it is
+-- written, so that it is deleted with the workspace.
+UPDATE agent_run_workspaces SET image_key=sqlc.arg(image_key)::text
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='kept' AND checkout_sha256 IS NOT NULL;
+
+-- name: KeepAgentRunWorkspaceImage :execrows
+UPDATE agent_run_workspaces SET image_sha256=sqlc.arg(sha256)::text, image_bytes=sqlc.arg(size_bytes)::bigint
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND image_key IS NOT NULL;
 
 -- name: RefuseAgentRunWorkspace :exec
 -- Records why a run left no workspace. A reserved object keeps its key, so
@@ -10627,7 +10707,7 @@ UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND sq
 -- name: ListExpiredAgentRunWorkspaces :many
 -- Expired workspaces no unfinished run continues. The five minutes cover an
 -- admission that read the workspace just before it expired.
-SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_key FROM agent_run_workspaces w
+SELECT w.run_id::text AS run_id, w.account_id::text AS account_id, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.image_key, '')::text AS image_key FROM agent_run_workspaces w
  WHERE w.expires_at < now() - interval '5 minutes'
  AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state IN ('queued','starting','running'))
@@ -10643,7 +10723,7 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 -- answered: from the second call, or when the run itself resumed one. Each
 -- attempt has its own rows and objects, so a lost one that still writes
 -- cannot touch those of the next.
-INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
+INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at, checkout_sha256, checkout_bytes)
 SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.arg(storage_key)::text, sqlc.arg(sha256)::text, sqlc.arg(size_bytes)::bigint,
   sqlc.arg(has_session)::boolean AND (sqlc.arg(step)::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
@@ -10652,7 +10732,8 @@ SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.ar
       WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
   coalesce((SELECT first.expires_at FROM agent_run_checkpoints first
       WHERE first.run_id=r.id AND first.attempt=r.attempt AND first.step=0 AND sqlc.arg(step)::integer > 0),
-    now() + make_interval(days=>sqlc.arg(retention_days)::integer))
+    now() + make_interval(days=>sqlc.arg(retention_days)::integer)),
+  sqlc.narg(checkout_sha256)::text, sqlc.narg(checkout_bytes)::bigint
   FROM agent_runs r
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
@@ -10727,7 +10808,8 @@ SELECT ((at.seq IS NOT NULL OR sqlc.arg(step)::integer = 0) AND t.dropped = 0)::
 -- The checkpoints of a run's last attempt up to a step, whatever their
 -- expiry: those a queued run needs are not deleted.
 SELECT step, status, storage_key, sha256, size_bytes, has_session, coalesce(image_key, '')::text AS image_key,
-  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes
+  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes,
+  coalesce(checkout_sha256, '')::text AS checkout_sha256, coalesce(checkout_bytes, 0)::bigint AS checkout_bytes
   FROM agent_run_checkpoints k
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step <= sqlc.arg(step)::integer
  AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
@@ -10818,7 +10900,8 @@ SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, 
 -- A result is only read to score a candidate or to hear the judge, so
 -- with_results leaves out the others: they can be large.
 SELECT m.run_id::text AS run_id, m.role, m.ordinal, coalesce(m.verdict, '')::text AS verdict, coalesce(m.reason, '')::text AS reason,
-  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at,
+  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, coalesce(r.outcome_message, '')::text AS outcome_message,
+  r.exit_code, r.running_at, r.finished_at,
   (CASE WHEN sqlc.arg(with_results)::boolean AND m.role <> 'test' AND m.verdict IS NULL THEN o.result END)::jsonb AS result,
   coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents,
   -- Lapsed ones too: the call of a gateway that died settles later.
@@ -11070,21 +11153,28 @@ INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,link_sh
   sqlc.arg(link_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer))
  RETURNING expires_at;
 
--- name: OpenPageLink :one
+-- name: OpenPageLink :execrows
 -- The link becomes the session in one statement, so it works once. With an
--- account, only its own links open; another's stays as it was.
-UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=sqlc.arg(session_sha256)::text,
+-- account, only its own links open; another's stays as it was. With a site, the
+-- session is one of the widget on it.
+UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=sqlc.arg(session_sha256)::text, site=sqlc.narg(site)::text,
   expires_at=now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer)
  FROM platform_tenants t
  WHERE p.link_sha256=sqlc.arg(link_sha256)::text AND p.expires_at>now()
  AND (sqlc.narg(account_id)::text IS NULL OR p.account_id=sqlc.narg(account_id)::text::uuid)
- AND t.id=p.tenant_id AND t.account_id=p.account_id AND t.status='active'
- RETURNING p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at;
+ AND t.id=p.tenant_id AND t.account_id=p.account_id AND t.status='active';
 
 -- name: GetPageSession :one
-SELECT p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
+-- A widget session ends with its site's place on the list, and a visitor's
+-- also when the seller stops visitors or moves them to another plan.
+SELECT p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at,
+  COALESCE(p.site,'')::text AS site,p.visitor,COALESCE(p.conversation_id::text,'')::text AS conversation_id,
+  (CASE WHEN p.visitor THEN w.visitor_messages ELSE 0 END)::integer AS visitor_messages
  FROM agent_page_sessions p JOIN platform_tenants t ON t.id=p.tenant_id AND t.account_id=p.account_id
- WHERE p.session_sha256=sqlc.arg(session_sha256)::text AND p.expires_at>now() AND t.status='active';
+  LEFT JOIN agent_widgets w ON w.account_id=p.account_id AND p.site=ANY(w.sites)
+   AND (NOT p.visitor OR (w.visitor_messages>0 AND w.visitor_tenant_id=p.tenant_id))
+ WHERE p.session_sha256=sqlc.arg(session_sha256)::text AND p.expires_at>now() AND t.status='active'
+ AND (p.site IS NULL OR w.account_id IS NOT NULL);
 
 -- name: DeletePageSession :exec
 DELETE FROM agent_page_sessions WHERE session_sha256=sqlc.arg(session_sha256)::text;
@@ -11919,8 +12009,9 @@ UPDATE agent_run_workspaces w SET expires_at=now()
  AND NOT EXISTS (SELECT 1 FROM agent_conversations c WHERE c.id=w.conversation_id);
 
 -- name: CountOpenAgentConversations :one
+-- Not the ones of visitors without a sign-in: their messages a day bound them.
 SELECT count(*)::integer FROM agent_conversations
- WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL AND expires_at > now();
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL AND expires_at > now() AND NOT visitor;
 
 -- name: FindDedupedAgentConversation :one
 SELECT id::text AS id FROM agent_conversations
@@ -12763,7 +12854,7 @@ DELETE FROM agent_customer_files WHERE id=sqlc.arg(id)::text::uuid;
 -- name: CountCustomerConversations :one
 -- Open conversations customers hold: the tenant's and all of the account's.
 SELECT (count(*) FILTER (WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid))::integer AS tenant_open, count(*)::integer AS account_open
- FROM agent_conversations WHERE account_id=sqlc.arg(account_id)::text::uuid AND customer_started AND deleted_at IS NULL AND expires_at>now();
+ FROM agent_conversations WHERE account_id=sqlc.arg(account_id)::text::uuid AND customer_started AND deleted_at IS NULL AND expires_at>now() AND NOT visitor;
 
 -- name: AgentRunCustomer :one
 -- What a customer hears of its run of an offered agent.
@@ -12997,9 +13088,64 @@ SELECT t.id::text AS tenant_id,t.name,t.status,s.state AS standing,s.created_at
  ORDER BY s.created_at DESC,s.tenant_id DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: InsertPageSession :exec
-INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,expires_at)
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,site,expires_at)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(seller_name)::text,sqlc.arg(scopes)::text[],
-  sqlc.arg(session_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer));
+  sqlc.arg(session_sha256)::text,sqlc.narg(site)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer));
+
+-- ADR-20261231165000: the widget on the seller's sites.
+
+-- name: GetAgentWidget :one
+SELECT w.account_id::text AS account_id,w.widget_key,w.sites,w.visitor_messages,w.visitor_messages_per_day,
+  COALESCE(w.visitor_tenant_id::text,'')::text AS visitor_tenant_id,w.updated_at,COALESCE(t.status<>'active',false)::boolean AS visitors_suspended
+ FROM agent_widgets w LEFT JOIN platform_tenants t ON t.id=w.visitor_tenant_id AND t.account_id=w.account_id
+ WHERE (sqlc.narg(account_id)::text IS NOT NULL AND w.account_id=sqlc.narg(account_id)::text::uuid)
+ OR (sqlc.narg(widget_key)::text IS NOT NULL AND w.widget_key=sqlc.narg(widget_key)::text);
+
+-- name: PutAgentWidget :exec
+-- The key stays when the settings change.
+INSERT INTO agent_widgets (account_id,widget_key,sites,visitor_messages,visitor_messages_per_day,visitor_tenant_id)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(widget_key)::text,sqlc.arg(sites)::text[],sqlc.arg(visitor_messages)::integer,
+  sqlc.arg(visitor_messages_per_day)::integer,sqlc.narg(visitor_tenant_id)::text::uuid)
+ ON CONFLICT (account_id) DO UPDATE SET sites=EXCLUDED.sites,visitor_messages=EXCLUDED.visitor_messages,visitor_messages_per_day=EXCLUDED.visitor_messages_per_day,
+  visitor_tenant_id=COALESCE(EXCLUDED.visitor_tenant_id,agent_widgets.visitor_tenant_id),updated_at=now();
+
+-- name: CloseAgentWidget :exec
+UPDATE agent_widgets SET sites='{}',visitor_messages=0,updated_at=now() WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: HoldAgentVisitors :exec
+-- The visitors' tenant gets free runs only, like a customer the seller holds.
+INSERT INTO agent_customer_standing (tenant_id,account_id,state) VALUES (sqlc.arg(tenant_id)::text::uuid,sqlc.arg(account_id)::text::uuid,'held')
+ ON CONFLICT (tenant_id) DO NOTHING;
+
+-- name: GetAgentVisitorLimits :one
+-- What visitors without a sign-in may send, if the tenant is theirs. They stop
+-- with the page's sign-ups.
+SELECT (CASE WHEN p.signup_plan_id IS NULL THEN 0 ELSE w.visitor_messages END)::integer AS messages,w.visitor_messages_per_day
+ FROM agent_widgets w LEFT JOIN agent_public_pages p ON p.account_id=w.account_id
+ WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.visitor_tenant_id=sqlc.arg(tenant_id)::text::uuid;
+
+-- name: ListVisitorAgents :many
+-- The plan's agents that talk and need nothing from a customer.
+SELECT a.name AS agent_name, coalesce(r.agent_version, 0)::integer AS agent_version
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
+  JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.plan_id=sqlc.arg(plan_id)::text::uuid
+  AND a.state='active' AND o.state='active' AND r.customer_start AND r.chat AND r.files<>'required' AND r.model_key<>'customer'
+  AND coalesce(r.connections::jsonb, '[]'::jsonb) IN ('[]'::jsonb,'null'::jsonb) AND coalesce(r.input_schema::jsonb->'required', '[]'::jsonb) IN ('[]'::jsonb,'null'::jsonb)
+ ORDER BY a.name;
+
+-- name: InsertVisitorSession :execrows
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,site,visitor,expires_at)
+ SELECT w.account_id,w.visitor_tenant_id,'',sqlc.arg(scopes)::text[],sqlc.arg(session_sha256)::text,sqlc.arg(site)::text,true,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer)
+ FROM agent_widgets w WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.visitor_messages>0 AND sqlc.arg(site)::text=ANY(w.sites);
+
+-- name: SetVisitorConversation :execrows
+-- A visitor's session gets one conversation, once.
+WITH given AS (
+ UPDATE agent_page_sessions SET conversation_id=sqlc.arg(conversation_id)::text::uuid
+  WHERE id=sqlc.arg(session_id)::text::uuid AND tenant_id=sqlc.arg(tenant_id)::text::uuid AND visitor AND conversation_id IS NULL
+ RETURNING conversation_id)
+UPDATE agent_conversations c SET visitor=true FROM given WHERE c.id=given.conversation_id;
 
 -- name: ListDeploymentVolumes :many
 -- The volume versions a deployment's VMs attach, in their drive order
