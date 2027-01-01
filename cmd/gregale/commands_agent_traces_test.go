@@ -41,7 +41,7 @@ func TestAgentTrace(t *testing.T) {
 			out = api.AgentRunScore{Name: "solved", Value: 0.4}
 		case r.URL.Path == "/v1/agent-trace-scoring":
 			out = api.AgentTraceScoringList{GradedToday: 3, DailyLimit: 500, Items: []api.AgentTraceScoring{{Agent: "other"}, {Agent: "triage", Integration: "openai", SpentMillicents: 123_000,
-				Scoring: api.AgentScoring{Model: "gpt-5-mini", Sample: 10, MonthlyBudgetMillicents: 500_000, Criteria: []api.AgentScoringCriterion{{Name: "solved"}}},
+				Scoring:         api.AgentScoring{Model: "gpt-5-mini", Sample: 10, MonthlyBudgetMillicents: 500_000, Criteria: []api.AgentScoringCriterion{{Name: "solved"}}},
 				AgentGradeCheck: api.AgentGradeCheck{Unchecked: []string{id}, Agreement: []api.AgentGradeAgreement{{Name: "solved", Runs: 9, Near: 7, Furthest: []api.AgentGradePair{{ID: id, Model: 0.9, People: 0.1}}}}}}}}
 		case r.URL.Path == "/v1/agent-trace-stats":
 			out = api.AgentTraceStatsList{Items: []api.AgentTraceStats{{Agent: "triage", Traces: 7, P50MS: 1500, ModelCalls: 9, EstimatedCostMillicents: 250_000, UnpricedModelCalls: 1,

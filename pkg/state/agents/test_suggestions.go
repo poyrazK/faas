@@ -19,7 +19,7 @@ func (s *Store) TestSuggestions(ctx context.Context, accountID, name string, sin
 	}
 	// One row more, for those that cannot be a test case.
 	rows, err := s.q.AgentTestSuggestions(ctx, s.pool, sqlc.AgentTestSuggestionsParams{AccountID: accountID, AgentID: agent.ID, Since: pgTime(since), ScoreBelow: scoreBelow,
-		MaxRuns: api.AgentStatsRunsMax, JudgingOutcomes: api.AgentRunJudgingOutcomes(), PreviewChars: api.AgentTestSuggestionPreviewChars, MaxRows: api.AgentTestSuggestionsMax + 1})
+		MaxRuns: int32(api.AgentStatsRunsMax), JudgingOutcomes: api.AgentRunJudgingOutcomes(), PreviewChars: api.AgentTestSuggestionPreviewChars, MaxRows: api.AgentTestSuggestionsMax + 1})
 	if err != nil {
 		return api.AgentTestSuggestions{}, fmt.Errorf("find runs for tests: %w", err)
 	}

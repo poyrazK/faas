@@ -24,11 +24,11 @@ func (s *Store) DailyStats(ctx context.Context, accountID, name string, since ti
 	}
 	from := pgTime(startOfDay(since))
 	rows, err := s.q.AgentStatsByDay(ctx, s.pool, sqlc.AgentStatsByDayParams{AccountID: accountID, AgentID: agent.ID, Since: from,
-		MaxRuns: api.AgentStatsDailyRunsMax, JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+		MaxRuns: int32(api.AgentStatsDailyRunsMax), JudgingOutcomes: api.AgentRunJudgingOutcomes()})
 	if err != nil {
 		return nil, fmt.Errorf("read agent stats by day: %w", err)
 	}
-	scores, err := s.q.AgentStatsScoresByDay(ctx, s.pool, sqlc.AgentStatsScoresByDayParams{AccountID: accountID, AgentID: agent.ID, Since: from, MaxRuns: api.AgentStatsDailyRunsMax})
+	scores, err := s.q.AgentStatsScoresByDay(ctx, s.pool, sqlc.AgentStatsScoresByDayParams{AccountID: accountID, AgentID: agent.ID, Since: from, MaxRuns: int32(api.AgentStatsDailyRunsMax)})
 	if err != nil {
 		return nil, fmt.Errorf("read agent scores by day: %w", err)
 	}
@@ -47,11 +47,11 @@ func (s *Store) DailyStats(ctx context.Context, accountID, name string, since ti
 // day they were first seen. Costs are estimates.
 func (s *Store) ExternalDailyStats(ctx context.Context, accountID, agent string, since time.Time) ([]api.AgentDayStats, error) {
 	from := pgTime(startOfDay(since))
-	rows, err := s.q.AgentTraceStatsByDay(ctx, s.pool, sqlc.AgentTraceStatsByDayParams{AccountID: accountID, Agent: agent, Since: from, MaxTraces: api.AgentStatsDailyRunsMax})
+	rows, err := s.q.AgentTraceStatsByDay(ctx, s.pool, sqlc.AgentTraceStatsByDayParams{AccountID: accountID, Agent: agent, Since: from, MaxTraces: int32(api.AgentStatsDailyRunsMax)})
 	if err != nil {
 		return nil, fmt.Errorf("sum traces by day: %w", err)
 	}
-	scores, err := s.q.AgentTraceScoresByDay(ctx, s.pool, sqlc.AgentTraceScoresByDayParams{AccountID: accountID, Agent: agent, Since: from, MaxTraces: api.AgentStatsDailyRunsMax})
+	scores, err := s.q.AgentTraceScoresByDay(ctx, s.pool, sqlc.AgentTraceScoresByDayParams{AccountID: accountID, Agent: agent, Since: from, MaxTraces: int32(api.AgentStatsDailyRunsMax)})
 	if err != nil {
 		return nil, fmt.Errorf("average trace scores by day: %w", err)
 	}

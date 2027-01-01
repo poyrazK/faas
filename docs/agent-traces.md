@@ -114,7 +114,7 @@ Over the API, use `PUT /v1/agent-traces/{trace}/scores/{name}`.
 
 > Automatic scoring is off until Gregale turns it on for your account.
 
-A model of yours can grade a sample of an agent's traces:
+A model of yours can grade a sample of an agent's traces that did not fail:
 
 ```bash
 gregale agent trace scoring set support-bot --integration openai --model gpt-5-mini \
