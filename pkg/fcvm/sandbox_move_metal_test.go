@@ -73,6 +73,7 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 	lines := startMetalCounter(t, m, instance, 100)
 	lines.reach(t, 10)
 	from, to := NewSandboxMoves(t.TempDir(), nil), NewSandboxMoves(t.TempDir(), nil)
+	prevMem := ""
 	for round := 1; round <= 2; round++ {
 		begun := time.Now()
 		got, err := m.CaptureSandboxMove(ctx, SandboxMoveRound{Instance: instance, SandboxID: moveTestSandbox, AccountID: moveTestAccount,
@@ -81,9 +82,19 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 			t.Fatalf("round %d: %v", round, err)
 		}
 		t.Logf("round %d: %d MB memory in %d ms", round, got.MemBytes>>20, time.Since(begun).Milliseconds())
-		if _, err := m.SandboxMoveObject(from, moveTestAccount, moveTestSandbox, got.StorageKey, SandboxMoveMem); err != nil {
+		mem, err := m.SandboxMoveObject(from, moveTestAccount, moveTestSandbox, got.StorageKey, SandboxMoveMem)
+		if err != nil {
 			t.Fatalf("round %d is not on the node: %v", round, err)
 		}
+		end, err := storage.SendNodeCopy(ctx, prevMem, mem, func(storage.NodeCopyChunk) error { return nil })
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		t.Logf("round %d sends %d MB", round, end.DataBytes>>20)
+		if prevMem != "" && end.DataBytes > got.MemBytes/2 {
+			t.Errorf("round %d sends %d of %d bytes; want only what changed", round, end.DataBytes, got.MemBytes)
+		}
+		prevMem = mem
 		lines.reach(t, 10+20*round)
 	}
 

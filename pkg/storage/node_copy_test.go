@@ -152,3 +152,42 @@ func TestNodeCopyRefusesADamagedCopy(t *testing.T) {
 		t.Fatalf("overlapping chunk = %v", err)
 	}
 }
+
+// Where the filesystem shares extents between clones, as a node's XFS does,
+// a later round sends the change alone.
+func TestNodeCopySendsOnlyTheChange(t *testing.T) {
+	dir := t.TempDir()
+	src, next := filepath.Join(dir, "src"), filepath.Join(dir, "next")
+	content := make([]byte, 8<<20)
+	for i := range content {
+		content[i] = byte(i%251) + 1
+	}
+	if err := os.WriteFile(src, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := CloneFile(next, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ChangedRanges(src, next); !shared || errors.Is(err, ErrExtentsUnsupported) {
+		t.Skip("this filesystem does not compare clones")
+	}
+	f, err := os.OpenFile(next, os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte{0}, 5<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	dst, dstNext := filepath.Join(dir, "dst"), filepath.Join(dir, "dst-next")
+	copyOver(t, "", src, "", dst)
+	if end := copyOver(t, src, next, dst, dstNext); end.DataBytes == 0 || end.DataBytes > 1<<20 {
+		t.Fatalf("sent %d bytes after one write, want only the change", end.DataBytes)
+	}
+	if !bytes.Equal(mustRead(t, dstNext), mustRead(t, next)) {
+		t.Fatal("the copy differs from its source")
+	}
+}
