@@ -1504,6 +1504,7 @@ var methodRouteMap = map[string]string{
 	// company forms.
 	"POST /v1/orgs/{organization}/projects/scan/source-ref":                                                            "ScanProjectSourceRef",
 	"POST /v1/orgs/{organization}/projects/apply-plan":                                                                 "ApplyCachedProjectPlan",
+	"POST /v1/orgs/{organization}/projects/create":                                                                     "CreateProject",
 	"POST /v1/orgs/{organization}/projects/safe-deploy":                                                                "ApplyProjectPlan",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/qualifications":                           "CreateOrgProjectEnvironmentQualification",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promote":                                  "PromoteOrgProjectEnvironment",
@@ -1950,6 +1951,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/insights/retention":        "ProjectInsightRetention",
 	"GET /v1/projects/{slug}/environments/{environment}/insights/requests":          "ProjectInsightRequests",
 	// Event sources and export (ADR 20261205221000).
+	"POST /v1/projects/{slug}/environments/{environment}/insights/event-names":                  "RegisterProjectInsightEventNames",
 	"GET /v1/projects/{slug}/environments/{environment}/insights/keys":                          "ListProjectAnalyticsIngestKeys",
 	"POST /v1/projects/{slug}/environments/{environment}/insights/keys":                         "CreateProjectAnalyticsIngestKey",
 	"DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}":                  "RevokeProjectAnalyticsIngestKey",
@@ -3916,6 +3918,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/scan":            "ScanProject",
 	"POST /v1/projects/scan/source-ref": "ScanProjectSourceRef",
 	"POST /v1/projects/apply-plan":      "ApplyCachedProjectPlan",
+	"POST /v1/projects/create":          "CreateProject",
 	"POST /v1/projects":                 "ApplyProjectPlan",
 	"GET /v1/projects/{slug}/environments/{environment}/promotion-preview": "GetProjectEnvironmentPromotionPreview",
 
