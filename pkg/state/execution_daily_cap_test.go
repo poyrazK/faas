@@ -182,7 +182,7 @@ func TestRunsThatNeverStartedDoNotCountTowardTheDailyCap(t *testing.T) {
 				}
 				expire() // the first one past the allowance takes the last place
 			} else {
-				// So does a Run whose code started.
+				// A Run whose code started takes the last place.
 				at = at.Add(time.Second)
 				started := mustAdmit(at)
 				token := claim(at)
