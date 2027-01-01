@@ -16,6 +16,10 @@ import (
 func TestSandboxCallsCommands(t *testing.T) {
 	var calls []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/sandboxes" { // the lookup of a session by name
+			_, _ = w.Write([]byte(`{"items":[]}`))
+			return
+		}
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(map[string]string{

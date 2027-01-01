@@ -69,7 +69,7 @@ func TestServiceTCPProxySandboxes(t *testing.T) {
 	if len(reached) != 2 || reached[0].SandboxID != "sbx" || reached[0].NodeID != "node-b" || reached[0].InstanceID != "vm" || ports[0] != 5432 {
 		t.Fatalf("reached %+v on %v", reached, ports)
 	}
-	if want := []string{"sbx:25 port", "sbx:53 port", "sbx:443 port", "asleep:5432 not_running"}; !slices.Equal(refused, want) {
+	if want := []string{"sbx:25 port", "sbx:53 port", "asleep:5432 not_running"}; !slices.Equal(refused, want) {
 		t.Fatalf("refused %q, want %q", refused, want)
 	}
 	forwardErr = errors.New("port closed")

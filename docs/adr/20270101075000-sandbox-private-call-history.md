@@ -21,7 +21,7 @@ The traffic log shows what a sandbox session reached on the internet. Its privat
 - **Calls** (`sandbox_private_calls`): one row for each session, minute, direction, peer, environment, port and result, with the number of calls, the HTTP responses by class and the bytes each way. A call is an HTTP request when it goes to an app, and a connection otherwise. The result is `allowed`, or `failed` when a connection was let through but did not reach its target. An app that cannot answer shows as a 5xx response.
 - **Refusals** (`sandbox_private_refusals`): one row each with the reason: `not_granted`, `app_refuses`, `not_running`, `not_connected`, `port`, `rate_limit`, `connection_limit` or `unavailable`. Equal refusals within one report are one row with `attempts`.
 - Rows are from the session's side. A call between two sessions writes one in each history. A name the session was not given is recorded only for the caller: nobody else may learn of the attempt.
-- An app's attempt to reach a session that did not let it in is not recorded, because the gateway then knows no session.
+- An app's attempt to reach a session that did not let it in is not recorded, because the gateway then knows no session. Nor is one to port 443, which the private TCP proxy refuses before it looks up where it goes.
 
 ### 2. gatewayd-internal counts
 
