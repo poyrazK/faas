@@ -440,7 +440,8 @@ SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
 
 -- name: AgentConnectionIntegration :one
 -- An integration that can serve a version's connection to the seller's own
--- MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+-- MCP server (ADR-20261027090017 amendment 1), or a sandbox session's
+-- (ADR-20261231093237): enabled, the account's own,
 -- not an AI one, and with a sealed credential.
 SELECT i.allowed_methods, i.allowed_path_prefixes
  FROM outbound_integrations i
@@ -6091,6 +6092,53 @@ SELECT sqlc.arg(ticket_sha256)::bytea, c.id, sb.id, g.service, now() + make_inte
    )
    AND sb.close_requested_at IS NULL
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: InsertSandboxMCPGrant :exec
+INSERT INTO sandbox_mcp_grants (sandbox_id, servers, calls_per_day, issuer_key_id, issued_by_account_session, calls_day)
+VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(servers)::jsonb, sqlc.arg(calls_per_day)::integer,
+        nullif(sqlc.arg(issuer_key_id)::text, '')::uuid, sqlc.arg(issued_by_account_session)::boolean,
+        (now() AT TIME ZONE 'UTC')::date);
+
+-- name: SandboxMCPGrant :one
+SELECT servers, calls_per_day FROM sandbox_mcp_grants WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: LiveSandboxMCPGrant :one
+-- What the session on this instance may call now. No row means nothing. The
+-- key that allowed it must still be able to: its scopes are those of creating
+-- an agent that uses the same servers. Keep the placement, owner and issuer
+-- predicates in sync with AuthorizeSandboxConnectorDial.
+SELECT g.servers, g.calls_per_day, owner.plan, coalesce(sb.tenant_id::text, '')::text AS tenant_id
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_mcp_grants g ON g.sandbox_id=sb.id
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.requires_app_read
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'deploy:write']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.instance_id=sqlc.arg(instance_id)::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_instance_id=sqlc.arg(instance_id)::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: ReserveSandboxMCPCall :execrows
+-- Counts one call in the UTC day; no row means the day's calls are used.
+UPDATE sandbox_mcp_grants
+   SET calls_count=CASE WHEN calls_day=(now() AT TIME ZONE 'UTC')::date THEN calls_count+1 ELSE 1 END,
+       calls_day=(now() AT TIME ZONE 'UTC')::date
+ WHERE sandbox_id=sqlc.arg(session_id)::text::uuid
+   AND (calls_day<>(now() AT TIME ZONE 'UTC')::date OR calls_count<sqlc.arg(budget)::integer);
+
+-- name: CountRefusedSandboxMCPCall :exec
+UPDATE sandbox_mcp_grants SET refused_calls=refused_calls+1 WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
 
 -- name: PruneSandboxConnectorDials :exec
 -- Tickets are single use and seconds long; a minute covers clock skew.
