@@ -1423,7 +1423,7 @@ export class RunsService {
      */
     kind?: 'browser' | 'desktop',
     /**
-     * Only runs in this state.
+     * Only desktop or browser runs in this state.
      */
     state?: 'queued' | 'thinking' | 'acting' | 'waiting_for_person' | 'succeeded' | 'failed' | 'cancelled',
     /**
