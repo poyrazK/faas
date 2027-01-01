@@ -1,0 +1,21 @@
+{
+  "name": "@gregale/issues-browser",
+  "version": "0.1.0",
+  "description": "Report a web page's unhandled errors to Gregale Issues",
+  "license": "Apache-2.0",
+  "publishConfig": {"access": "public"},
+  "type": "module",
+  "sideEffects": ["./dist/script.js"],
+  "types": "./dist/index.d.ts",
+  "files": ["dist/index.js", "dist/index.d.ts", "dist/activity.js", "dist/activity.d.ts", "dist/script.js", "README.md", "LICENSE"],
+  "engines": {"node": ">=22"},
+  "exports": {
+    ".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"},
+    "./script.js": "./dist/script.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && esbuild src/script.ts --bundle --minify --format=iife --target=es2020 --outfile=dist/script.js",
+    "test": "npm run build && tsc -p tsconfig.declarations.json && node --test test/*.test.mjs"
+  },
+  "devDependencies": {"esbuild": "0.25.12", "typescript": "5.9.3"}
+}
