@@ -25385,10 +25385,11 @@ If it stops halfway, run the same command again.
 
 Bring an agent&#39;s files up to the newest starter and keep your changes
 
-`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+`gregale agent update [--app <NAME>] [--path <DIR>] [--dry-run] [--replace-changed]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--app <NAME>` | an agent that Gregale deployed itself |  |
 | `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
 | `--dry-run` | show what would change and change nothing |  |
 | `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
@@ -25401,6 +25402,8 @@ gregale agent update --path ./support
 ```
 
 Works on files only. Deploy the agent afterwards.
+
+An agent that Gregale deployed itself, made from a website&#39;s address, has no files here. Name it with --app, and Gregale deploys the newest starter to it.
 
 agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
 
@@ -25509,7 +25512,7 @@ start · list · get · compare · choose · trace · approval · approve · den
 
 Start a run of a deployed agent and follow it
 
-`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--retry <WHAT>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
+`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--script <NAME>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--retry <WHAT>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -25517,6 +25520,7 @@ Start a run of a deployed agent and follow it
 | `--input <JSON>` | inputs as a JSON object, or @FILE |  |
 | `--checkout <OWNER/REPO@COMMIT>` | GitHub commit the run works on |  |
 | `--github <OWNER/REPO#NUMBER>` | issue or pull request for github_comment deliveries |  |
+| `--script <NAME>` | follow this script of the agent instead of its model; see gregale agent script |  |
 | `--fanout <N>` | try the task N times and keep the best result; 1 turns off the agent&#39;s own fan-out |  |
 | `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
 | `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |

@@ -1,5 +1,5 @@
 // adr: 20270101112736
-package main
+package main_test
 
 import (
 	"bytes"
@@ -11,10 +11,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// The commands go through main.Run under their public names: a command missing
+// from the command tree answers "unknown subcommand" there and nowhere else.
 func TestAgentScript(t *testing.T) {
+	main.ResetJSONOut(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	var put api.PutAgentScriptRequest
 	var started api.CreateAgentRunRequest
 	deleted := false
@@ -41,8 +47,8 @@ func TestAgentScript(t *testing.T) {
 	defer server.Close()
 	t.Setenv("FAAS_API", server.URL)
 	t.Setenv("FAAS_TOKEN", "test-token")
-	old := osStdout
-	t.Cleanup(func() { osStdout = old })
+	old := *main.OsStdout
+	t.Cleanup(func() { *main.OsStdout = old })
 	file, large := filepath.Join(t.TempDir(), "daily.py"), filepath.Join(t.TempDir(), "large.py")
 	for path, source := range map[string]string{file: "finish({})\n", large: strings.Repeat("#", api.AgentScriptMaxBytes+1)} {
 		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
@@ -63,11 +69,11 @@ func TestAgentScript(t *testing.T) {
 		{"script show report", 1, ""},
 		{"script delete report daily", 0, "deleted"},
 		{"script", 1, ""},
-		{"runs start report --script daily --input {\"order\":12} --no-wait", 0, "run-1"},
+		{"run start report --script daily --input {\"order\":12} --no-wait", 0, "run-1"},
 	} {
 		var out bytes.Buffer
-		osStdout = &out
-		if code := cmdAgents(strings.Fields(c.args)); code != c.code || !strings.Contains(out.String(), c.says) {
+		*main.OsStdout = &out
+		if code := main.Run(append([]string{"agent"}, strings.Fields(c.args)...)); code != c.code || !strings.Contains(out.String(), c.says) {
 			t.Errorf("%s: exit %d, %q", c.args, code, out.String())
 		}
 	}
@@ -77,7 +83,7 @@ func TestAgentScript(t *testing.T) {
 }
 
 func TestAgentRunScriptText(t *testing.T) {
-	if got := agentRunScriptText(&api.AgentRunScript{Name: "daily", Revision: 2, State: api.AgentRunScriptStopped, StoppedAtStep: "pay"}); got != "daily (revision 2), stopped at step pay" {
+	if got := main.AgentRunScriptText(&api.AgentRunScript{Name: "daily", Revision: 2, State: api.AgentRunScriptStopped, StoppedAtStep: "pay"}); got != "daily (revision 2), stopped at step pay" {
 		t.Error(got)
 	}
 }
