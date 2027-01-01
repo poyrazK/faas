@@ -1,0 +1,71 @@
+# ADR-20270101150000 · Package firewall: rules for what a sandbox may install
+
+- **Status:** proposed (owner decisions, 2027-01-01: known malware is blocked for every account after a report-only period; the age rule is opt-in with 3 days suggested and per-package exceptions; a failed check uses the last good list, and an unknown age is refused only under the age rule; everything is on all plans). Nothing is switched on.
+- **Date:** 2027-01-01
+- **Builds on:** ADR-20261208174206 (`agentproxyd` terminates TLS for a session's brokered hosts), ADR-20261224200000 §3 and §7 (request rules, and the marker older nodes refuse), ADR-20261210094342 (live network updates)
+
+## Context
+
+An agent in a sandbox installs packages nobody looked at. Most attacks on npm and PyPI are a new package with a name like a known one, or a new version of a good package published with a stolen token. Most are found and reported within days. Gregale can open and close hosts for a session, and limit requests by method and path, but has no rule that knows what a package or a version is.
+
+## Decision
+
+### 1. Where it runs
+
+- In `agentproxyd`, which sandbox traffic already leaves through. It terminates TLS for the registry hosts as it does for a brokered host. npm, pnpm, yarn, bun, pip, uv and poetry need no configuration, and code in the sandbox cannot turn it off.
+- The hosts are `registry.npmjs.org`, `registry.npmjs.com`, `registry.yarnpkg.com`, `pypi.org` and `files.pythonhosted.org`.
+- Alternative not taken: a registry of our own that package managers are pointed at. A lockfile names the public registry's URLs, and any command can name another registry, so it would be a default, not a rule.
+
+### 2. The policy
+
+```json
+{"packages": {"malware": "block", "min_age_days": 3, "age_exempt": ["npm:@acme/ui"], "deny": ["pypi:example@1.2"]}}
+```
+
+- `malware` is `off`, `report` or `block`. `report` records what `block` would refuse and changes nothing.
+- `min_age_days` (0 to 90) refuses versions published less than that many days ago, and versions whose publish time is not known. 0, the default, is no age rule.
+- `age_exempt` skips the age rule only. It never lets malware through.
+- `deny` refuses a package or one version. At most 200 entries in each list.
+
+### 3. What is checked
+
+- **The index.** Refused versions are removed from the package's index, so an install that gives a range resolves to the newest version allowed. `latest` moves to the highest remaining release that is not above it; other tags on a removed version go. npm prints a notice that says how many versions were hidden and why. A package with no version left is a 403 that says why.
+- **The download.** Every package file is checked again by name and version, because an install from a lockfile never asks for the index.
+- **The age of a download** is the time the session's own index request gave, or else the file's `Last-Modified`. In 56 files sampled on 2027-01-01 it was never earlier than the publish time, and equal to it for recent ones. Registries sometimes store old files again, which makes one look new. A lockfile install can then be refused for `min_age_days` after that; an exception or an install that reads the index gets past it.
+- PyPI's index is always asked for as JSON, since its HTML has no upload times. A client that asked for HTML gets the HTML page made from it.
+- A request whose package cannot be told (a path the registry could read in two ways, an unknown file type) is refused when a rule can refuse anything.
+- Only `GET` and `HEAD` are checked. Publishing and `npm audit` are not touched.
+- An index is read and changed only when the age rule is on or a rule names the package. All others stream through.
+
+### 4. The malware list
+
+- The source is OpenSSF's malicious-packages (Apache-2.0) as OSV exports it: on 2027-01-01 about 226,500 npm and 12,400 PyPI reports. Nothing about a customer's installs is sent to anyone.
+- Each gateway keeps the list on disk. A refresh reads OSV's index of changes and fetches only changed reports; the first one reads the archive (226 MB for npm).
+- A failed refresh keeps the last good list, and so does a source that has lost more than half of its reports. An alert fires when the list is over 24 hours old.
+- Before the first list is loaded, malware rules match nothing. `deny` and the age rule do not depend on the list.
+
+### 5. Every session, not only those with credentials
+
+- Seeing package names needs TLS to be terminated, so each `web` and `registries` session needs a session CA its guest trusts, limited to the registry hosts. Today only a session with credentials has one. The policy travels in the same sealed set, so forks, live updates and trust in the guest work as they do for credentials.
+- A node that does not know the policy must refuse the set rather than drop the rules: the marker of ADR-20261224200000 §7, with a feature of its own.
+
+### 6. Rollout
+
+1. The rules and the list sync, as a package nothing calls.
+2. `agentproxyd`: policy in the registration, the list's refresh, metrics and a log line per refusal.
+3. apid, agentd and vmmd: `packages` on sandbox create and as an account default, the CA for every session, CLI, SDKs and MCP. Behind a switch.
+4. `malware: report` for every account. Look at every match for false ones, and at installs that fail on TLS.
+5. `malware: block` for every account, announced first.
+6. A shared cache of public packages. Then app builds, hosted agent runs, and other registries.
+
+## Consequences
+
+- It stops malware that has been reported, and with the age rule most that has not been yet. It does not inspect what a package contains.
+- **Ways round it:** a git dependency, a URL to another host, another registry or mirror, `curl | sh`. A customer who wants the rule to hold closes those hosts with the session's network policy. The `registries` mode leaves GitHub open.
+- A client that pins certificates or brings its own trust store fails on the five hosts. That is why report mode comes first: it terminates TLS too, and shows this before anything is blocked.
+- The gateway holds an index in memory while it filters it: at most 128 MiB each and 8 at a time.
+- The gateway sees the registry requests, tokens for private packages included, of sessions it only passed through before. They are not logged, and the cache of step 6 must never hold a response to a request with credentials.
+
+## Verification
+
+Unit tests cover names, versions, indexes, downloads and the list sync. Before step 4: `test-metal` with npm, pnpm, yarn, bun, pip, uv and poetry, each with and without a lockfile.
