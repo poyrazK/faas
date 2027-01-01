@@ -5,7 +5,7 @@
 // pip, uv and poetry trust the session CA the way guest-init installs it,
 // install an allowed package, get a version old enough under the age rule,
 // and are refused a denied package, one on the malware list, and a denied
-// file a lockfile names.
+// one that a lockfile names.
 package agentproxy_test
 
 import (
@@ -113,6 +113,28 @@ func packageClients() map[string]packageClient {
 	}
 }
 
+// packageLock makes a lockfile that names a denied package, and installs it.
+type packageLock struct{ lock, install string }
+
+func packageLocks() map[string]packageLock {
+	node := func(add, install string) packageLock {
+		return packageLock{lock: `echo '{"name":"t","version":"1.0.0","private":true}' > package.json && ` + add + " && rm -rf node_modules", install: install}
+	}
+	const project = `printf '[project]\nname = "t"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n[tool.poetry]\npackage-mode = false\n' > pyproject.toml && `
+	return map[string]packageLock{
+		"npm":  node("npm install --no-audit --no-fund left-pad", "npm ci --no-audit --no-fund"),
+		"pnpm": node("pnpm add left-pad", "pnpm install --frozen-lockfile"),
+		"yarn": node("yarn add left-pad", "yarn install --frozen-lockfile"),
+		"bun":  node("bun add left-pad", "bun install --frozen-lockfile"),
+		// pip's nearest thing to a lockfile is a requirement that is a URL.
+		"pip": {lock: "python3 -m venv v && v/bin/pip install --dry-run --ignore-installed --report r.json six && " +
+			`python3 -c 'import json; print("six @", json.load(open("r.json"))["install"][0]["download_info"]["url"])' > requirements.txt`,
+			install: "v/bin/pip install -r requirements.txt"},
+		"uv":     {lock: project + "uv add --no-sync six", install: "uv sync --frozen"},
+		"poetry": {lock: project + "poetry add --lock --no-interaction six", install: "poetry install --no-interaction -v"},
+	}
+}
+
 func TestMetalAgentEgressGatewayPackageRules(t *testing.T) {
 	gwRequire(t)
 	tools := os.Getenv(packageToolsEnv)
@@ -140,16 +162,23 @@ func TestMetalAgentEgressGatewayPackageRules(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(etc, "hosts"), []byte(hosts), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// run is one command in the VM, in a new directory and home.
-	run := func(script string) (string, error) {
-		work := t.TempDir()
-		cmd := exec.Command("timeout", packageToolTime, "ip", "netns", "exec", g.vm1, "bash", "-c", script)
+	// command runs script in work, in the namespace ns or the machine's own,
+	// with a new home.
+	command := func(work, ns, script string) (string, error) {
+		argv := []string{packageToolTime, "bash", "-c", script}
+		if ns != "" {
+			argv = []string{packageToolTime, "ip", "netns", "exec", ns, "bash", "-c", script}
+		}
+		cmd := exec.Command("timeout", argv...)
 		cmd.Dir = work
-		cmd.Env = []string{"PATH=" + tools + ":/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "LANG=C.UTF-8", "CI=1",
+		cmd.Env = []string{"PATH=" + tools + ":/usr/local/bin:/usr/bin:/bin", "HOME=" + t.TempDir(), "LANG=C.UTF-8", "CI=1",
+			// yarn 1 run by root keeps its cache outside the home.
+			"YARN_CACHE_FOLDER=" + t.TempDir(),
 			"NODE_EXTRA_CA_CERTS=" + caFile, "SSL_CERT_FILE=" + bundle, "REQUESTS_CA_BUNDLE=" + bundle, "CURL_CA_BUNDLE=" + bundle, "DENO_CERT=" + bundle}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+	run := func(script string) (string, error) { return command(t.TempDir(), g.vm1, script) }
 
 	published := map[string]map[string]time.Time{fresherNPM: npmTimes(t, fresherNPM), fresherPyPI: pypiTimes(t, fresherPyPI)}
 	cutoff := time.Now().AddDate(0, 0, -packageAgeDays)
@@ -179,15 +208,23 @@ func TestMetalAgentEgressGatewayPackageRules(t *testing.T) {
 	}
 	wg.Wait()
 
-	const leftPad = "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"
-	lock := `echo '{"name":"t","version":"1.0.0","private":true,"dependencies":{"left-pad":"1.3.0"}}' > package.json && ` +
-		`echo '{"name":"t","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"t","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}},` +
-		`"node_modules/left-pad":{"version":"1.3.0","resolved":"` + leftPad + `"}}}' > package-lock.json && npm ci --no-audit --no-fund`
-	for name, script := range map[string]string{"npm ci": lock, "curl": "curl -fsS -o /dev/null " + leftPad} {
-		if out, err := run(script); err == nil || !strings.Contains(out, "403") {
-			t.Errorf("%s of a denied file = %v, want a 403:\n%s", name, err, out)
-		}
+	// A lockfile install asks for the file only. The lockfile is made past
+	// the gateway, then installed behind it with empty caches.
+	for name, l := range packageLocks() {
+		wg.Go(func() {
+			work := t.TempDir()
+			if out, err := command(work, "", l.lock); err != nil {
+				t.Errorf("%s made no lockfile: %v\n%s", name, err, out)
+				return
+			}
+			out, err := command(work, g.vm1, l.install)
+			if err == nil || !strings.Contains(out, "403") {
+				t.Errorf("%s from a lockfile with a denied package = %v, want a 403:\n%s", name, err, out)
+			}
+			t.Logf("%s, lockfile: %s", name, lastLines(out, 3))
+		})
 	}
+	wg.Wait()
 	for _, want := range []string{`"reason":"malware"`, `"advisory":"MAL-2099-1"`, `"package":"left-pad"`} {
 		if log := g.read(g.proxyLog); !strings.Contains(log, want) {
 			t.Errorf("agentproxyd did not log %s", want)

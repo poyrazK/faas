@@ -92,6 +92,7 @@
           - faas-agent-egress-firewall.service
           - faas-gateway-obs-firewall.service
           - faas-agentproxyd.service
+          - faas-malware-list.service
           - node_exporter.service
         # The connection log (ADR-20261117185346 §5): its own stream, kept 30
         # days in Loki (loki_retention_streams). outcome is a closed set.

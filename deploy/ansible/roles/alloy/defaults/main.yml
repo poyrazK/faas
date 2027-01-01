@@ -87,6 +87,7 @@ alloy_journal_units:
   - faas-agentgw-metrics.service
   - faas-gateway-obs-firewall.service
   - faas-agentproxyd.service
+  - faas-malware-list.service
   - faas-overlay-tailscale.service
   - faas-overlay-wireguard.service
   - faas-rsyslog-rotate.service
