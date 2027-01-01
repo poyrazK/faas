@@ -55,11 +55,12 @@ func linkE2BHome(link, home string, want bool) error {
 		return nil
 	}
 	//nolint:forbidigo // a fixed guest path guest-init owns
-	if target, err := os.Readlink(link); err != nil || target != home {
-		return nil
+	if target, err := os.Readlink(link); err == nil && target == home {
+		//nolint:forbidigo // a fixed guest path guest-init owns
+		return os.Remove(link)
 	}
-	//nolint:forbidigo // a fixed guest path guest-init owns
-	return os.Remove(link)
+	// Absent, or the image's own.
+	return nil
 }
 
 // parseNamedVolumes reads the named volumes from a kernel command line;
