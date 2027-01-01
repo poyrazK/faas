@@ -27102,6 +27102,60 @@ gregale agent trace settings --record-content on
 
 Prompts, answers and tool results are dropped on arrival unless --record-content is on. Recorded text is redacted and deleted after 7 days.
 
+### agent script
+
+put · list · show · delete
+
+#### agent script put
+
+Save a script, or replace it
+
+`gregale agent script put --file <FILE> [--json] <agent> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <FILE>` | the Python script | required |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent script put order-report daily --file daily.py
+gregale agent run start order-report --script daily --input '{"order": 12}'
+```
+
+A script is one Python file that imports gregale_run: tool() calls the agent&#39;s tools under its rules, sh() runs a command, ask() makes one model call and finish() writes the result.
+
+The agent needs a preset without an image of its own, and a result_schema. A run keeps the script it started with.
+
+When a step fails, the run fails and names the step.
+
+#### agent script list
+
+List an agent&#39;s scripts
+
+`gregale agent script list [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent script show
+
+Print a script
+
+`gregale agent script show [--json] <agent> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent script delete
+
+Delete a script; runs that started with it go on
+
+`gregale agent script delete <agent> <name>`
+
 ### agent failure
 
 Group an agent&#39;s failed runs by how they failed
