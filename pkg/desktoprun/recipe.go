@@ -186,7 +186,8 @@ func NewRecipe(steps []Step) ([]RecipeStep, error) {
 			if u.Name == "snapshot" || u.Name == ToolScreenshot || played && what != recipeRun {
 				continue
 			}
-			if u.Toolset != "" || !browserToolNamed(u.Name) {
+			if u.Toolset != "" || u.Name == ToolDrag || !browserToolNamed(u.Name) {
+				// A point says nothing about what is there on another day.
 				return nil, fmt.Errorf("step %d used %s, which a recipe cannot repeat", i+1, u.Name)
 			}
 			step := RecipeStep{Tool: u.Name, Input: map[string]any{}}

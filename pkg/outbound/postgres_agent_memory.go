@@ -54,7 +54,7 @@ func (b *PostgresBackend) ClaimAgentMemoryJob(ctx context.Context) (AgentMemoryJ
 		return AgentMemoryJob{}, false, fmt.Errorf("read the run to remember: %w", err)
 	}
 	job.Plan = api.Plan(plan)
-	if job.Content, err = b.memoryContent(ctx, job.RunID); err != nil {
+	if job.Content, err = b.recordedContent(ctx, job.RunID, api.AgentMemoryInputMaxBytes); err != nil {
 		return AgentMemoryJob{}, false, err
 	}
 	if job.Known, err = b.knownMemories(ctx, job); err != nil {
@@ -63,14 +63,15 @@ func (b *PostgresBackend) ClaimAgentMemoryJob(ctx context.Context) (AgentMemoryJ
 	return job, true, nil
 }
 
-// memoryContent is the run's newest recorded content, oldest first. The
+// recordedContent is the run's newest recorded content, oldest first, up to
+// limit bytes. The
 // event that crosses the limit is kept whole.
-func (b *PostgresBackend) memoryContent(ctx context.Context, runID string) (string, error) {
+func (b *PostgresBackend) recordedContent(ctx context.Context, runID string, limit int) (string, error) {
 	rows, err := b.pool.Query(ctx, `
 		SELECT part FROM (
 			SELECT c.seq, c.part, sum(octet_length(c.part)) OVER (ORDER BY c.seq DESC) AS total
 			  FROM (SELECT seq, concat_ws(E'\n', input, output) AS part FROM agent_run_event_contents WHERE run_id = $1::uuid) c) t
-		 WHERE total - octet_length(part) < $2 ORDER BY seq`, runID, api.AgentMemoryInputMaxBytes)
+		 WHERE total - octet_length(part) < $2 ORDER BY seq`, runID, limit)
 	if err != nil {
 		return "", fmt.Errorf("read the run's content: %w", err)
 	}

@@ -19,6 +19,22 @@ schedd's `[database_scheduler]`. No series carries a database or account
 id. To find one customer's database, look up its `node_id` in
 `database_vms` on the control plane.
 
+## Releases
+
+Every full release (`cd-platform`) rolls the database nodes last, through
+`cd-database.yml`: one node at a time, binaries only. Running databases keep
+running. Client sessions through the node's `pgproxyd` drop and reconnect.
+
+- **The stage failed.** The failing node is back on its previous release, and
+  later nodes were not touched. The job's last failed task names the daemon.
+  Read its journal on the node, fix the cause, then dispatch `cd-database` with
+  the same `release_tag`. If the node could not return either, its daemons are
+  still down: treat it as `FaasDatabaseNodeDaemonDown`.
+- **"runs no database vmmd yet".** The node was never converged. Run
+  `make bootstrap-database-nodes`.
+- **The release changes configuration, a unit file, Firecracker or the guest
+  kernel.** Run `make bootstrap-database-nodes` as well. CI does not.
+
 ## FaasDatabaseNodeDaemonDown (page)
 
 `pgproxyd` or `vmmd` on a database node has not answered a scrape for 2
@@ -155,7 +171,11 @@ Repair the failing bucket access before expecting archive storage to shrink.
 ### Losing the bucket
 
 Restore reads already fall back to the mirror if the primary fails, returns
-an empty catalog, or lacks a backup consistent at the requested time. Holds
+an empty catalog, or lacks a backup consistent at the requested time. One
+kind of restore needs the steps below first: that of a database whose node is
+lost (or that failed), which may end where the archive ends. The mirror
+cannot say whether the lost bucket held more, so that restore waits 10
+minutes for the bucket, then fails with `restore_failed`. Holds
 in the mirror continue protecting recovery data. If the bucket, or its
 provider account, is gone for good, make the mirror the primary so archive
 writes and hold mutations can resume:
@@ -431,17 +451,17 @@ An in-place PostgreSQL major upgrade failed. The database is `failed`, with
 `last_error = upgrade_failed`, and its clients cannot connect. The cause is
 one of two:
 
-- pg_upgrade broke the cluster after it began linking files.
+- guest-init could put neither the upgraded cluster nor the old one in
+  place, usually a volume that fails or is full.
 - The upgrade never finished within 2.5 h, retries included.
 
-(A refusal by pg_upgrade's check is not a failure: the database stays on
-its major, parked with `last_error = upgrade_refused`, and is counted
-`refused`.)
+(A refusal by pg_upgrade's check, or a pg_upgrade that failed, is not one:
+the database stays on its major, parked with `last_error =
+upgrade_refused`, and is counted `refused`.)
 
 1. `journalctl -u faas-schedd | grep 'dbsched: upgrade'` names the
-   database, the majors and each attempt's error. The VM's console on the
-   node (guest-init's `database upgrade:` lines) has pg_upgrade's last
-   output.
+   database, the majors and each attempt's error. The VM's kept console
+   ("Why a database VM failed") has pg_upgrade's last output.
 2. Restore the database to a point before the upgrade began. The restore
    recovers on the old major, from that major's backups and WAL: guest-init
    archived the old cluster's last WAL before pg_upgrade ran. The node must
@@ -486,6 +506,42 @@ stops after its primary) and wakes it again. That takes a few seconds,
 during which clients wait in pgproxyd and idle sessions drop. A parked
 database is left as it is: its next wake boots the current base. A
 database moving, waking, parking or failed is refused (`conflict`).
+
+## A database VM that died
+
+schedd checks every running database each sweep (5 seconds). When vmmd runs
+no VM for one (the node rebooted, or Firecracker was killed), schedd logs
+`running database had no VM; its next wake boots it` and parks the record as
+`vm_lost`. The next connection boots the database, and an always-on one boots
+at once. Clients get `57P03` for those few seconds, and PostgreSQL replays its
+WAL.
+
+## Why a database VM failed
+
+When a database VM fails to boot, dies, reports a failure, or is stopped
+before PostgreSQL was ready, vmmd logs `database VM failed` with the reason,
+how the process ended, whether the kernel killed it for memory
+(`oom_kill`), and the path of its console:
+
+```
+journalctl -u faas-vmmd | grep "database VM failed"
+sudo less /srv/db/volumes/failures/<database_id>-<time>.log
+```
+
+The file holds the last 256 KiB of the guest's console, PostgreSQL's log
+included. A step the guest itself failed is on the line
+`database guest failure`, with its `code`, `step` and `err`. vmmd keeps the
+newest five files per database, and the newest five of spares as
+`spare-<time>.log`. They stay after the database recovers.
+
+Treat them as customer data: PostgreSQL logs the statements it rejects. Only
+root can read them, and deleting the database deletes them. Do not copy them
+into tickets.
+
+A restored database that fails with `restore_failed` at the step
+`read the archive during recovery` could not reach the archive for 10
+minutes. dbbackupd's `read failed` lines name the error. Restore again once
+the bucket answers.
 
 ## Setting up a recovery region
 

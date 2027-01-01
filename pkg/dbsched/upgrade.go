@@ -31,8 +31,8 @@ import (
 // on when it was in use or is always-on.
 //
 // pg_upgrade's check refusing the cluster leaves it intact on its old
-// major: the database parks with last_error upgrade_refused. An upgrade
-// that broke the cluster after pg_upgrade began linking its files fails
+// major: the database parks with last_error upgrade_refused. So does a
+// pg_upgrade that failed. A volume left with neither cluster in place fails
 // the database (upgrade_failed); it needs a point-in-time restore. Any
 // other failure (an unreachable node, a VM that did not boot) is retried
 // until UpgradeTimeout after the upgrade began, then counted failed.
@@ -362,7 +362,7 @@ func (s *Scheduler) finishUpgrade(ctx context.Context, node Node, vm VM, lease *
 	}
 	until := s.now()
 	to := StateParked
-	if unprotected || vm.AlwaysOn || until.Sub(vm.LastActiveAt) < s.cfg.IdleTimeout {
+	if unprotected || vm.AlwaysOn || until.Sub(vm.LastActiveAt) < s.idleTimeout(vm) {
 		to = StateRunning
 	} else if err := s.vmm.Stop(ctx, node, id); err != nil {
 		return fmt.Errorf("stop: %w", err)

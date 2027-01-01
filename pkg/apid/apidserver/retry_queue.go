@@ -25,6 +25,11 @@ func (s *server) enqueueRetry(ctx context.Context, app state.App, dep state.Depl
 			"Deployment cannot be retried",
 			fmt.Sprintf("Deployment %s has status %s; only failed deployments can be retried.", dep.ID, dep.Status))
 	}
+	return s.enqueueAgain(ctx, app, dep, from)
+}
+
+// enqueueAgain deploys what dep deployed, as a new release.
+func (s *server) enqueueAgain(ctx context.Context, app state.App, dep state.Deployment, from state.StageName) (state.Deployment, error) {
 	if app.Status != state.AppActive {
 		return state.Deployment{}, api.ErrSourceInvalid("Retry requires an active app.")
 	}

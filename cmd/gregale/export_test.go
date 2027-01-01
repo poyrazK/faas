@@ -1950,6 +1950,9 @@ var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
 var SandboxChargeText = sandboxChargeText
 var UsageAppLabel = usageAppLabel
+
+// UsageRowsCount words the total line of `gregale usage`.
+var UsageRowsCount = usageRowsCount
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
@@ -3804,7 +3807,7 @@ func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, gete
 
 // SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
 func SandboxNetworkRequest(allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
-	return sandboxNetworkRequest(allow, deny, reportOnly, clearRules, creds, clearCreds)
+	return sandboxNetworkRequest("", allow, deny, reportOnly, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.
@@ -3979,6 +3982,14 @@ func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, reco
 	return terminal != nil, err
 }
 
+// SetWebAgentTestPollForTest makes `agent checks run` look sooner, and returns
+// what undoes that.
+func SetWebAgentTestPollForTest(every time.Duration) func() {
+	before := webAgentTestPoll
+	webAgentTestPoll = every
+	return func() { webAgentTestPoll = before }
+}
+
 // ParseSandboxSSH answers id|editor|folder|command.
 func ParseSandboxSSH(args []string) (string, error) {
 	o, err := parseSandboxSSH(args)
@@ -4041,3 +4052,5 @@ func ParseSandboxRemoteControl(args []string) error {
 	_, err := parseSandboxRemoteControl(args)
 	return err
 }
+
+var CmdAppVolumes = cmdAppVolumes

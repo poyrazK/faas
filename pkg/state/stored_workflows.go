@@ -187,6 +187,10 @@ func mutateStoredWorkflow(appID, name string, mutation StoredWorkflowMutation, p
 	if previous != nil {
 		current = copyStoredWorkflow(*previous)
 	}
+	if previous == nil && mutation.ExpectedVersion > 0 && mutation.Action != "save" {
+		// There is no draft to reload, so a version conflict misleads.
+		return StoredWorkflow{}, ErrNotFound
+	}
 	if current.Version != mutation.ExpectedVersion {
 		return StoredWorkflow{}, ErrStoredWorkflowVersionConflict
 	}

@@ -83,6 +83,12 @@ If the repository has only agents, and no app to serve, add
     loop_limit: 20                    # stop a run stuck on the same tool calls
     checkpoints: true                 # and go back to any step; preset agents only
     memory: { model: gpt-5-mini }     # remember facts between runs; needs record_content
+    scoring:                          # a model grades some of the finished runs
+      model: gpt-5-mini
+      sample: 10                      # percent of succeeded runs
+      monthly_budget_usd: "5.00"
+      criteria:
+        - { name: accuracy, rubric: "Does the label match what the issue asks for?" }
 ```
 
 A `caller_tools` entry needs no server: Gregale sends each call to your webhook and
@@ -194,7 +200,7 @@ For an organization's app the email goes to the member who created the app, and
 to the organization's owners and admins once that member has left it.
 
 To be told about runs that something else started, or on Slack or PagerDuty,
-create an [alert rule](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
+create an [alert rule](alerts.md#hosted-agent-failures-loops-spend-scores-and-missed-schedules).
 
 ## Test a new version before it goes live
 
@@ -296,6 +302,7 @@ the past run. Dev runs and runs that continued another cannot be replayed.
       share: 20                 # percent of runs the new version takes
       runs: 10                  # finished runs before it takes all, 5 to 100
       max_spend_increase: 50    # optional: percent more model spend per run
+      max_score_drop: 10        # optional: points of 100 the grades may fall
 ```
 
 Without `rollout`, a new version takes all runs when the app's release has all
@@ -307,6 +314,15 @@ failed, and a larger part of them than of the old version's last 50. With
 `max_spend_increase`, it also goes back when a run of the new version costs
 that much more on average, once both versions have 5 finished runs. You get an
 email. The app's release stays live.
+
+`max_score_drop` needs [`scoring`](agent-run-tools.md#let-a-model-grade-runs). While
+the version rolls out, the model grades every run of both versions with the new
+version's criteria, whatever `sample` says. The agent goes back when the average
+of any criterion falls by more than that: with 10, from 0.80 to below 0.70. Both
+versions need 5 graded runs since the rollout started. If the old version gets
+too few of them, for example with a large `share`, or grading stops at its
+budget or daily limit, scores do not decide. The model reads the steps between
+only when both versions have `record_content`, so that it compares like with like.
 
 ```sh
 gregale agent rollout get pr-triage        # compare both versions
@@ -513,6 +529,35 @@ runs as user 1000, reads `/input/prompt.txt` and `/input/event.json`, and
 writes its answer to `/work/output/result.json`.
 
 `models` names the variable your program reads the provider's address from.
+
+### Use a preset with your own tools
+
+Set `preset` and `build` together to run Codex, Claude Code or OpenCode in your
+image. Use it when the agent needs a compiler, a package manager or another
+version of a language:
+
+```yaml
+    harness:
+      preset: claude-code
+      build: ./agents/env
+```
+
+```dockerfile
+FROM golang:1.26
+RUN apt-get update && apt-get install -y --no-install-recommends git make
+```
+
+Do not install the harness: Gregale adds it, and keeps it up to date. Your
+image's programs come first on `PATH`. The image must be x86-64 Linux with
+`/bin/sh`, and Claude Code also needs `bash` or `zsh`. An Alpine image must be a
+recent one: Claude Code and OpenCode do not start in Alpine 3.12. A run in an image without
+them fails with `agent_image_unsupported` and says what is missing. Commands
+that the agent runs do not see an `LD_PRELOAD` you set in the image with Claude
+Code or OpenCode, nor an `LD_LIBRARY_PATH` with OpenCode.
+
+This is off until it is released for your account: a deploy then answers
+`agent_environments_unavailable`. `gregale agent dev --local` does not support
+it yet; leave out `--local`.
 
 An image is removed after 24 hours without use when no recent release needs
 it. If you see `image_unavailable`, or a build failed, deploy again. Retrying

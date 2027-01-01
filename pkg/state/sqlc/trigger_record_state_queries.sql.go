@@ -76,3 +76,22 @@ func (q *Queries) ListTriggerRecordsInState(ctx context.Context, db DBTX, arg Li
 	}
 	return items, nil
 }
+
+const redeliverTriggerRecordsFromStorage = `-- name: RedeliverTriggerRecordsFromStorage :exec
+update trigger_records set operator_replay = true
+where trigger_id = $1 and item_identifier = any($2::text[])
+  and state in ('pending', 'retry', 'claimed') and not operator_replay
+`
+
+type RedeliverTriggerRecordsFromStorageParams struct {
+	TriggerID       pgtype.UUID
+	ItemIdentifiers []string
+}
+
+// Records whose broker no longer has them (ADR-20261231180000): the
+// unfinished ones go on from storage like an operator's replay, keeping their
+// attempts and the time they are due.
+func (q *Queries) RedeliverTriggerRecordsFromStorage(ctx context.Context, db DBTX, arg RedeliverTriggerRecordsFromStorageParams) error {
+	_, err := db.Exec(ctx, redeliverTriggerRecordsFromStorage, arg.TriggerID, arg.ItemIdentifiers)
+	return err
+}

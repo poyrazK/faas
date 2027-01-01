@@ -294,6 +294,27 @@ addresses are not affected. Failed orders: `journalctl -u faas-edgednsd | grep
 "sandbox preview"`; the customer sees the same reason in the domain's
 `certificate_error`.
 
+#### Named network policies
+
+`faas_sandbox_network_policies` renders apid's `FAAS_SANDBOX_NETWORK_POLICIES`
+(ADR-20261230143000): `gregale sandbox network policy` and `network.policy` on
+web sessions. Turn it on only once every apid runs a release that has it, and
+with `faas_sandbox_egress_policy` and `faas_sandbox_network_update` on. The
+nodes need nothing.
+
+Verify with `TestSandboxNetworkPolicy` (`scripts/e2e-journeys.sh --tier full
+--run '^TestSandboxNetworkPolicy$'`). Sessions that have not taken an edited
+policy yet, which should be none within seconds:
+
+```
+SELECT s.id, s.state, s.network_policy_revision, p.revision FROM sandbox_sessions s
+  JOIN sandbox_network_policies p ON p.id = s.network_policy_id
+ WHERE s.state NOT IN ('closed', 'expired', 'failed') AND s.network_policy_revision < p.revision;
+```
+
+Turning the switch off stops new use and the sweep. Sessions keep their policy
+and rules, and can still change their own rules and credentials within it.
+
 #### IP allowlists on ports
 
 `faas_sandbox_preview_allowlist` renders apid's
@@ -478,6 +499,19 @@ step: an older vmmd refuses the action, so the turn's first block fails with
 the query above; the same holds for turning it off. Check that a run whose
 model waits between a click and typing shows one `desktop_steps` action whose
 steps include `desktop_wait`.
+
+#### A shorter wait before the screenshot
+
+`faas_sandbox_desktop_run_quiet_waits: true` (ADR-20261215080439 amendment 11)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS=1` while waits are steps.
+A `wait` that ends a group then ends once the screen has held still, after
+0.8 s at least. It is safe to switch at any time: a turn already
+recorded runs as it was recorded, and an older schedd, vmmd or
+desktop image waits the whole time. It takes effect on a node once schedd,
+the node's vmmd and its desktop image have the release, and only on desktops
+started from that image. Check that a run's last `desktop_wait` step has
+`until_quiet` and that its `desktop_steps` action took less than its waits
+together. Off: `faas_sandbox_desktop_run_quiet_waits: false`.
 
 ### Files from a run
 
@@ -770,6 +804,46 @@ A restart of faas-bridged or apid drops every open connection; connectors
 reconnect within seconds. To turn it off, set the variable to false and
 converge: new sessions cannot name connectors, and running ones lose them.
 
+## 16. Private networking
+
+ADR-20261223130000, ADR-20261225075804. Before turning it on:
+
+- Every node's vmmd, schedd, agentd and gatewayd-internal run a release that
+  carries it, and the agent base image of that release is staged: an older
+  guest refuses to start private access and the session fails with
+  `sandbox_private_unavailable`.
+- apid runs a release with the account flag `sandbox_private_networking`: an
+  older apid opens private networking to every account as soon as a switch is
+  on.
+- For `faas_sandbox_private_callers` only: every compute node has private TCP
+  service addresses on, `gatewayd_service_tcp_dns: true` included
+  ([private-service-tcp](../ops/private-service-tcp.md)). Without it a create
+  with `private.callers` succeeds, but the app cannot resolve
+  `<session id>.sandbox.internal`. App instances that started before then must
+  restart to resolve it.
+
+The flag is off for every account by default. Release it to the owner account
+first:
+
+```sh
+gregalectl flags allow --key sandbox_private_networking \
+  --account-id <owner-account-id> --reason "private networking trial" --yes
+```
+
+Then set `faas_sandbox_private_apps`, `faas_sandbox_private_groups`,
+`faas_sandbox_private_callers`, `faas_sandbox_private_org_apps` and
+`faas_sandbox_private_tenants` to true in
+`group_vars/control_plane/sandbox_sessions.yml` and converge the control plane.
+Leave `faas_sandbox_private_callers` false until private TCP is on.
+
+Verify: create a session with `private.group` from an account without the
+flag; it answers 422 `sandbox_private_disabled`, "not on for this account".
+Then run the private steps of `TestSandboxes` on the owner account, and widen
+the rule after they pass.
+
+Taking the flag or a switch away refuses new sessions only. Sessions that
+already have private access keep it until they end.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -798,7 +872,8 @@ to refuse new placements.
   sandbox_code_interpreter --account-id <owner-account-id> --reason
   "code interpreter trial" --yes`, run the `TestSandboxes` journey there
   (`code_interpreter` logs the time to a ready session and to the first
-  result), and widen the rule after it passes. To move a pin, take the linux/amd64 child digest of
+  result), and widen the rule after it passes. Ubuntu needs the account flag
+  `sandbox_ubuntu` in the same way; hosted repair does not. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
   Hosted repair (GitHub repair proposals and promotion repair patches on
   paid accounts, in Ubuntu repair sandboxes) has its own switch,
@@ -981,3 +1056,30 @@ Verify, on a session nobody else uses:
 Off: set `faas_sandbox_keep_awake: false` and converge. New commands are refused
 once the tokens already handed out expire. Running ones go on to their limits;
 pause or delete the session to stop one.
+
+## 16. MCP servers in sandboxes
+
+`faas_sandbox_mcp` in `group_vars/control_plane/sandbox_sessions.yml` renders
+`FAAS_SANDBOX_MCP` for apid and outboundd (ADR-20261231093237). A session created with `mcp`
+calls the listed tools of the account's own MCP servers at
+`http://127.0.0.1:2774/mcp`; the credentials stay in outboundd.
+
+Before turning it on: outboundd and every compute node's vmmd run a release
+that carries it, and the outbound relay is configured on those nodes. Then set
+`vmmd_sandbox_mcp: true` for the compute nodes and converge them: it opens the
+relay's host port to sessions started after vmmd restarts. Without it, or with
+an older vmmd, a session's connections are closed. The guest image needs no
+change.
+
+Verify, on an account with an outbound integration for a test MCP server:
+
+1. Create a session with `"mcp": {"servers": [{"name": "test", "integration":
+   ID, "path": "/mcp", "tools": ["one-tool"]}]}`. The answer shows `mcp.url`.
+2. In it, POST `tools/list` to that address: it lists `test__one-tool` alone.
+3. A session created without `mcp` gets 403 there, and any other path of the
+   address answers 404 in both.
+4. `outbound_capability_calls_total{source="connection"}` counts the calls.
+
+Off: set `faas_sandbox_mcp: false` and converge, then `vmmd_sandbox_mcp: false`. New sessions cannot name
+servers, and running ones get 404 at once. To cut off one session, revoke the
+API key that created it or delete it.

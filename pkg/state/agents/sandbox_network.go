@@ -34,8 +34,12 @@ type SandboxNetworkChange struct {
 	EgressDeny       []string
 	// EgressReportAllow and EgressReportDeny are rules only reported
 	// (ADR-20261228185458 §6).
-	EgressReportAllow  []string
-	EgressReportDeny   []string
+	EgressReportAllow []string
+	EgressReportDeny  []string
+	// NetworkPolicy and OwnEgress replace the session's named policy and its
+	// own rules (ADR-20261230143000).
+	NetworkPolicy      *NetworkPolicy
+	OwnEgress          SandboxOwnEgress
 	ReplaceCredentials bool
 	CredentialsSealed  []byte
 	CredentialsSet     string
@@ -82,7 +86,9 @@ func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, 
 	params := sqlc.UpdateSandboxSessionNetworkParams{EgressAllow: optRules(c.EgressAllow), EgressDeny: optRules(c.EgressDeny),
 		EgressReportAllow: optRules(c.EgressReportAllow), EgressReportDeny: optRules(c.EgressReportDeny),
 		ReplaceCredentials: c.ReplaceCredentials, ExpectedRevision: c.ExpectedRevision, SessionID: id, AccountID: accountID,
-		AddsCredentials: c.ReplaceCredentials && len(c.CredentialsSealed) > 0}
+		AddsCredentials: c.ReplaceCredentials && len(c.CredentialsSealed) > 0,
+		OwnEgressAllow:  optRules(c.OwnEgress.Allow), OwnEgressDeny: optRules(c.OwnEgress.Deny), OwnEgressReport: c.OwnEgress.Report}
+	params.NetworkPolicyID, params.NetworkPolicyRevision = c.NetworkPolicy.params()
 	if c.ReplaceCredentials && len(c.CredentialsSealed) > 0 {
 		views, err := json.Marshal(c.Credentials)
 		if err != nil {
@@ -90,7 +96,10 @@ func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, 
 		}
 		params.CredentialsSealed, params.CredentialsSet, params.Credentials = c.CredentialsSealed, optText(c.CredentialsSet), views
 	}
-	row, err := s.q.UpdateSandboxSessionNetwork(ctx, s.pool, params)
+	row, err := s.updateSandboxNetwork(ctx, accountID, c.NetworkPolicy, params)
+	if errors.Is(err, ErrNetworkPolicyGone) {
+		return 0, "", err
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		if cur, rerr := s.SandboxNetworkState(ctx, accountID, id); rerr == nil && cur.Revision != c.ExpectedRevision {
 			return 0, "", ErrSandboxNetworkConflict

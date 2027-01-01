@@ -1409,6 +1409,11 @@ type Manager struct {
 	// pkg/fcvm/manager_test.go) take this path today and continue to
 	// pass after the change.
 	storage storage.StorageBackend
+	// volumeReads holds the volume versions apps read (app_volume.go); nil
+	// keeps none.
+	volumeReads *VolumeReadCache
+	// jobVolumes holds the volume copies jobs write (job_volume.go).
+	jobVolumes *jobVolumes
 	// ADR-510 snapshot backing identity: file digests memoized per immutable
 	// file version, and the identity each live instance booted with.
 	backingMu       sync.Mutex
@@ -4329,9 +4334,13 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// ReadVolumes are the volume versions an app reads
+	// (ADR-20261228093500), in the order its first boot attached them: a
+	// snapshot knows them by position.
+	ReadVolumes []ReadVolume `json:",omitempty"`
 	// sandboxNamedVolumes are a sandbox session's named volumes
-	// (ADR-20261209094558 §2.4), which WakeSandbox sets; such a wake always
-	// cold boots.
+	// (ADR-20261209094558 §2.4), which WakeSandbox sets, or an app's
+	// ReadVolumes once they are on the node (acquireReadVolumes).
 	sandboxNamedVolumes []SandboxNamedVolumeDrive
 	// sandboxColdLayerKey is the drive1 a sandbox session's capture restore
 	// cold boots on when the capture cannot restore (ADR-20261209094558
@@ -5102,6 +5111,17 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	if err = bootCtx.Err(); err != nil {
 		return nil, fmt.Errorf("manager: BootJob %s: cancelled before lease: %w", req.Instance, err)
 	}
+	// Before the lease and the network, as an app's are. The copy goes only
+	// after the VM that had it open.
+	defer func() {
+		if err != nil {
+			m.releaseJobVolumes(req)
+		}
+	}()
+	volumes, err := m.acquireJobVolumes(bootCtx, req)
+	if err != nil {
+		return nil, fmt.Errorf("manager: BootJob %s: %w", req.Instance, err)
+	}
 	if !qualificationOnly && m.computeAuthority != nil {
 		r := financial.ComputeRequest{AccountID: req.AccountID, JobRunID: req.RunID, JobTaskIndex: req.TaskIndex,
 			InstanceID: req.Instance, NodeID: m.computeNode, Incarnation: m.computeIncarnation,
@@ -5225,6 +5245,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 		ImageProcess:       req.ImageProcess,
 		ProcessUser:        req.ProcessUser,
 		ProcessWorkdir:     req.ProcessWorkdir,
+		Volumes:            volumes,
 	}
 	if err = m.vmm.BootColdBootForJob(bootCtx, lease, spec); err != nil {
 		return nil, fmt.Errorf("manager: BootJob %s: vmm boot: %w", req.Instance, err)
@@ -5383,6 +5404,9 @@ type JobBootRequest struct {
 	ImageProcess   bool
 	ProcessUser    string
 	ProcessWorkdir string
+	// Volumes are the job's named volumes, in the order it attaches them
+	// (ADR-20261228093500 §4).
+	Volumes []JobVolume
 }
 
 // Wake prefers snapshot restore with cold-boot fallback. Failed attempts unwind;
@@ -5457,6 +5481,16 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 
 	if req.admission == nil && (len(req.ArtifactSources) != 0 || req.SnapshotRestore != nil) {
 		return nil, runtimeadmission.ErrInvalid
+	}
+	// Before the policy lock, the lease and the network: a download holds
+	// up nothing but this wake.
+	defer func() {
+		if err != nil {
+			m.volumeReads.Release(req.Instance)
+		}
+	}()
+	if err := m.acquireReadVolumes(ctx, &req); err != nil {
+		return nil, err
 	}
 	// Admitted wakes hold the same gate in their wrapper through native
 	// receipt publication. Reacquiring it could deadlock behind a writer.

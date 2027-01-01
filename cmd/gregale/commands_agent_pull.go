@@ -202,6 +202,12 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 	if m := v.Memory; m != nil {
 		out.Memory = &gregalemanifest.AgentMemoryConfig{Provider: m.Provider, Model: m.Model}
 	}
+	if s := v.Scoring; s != nil {
+		out.Scoring = &gregalemanifest.AgentScoringConfig{Provider: s.Provider, Model: s.Model, Sample: s.Sample, MonthlyBudgetUSD: manifestUSD(s.MonthlyBudgetMillicents)}
+		for _, c := range s.Criteria {
+			out.Scoring.Criteria = append(out.Scoring.Criteria, gregalemanifest.AgentScoringCriterionConfig(c))
+		}
+	}
 	if f := v.Fanout; f != nil {
 		fanout, err := pulledFanout(*f)
 		if err != nil {
@@ -275,7 +281,7 @@ func pullOutcomeChecks(checks []api.AgentOutcomeCheck) ([]gregalemanifest.AgentO
 
 // pulledFanout is the fanout section of an agent version.
 func pulledFanout(f api.AgentFanout) (*gregalemanifest.AgentFanoutConfig, error) {
-	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick,
+	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick, Retry: f.Retry,
 		BudgetUSD: manifestUSD(f.AIBudgetMillicents)}
 	for _, c := range f.Checks {
 		check := gregalemanifest.AgentTestExpectConfig{Pointer: c.Pointer, Contains: c.Contains, Exists: c.Exists}

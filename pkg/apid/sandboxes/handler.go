@@ -174,6 +174,9 @@ type Handler struct {
 	// FAAS_SANDBOX_PRIVATE_GROUPS: they admit private.apps and private.group
 	// (ADR-20261223130000 §5).
 	PrivateApps, PrivateGroups bool
+	// MCP is FAAS_SANDBOX_MCP: sessions may name the account's MCP servers
+	// (ADR-20261231093237).
+	MCP bool
 	// Connectors is FAAS_SANDBOX_CONNECTORS: sessions may reach services of the
 	// account's own network through a connector (ADR-20261226073706).
 	// ConnectorStatus asks bridged which connectors run.
@@ -284,6 +287,10 @@ type Handler struct {
 	// non-empty allowed_ips on a port (ADR-20261224140700 §6), once every
 	// gateway enforces it. Off, it is sandbox_unsupported.
 	PreviewAllowlist bool
+	// NetworkPolicies is FAAS_SANDBOX_NETWORK_POLICIES: it admits named
+	// network policies (ADR-20261230143000). They need EgressPolicy, and
+	// NetworkUpdate for edits to reach running sessions.
+	NetworkPolicies bool
 	// PreviewDomains wires previews on customers' own domains
 	// (ADR-20261225220552).
 	PreviewDomains PreviewDomainOptions
@@ -328,7 +335,9 @@ type Handler struct {
 	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
 	// the agents capability, so a create from a checkpoint or with named
 	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes, and
-	// preset code-interpreter for sandbox-code-interpreter.
+	// presets code-interpreter and ubuntu for sandbox-code-interpreter and
+	// sandbox-ubuntu. private.apps, callers and group ask it for
+	// sandbox-private-networking.
 	CapabilityOn func(r *http.Request, acct state.Account, capability string) bool
 	// SDKArchive is the signed release's sandbox-sdk.tar beside apid: the
 	// SDK package files GET /v1/sandbox-sdk serves. Missing, the routes
@@ -438,7 +447,9 @@ type Handler struct {
 	// volumeReceives counts the uploads being received.
 	volumeReceives   volumeUses
 	captureSlotsOnce sync.Once
-	captureSlots     chan struct{}
+	// creates paces each account's new sessions.
+	creates      createPacer
+	captureSlots chan struct{}
 
 	// toolCallWake wakes an idle call worker for a call just queued.
 	toolCallWakeOnce sync.Once
@@ -452,10 +463,12 @@ type Handler struct {
 // an image session of that image: code-interpreter, whose image carries the
 // driver guest-init runs code with (ADR-20261027090013 step 14), and ubuntu,
 // the glibc sandbox computer (ADR-20261128180407). Each is
-// sandbox_unsupported until the operator names its published image, and
-// code-interpreter also until the account's flag is on.
+// sandbox_unsupported until the operator names its published image and the
+// account's flag for it is on. A repair sandbox (body.platform) is Gregale's
+// own use of ubuntu and has its own switch, so it needs no flag.
 func (h *Handler) platformImage(r *http.Request, acct state.Account, body *createBody) *api.Problem {
-	if body.Preset == api.SandboxPresetUbuntu && h.UbuntuBase {
+	ubuntuOn := body.platform || body.Preset == api.SandboxPresetUbuntu && h.capabilityOn(r, acct, ubuntuCapability)
+	if body.Preset == api.SandboxPresetUbuntu && h.UbuntuBase && ubuntuOn {
 		// The base is the preset's own drive0: no image run, and the
 		// browser runs only on the agent base.
 		if body.Image != "" || body.Template != "" || body.Pull != "" || body.RegistryAuth != nil || body.Browser {
@@ -472,6 +485,9 @@ func (h *Handler) platformImage(r *http.Request, acct state.Account, body *creat
 		}
 	case api.SandboxPresetUbuntu:
 		image, what = h.UbuntuImage, "the Ubuntu sandbox"
+		if !ubuntuOn {
+			image = ""
+		}
 	default:
 		return nil
 	}
@@ -509,12 +525,18 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
+	if prob == nil {
+		prob = h.createPace(acct, 1)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	admission.Name = body.Name
 	sb, err := h.Store.CreateSandbox(r.Context(), admission)
+	if err != nil {
+		h.unpace(acct, 1)
+	}
 	if errors.Is(err, agentstore.ErrSandboxNameTaken) {
 		// Another create took the name after the lookup.
 		if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
@@ -603,7 +625,7 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	if prob := h.desktop(body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
-	if prob := h.privateOff(body.Private); prob != nil {
+	if prob := h.privateOff(r, acct, body.Private); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
 	admission, prob := h.admission(ctx, acct, *body)
@@ -629,6 +651,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	}
 	if prob == nil {
 		prob = h.privateAccess(r, body.Private, &admission)
+	}
+	if prob == nil {
+		prob = h.mcpAccess(r, acct, body.MCP, &admission)
 	}
 	if prob == nil && body.Template != "" {
 		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
@@ -661,7 +686,7 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 		return api.ErrSandboxUnsupported("image", "seller images need image runs, which are off on this control-plane host; name a preset")
 	}
 	if src.Pull == api.ImageRunPullAlways {
-		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers)+len(a.Private.Connectors) > 0 {
+		if a.CLIApp != "" || a.MCP != nil || a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers)+len(a.Private.Connectors) > 0 {
 			return protectedSandboxPullAlways()
 		}
 		if a.WorkspaceSnapshotID != "" {
@@ -1069,6 +1094,7 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
 	network := networkView(sb.NetworkMode, sb.EgressAllow, sb.EgressDeny, sb.EgressReportAllow, sb.EgressReportDeny)
+	network.Policy = sb.NetworkPolicy
 	network.EgressProxy, network.StaticEgress = sb.EgressProxy, sb.StaticEgress
 	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: network, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
@@ -1087,6 +1113,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Credentials = sb.Credentials
 	out.Docker = sb.Docker
 	out.Private = privateView(sb.Private)
+	out.MCP = mcpView(sb.MCP)
 	out.Record, out.MaxActions = sb.Record, sb.MaxActions
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
@@ -1145,6 +1172,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return namedVolumeStoreProblem(err)
 	case privateStoreProblem(err) != nil:
 		return privateStoreProblem(err)
+	case mcpStoreProblem(err) != nil:
+		return mcpStoreProblem(err)
 	case errors.As(err, &limit) && (limit.Limit == agentstore.LimitAgentConnectionSandboxes || limit.Limit == agentstore.LimitKeylessRunSandboxes):
 		return api.ErrAgentSandboxCap(limit.Limit, limit.Max, limit.Observed)
 	case errors.As(err, &limit):
@@ -1167,6 +1196,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrEgressProxyGone):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
 			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")
+	case errors.Is(err, agentstore.ErrNetworkPolicyGone):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxNetworkPolicyNotFound, "Network policy not found",
+			"the session's network policy was deleted while the request ran; list them with GET /v1/sandbox-network-policies")
 	case errors.Is(err, agentstore.ErrSnapshotUnavailable):
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxSnapshotNotFound, "Snapshot not found",
 			"the account has no such snapshot ready to start from; it may have expired or been deleted")

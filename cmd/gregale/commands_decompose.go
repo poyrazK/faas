@@ -134,6 +134,19 @@ func cmdScan(args []string) int {
 	}
 	defer cleanup()
 
+	if *projectSlug == "" && *tarball == "" {
+		// The names deploy uses: gregale.yaml, then the Compose project name
+		// (prod hunt r189).
+		dir := *pathFlag
+		if dir == "" {
+			dir = "."
+		}
+		if name := committedProjectName(dir); name != "" {
+			*projectSlug = sanitizeProjectSlug(name)
+		} else if name := composeProjectName(dir); name != "" {
+			*projectSlug = sanitizeProjectSlug(name)
+		}
+	}
 	if *projectSlug == "" {
 		*projectSlug = defaultProjectSlug(sourceName)
 	}

@@ -225,6 +225,9 @@ func (h *Handler) prepareJobPlan(r *http.Request, acct state.Account, req *agent
 	}
 	network := networkView(admission.NetworkMode, admission.EgressAllow, admission.EgressDeny, admission.EgressReportAllow, admission.EgressReportDeny)
 	req.EffectiveNetwork = &network
+	if admission.NetworkPolicy != nil {
+		req.EffectiveNetwork.Policy = admission.NetworkPolicy.Name
+	}
 	if admission.EgressProxyID != "" {
 		req.EffectiveNetwork.EgressProxy = req.Network.EgressProxy
 	}

@@ -7,6 +7,7 @@ export { CancelablePromise, CancelError } from './core/CancelablePromise.js';
 export { OpenAPI } from './core/OpenAPI.js';
 export type { OpenAPIConfig } from './core/OpenAPI.js';
 
+export type { AcceptVisualCheckRequest } from './models/AcceptVisualCheckRequest.js';
 export type { AccountAbuseHold } from './models/AccountAbuseHold.js';
 export type { AccountAbuseHoldAction } from './models/AccountAbuseHoldAction.js';
 export type { AccountAbuseHoldActionResponse } from './models/AccountAbuseHoldActionResponse.js';
@@ -3427,6 +3428,7 @@ export type { PostgresBackupRefreshOperationID } from './models/PostgresBackupRe
 export type { PostgresBackupSchedulePlanID } from './models/PostgresBackupSchedulePlanID.js';
 export type { PostgresBackupVerificationRunID } from './models/PostgresBackupVerificationRunID.js';
 export type { PostgresChangeFeed } from './models/PostgresChangeFeed.js';
+export type { PostgresChangesDeliveryIssue } from './models/PostgresChangesDeliveryIssue.js';
 export type { PostgresChangesPendingInstall } from './models/PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './models/PostgresChangesResponse.js';
 export type { PostgresDatabaseTask } from './models/PostgresDatabaseTask.js';
@@ -4830,6 +4832,7 @@ export type { SetServiceWakeAheadRequest } from './models/SetServiceWakeAheadReq
 export type { SetStoredWorkflowEnabledRequest } from './models/SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './models/SetStoredWorkflowFailurePolicyRequest.js';
 export type { SetStoredWorkflowPublishPolicyRequest } from './models/SetStoredWorkflowPublishPolicyRequest.js';
+export type { SetVisualCheckRequest } from './models/SetVisualCheckRequest.js';
 export type { SetWorkflowRecoveryPolicyRequest } from './models/SetWorkflowRecoveryPolicyRequest.js';
 export type { SeverityCounts } from './models/SeverityCounts.js';
 export type { Sidecar } from './models/Sidecar.js';
@@ -5098,6 +5101,9 @@ export type { UsageSummaryResponse } from './models/UsageSummaryResponse.js';
 export type { ValidateStoredWorkflowRequest } from './models/ValidateStoredWorkflowRequest.js';
 export type { ValidateStoredWorkflowResponse } from './models/ValidateStoredWorkflowResponse.js';
 export type { VerificationContract } from './models/VerificationContract.js';
+export type { VisualCheck } from './models/VisualCheck.js';
+export type { VisualCheckPage } from './models/VisualCheckPage.js';
+export type { VisualCheckSettings } from './models/VisualCheckSettings.js';
 export type { Vulnerability } from './models/Vulnerability.js';
 export type { WakeTimelineApp } from './models/WakeTimelineApp.js';
 export type { WakeTimelineEvent } from './models/WakeTimelineEvent.js';

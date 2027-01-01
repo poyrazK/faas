@@ -149,6 +149,55 @@
     "kind": "operational"
   },
   {
+    "table": "app_visual_checks",
+    "columns": [
+      "account_id",
+      "app_id",
+      "enabled_at",
+      "hold_since",
+      "max_difference",
+      "paths",
+      "updated_at",
+      "updated_by",
+      "width"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_visual_checks",
+    "columns": [
+      "accept_comment",
+      "accepted_at",
+      "accepted_by",
+      "account_id",
+      "app_id",
+      "attempts",
+      "base_deployment_id",
+      "created_at",
+      "deployment_id",
+      "detail",
+      "finished_at",
+      "max_difference",
+      "next_attempt_at",
+      "pages",
+      "paths",
+      "pictures_deleted_at",
+      "state",
+      "width"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "visual_check_orphaned_pictures",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deployment_id",
+      "pages"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "deployment_migration_checks",
     "columns": [
       "accepted",
@@ -1466,6 +1515,7 @@
       "account_id",
       "action",
       "agent_name",
+      "agent_score_name",
       "anomaly_checked_at",
       "anomaly_episode_channels",
       "app_id",
@@ -21547,6 +21597,20 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_mcp_grants",
+    "columns": [
+      "calls_count",
+      "calls_day",
+      "calls_per_day",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "refused_calls",
+      "sandbox_id",
+      "servers"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_connector_dials",
     "columns": [
       "connector_id",
@@ -22142,10 +22206,15 @@
       "network_live_lease",
       "network_live_update",
       "network_mode",
+      "network_policy_id",
+      "network_policy_revision",
       "network_revision",
       "node_id",
       "outcome_code",
       "outcome_message",
+      "own_egress_allow",
+      "own_egress_deny",
+      "own_egress_report",
       "pause_disk_only",
       "pause_requested_at",
       "paused_at",
@@ -22440,6 +22509,67 @@
     "kind": "operational"
   },
   {
+    "table": "app_volume_attachments",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
+    "table": "deployment_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deployment_id",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "job_id",
+      "mode",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_run_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "mode",
+      "mount_path",
+      "output_manifest",
+      "position",
+      "published_version_id",
+      "publishing_instance_id",
+      "run_id",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_named_volumes",
     "columns": [
       "account_id",
@@ -22457,6 +22587,7 @@
       "unsaved_writes",
       "updated_at",
       "version_requested_at",
+      "writer_job_run_id",
       "writer_session_id"
     ],
     "kind": "operational"
@@ -22469,6 +22600,7 @@
       "data_chunks",
       "deleted_at",
       "id",
+      "job_run_id",
       "node_id",
       "reason",
       "session_id",
@@ -26648,6 +26780,7 @@
       "record_content",
       "result_schema",
       "rollout",
+      "scoring",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -26947,6 +27080,7 @@
     "table": "agent_page_sessions",
     "columns": [
       "account_id",
+      "conversation_id",
       "created_at",
       "expires_at",
       "id",
@@ -26954,7 +27088,22 @@
       "scopes",
       "seller_name",
       "session_sha256",
-      "tenant_id"
+      "site",
+      "tenant_id",
+      "visitor"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_widgets",
+    "columns": [
+      "account_id",
+      "sites",
+      "updated_at",
+      "visitor_messages",
+      "visitor_messages_per_day",
+      "visitor_tenant_id",
+      "widget_key"
     ],
     "kind": "account_identity"
   },
@@ -27653,6 +27802,7 @@
       "finished_at",
       "from_version",
       "id",
+      "max_score_drop",
       "max_spend_increase",
       "next_check_at",
       "notice_at",
@@ -27661,6 +27811,7 @@
       "runs_admitted",
       "runs_new",
       "runs_wanted",
+      "settling_since",
       "share_percent",
       "started_at",
       "state",
@@ -27978,6 +28129,35 @@
       "output_truncated",
       "span_id",
       "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_gradings",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "attempts",
+      "claimed_at",
+      "claimed_until",
+      "created_at",
+      "finished_at",
+      "next_attempt_at",
+      "reason",
+      "rubric_version",
+      "run_id",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_scoring_days",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "day",
+      "graded",
+      "spent_millicents"
     ],
     "kind": "operational"
   },
@@ -28342,7 +28522,8 @@
       "next_seq",
       "offer_revision",
       "tenant_id",
-      "version_fixed"
+      "version_fixed",
+      "visitor"
     ],
     "kind": "operational"
   },
@@ -28574,6 +28755,7 @@
       "held",
       "idle_parked_at",
       "idle_parked_from",
+      "idle_timeout_seconds",
       "last_active_at",
       "last_backup_at",
       "last_error",
@@ -30572,6 +30754,21 @@
       "kind",
       "observed_at",
       "payload"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_network_policies",
+    "columns": [
+      "account_id",
+      "allow_rules",
+      "created_at",
+      "deny_rules",
+      "enforcement",
+      "id",
+      "name",
+      "revision",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -32831,6 +33028,7 @@
       "site_more",
       "site_read_at",
       "site_url",
+      "tests",
       "updated_at"
     ],
     "kind": "configuration",
@@ -32846,6 +33044,27 @@
       "created_at",
       "revision",
       "settings"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "web_agent_test_runs",
+    "columns": [
+      "active_at",
+      "app_id",
+      "created_at",
+      "detail",
+      "finished_at",
+      "id",
+      "invocation_id",
+      "publish",
+      "published_revision",
+      "results",
+      "revision",
+      "settings",
+      "state",
+      "tests",
+      "url"
     ],
     "kind": "operational"
   },

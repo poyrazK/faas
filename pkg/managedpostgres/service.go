@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
 
 const (
@@ -424,6 +425,9 @@ func (s *Service) prepareRestore(ctx context.Context, request RestoreDatabaseReq
 			return restorePlan{}, err
 		}
 		if err := validateRestoreCopy(existing, source, request); err != nil {
+			if err == ErrConflict { //nolint:errorlint // only the bare sentinel lacks a reason
+				err = fmt.Errorf("%w: a database or branch named %q already exists and is not this copy; choose another name", ErrConflict, request.Name)
+			}
 			return restorePlan{}, err
 		}
 		return restorePlan{request: request, source: source, existing: &existing}, nil
@@ -434,7 +438,7 @@ func (s *Service) prepareRestore(ctx context.Context, request RestoreDatabaseReq
 	// Readiness admits a new restore. An already reserved target owns its
 	// recovery intent even if the source is now updating or being deleted.
 	if source.State != StateReady || source.ProviderResourceID == "" {
-		return restorePlan{source: source}, ErrConflict
+		return restorePlan{source: source}, fmt.Errorf("%w: the source database is %s; retry when it is ready", ErrConflict, source.State)
 	}
 	target := source
 	if regional {
@@ -1104,8 +1108,20 @@ func (s *Service) releaseProviderError(ctx context.Context, database Database, n
 	if errors.Is(providerErr, ErrLineageUnproven) {
 		code, delay = "restore_lineage_unavailable", lineageRetryDelay(s.pollInterval, database.AttemptCount)
 	}
+	if errors.Is(providerErr, pgerrors.ErrInheritedLoginLocked) {
+		code = inheritedLoginLockedCode
+		if next == StateProvisioning && database.AttemptCount >= inheritedLoginLockedAttempts {
+			// Another attempt gets the same answer: stop showing progress.
+			next, delay = StateFailed, time.Hour
+		}
+	}
 	return s.releaseKnownError(ctx, database, next, code, withLoggableReason(normalized, providerErr), delay)
 }
+
+const (
+	inheritedLoginLockedCode     = "inherited_login_locked"
+	inheritedLoginLockedAttempts = 3
+)
 
 func (s *Service) releaseKnownError(ctx context.Context, database Database, next State, code string, operationErr error, delay time.Duration) error {
 	if err := s.release(ctx, database.ID, database.LeaseToken, next, code, delay); err != nil {
