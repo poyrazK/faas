@@ -1583,6 +1583,7 @@ egress-check: egress-render-matrix ## Cross-check the Go render against the Jinj
 	# and the byte-equality of the two surfaces for the default
 	# values is what this gate enforces (delegated to
 	# egress-render-matrix via the prerequisite above).
+	@bash scripts/egress-render-cross-check_test.sh
 	@bash -c 'set -e; status=0; \
 	  if command -v nft >/dev/null 2>&1; then \
 	    if go run ./cmd/faas-nft-render > /tmp/faas-egress-check.conf && nft -c -f /tmp/faas-egress-check.conf 2>/tmp/faas-egress.stderr; then \

@@ -21,7 +21,8 @@ if [[ $# -lt 1 ]]; then
 fi
 
 SRC_ROOT="$1"
-JINJA2="$SRC_ROOT/deploy/ansible/roles/nftables/templates/policy_nftables.conf.j2"
+# FAAS_EGRESS_TEMPLATE: the script's own test passes a broken copy.
+JINJA2="${FAAS_EGRESS_TEMPLATE:-$SRC_ROOT/deploy/ansible/roles/nftables/templates/policy_nftables.conf.j2}"
 if [[ ! -f "$JINJA2" ]]; then
   echo "egress-render: template not found at $JINJA2" >&2
   exit 2
