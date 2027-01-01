@@ -1045,6 +1045,21 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	// Runs of every sandbox session, and managed Redis.
+	"GET /v1/browser-runs":                   "ListAccountBrowserRuns",
+	"GET /v1/desktop-runs":                   "ListAccountDesktopRuns",
+	"GET /v1/redis":                          "ListRedisCaches",
+	"POST /v1/redis":                         "CreateRedisCache",
+	"GET /v1/redis/{name}":                   "GetRedisCache",
+	"DELETE /v1/redis/{name}":                "DeleteRedisCache",
+	"PATCH /v1/redis/{name}":                 "UpdateRedisCache",
+	"POST /v1/redis/{name}/upgrade":          "UpgradeRedisCache",
+	"POST /v1/redis/{name}/restart":          "RestartRedisCache",
+	"POST /v1/redis/{name}/sessions":         "CreateRedisSession",
+	"DELETE /v1/redis/{name}/sessions/{id}":  "CancelRedisSession",
+	"POST /v1/redis/{name}/bindings":         "BindRedisCache",
+	"DELETE /v1/redis/{name}/bindings/{app}": "UnbindRedisCache",
+
 	// Product Analytics preview routes (pkg/api/client_analytics_routes.go).
 	"DELETE /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/funnel-release-monitor":                                                           "DeleteOrgProjectFunnelReleaseMonitor",
 	"DELETE /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}":                                                        "DeleteOrgProjectSavedAccountCohort",

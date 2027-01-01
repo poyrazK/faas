@@ -7924,6 +7924,32 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
  ORDER BY created_at DESC, id DESC
  LIMIT sqlc.arg(row_limit)::integer;
 
+-- name: ListAccountSandboxRuns :many
+-- The account's browser runs, or its desktop runs, in every session, newest
+-- first. Only a browser's run has a view. Repair sessions stay hidden, and
+-- app_read says whether the caller may see sessions linked to an app.
+SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
+  integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
+  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
+  coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
+  coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
+  coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
+  coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+ FROM sandbox_desktop_runs
+ WHERE account_id = sqlc.arg(account_id)::text::uuid
+ AND (view IS NOT NULL) = sqlc.arg(browser)::boolean
+ AND (sqlc.arg(state)::text = '' OR state = sqlc.arg(state)::text)
+ AND (sqlc.narg(before_at)::timestamptz IS NULL
+  OR (created_at, id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::text::uuid))
+ AND EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id = session_id
+  AND NOT sb.labels ? 'gregale-internal-repair-patch'
+  AND (sqlc.arg(app_read)::boolean OR NOT sb.requires_app_read))
+ ORDER BY created_at DESC, id DESC
+ LIMIT sqlc.arg(row_limit)::integer;
+
 -- name: SandboxDesktopRunSteps :many
 -- A run's steps in order: the model's content and its tool results.
 SELECT n, content, results, note, coalesce(ai_request_id, '')::text AS ai_request_id, acted_at

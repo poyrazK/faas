@@ -770,3 +770,79 @@ func TestSandboxDesktopRunInputFiles(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261215080439 amendment 12 — an account's runs of one kind across its
+// sessions, newest first, in pages.
+func TestListAccountSandboxRuns(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	create := func(a agents.SandboxAdmission, req api.SandboxDesktopRunRequest) string {
+		t.Helper()
+		req.Goal, req.IntegrationID, req.Model, req.MaxSteps = "g", "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11", "m", 5
+		_, id, err := s.CreateSandboxWithRun(ctx, sandboxAdmission(a), req, nil, "", 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	desktop := agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048, NetworkMode: "web", DesktopResolution: "1280x800"}
+	var ids []string
+	for range 3 {
+		ids = append(ids, create(desktop, api.SandboxDesktopRunRequest{}))
+	}
+	// The runs share a creation time, so the cursor must fall back to the ID.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_desktop_runs SET created_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(ids)
+	slices.Reverse(ids)
+	list := func(accountID string, f agents.SandboxRunFilter) []string {
+		t.Helper()
+		runs, err := s.ListAccountSandboxRuns(ctx, accountID, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range runs {
+			got = append(got, r.ID)
+		}
+		return got
+	}
+	first, err := s.ListAccountSandboxRuns(ctx, account, agents.SandboxRunFilter{Limit: 2})
+	if err != nil || len(first) != 2 || first[0].ID != ids[0] || first[1].ID != ids[1] {
+		t.Fatalf("first page = %+v, %v; want %v", first, err, ids[:2])
+	}
+	if got := list(account, agents.SandboxRunFilter{Limit: 2, Before: first[1].Cursor()}); !slices.Equal(got, ids[2:]) {
+		t.Errorf("second page = %v, want %v", got, ids[2:])
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_desktop_runs SET view='text' WHERE id=$1::uuid`, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		account string
+		f       agents.SandboxRunFilter
+		want    []string
+	}{
+		"browser":         {account, agents.SandboxRunFilter{Browser: true, Limit: 9}, ids[1:2]},
+		"desktop":         {account, agents.SandboxRunFilter{Limit: 9}, []string{ids[0], ids[2]}},
+		"state":           {account, agents.SandboxRunFilter{State: api.SandboxDesktopRunSucceeded, Limit: 9}, nil},
+		"another account": {other, agents.SandboxRunFilter{Limit: 9}, nil},
+	} {
+		if got := list(c.account, c.f); !slices.Equal(got, c.want) {
+			t.Errorf("%s = %v, want %v", name, got, c.want)
+		}
+	}
+	// A session linked to an app shows only to a caller who can read apps.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET requires_app_read=true`); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(account, agents.SandboxRunFilter{Limit: 9}); got != nil {
+		t.Errorf("app sessions without app read = %v", got)
+	}
+	if got := list(account, agents.SandboxRunFilter{Limit: 9, AppRead: true}); len(got) != 2 {
+		t.Errorf("app sessions with app read = %v", got)
+	}
+	if _, err := s.ListAccountSandboxRuns(ctx, account, agents.SandboxRunFilter{Limit: 9, Before: "x"}); !errors.Is(err, agents.ErrSandboxRunCursor) {
+		t.Errorf("a bad cursor = %v", err)
+	}
+}

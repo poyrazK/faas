@@ -171,6 +171,18 @@ type SandboxDesktopRunList struct {
 	Runs []SandboxDesktopRun `json:"runs"`
 }
 
+// SandboxRunListPageMax bounds a page of an account's runs.
+const SandboxRunListPageMax = 100
+
+// SandboxRunList is GET /v1/browser-runs and GET /v1/desktop-runs: the
+// account's runs of that kind in every session, newest first. Runs come
+// without their answer, data and schema; read a run at its result_url for
+// those. NextBefore, when set, is the next page's before.
+type SandboxRunList struct {
+	Runs       []SandboxDesktopRun `json:"runs"`
+	NextBefore string              `json:"next_before,omitempty"`
+}
+
 // Run codes (§1, §3, §5, §6). A gateway refusal fails the run with the
 // gateway's own outbound_ai_* code.
 const (

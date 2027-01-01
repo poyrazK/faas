@@ -688,3 +688,18 @@ through each wait: of 207 waits, 169 changed nothing on the screen, and 154
    waits the whole time, so there is no order to keep.
    `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS` on agentd is off by default
    until the same tasks have been run with it.
+
+## Amendment 12 (2027-01-01): one list of an account's runs
+
+Runs could be listed for one session only, so a client that showed recent runs
+had to read every session first.
+
+1. **Routes.** `GET /v1/desktop-runs` and `GET /v1/browser-runs` list the
+   account's runs of that kind, newest first, with `state`, `limit` (50, at most
+   100) and `before`. A run is a browser run when it has a view.
+2. **What is left out.** The list omits a run's answer, data and schema;
+   `result_url` reads them. Runs of Gregale's own repair sessions do not show,
+   and runs of a session linked to an app show only to a caller who can read
+   apps.
+3. **Access.** The routes need sandboxes read scope. They keep working with the
+   kind switched off, like the other reads of a run.
