@@ -129,6 +129,8 @@ type SandboxVolume struct {
 	SizeGB int    `json:"size_gb"`
 	// WriterSandboxID is the session attaching it read-write, if any.
 	WriterSandboxID string `json:"writer_sandbox_id,omitempty"`
+	// WriterJobRunID is the job run writing it, if any.
+	WriterJobRunID string `json:"writer_job_run_id,omitempty"`
 	// VersionRequestedAt is when a version was asked of the writer
 	// (POST /v1/sandbox-volumes/{id}/versions) and not yet stored; the
 	// version that answers it is the first newer than it.
@@ -151,10 +153,12 @@ type SandboxVolume struct {
 
 // SandboxVolumeVersion is one stored backup of a named volume.
 type SandboxVolumeVersion struct {
-	ID        string     `json:"id"`
-	State     string     `json:"state"`
-	Reason    string     `json:"reason,omitempty"`
-	SandboxID string     `json:"sandbox_id,omitempty"`
+	ID        string `json:"id"`
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+	SandboxID string `json:"sandbox_id,omitempty"`
+	// JobRunID is the job run that wrote it, if one did.
+	JobRunID  string     `json:"job_run_id,omitempty"`
 	SizeBytes int64      `json:"size_bytes"`
 	CreatedAt time.Time  `json:"created_at"`
 	StoredAt  *time.Time `json:"stored_at,omitempty"`
@@ -377,6 +381,26 @@ func ErrSandboxVolumeInUse(volume, writer string) *Problem {
 		detail = fmt.Sprintf("sandbox volume %q is written by sandbox %s; a volume has one writer at a time. Attach a version read-only, or wait for that session to end", volume, writer)
 	}
 	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use", detail)
+}
+
+// ErrSandboxVolumeWrittenByJob is a volume a job run is writing.
+func ErrSandboxVolumeWrittenByJob(volume, runID string) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
+		fmt.Sprintf("sandbox volume %q is written by job run %s; a volume has one writer at a time. Attach a version read-only, or wait for that run to end", volume, runID))
+}
+
+// ErrSandboxVolumeUsedByJobs is a delete of a volume that jobs attach.
+func ErrSandboxVolumeUsedByJobs(volume string, jobs int) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
+		fmt.Sprintf("sandbox volume %q is attached by %d job(s); remove it from them, or delete them, and let their runs end", volume, jobs))
+}
+
+// ErrSandboxVolumeReadByApps is a delete of a volume that apps attach, or
+// that a deployment they can still roll back to reads.
+func ErrSandboxVolumeReadByApps(volume string, apps int) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
+		fmt.Sprintf("sandbox volume %q is read by %d app(s); remove it from them and deploy, or delete them. An app's last %d replaced deployments also keep the volumes they read, and so does a deleted app until it can no longer be restored",
+			volume, apps, AppVolumeRollbackDeploymentsKept))
 }
 
 // ErrSandboxVolumeCheckpointed is a delete of a volume that live

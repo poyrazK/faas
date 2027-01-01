@@ -25,7 +25,7 @@ from .connection import Connection
 from .errors import InvalidArgumentException, NotFoundException, SandboxException, SyncConflictException
 from .syncdirs import DirPlan, DirSide, apply_dirs, files_after, plan_dirs, syncable_remote_dir, tree_of
 from .syncinherit import inherit_base
-from .synckeep import MERGE_MAX_BYTES, Bases, HashFile, Keeper, default_state_dir, is_text, mergeable, read_entry, sha256
+from .synckeep import MERGE_MAX_BYTES, Bases, HashFile, Keeper, default_state_dir, is_text, kept_exec, mergeable, read_entry, sha256
 from .textmerge import merge_text
 
 #: The most files a synced tree may hold.
@@ -75,6 +75,10 @@ class SyncResult:
     left_remote: List[str] = field(default_factory=list)
     #: Paths only did not pick that differ.
     left_out: List[str] = field(default_factory=list)
+    #: Local paths no rule skips that a sync cannot carry: ones this user may
+    #: not read, or with a line break in the name. They stay as they are on
+    #: both sides.
+    skipped: List[wsync.Skipped] = field(default_factory=list)
     #: Deletes over the limit: without ``allow_deletes`` they stop the sync
     #: before it changes anything.
     held_deletes: List[wsync.BulkDelete] = field(default_factory=list)
@@ -268,14 +272,12 @@ def sync_workspace(
     hashes = state.hashes if state else HashFile(state_dir, local)
     hashes.begin()
     local_dirs: wsync.Dirs = {}
-    scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes, dirs=local_dirs)
+    skipped: List[wsync.Skipped] = []
+    scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes, dirs=local_dirs, skipped=skipped)
     hashes.save()
     remote_entries, remote_dirs = _remote_manifest(conn, rel, matcher, bool(local_dirs))
     state_file = wsync.base_path(state_dir, conn.sandbox_id, local, rel)
     all_local = wsync.new_index(scanned)
-    tree = tree_of(all_local, local_dirs)
-    if state:
-        state.tree, state.matcher = tree, matcher
     all_remote = wsync.new_index(remote_entries)
     record, inherited = wsync.load_base(state_file, conn.sandbox_id, local, rel), None
     if record is None and all_remote:
@@ -284,7 +286,16 @@ def sync_workspace(
             record, inherited = found
     record = record or wsync.Agreed()
     agreed, agreed_dirs, git_head = record.base, record.dirs, record.git_head
+    wsync.recall_exec_from(all_local, agreed, all_remote, kept_exec(state_dir, local))
+    tree = tree_of(all_local, local_dirs)
+    if state:
+        state.tree, state.matcher = tree, matcher
     bases = Bases(state_file, Bases(wsync.base_path(state_dir, inherited, local, rel)) if inherited else None)
+    unreadable = wsync.Unreadable(skipped)
+    held_files = unreadable.hold(agreed, all_local, all_remote)
+    for o in picked or []:
+        if o.version is not None and unreadable.has(o.path):
+            raise SandboxException(f"{o.path} cannot be read here, so its reviewed version cannot be synced")
     changed = [o.path for o in picked or [] if o.version is not None and wsync.version(all_remote.get(o.path)) != o.version]
     if changed:
         raise SandboxException(f"the sandbox changed {', '.join(changed)} since the reviewed version; nothing was changed here")
@@ -299,17 +310,23 @@ def sync_workspace(
     base = {**agreed, **{p: remote_idx[p] for p in merged}}
     local_idx = {**before, **{p: m.entry for p, m in merged.items()}}
     plan = wsync.plan_sync(base, local_idx, remote_idx, direction, on_conflict)
+    held_links = wsync.hold_links(plan, base, local_idx, remote_idx)
+    if held_links:
+        plan = wsync.plan_sync(base, local_idx, remote_idx, direction, on_conflict)
+        skipped = sorted(skipped + [wsync.Skipped(p, wsync.SKIPPED_LINK) for p in held_links], key=lambda s: s.path)
+        held_files += sum(p in base for p in held_links)
     dirs = DirPlan(base=agreed_dirs)
     if remote_dirs is not None and picked is None:
         local_after, remote_after = files_after(plan, local_idx, remote_idx)
         dirs = plan_dirs(agreed_dirs, base, DirSide(local_dirs, local_idx, local_after), DirSide(remote_dirs, remote_idx, remote_after), direction)
+        dirs.base = sorted({*dirs.base, *(d for d in agreed_dirs if unreadable.has(d))})
     result = SyncResult(
         sandbox_id=conn.sandbox_id,
         local=local,
         remote="/workspace" if rel == "." else f"/workspace/{rel}",
         direction=direction,
         dry_run=dry_run,
-        in_sync=plan.in_sync - sum(p in agreed for p in left_out),
+        in_sync=plan.in_sync - sum(p in agreed for p in left_out) - held_files,
         planned=[SyncPlannedOp("pull", op.kind, op.path, wsync.version(remote_idx.get(op.path))) for op in plan.pull]
         + [SyncPlannedOp("pull", "put", wsync.conflict_copy(p), wsync.version(remote_idx.get(p))) for p in plan.keep_both]
         + [SyncPlannedOp("pull", "merge", p, wsync.version(remote_idx.get(p))) for p in merged]
@@ -321,6 +338,7 @@ def sync_workspace(
         left_local=plan.left_local,
         left_remote=plan.left_remote,
         left_out=left_out,
+        skipped=skipped,
         held_deletes=[] if allow_deletes else wsync.bulk_deletes(plan, base),
         merged=list(merged),
         inherited_from=inherited,
@@ -357,7 +375,7 @@ def sync_workspace(
             counts = pull_chunks(conn, rel, local, ops, lambda p: _is_file(local_idx, p))
         # Puts and deletes apply together, so a directory the sandbox replaced
         # with a file (or a file with a directory) converges.
-        applied = wsync.apply_pull(local, ops, want, expect, rename, deletes, preserve=keeper.keep)
+        applied = wsync.apply_pull(local, ops, want, expect, rename, deletes, preserve=keeper.keep, make_dirs=dirs.pull_make)
         if not applied.applied:
             result.conflicts = applied.conflicts
             return result

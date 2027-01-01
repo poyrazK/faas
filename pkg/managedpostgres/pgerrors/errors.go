@@ -19,4 +19,8 @@ var (
 
 	// ErrAuthenticationFailed narrows unavailability to a rejected SQL login.
 	ErrAuthenticationFailed = fmt.Errorf("%w: SQL authentication rejected", ErrUnavailable)
+
+	// ErrInheritedLoginLocked narrows unavailability to a copy whose
+	// inherited login the database owner may not disable.
+	ErrInheritedLoginLocked = fmt.Errorf("%w: an inherited login cannot be disabled", ErrUnavailable)
 )

@@ -290,6 +290,21 @@ service Vmmd {
   // before a customer request wakes the app (ADR-20261106214916).
   rpc SnapshotBackingCurrent(SnapshotBackingCurrentRequest) returns (SnapshotBackingCurrentResponse);
 
+  // PrepareAppVolumes makes volume versions files on this node, before a
+  // deployment that reads them boots here (ADR-20261228093500 §3). It returns
+  // once they are all here; a caller that gives up leaves the downloads
+  // running and asks again. ResourceExhausted: the node has no room for them.
+  // Unimplemented: this vmmd boots no app with volumes.
+  rpc PrepareAppVolumes(PrepareAppVolumesRequest) returns (PrepareAppVolumesResponse);
+
+  // PublishJobVolume stores what a finished job wrote to its volume as a new
+  // version (ADR-20261228093500 §4). The job's VM has ended. Asking again
+  // joins the upload or returns the stored version. NotFound: this node has
+  // no such copy. FailedPrecondition: the VM still runs.
+  rpc PublishJobVolume(PublishJobVolumeRequest) returns (PublishJobVolumeResponse);
+  // DropJobVolume deletes the copy of a job whose output is not published.
+  rpc DropJobVolume(DropJobVolumeRequest) returns (DropJobVolumeResponse);
+
   // RetireNativeRuntimeSnapshotObject removes one object of a native runtime
   // capture from the tree only vmmd writes (ADR 20261022184951 amendment 1).
   // imaged decides what to collect; vmmd accepts only a v2 capture object key
@@ -1079,6 +1094,11 @@ message AppSpec {
   // also carry X-Forwarded-Proto: https. Empty keeps the legacy probe, which
   // sends the instance address. An older vmmd ignores the field.
   string probe_host = 46;
+  // volumes are the versions the deployment reads, mounted read-only
+  // (ADR-20261228093500), always in the same order: a snapshot knows them by
+  // position. An older vmmd ignores the field, so schedd asks
+  // PingResponse.supports_app_volumes first.
+  repeated AppVolume volumes = 47;
 }
 
 // SidecarSpec (issue #463 / ADR-069 / PR-B) is one sidecar's
@@ -1580,6 +1600,10 @@ message JobColdBootRequest {
   // The app whose secrets sealed_env holds. A vmmd that opens secrets through
   // secretd is authorized by it (ADR-20261110210000 slice 3c-1).
   string secrets_app_id = 22;
+  // The job's named volumes, in the order it attaches them. A caller sends
+  // them only after PrepareAppVolumes succeeded here, which a vmmd that would
+  // ignore them does not serve.
+  repeated JobVolume volumes = 23;
 }
 
 // JobInteractiveAttach is ADR-1330's per-task attach contract.
@@ -2148,6 +2172,8 @@ message PingResponse {
   // (ADR-20261029171525 amendment 2). builderd defers a build's dependency
   // cache export only when it is set.
   bool supports_cache_export_staging = 8;
+  // supports_app_volumes: this vmmd boots AppSpec.volumes.
+  bool supports_app_volumes = 9;
 }
 
 
@@ -3000,6 +3026,49 @@ message DeleteWarmSnapshotRequest {
 message DeleteWarmSnapshotResponse {
   bool deleted = 1;
 }
+
+// AppVolume is a stored version of a named volume that an app reads
+// (ADR-20261228093500).
+message AppVolume {
+  string volume_id = 1;
+  string version_id = 2;
+  string mount_path = 3;
+}
+
+message PrepareAppVolumesRequest {
+  string account_id = 1;
+  repeated AppVolume volumes = 2;
+}
+
+message PrepareAppVolumesResponse {}
+
+// JobVolume is a named volume a job attaches (ADR-20261228093500 §4). With
+// write it is the job's own copy of version_id, or empty, at size_gb.
+message JobVolume {
+  string volume_id = 1;
+  string version_id = 2;
+  string mount_path = 3;
+  bool write = 4;
+  int32 size_gb = 5;
+}
+
+message PublishJobVolumeRequest {
+  string instance = 1;
+  string account_id = 2;
+  string volume_id = 3;
+  string version_id = 4;
+}
+message PublishJobVolumeResponse {
+  int64 size_bytes = 1;
+  int32 data_chunks = 2;
+  int64 uploaded_bytes = 3;
+}
+
+message DropJobVolumeRequest {
+  string instance = 1;
+  string account_id = 2;
+}
+message DropJobVolumeResponse {}
 
 message SnapshotBackingCurrentRequest {
   // The capture to check. storage_key is required; fc_version, when set, is
@@ -4152,6 +4221,10 @@ message RunSandboxDesktopAction {
   // it, stops at the first that fails, and answers JSON of how far they
   // got. settle_ms is the last step's wait before the screenshot.
   repeated RunSandboxDesktopStep steps = 18;
+  // until_quiet has a desktop_wait step end once the screen has stopped
+  // changing, settle_ms at most (ADR-20261215080439 amendment 11). A peer
+  // older than the field pauses for all of settle_ms.
+  bool until_quiet = 19;
 }
 
 // RunSandboxDesktopStep is one step of a desktop_steps action: a step

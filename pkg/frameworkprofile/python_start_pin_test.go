@@ -3,6 +3,7 @@ package frameworkprofile
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -114,14 +115,14 @@ func TestAnalyzePythonStartPinned(t *testing.T) {
 			command: "gunicorn app:app --bind 0.0.0.0:$PORT",
 		},
 		{
-			// Railpack runs `python app.py`; the pinned command's server is
-			// not installed.
+			// Railpack runs `python app.py`, and the plan says so: the server
+			// is not installed (prod hunt r180).
 			name: "no gunicorn",
 			files: fstest.MapFS{
 				"requirements.txt": {Data: []byte("flask\n# gunicorn in production\n")},
 				"app.py":           {Data: []byte(flaskApp)},
 			},
-			command: "gunicorn app:app --bind 0.0.0.0:$PORT",
+			command: "python app.py",
 		},
 		{
 			name: "entrypoint guessed",
@@ -183,7 +184,7 @@ func TestAnalyzePythonStartPinned(t *testing.T) {
 				"requirements.txt": {Data: []byte("fastapi\n")},
 				"main.py":          {Data: []byte("from fastapi import FastAPI\napp = FastAPI()\n")},
 			},
-			command: "uvicorn main:app --host 0.0.0.0 --port $PORT",
+			command: "python main.py",
 		},
 		{
 			name: "django",
@@ -225,5 +226,39 @@ func TestAnalyzeHostingStartIsNotPinned(t *testing.T) {
 	}
 	if got.StartCommand != "gunicorn -w 2 app:app" || !got.StartFromConfig || got.StartPinned {
 		t.Fatalf("profile = %+v, want hosting.start from config, not pinned", got)
+	}
+}
+
+// Prod hunt r180: a Flask or FastAPI app without its server deployed, ran its
+// main file, exited at once and failed without naming the missing package.
+func TestAnalyzeWarnsWhenThePythonServerIsMissing(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		files   fstest.MapFS
+		command string
+		server  string
+	}{
+		"flask": {fstest.MapFS{"requirements.txt": {Data: []byte("flask\n")},
+			"app.py": {Data: []byte("from flask import Flask\napp = Flask(__name__)\n")}}, "python app.py", "gunicorn"},
+		"flask that serves itself": {fstest.MapFS{"requirements.txt": {Data: []byte("flask\n")},
+			"app.py": {Data: []byte("from flask import Flask\napp = Flask(__name__)\nif __name__ == '__main__':\n    app.run(host='0.0.0.0')\n")}}, "python app.py", ""},
+		"fastapi": {fstest.MapFS{"requirements.txt": {Data: []byte("fastapi\n")},
+			"main.py": {Data: []byte("from fastapi import FastAPI\napp = FastAPI()\n")}}, "python main.py", "uvicorn"},
+		"fastapi with its server extra": {fstest.MapFS{"requirements.txt": {Data: []byte("fastapi[standard]\n")},
+			"main.py": {Data: []byte("from fastapi import FastAPI\napp = FastAPI()\n")}}, "uvicorn main:app --host 0.0.0.0 --port $PORT", ""},
+	} {
+		got, err := Analyze(tt.files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		warned := ""
+		for _, warning := range got.Warnings {
+			if warning.Code == "python_server_missing" {
+				warned = warning.Message
+			}
+		}
+		if got.StartCommand != tt.command || (warned != "") != (tt.server != "") || !strings.Contains(warned, tt.server) {
+			t.Errorf("%s: start %q, warning %q; want %q and server %q", name, got.StartCommand, warned, tt.command, tt.server)
+		}
 	}
 }

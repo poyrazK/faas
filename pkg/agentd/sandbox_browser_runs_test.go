@@ -251,3 +251,29 @@ func TestBrowserRunTypesACredential(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261223230500 amendment 2026-12-31 — the text view drags between two
+// points of its screenshot and reads the page after it; a point off the page
+// or a missing one runs nothing.
+func TestBrowserRunTextViewDrags(t *testing.T) {
+	store := &browserRunStore{outputs: map[string]string{"desktop_drag": `{"url":"https://example.com/","text":"Box B is first","elements":[{"ref":1}]}`}}
+	run := acting(`[{"type":"tool_use","id":"t1","name":"drag","input":{"x":100,"y":200,"to_x":640,"to_y":400}}]`)
+	workBrowserRunOn(store, run, agentstore.SessionDevice{Viewport: &api.SandboxViewport{Width: 1920, Height: 1200, Scale: 1}})
+	if !slices.Equal(store.kinds, []string{"desktop_drag"}) {
+		t.Fatalf("ran %q: %+v", store.kinds, store.results)
+	}
+	if a := store.args[0]; *a.X != 150 || *a.Y != 300 || *a.ToX != 960 || *a.ToY != 600 {
+		t.Errorf("dragged from %d,%d to %d,%d, want 150,300 to 960,600", *a.X, *a.Y, *a.ToX, *a.ToY)
+	}
+	if r := store.results[0]; r.IsError || !strings.Contains(r.Text, "Box B is first") || !strings.Contains(r.Text, "Controls:") {
+		t.Errorf("answered %+v", r)
+	}
+	for _, input := range []string{`{"x":100,"y":200,"to_x":1280,"to_y":400}`, `{"x":100,"y":200,"to_x":640}`} {
+		bad := &browserRunStore{}
+		run.Content = json.RawMessage(`[{"type":"tool_use","id":"t1","name":"drag","input":` + input + `}]`)
+		workBrowserRun(bad, run)
+		if len(bad.kinds) != 0 || len(bad.results) != 1 || !bad.results[0].IsError {
+			t.Errorf("%s ran %q: %+v", input, bad.kinds, bad.results)
+		}
+	}
+}

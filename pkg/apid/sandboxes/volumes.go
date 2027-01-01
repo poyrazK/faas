@@ -330,6 +330,12 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 	switch {
 	case errors.As(err, &inUse) && inUse.Checkpoints > 0:
 		return api.ErrSandboxVolumeCheckpointed(inUse.Volume, inUse.Checkpoints)
+	case errors.As(err, &inUse) && inUse.Apps > 0:
+		return api.ErrSandboxVolumeReadByApps(inUse.Volume, inUse.Apps)
+	case errors.As(err, &inUse) && inUse.Jobs > 0:
+		return api.ErrSandboxVolumeUsedByJobs(inUse.Volume, inUse.Jobs)
+	case errors.As(err, &inUse) && inUse.JobRun != "":
+		return api.ErrSandboxVolumeWrittenByJob(inUse.Volume, inUse.JobRun)
 	case errors.As(err, &inUse):
 		return api.ErrSandboxVolumeInUse(inUse.Volume, inUse.Writer)
 	case errors.Is(err, agentstore.ErrNamedVolumeNotFound):
@@ -361,7 +367,7 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 }
 
 func volumeView(v agentstore.SandboxNamedVolume) api.SandboxVolume {
-	out := api.SandboxVolume{ID: v.ID, Name: v.Name, SizeGB: v.SizeGB, WriterSandboxID: v.WriterSessionID,
+	out := api.SandboxVolume{ID: v.ID, Name: v.Name, SizeGB: v.SizeGB, WriterSandboxID: v.WriterSessionID, WriterJobRunID: v.WriterJobRunID,
 		VersionRequestedAt: v.VersionRequestedAt, CopyFromVersion: v.CopyFromVersionID, PendingUploads: v.PendingUploads, StoredBytes: v.StoredBytes,
 		Labels: v.Labels, CreatedAt: v.CreatedAt}
 	if v.LatestVersion != nil {
@@ -372,7 +378,7 @@ func volumeView(v agentstore.SandboxNamedVolume) api.SandboxVolume {
 }
 
 func versionView(v agentstore.SandboxNamedVolumeVersion) api.SandboxVolumeVersion {
-	return api.SandboxVolumeVersion{ID: v.ID, State: v.State, Reason: v.Reason, SandboxID: v.SessionID, SizeBytes: v.SizeBytes,
+	return api.SandboxVolumeVersion{ID: v.ID, State: v.State, Reason: v.Reason, SandboxID: v.SessionID, JobRunID: v.JobRunID, SizeBytes: v.SizeBytes,
 		CreatedAt: v.CreatedAt, StoredAt: v.StoredAt}
 }
 

@@ -82,6 +82,9 @@ func cmdAgentRemotes(args []string) int {
 	}
 	wantArgs := map[string]int{"create": 1, "list": 0, "update": 1, "revoke": 1}
 	n, ok := wantArgs[verb]
+	if ok && *f.org == "" {
+		return printAgentOrgRequired("remote", verb)
+	}
 	if !ok || fs.NArg() != n || *f.org == "" || verb == "create" && (*f.cardURL == "" || *f.estimate == "") {
 		PrintUsage(os.Stderr, agentRemotesUsage, "agents")
 		return 1

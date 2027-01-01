@@ -252,9 +252,9 @@ func TestCredentialBatchesEnforceTheRoleModel(t *testing.T) {
 	if _, err := apiConn.Exec(ctx, "SELECT count(*) FROM items"); pgState(err) != "42501" {
 		t.Errorf("data api reading public.items = %v, want 42501", err)
 	}
-	// Re-issuing keeps exactly the one setting.
+	// Re-issuing keeps exactly the two settings.
 	issue("binding-api", managedpostgres.CredentialDataAPI)
-	if err := mig.QueryRow(ctx, "SELECT rolconfig FROM pg_roles WHERE rolname = $1", apiMaterial.Username).Scan(&settings); err != nil || len(settings) != 1 {
+	if err := mig.QueryRow(ctx, "SELECT rolconfig FROM pg_roles WHERE rolname = $1", apiMaterial.Username).Scan(&settings); err != nil || len(settings) != 2 {
 		t.Fatalf("settings after re-issue = %v, %v", settings, err)
 	}
 	// The closing assertion refuses a Data API role that reaches public rows.
@@ -311,11 +311,15 @@ func TestQualifyProviderPasses(t *testing.T) {
 	}
 	p.poll = 20 * time.Millisecond
 	p.WithConnector(func(ctx context.Context, m managedpostgres.CredentialMaterial) (*pgx.Conn, error) {
+		id := m.Endpoints[0].Host[:36]
+		if sched.held(id) {
+			return nil, &pgconn.PgError{Code: "08004", Message: "database is suspended"}
+		}
 		c := base.Copy()
 		c.User, c.Password, c.Database, c.TLSConfig, c.Fallbacks = m.Username, m.Password, m.Database, nil, nil
 		conn, err := pgx.ConnectConfig(ctx, c)
 		if err == nil {
-			sched.setState(m.Endpoints[0].Host[:36], "running")
+			sched.setState(id, "running")
 		}
 		return conn, err
 	})

@@ -48,6 +48,9 @@ func cmdSandboxSessionCheckout(args []string) int {
 	defer stop()
 	session, err := client.GetSandbox(ctx, positional[0])
 	if err == nil {
+		session, err = resumePausedSandbox(ctx, client, session, "")
+	}
+	if err == nil {
 		_, err = sandboxReadyForCommands(ctx, client, session)
 	}
 	if err != nil {

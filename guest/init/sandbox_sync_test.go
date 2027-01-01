@@ -486,3 +486,92 @@ func TestSandboxSyncEmptyDirectories(t *testing.T) {
 		t.Fatalf("applied %+v, result %+v, manifest %s", done, res, got.data.String())
 	}
 }
+
+// adr: 20261228093500 — a sync may write a volume the session writes, and
+// keeps its chunks out of it.
+func TestSandboxSyncWritesAVolume(t *testing.T) {
+	f := newSandboxFixture(t)
+	volume, reader := t.TempDir(), t.TempDir()
+	f.srv.namedVolumes = []namedVolume{{mountPath: reader, readOnly: true}, {mountPath: volume}}
+	if err := os.Mkdir(filepath.Join(volume, "lost+found"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(volume, "lost+found", "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(volume, "old"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.workspace, "old"), []byte("the workspace's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := f.manifest(t, volume)
+	if len(remote) != 1 || remote["old"].Size != 3 {
+		t.Fatalf("manifest = %+v", remote)
+	}
+
+	big := strings.Repeat("0123456789abcdef", wsync.ChunkThreshold/8)
+	local := t.TempDir()
+	if err := os.WriteFile(filepath.Join(local, "big"), []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	scanned, err := wsync.Scan(t.Context(), root, ".", wsync.ScanOptions{Limits: wsync.ScanLimits{MaxEntries: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := wsync.PlanPush(remote, wsync.NewIndex(scanned.Entries), remote, wsync.OnConflictFail).Push
+	idx := wsync.NewChunkIndex(1000)
+	var hashes []string
+	for i := range ops {
+		if ops[i].Path != "big" {
+			continue
+		}
+		if ops[i].Chunks, err = idx.AddFile(root, "big"); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range ops[i].Chunks {
+			if !slices.Contains(hashes, c.Hash) {
+				hashes = append(hashes, c.Hash)
+			}
+		}
+	}
+	var chunks, stream bytes.Buffer
+	if err := wsync.WriteChunks(&chunks, hashes, func(h string) ([]byte, bool) { return idx.Read(root, h) }); err != nil {
+		t.Fatal(err)
+	}
+	f.call(t, sandboxproto.Request{Op: sandboxproto.OpChunksPut, Path: volume, MaxBytes: 1 << 30}, &chunks, nil).decode(t, &sandboxproto.ChunksPutResult{})
+	if _, err := os.Stat(filepath.Join(volume, wsync.ChunkStoreDir)); !os.IsNotExist(err) {
+		t.Fatalf("the volume holds the chunk store: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.workspace, wsync.ChunkStoreDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := wsync.WriteStream(&stream, root, ops, false); err != nil {
+		t.Fatal(err)
+	}
+	var res wsync.ApplyResult
+	f.call(t, applyReq(volume), &stream, nil).decode(t, &res)
+	if !res.Applied || res.Written != 1 || res.Deleted != 1 {
+		t.Fatalf("apply = %+v", res)
+	}
+	if got, _ := os.ReadFile(filepath.Join(volume, "big")); string(got) != big {
+		t.Fatalf("big has %d bytes, want %d", len(got), len(big))
+	}
+	if got, _ := os.ReadFile(filepath.Join(f.workspace, "old")); string(got) != "the workspace's" {
+		t.Fatalf("the workspace's file = %q", got)
+	}
+	// The used chunks make room for the next part.
+	if _, err := os.Stat(filepath.Join(f.workspace, wsync.ChunkStoreDir)); !os.IsNotExist(err) {
+		t.Fatalf("the chunk store stayed: %v", err)
+	}
+	for _, p := range []string{reader, filepath.Dir(volume)} {
+		if err := f.call(t, applyReq(p), bytes.NewReader(nil), nil).err; err == nil {
+			t.Fatalf("a sync wrote %s", p)
+		}
+	}
+}

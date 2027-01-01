@@ -294,6 +294,27 @@ addresses are not affected. Failed orders: `journalctl -u faas-edgednsd | grep
 "sandbox preview"`; the customer sees the same reason in the domain's
 `certificate_error`.
 
+#### Named network policies
+
+`faas_sandbox_network_policies` renders apid's `FAAS_SANDBOX_NETWORK_POLICIES`
+(ADR-20261230143000): `gregale sandbox network policy` and `network.policy` on
+web sessions. Turn it on only once every apid runs a release that has it, and
+with `faas_sandbox_egress_policy` and `faas_sandbox_network_update` on. The
+nodes need nothing.
+
+Verify with `TestSandboxNetworkPolicy` (`scripts/e2e-journeys.sh --tier full
+--run '^TestSandboxNetworkPolicy$'`). Sessions that have not taken an edited
+policy yet, which should be none within seconds:
+
+```
+SELECT s.id, s.state, s.network_policy_revision, p.revision FROM sandbox_sessions s
+  JOIN sandbox_network_policies p ON p.id = s.network_policy_id
+ WHERE s.state NOT IN ('closed', 'expired', 'failed') AND s.network_policy_revision < p.revision;
+```
+
+Turning the switch off stops new use and the sweep. Sessions keep their policy
+and rules, and can still change their own rules and credentials within it.
+
 #### IP allowlists on ports
 
 `faas_sandbox_preview_allowlist` renders apid's
@@ -478,6 +499,19 @@ step: an older vmmd refuses the action, so the turn's first block fails with
 the query above; the same holds for turning it off. Check that a run whose
 model waits between a click and typing shows one `desktop_steps` action whose
 steps include `desktop_wait`.
+
+#### A shorter wait before the screenshot
+
+`faas_sandbox_desktop_run_quiet_waits: true` (ADR-20261215080439 amendment 11)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS=1` while waits are steps.
+A `wait` that ends a group then ends once the screen has held still, after
+0.8 s at least. It is safe to switch at any time: a turn already
+recorded runs as it was recorded, and an older schedd, vmmd or
+desktop image waits the whole time. It takes effect on a node once schedd,
+the node's vmmd and its desktop image have the release, and only on desktops
+started from that image. Check that a run's last `desktop_wait` step has
+`until_quiet` and that its `desktop_steps` action took less than its waits
+together. Off: `faas_sandbox_desktop_run_quiet_waits: false`.
 
 ### Files from a run
 

@@ -470,6 +470,12 @@ test('create waits for the VM and materializes the manifest', async () => {
   await client.create({ manifest: new Manifest({ entries: {} }), options: { egressProxy: 'office' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
   await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', egressProxy: 'office' } }), TypeError);
+  // adr: 20261230143000 §2 — a named network policy implies web.
+  await client.create({ manifest: new Manifest({ entries: {} }), options: { networkPolicy: 'ci' } });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', policy: 'ci' } });
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', networkPolicy: 'ci' } }), TypeError);
+  // §2 — an empty policy, such as an unset variable, never clears the session's rules.
+  await assert.rejects(session.updateNetwork({ policy: '' }), /policy is empty/);
   // adr: 20261220090000 §1 — static egress implies web and excludes a proxy.
   await client.create({ manifest: new Manifest({ entries: {} }), options: { staticEgress: 'shared' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', static_egress: 'shared' } });
