@@ -3226,3 +3226,22 @@ process.on('SIGTERM', () => process.exit(0));
   assert.deepEqual(started().filter(running), [], 'a helper outlived the prewarm');
   assert.equal(existsSync(profile), false, 'the profile is left behind');
 });
+
+test('a navigation dropped by a network change is sent once more', async () => {
+  const { navigateThroughNetworkChange } = await import('./gregale-browser.mjs');
+  const answers = (list) => {
+    const sent = [];
+    return { sent, send: async (method, params) => (sent.push([method, params.url]), list[sent.length - 1]) };
+  };
+  const recovered = answers([{ errorText: 'net::ERR_NETWORK_CHANGED' }, { frameId: 'f1' }]);
+  assert.deepEqual(await navigateThroughNetworkChange(recovered, 'https://example.com/', 1), { frameId: 'f1' });
+  assert.deepEqual(recovered.sent, [['Page.navigate', 'https://example.com/'], ['Page.navigate', 'https://example.com/']]);
+  // Still changing: the second failure is the answer, not a third try.
+  const still = answers([{ errorText: 'net::ERR_NETWORK_CHANGED' }, { errorText: 'net::ERR_NETWORK_CHANGED' }, { frameId: 'f2' }]);
+  assert.equal((await navigateThroughNetworkChange(still, 'https://example.com/', 1)).errorText, 'net::ERR_NETWORK_CHANGED');
+  assert.equal(still.sent.length, 2);
+  // Any other failure is the site's and is not retried.
+  const other = answers([{ errorText: 'net::ERR_NAME_NOT_RESOLVED' }, { frameId: 'f3' }]);
+  assert.equal((await navigateThroughNetworkChange(other, 'https://nope.invalid/', 1)).errorText, 'net::ERR_NAME_NOT_RESOLVED');
+  assert.equal(other.sent.length, 1);
+});
