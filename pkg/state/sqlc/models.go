@@ -2367,20 +2367,22 @@ type AgentRunChargeWaiver struct {
 
 // ADR-20261224211500: a run's workspace before each of its model calls, for each of its attempts. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.
 type AgentRunCheckpoint struct {
-	RunID       pgtype.UUID
-	Attempt     int32
-	Step        int32
-	AccountID   pgtype.UUID
-	Status      string
-	StorageKey  string
-	Sha256      string
-	SizeBytes   int64
-	HasSession  bool
-	ImageKey    pgtype.Text
-	ImageSha256 pgtype.Text
-	ImageBytes  pgtype.Int8
-	CreatedAt   pgtype.Timestamptz
-	ExpiresAt   pgtype.Timestamptz
+	RunID          pgtype.UUID
+	Attempt        int32
+	Step           int32
+	AccountID      pgtype.UUID
+	Status         string
+	StorageKey     string
+	Sha256         string
+	SizeBytes      int64
+	HasSession     bool
+	ImageKey       pgtype.Text
+	ImageSha256    pgtype.Text
+	ImageBytes     pgtype.Int8
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	CheckoutSha256 pgtype.Text
+	CheckoutBytes  pgtype.Int8
 }
 
 // ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.
@@ -2698,6 +2700,11 @@ type AgentRunWorkspace struct {
 	ConversationID pgtype.UUID
 	// ADR-20261224211500: why the run kept no further checkpoints before it ended.
 	CheckpointsStopped pgtype.Text
+	CheckoutSha256     pgtype.Text
+	CheckoutBytes      pgtype.Int8
+	ImageKey           pgtype.Text
+	ImageSha256        pgtype.Text
+	ImageBytes         pgtype.Int8
 }
 
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.

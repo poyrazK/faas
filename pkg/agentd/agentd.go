@@ -85,6 +85,11 @@ type Config struct {
 	// (ADR-20261224211500). It needs kept workspaces, and stays off until
 	// every node's schedd, vmmd and guest know the request field.
 	Checkpoints bool
+	// SaveSinceCheckout has a run that started from a commit save only what
+	// changed since (ADR-20261224211500 amendment 3). It stays off until every
+	// node's schedd, vmmd and guest know the request field of a run that goes
+	// on from such files.
+	SaveSinceCheckout bool
 	// RunResults lets a preset's agent fix a result its schema refuses, and
 	// collects a checkout's changes for a pull request (ADR-20261224190100).
 	// It stays off for the same reason.
@@ -471,6 +476,9 @@ type run struct {
 	output outputNote
 	// workspace spools the run's workspace archive; only receive uses it.
 	workspace workspaceSpool
+	// checkout is the commit's archive the run's files started from, when the
+	// guest may save only what changed since; it is not changed once set.
+	checkout *agentstore.CheckoutArchive
 	// checkpoints stores the run's checkpoints; only receive uses it.
 	checkpoints checkpointSaver
 	// reply is the standard output of a conversation's turn; only receive
@@ -551,9 +559,9 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
-	if claim.Continue != nil && claim.Continue.Rewind != nil {
+	if claim.Continue != nil && (claim.Continue.Rewind != nil || claim.Continue.ChangesKey != "") {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
-			from, err := a.rewindImage(ctx, claim)
+			from, err := a.continuedImage(ctx, claim)
 			claim.Continue = &from
 			return err
 		}); err != nil {
@@ -585,6 +593,10 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
+	var savedFrom *agentstore.CheckoutArchive
+	if a.cfg.SaveSinceCheckout {
+		savedFrom = saveSinceCheckout(claim, &req)
+	}
 	a.wireRunResults(claim, repair, &req)
 	if err := req.Validate(); err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
@@ -610,7 +622,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		return
 	}
 	r := &run{a: a, claim: claim, stream: stream, stopRun: stop, aiBudget: aiBudget(claim), ramMB: machine.RAMMB, opened: opened,
-		runCtx: runCtx}
+		runCtx: runCtx, checkout: savedFrom}
 	r.checkpoints.run = r
 	var deadlineSec int32
 	if a.cfg.ApprovalDeadlineCredit && a.creditStore() != nil {
@@ -924,6 +936,10 @@ func (r *run) result(ctx context.Context, body []byte) {
 	if f.Workspace = r.keepWorkspace(ctx, result.Workspace); f.Workspace != nil {
 		f.Workspace.CheckpointsStopped = cmp.Or(stopped, result.CheckpointsStopped)
 	}
+	// The run is over, whatever became of its workspace: a replica that stops
+	// meanwhile still records that, or the run counts as lost and starts again.
+	ctx, cancel := outlive(ctx, resultGrace)
+	defer cancel()
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
 		if err != nil && result.Status != agentrunproto.StatusSucceeded {
@@ -1032,8 +1048,18 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 	return true
 }
 
+// resultGrace and finishGrace are how long a replica that stops still stores
+// a finished run's outputs, and records its end. Together they are less than
+// the two thirds of Config.LeaseTTL that are left of its lease at least.
+const (
+	resultGrace = 10 * time.Second
+	finishGrace = 5 * time.Second
+)
+
 // finish ends the run and, once schedd had placed it, records how long it ran.
 func (r *run) finish(ctx context.Context, f agentstore.Finish) {
+	ctx, cancel := outlive(ctx, finishGrace)
+	defer cancel()
 	r.flushOutput(ctx, true)
 	f.Usage = r.lateUsage
 	r.mu.Lock()

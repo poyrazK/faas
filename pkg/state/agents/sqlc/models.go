@@ -1362,20 +1362,22 @@ type AgentRunChargeWaiver struct {
 }
 
 type AgentRunCheckpoint struct {
-	RunID       pgtype.UUID
-	Attempt     int32
-	Step        int32
-	AccountID   pgtype.UUID
-	Status      string
-	StorageKey  string
-	Sha256      string
-	SizeBytes   int64
-	HasSession  bool
-	ImageKey    pgtype.Text
-	ImageSha256 pgtype.Text
-	ImageBytes  pgtype.Int8
-	CreatedAt   pgtype.Timestamptz
-	ExpiresAt   pgtype.Timestamptz
+	RunID          pgtype.UUID
+	Attempt        int32
+	Step           int32
+	AccountID      pgtype.UUID
+	Status         string
+	StorageKey     string
+	Sha256         string
+	SizeBytes      int64
+	HasSession     bool
+	ImageKey       pgtype.Text
+	ImageSha256    pgtype.Text
+	ImageBytes     pgtype.Int8
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	CheckoutSha256 pgtype.Text
+	CheckoutBytes  pgtype.Int8
 }
 
 type AgentRunContext struct {
@@ -1655,6 +1657,11 @@ type AgentRunWorkspace struct {
 	ExpiresAt          pgtype.Timestamptz
 	CheckpointsStopped pgtype.Text
 	ConversationID     pgtype.UUID
+	CheckoutSha256     pgtype.Text
+	CheckoutBytes      pgtype.Int8
+	ImageKey           pgtype.Text
+	ImageSha256        pgtype.Text
+	ImageBytes         pgtype.Int8
 }
 
 type AgentSandboxSpend struct {
