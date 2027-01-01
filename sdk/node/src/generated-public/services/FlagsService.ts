@@ -72,6 +72,11 @@ import type { InsightFunnelDropOffResult } from '../models/InsightFunnelDropOffR
 import type { InsightFunnelPeriodComparison } from '../models/InsightFunnelPeriodComparison.js';
 import type { InsightFunnelPeriodRequest } from '../models/InsightFunnelPeriodRequest.js';
 import type { InsightFunnelRequest } from '../models/InsightFunnelRequest.js';
+import type { InsightImport } from '../models/InsightImport.js';
+import type { InsightImportBatchRequest } from '../models/InsightImportBatchRequest.js';
+import type { InsightImportBatchResult } from '../models/InsightImportBatchResult.js';
+import type { InsightImportDeletion } from '../models/InsightImportDeletion.js';
+import type { InsightImportList } from '../models/InsightImportList.js';
 import type { InsightRequests } from '../models/InsightRequests.js';
 import type { InsightRetention } from '../models/InsightRetention.js';
 import type { InsightRetentionAccountsPage } from '../models/InsightRetentionAccountsPage.js';
@@ -118,6 +123,7 @@ import type { SaveFunnelReleaseComparisonRequest } from '../models/SaveFunnelRel
 import type { SaveReleaseRecoveryRetentionSnapshotRequest } from '../models/SaveReleaseRecoveryRetentionSnapshotRequest.js';
 import type { SaveRetentionFollowUpRequest } from '../models/SaveRetentionFollowUpRequest.js';
 import type { SetReleaseRecoveryFixRequest } from '../models/SetReleaseRecoveryFixRequest.js';
+import type { StartInsightImportRequest } from '../models/StartInsightImportRequest.js';
 import type { UpdateAnalyticsSettingsRequest } from '../models/UpdateAnalyticsSettingsRequest.js';
 import type { UpdateFeatureFlagsRequest } from '../models/UpdateFeatureFlagsRequest.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
@@ -2086,6 +2092,208 @@ export class FlagsService {
         404: `code: not_found`,
         409: `code: conflict`,
         422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List the environment's event history imports.
+   * Newest first, with this month's import allowance and the earliest event time an import can hold. Requires product analytics on a plan that keeps analytics.
+   * @returns InsightImportList The environment's imports.
+   * @throws ApiError
+   */
+  public static listProjectInsightImports({
+    slug,
+    environment,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+  }): CancelablePromise<InsightImportList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/imports',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Start an event history import, or continue one.
+   * The fingerprint identifies the imported files. Starting the same fingerprint and settings again returns the import that exists, and its next_batch says where to go on; the same fingerprint with other settings is 409 analytics_import_exists. The range is fixed when the import starts: from is no earlier than the plan's retention, at most 90 days ago, and until no later than now. An environment lists at most 100 imports (409 analytics_import_limit).
+   * @returns InsightImport The started or existing import.
+   * @throws ApiError
+   */
+  public static startProjectInsightImport({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    requestBody: StartInsightImportRequest,
+  }): CancelablePromise<InsightImport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/imports',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Undo an event history import.
+   * Deletes up to 10000 of the import's events. Repeat the request until done is true; the import then disappears and its events return to the allowance of the month it started in.
+   * @returns InsightImportDeletion How many events this request deleted.
+   * @throws ApiError
+   */
+  public static deleteProjectInsightImport({
+    slug,
+    environment,
+    id,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Import ID.
+     */
+    id: string,
+  }): CancelablePromise<InsightImportDeletion> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/imports/{id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Add a batch of past events to an import.
+   * Batches are numbered from 0 and stored in order: a batch the import already holds adds nothing (replayed), and one past next_batch is 409 analytics_import_out_of_order. Events outside the import's range or that POST /v1/events would refuse are dropped as invalid. An event whose customer the account does not have is kept under its subject, and dropped as unknown_customer without one. A batch that does not fit this month's import allowance is refused whole with 402 analytics_import_quota_exceeded. Imported events count in reports only, never in experiments, cohorts or export destinations.
+   * @returns InsightImportBatchResult The import after the batch.
+   * @throws ApiError
+   */
+  public static addProjectInsightImportBatch({
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Import ID.
+     */
+    id: string,
+    requestBody: InsightImportBatchRequest,
+  }): CancelablePromise<InsightImportBatchResult> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/imports/{id}/batches',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

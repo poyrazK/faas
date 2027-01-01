@@ -2196,6 +2196,16 @@ from .insight_funnel_segment_impact import InsightFunnelSegmentImpact
 from .insight_funnel_step import InsightFunnelStep
 from .insight_funnel_step_timing import InsightFunnelStepTiming
 from .insight_funnel_unit import InsightFunnelUnit
+from .insight_import import InsightImport
+from .insight_import_allowance import InsightImportAllowance
+from .insight_import_batch_request import InsightImportBatchRequest
+from .insight_import_batch_result import InsightImportBatchResult
+from .insight_import_deletion import InsightImportDeletion
+from .insight_import_dropped import InsightImportDropped
+from .insight_import_event import InsightImportEvent
+from .insight_import_event_properties import InsightImportEventProperties
+from .insight_import_list import InsightImportList
+from .insight_import_status import InsightImportStatus
 from .insight_request_variant import InsightRequestVariant
 from .insight_requests import InsightRequests
 from .insight_retention import InsightRetention
@@ -5252,6 +5262,7 @@ from .staged_preview_route import StagedPreviewRoute
 from .staged_preview_route_request import StagedPreviewRouteRequest
 from .staged_preview_route_status import StagedPreviewRouteStatus
 from .start_deployment_cache_candidate_request import StartDeploymentCacheCandidateRequest
+from .start_insight_import_request import StartInsightImportRequest
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_postgres_app_rehearsal_request import StartPostgresAppRehearsalRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
@@ -7943,6 +7954,16 @@ __all__ = (
     "InsightFunnelStep",
     "InsightFunnelStepTiming",
     "InsightFunnelUnit",
+    "InsightImport",
+    "InsightImportAllowance",
+    "InsightImportBatchRequest",
+    "InsightImportBatchResult",
+    "InsightImportDeletion",
+    "InsightImportDropped",
+    "InsightImportEvent",
+    "InsightImportEventProperties",
+    "InsightImportList",
+    "InsightImportStatus",
     "InsightRequests",
     "InsightRequestVariant",
     "InsightRetention",
@@ -10759,6 +10780,7 @@ __all__ = (
     "StagedPreviewRouteRequest",
     "StagedPreviewRouteStatus",
     "StartDeploymentCacheCandidateRequest",
+    "StartInsightImportRequest",
     "StartManagedPostgresRestoreDrillRequest",
     "StartPostgresAppRehearsalRequest",
     "StartStoredWorkflowLiveSuiteRequest",
