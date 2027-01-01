@@ -100,7 +100,7 @@ func cmdKnowledgeCreate(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || (*printOnly && *setup) || (*database != "" && !*setup) || (*setup && *database == "") {
-		PrintUsage(os.Stderr, knowledgeCreateUsage, "knowledge")
+		PrintUsage(os.Stderr, knowledgeCreateUsage, "data-api")
 		return 1
 	}
 	app := fs.Arg(0)

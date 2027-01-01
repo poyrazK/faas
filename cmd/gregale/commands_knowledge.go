@@ -29,8 +29,8 @@ const (
 	knowledgeAddUsage      = "usage: gregale knowledge add API FILE... (--tenant TENANT | --shared) --readers READER,... [--id ID] [--title TITLE] [--url URL] [--source-version VERSION]" + knowledgeCommonUsage
 	knowledgeSearchUsage   = "usage: gregale knowledge search API QUERY [--tenant TENANT [--subject USER]] [--limit N]" + knowledgeCommonUsage
 	knowledgeListUsage     = "usage: gregale knowledge list API [--after ID] [--limit N]" + knowledgeCommonUsage
-	knowledgeReadersUsage  = "usage: gregale knowledge readers API DOCUMENT_ID --set READER,...|none" + knowledgeCommonUsage
-	knowledgeGroupUsage    = "usage: gregale knowledge group API GROUP --tenant TENANT --members USER,...|none" + knowledgeCommonUsage
+	knowledgeReadersUsage  = "usage: gregale knowledge reader set API DOCUMENT_ID READER,...|none" + knowledgeCommonUsage
+	knowledgeGroupUsage    = "usage: gregale knowledge group set API GROUP USER,...|none --tenant TENANT" + knowledgeCommonUsage
 	knowledgeDeleteUsage   = "usage: gregale knowledge delete API DOCUMENT_ID [--yes]" + knowledgeCommonUsage
 	knowledgeNobody        = "none"
 	knowledgePreviewLength = 240
@@ -47,15 +47,19 @@ func cmdKnowledge(args []string) int {
 			return cmdKnowledgeSearch(args[1:])
 		case "list":
 			return cmdKnowledgeList(args[1:])
-		case "readers":
-			return cmdKnowledgeReaders(args[1:])
+		case "reader":
+			if len(args) > 1 && args[1] == "set" {
+				return cmdKnowledgeReaders(args[2:])
+			}
 		case "group":
-			return cmdKnowledgeGroup(args[1:])
+			if len(args) > 1 && args[1] == "set" {
+				return cmdKnowledgeGroup(args[2:])
+			}
 		case "delete":
 			return cmdKnowledgeDelete(args[1:])
 		}
 	}
-	PrintUsage(os.Stderr, strings.Join([]string{knowledgeCreateUsage, knowledgeAddUsage, knowledgeSearchUsage, knowledgeListUsage, knowledgeReadersUsage, knowledgeGroupUsage, knowledgeDeleteUsage}, "\n"), "knowledge")
+	PrintUsage(os.Stderr, strings.Join([]string{knowledgeCreateUsage, knowledgeAddUsage, knowledgeSearchUsage, knowledgeListUsage, knowledgeReadersUsage, knowledgeGroupUsage, knowledgeDeleteUsage}, "\n"), "data-api")
 	return 1
 }
 
@@ -210,7 +214,7 @@ func cmdKnowledgeAdd(args []string) int {
 	}
 	one := *id != "" || *title != "" || *link != "" || *version != ""
 	if fs.NArg() < 2 || !api.ValidAppSlug(fs.Arg(0)) || (*tenant == "") != *shared || *readers == "" || (one && fs.NArg() != 2) {
-		PrintUsage(os.Stderr, knowledgeAddUsage, "knowledge")
+		PrintUsage(os.Stderr, knowledgeAddUsage, "data-api")
 		return 1
 	}
 	who, err := parseKnowledgeReaders(*readers, "--readers")
@@ -258,7 +262,7 @@ func cmdKnowledgeAdd(args []string) int {
 		return jsonOut(writeJSON(map[string]any{"documents": receipts}))
 	}
 	if len(who) == 0 {
-		_, _ = fmt.Fprintln(osStdout, "Nobody can read these documents yet. Choose readers with gregale knowledge readers.")
+		_, _ = fmt.Fprintln(osStdout, "Nobody can read these documents yet. Choose readers with gregale knowledge reader set.")
 	}
 	return 0
 }
@@ -315,7 +319,7 @@ func cmdKnowledgeSearch(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 2 || !api.ValidAppSlug(fs.Arg(0)) || strings.TrimSpace(fs.Arg(1)) == "" || *limit < 1 || *limit > api.KnowledgeSearchMatchesMax || (*subject != "" && *tenant == "") {
-		PrintUsage(os.Stderr, knowledgeSearchUsage, "knowledge")
+		PrintUsage(os.Stderr, knowledgeSearchUsage, "data-api")
 		return 1
 	}
 	ctx := context.Background()
@@ -413,7 +417,7 @@ func cmdKnowledgeList(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *limit < 1 || *limit > api.KnowledgeDocumentsPageLimit || (*after != "" && uuid.Validate(*after) != nil) {
-		PrintUsage(os.Stderr, knowledgeListUsage, "knowledge")
+		PrintUsage(os.Stderr, knowledgeListUsage, "data-api")
 		return 1
 	}
 	ctx := context.Background()
@@ -450,17 +454,16 @@ func cmdKnowledgeList(args []string) int {
 }
 
 func cmdKnowledgeReaders(args []string) int {
-	fs := newFlagSet("knowledge readers", flag.ContinueOnError)
+	fs := newFlagSet("knowledge reader set", flag.ContinueOnError)
 	common := addKnowledgeFlags(fs)
-	set := fs.String("set", "", "everyone, user:SUBJECT, group:NAME, or none")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 2 || !api.ValidAppSlug(fs.Arg(0)) || uuid.Validate(fs.Arg(1)) != nil || *set == "" {
-		PrintUsage(os.Stderr, knowledgeReadersUsage, "knowledge")
+	if fs.NArg() != 3 || !api.ValidAppSlug(fs.Arg(0)) || uuid.Validate(fs.Arg(1)) != nil || fs.Arg(2) == "" {
+		PrintUsage(os.Stderr, knowledgeReadersUsage, "data-api")
 		return 1
 	}
-	who, err := parseKnowledgeReaders(*set, "--set")
+	who, err := parseKnowledgeReaders(fs.Arg(2), "the reader list")
 	if err != nil {
 		return printErr("Invalid readers", err)
 	}
@@ -488,18 +491,17 @@ func cmdKnowledgeReaders(args []string) int {
 }
 
 func cmdKnowledgeGroup(args []string) int {
-	fs := newFlagSet("knowledge group", flag.ContinueOnError)
+	fs := newFlagSet("knowledge group set", flag.ContinueOnError)
 	common := addKnowledgeFlags(fs)
 	tenant := fs.String("tenant", "", "the customer the group belongs to")
-	members := fs.String("members", "", "the group's users, replacing the current ones, or none")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 2 || !api.ValidAppSlug(fs.Arg(0)) || fs.Arg(1) == "" || *tenant == "" || *members == "" {
-		PrintUsage(os.Stderr, knowledgeGroupUsage, "knowledge")
+	if fs.NArg() != 3 || !api.ValidAppSlug(fs.Arg(0)) || fs.Arg(1) == "" || *tenant == "" || fs.Arg(2) == "" {
+		PrintUsage(os.Stderr, knowledgeGroupUsage, "data-api")
 		return 1
 	}
-	subjects, err := splitKnowledgeList(*members, "--members")
+	subjects, err := splitKnowledgeList(fs.Arg(2), "the member list")
 	if err != nil {
 		return printErr("Invalid members", err)
 	}
@@ -531,7 +533,7 @@ func cmdKnowledgeDelete(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 2 || !api.ValidAppSlug(fs.Arg(0)) || uuid.Validate(fs.Arg(1)) != nil {
-		PrintUsage(os.Stderr, knowledgeDeleteUsage, "knowledge")
+		PrintUsage(os.Stderr, knowledgeDeleteUsage, "data-api")
 		return 1
 	}
 	if !*yes {

@@ -124,7 +124,7 @@ test('only listed GET/HEAD relation reads can be anonymous', () => {
 
 const claimsOf = authorization => JSON.parse(Buffer.from(authorization.split(' ')[1].split('.')[1], 'base64url').toString())
 
-async function fixture(t, env = {}, verify = async () => ({ sub: 'private-subject', exp: 9999999999, gregale_access: 'server', gregale_server_key: 'a' })) {
+async function fixture(t, env = {}, verify = async () => ({ sub: 'private-subject', exp: 9999999999, gregale_access: 'server', gregale_server_key: 'a', gregale_tenant: 'forged' })) {
   const config = runtimeConfig({ ...baseEnv, DATA_API_PUBLIC_READ: 'api.products,api.categories', DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_B_SHA256: hash(keyB), ...env })
   config.fingerprint = 'a'.repeat(64)
   config.functions = [{ schema: 'api', name: 'save_note' }, { schema: 'api', name: 'ship_order' }, { schema: 'api', name: 'search_products' }]
@@ -241,6 +241,10 @@ test('server keys sign server claims, may act for a subject and stay out of brow
   // A listed MCP agent becomes the gregale_agent claim (ADR-20261205134954).
   assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Agent': 'support-bot' } })).status, 200)
   assert.equal(state.calls.at(-1).claims.gregale_agent, 'support-bot')
+  // The customer a backend acts for (ADR-20270101112429).
+  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': 'acme' } })).status, 200)
+  assert.equal(state.calls.at(-1).claims.gregale_tenant, 'acme')
+  assert.equal(state.calls[1].claims.gregale_tenant, undefined)
   assert.equal((await send('/openapi.json', { headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
   for (const [headers, status, code] of [
     [{ Authorization: `Bearer ${keyA}`, Origin: 'https://app.example' }, 403, 'server_key_browser_forbidden'],
@@ -248,12 +252,13 @@ test('server keys sign server claims, may act for a subject and stay out of brow
     [{ Authorization: 'Bearer gdsk_short' }, 401, 'token_invalid'],
     [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Subject': 'bad\tsubject' }, 401, 'token_invalid'],
     [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Agent': 'Bad Agent' }, 401, 'token_invalid'],
+    [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': 'bad\ttenant' }, 401, 'token_invalid'],
   ]) {
     const response = await send('/rest/v1/notes', { headers })
     assert.equal(response.status, status)
     assert.equal(JSON.parse(response.body).code, code)
   }
-  assert.equal(state.calls.length, 4)
+  assert.equal(state.calls.length, 5)
   assert.deepEqual(state.logs.filter(entry => entry.access?.kind === 'server').map(entry => entry.access.server_key_slot).slice(0, 2), ['a', 'b'])
   assert.doesNotMatch(JSON.stringify(state.logs), /gdsk_|user-42/)
 })
@@ -267,10 +272,11 @@ test('server keys are rejected when no slot is configured', async t => {
 
 test('application JWTs cannot claim another access kind or server slot', async t => {
   const { state, send } = await fixture(t)
-  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: 'Bearer header.payload.signature', 'X-Gregale-Agent': 'support-bot' } })).status, 200)
+  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: 'Bearer header.payload.signature', 'X-Gregale-Agent': 'support-bot', 'X-Gregale-Tenant': 'acme' } })).status, 200)
   assert.equal(state.calls[0].claims.gregale_access, 'user')
   assert.equal(state.calls[0].claims.gregale_server_key, undefined)
   assert.equal(state.calls[0].claims.gregale_agent, undefined, 'only a server key may name an MCP agent')
+  assert.equal(state.calls[0].claims.gregale_tenant, undefined, 'only a server key may name a tenant')
   assert.equal(state.calls[0].claims.sub, 'private-subject')
 })
 
@@ -379,6 +385,7 @@ test('permission checks cover methods, relations, embeddings, RPCs, subjects and
     ['/rest/v1/orders', 'PATCH', {}, null, 'read-only write'],
     ['/rest/v1/rpc/ship_order', 'POST', {}, { schema: 'api', name: 'ship_order' }, 'read-only RPC without allowlist'],
     ['/rest/v1/orders', 'GET', { 'x-gregale-subject': 'u1' }, null, 'subjects disabled'],
+    ['/rest/v1/orders', 'GET', { 'x-gregale-tenant': 't1' }, null, 'subjects disabled, naming a tenant'],
     ['/openapi.json', 'GET', {}, null, 'catalog with allowlists'],
   ]) assert.equal(allows(read, url, method, headers, rpc), false, why)
   assert.equal(allows(write, '/rest/v1/orders', 'POST'), true, 'write keys without relation lists reach any relation')

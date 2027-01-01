@@ -239,6 +239,14 @@ test('a reader of more chunks than are compared one by one uses the index', asyn
   assert.deepEqual(await kb.search(user('x', 'globex'), 'unmatched words', 10), [])
 })
 
+test('the gateway serves exactly the knowledge base\'s functions and none of its tables', { skip: !process.env.DATA_API_RUNTIME_DIR }, async t => {
+  const { inspectClient } = await import(`${process.env.DATA_API_RUNTIME_DIR}/types.mjs`)
+  const kb = await setup(t)
+  const snapshot = await inspectClient(kb.db, ['api'], { privilegeRole: 'gregale_data_api' })
+  assert.deepEqual(snapshot.functions.map(f => f.name).sort(), ['delete_document', 'list_documents', 'put_document', 'search', 'set_group', 'set_readers'].map(f => `knowledge_${f}`))
+  assert.deepEqual(snapshot.tables.map(t => t.name), [])
+})
+
 test('the migration can run again and refuses another model', async t => {
   const kb = await setup(t)
   await kb.put(doc('a'), ['refund'])

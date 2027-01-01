@@ -1,0 +1,136 @@
+package main_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/cmd/gregale"
+)
+
+// The SQL itself is tested on PostgreSQL by tests/data-api/knowledge-sql.test.mjs,
+// which reads this file. Write it again with UPDATE_KNOWLEDGE_SQL=1.
+func TestKnowledgeCreateRendersTheTestedMigration(t *testing.T) {
+	main.ResetJSONOut(t)
+	out, restore := main.CaptureStdout(t)
+	defer restore()
+	if code := main.CmdKnowledge([]string{"create", "shop-data", "--embed-with", "tiny", "--dimensions", "3", "--print"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	golden := filepath.Join("..", "..", "tests", "data-api", "testdata", "knowledge.sql")
+	if os.Getenv("UPDATE_KNOWLEDGE_SQL") != "" {
+		if err := os.WriteFile(golden, []byte(out.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != string(want) {
+		t.Fatal("the migration changed; run with UPDATE_KNOWLEDGE_SQL=1, then the SQL tests")
+	}
+	if strings.Contains(out.String(), "{{") {
+		t.Fatal("unfilled placeholder")
+	}
+}
+
+func TestKnowledgeCreateRefusesBadNames(t *testing.T) {
+	main.ResetJSONOut(t)
+	for _, args := range [][]string{
+		{"--name", "Bad"}, {"--name", "a-b"}, {"--name", strings.Repeat("a", 25)}, {"--name", "gregale_x"},
+		{"--tenant-claim", "a'b"}, {"--tenant-claim", "gregale_tenant"}, {"--embed-with", "unknown-model"}, {"--language", "x'y"},
+		{"--setup"}, {"--database", "db"},
+	} {
+		if code := main.CmdKnowledge(append([]string{"create", "shop-data", "--print"}, args...)); code == 0 {
+			t.Errorf("accepted %v", args)
+		}
+	}
+}
+
+func TestKnowledgeAddAndSearch(t *testing.T) {
+	main.ResetJSONOut(t)
+	type call struct {
+		path, auth, tenant, subject string
+		body                        map[string]any
+	}
+	var calls []call
+	var base string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/v1/apps/") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"slug": "shop-data", "canonical_url": base})
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		c := call{path: r.URL.Path, auth: r.Header.Get("Authorization"), tenant: r.Header.Get("X-Gregale-Tenant"), subject: r.Header.Get("X-Gregale-Subject")}
+		_ = json.Unmarshal(raw, &c.body)
+		calls = append(calls, c)
+		if strings.HasSuffix(r.URL.Path, "_search") {
+			_, _ = io.WriteString(w, `{"passages":[{"title":"Refunds","url":"https://x.example/r","heading":"Cards","locator":{"line_start":3,"line_end":4},"content":"Five\n days"}],"updating":true}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"d1","state":"indexing","chunks":1,"chunks_reused":0,"readers":["user:ann"]}`)
+	}))
+	defer srv.Close()
+	base = srv.URL
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fk_test")
+	file := filepath.Join(t.TempDir(), "refunds.md")
+	if err := os.WriteFile(file, []byte("# Cards\n\nFive days\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	add := []string{"add", "shop-data", file, "--tenant", "acme", "--readers", "user:ann", "--id", "refunds"}
+	t.Setenv("GREGALE_DATA_API_SERVER_KEY", "")
+	if code := main.CmdKnowledge(add); code == 0 || len(calls) != 0 {
+		t.Fatal("ran without a server key")
+	}
+	t.Setenv("GREGALE_DATA_API_SERVER_KEY", "gdsk_test")
+	out, restore := main.CaptureStdout(t)
+	defer restore()
+	if code := main.CmdKnowledge(add); code != 0 {
+		t.Fatalf("add: exit %d", code)
+	}
+	if code := main.CmdKnowledge([]string{"search", "shop-data", "how long", "--tenant", "acme", "--subject", "ann"}); code != 0 {
+		t.Fatalf("search: exit %d", code)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("calls: %+v", calls)
+	}
+	doc, _ := calls[0].body["document"].(map[string]any)
+	chunks, _ := calls[0].body["chunks"].([]any)
+	if calls[0].path != "/rest/v1/rpc/knowledge_put_document" || calls[0].auth != "Bearer gdsk_test" || calls[0].tenant != "" || calls[0].subject != "" ||
+		doc["external_id"] != "refunds" || doc["tenant"] != "acme" || len(chunks) != 1 || chunks[0].(map[string]any)["heading"] != "Cards" {
+		t.Fatalf("add sent %+v", calls[0])
+	}
+	if calls[1].path != "/rest/v1/rpc/knowledge_search" || calls[1].tenant != "acme" || calls[1].subject != "ann" {
+		t.Fatalf("search sent %+v", calls[1])
+	}
+	for _, want := range []string{"1. Refunds › Cards (lines 3–4)", "https://x.example/r", "Five days", "still being indexed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	for _, args := range [][]string{
+		{"add", "shop-data", file, "--readers", "everyone"},
+		{"add", "shop-data", file, "--tenant", "acme"},
+		{"add", "shop-data", file, "--tenant", "acme", "--shared", "--readers", "everyone"},
+		{"add", "shop-data", file, "--tenant", "acme", "--readers", "ann"},
+		{"add", "shop-data", file, file, "--tenant", "acme", "--readers", "everyone", "--id", "x"},
+		{"add", "shop-data", file + ".pdf", "--tenant", "acme", "--readers", "everyone"},
+		{"search", "shop-data", "q", "--subject", "ann"},
+		{"reader", "set", "shop-data", "not-an-id", "everyone"},
+	} {
+		if code := main.CmdKnowledge(args); code == 0 {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	if len(calls) != 2 {
+		t.Errorf("a refused command called the API: %+v", calls[2:])
+	}
+}
