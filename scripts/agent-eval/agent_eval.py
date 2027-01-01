@@ -1127,8 +1127,7 @@ def sandbox_fixture(task: dict, values: dict) -> dict:
 
 def python_tests_check(project: Path, check: dict) -> tuple[bool, str]:
     """The fixture's own tests pass on the file the agent left here."""
-    done = subprocess.run([sys.executable, "-I", "-c", "import sys,runpy;sys.path.insert(0,'.');runpy.run_path(sys.argv[1],run_name='__main__')",
-                           check["file"]], cwd=project, capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-E", "-s", check["file"]], cwd=project, capture_output=True, text=True, timeout=60)
     return done.returncode == 0, done.stderr[-200:]
 
 
