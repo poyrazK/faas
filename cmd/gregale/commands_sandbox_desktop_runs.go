@@ -254,11 +254,20 @@ func waitSandboxDesktopRun(ctx context.Context, client *api.Client, sandboxID st
 	return run, nil
 }
 
+func goalNotReached(problem string) string {
+	if problem == "" {
+		return "The goal was not reached."
+	}
+	return "The goal was not reached: " + problem
+}
+
 // printSandboxDesktopRunEnd prints an ended run's answer, or why it did
-// not finish; --json prints the run.
+// not finish; --json prints the run. A run that did not reach its goal is a
+// failure to a script, though it has an answer.
 func printSandboxDesktopRunEnd(run api.SandboxDesktopRun) int {
+	missed := run.GoalReached != nil && !*run.GoalReached
 	if jsonOutput {
-		if code := jsonOut(writeJSON(run)); code != 0 || run.State == api.SandboxDesktopRunSucceeded {
+		if code := jsonOut(writeJSON(run)); code != 0 || run.State == api.SandboxDesktopRunSucceeded && !missed {
 			return code
 		}
 		return 1
@@ -280,6 +289,10 @@ func printSandboxDesktopRunEnd(run api.SandboxDesktopRun) int {
 	}
 	_, _ = fmt.Fprintf(os.Stderr, "%d steps, %d model calls, %d input and %d output tokens\n", run.Steps, run.Usage.Calls,
 		run.Usage.InputTokens, run.Usage.OutputTokens)
+	if missed {
+		_, _ = fmt.Fprintln(os.Stderr, goalNotReached(run.GoalProblem))
+		return 1
+	}
 	return 0
 }
 

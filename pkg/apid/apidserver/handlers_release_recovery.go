@@ -34,7 +34,7 @@ type setReleaseRecoveryFixRequest struct {
 
 func (s *server) releaseRecoveryScope(w http.ResponseWriter, r *http.Request, acct state.Account) (insightsScope, api.AnalyticsReleaseReview, state.ReleaseRecoveryStore, bool) {
 	scope, _, store, ok := s.analyticsReleaseReviewScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, scope.acct) {
+	if !ok || !s.advancedAnalyticsAllows(w, scope.acct) {
 		return scope, api.AnalyticsReleaseReview{}, nil, false
 	}
 	review, ok := readAnalyticsReleaseReview(w, r, scope.env.ID, store)
@@ -171,7 +171,7 @@ func (s *server) getReleaseRecovery(w http.ResponseWriter, r *http.Request, acct
 	if !ok {
 		return
 	}
-	retentionDays := api.Plan(scope.acct.Plan).AnalyticsRetentionDays()
+	retentionDays := s.analyticsRetentionDays(scope.acct)
 	now := time.Now()
 	if activation := r.URL.Query().Get("validation_activation_id"); activation != "" {
 		fix, ok := s.releaseRecoveryFixActivation(w, ctx, scope, review, activation, now)
@@ -315,7 +315,7 @@ func (s *server) listReleaseRecoveryAccounts(w http.ResponseWriter, r *http.Requ
 	}
 	page, err := insights.ReleaseRecoveryAccounts(ctx, store, scope.env.ID, recovery, step, insights.ReleaseRecoveryAccountsRequest{
 		ActivationID: activation.String(), ObservedUntil: until, Outcome: query.Get("outcome"), After: query.Get("after"),
-	}, api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), time.Now())
+	}, s.analyticsRetentionDays(scope.acct), time.Now())
 	if errors.Is(err, insights.ErrReleaseRecoveryFixChanged) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "release_recovery_fix_changed", "Recovery fix changed",
 			"Reopen accounts from the latest recovery report."))
@@ -377,7 +377,7 @@ func (s *server) setReleaseRecoveryFix(w http.ResponseWriter, r *http.Request, a
 		if !ok {
 			return
 		}
-		setup, err := recovery.PreviewValidation(fix, api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), now)
+		setup, err := recovery.PreviewValidation(fix, s.analyticsRetentionDays(scope.acct), now)
 		if err != nil {
 			writeInsightsError(w, err)
 			return

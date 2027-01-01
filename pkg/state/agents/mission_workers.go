@@ -170,6 +170,8 @@ type MissionTaskRun struct {
 	// says what each agent a planner may choose does.
 	Team    *api.AgentMissionTeam
 	Members map[string]string
+	// Delivers is what the team sends of its result task's result.
+	Delivers []Delivery
 	// Checkout and GitHub are the pull request that started the team, if one
 	// did.
 	Checkout *Checkout

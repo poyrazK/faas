@@ -52,8 +52,8 @@ func (s *server) runtimeFeatureFlagEvents(w http.ResponseWriter, r *http.Request
 	}
 	now := time.Now().UTC()
 	events, invalid := validFlagEvents(req.Events, now, false)
-	quota := api.Plan(acct.Plan).FlagEventsPerMonth()
-	analytics := api.Plan(acct.Plan).AnalyticsRetentionDays() > 0 &&
+	quota := s.flagEventQuota(acct)
+	analytics := s.analyticsRetentionDays(acct) > 0 &&
 		s.platformFlagFor(platformflags.ProductAnalytics, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
 	res, err := store.IngestFlagEvents(r.Context(), state.FlagEventIngest{
 		Scope: scope, Quota: quota, MaxNames: api.FlagEventNamesMaxPerEnvironment, Events: events, Now: now,

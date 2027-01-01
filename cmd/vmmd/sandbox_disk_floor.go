@@ -68,13 +68,13 @@ func limitSandboxVolumeDisk(volumes *fcvm.SandboxVolumes, jailer *fcvm.JailerVMM
 	jailer.CountVolumeDisk(volumes.UnwrittenBytes)
 	reg.MustRegister(
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "vmmd_sandbox_volume_claimed_bytes",
-			Help: "Disk promised to live sandbox sessions' volumes, at their full size."},
+			Help: "Disk promised to live sandbox sessions' volumes and the volume copies jobs write, at their full size."},
 			func() float64 { return float64(volumes.ClaimedBytes()) }),
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "vmmd_sandbox_volume_budget_bytes",
-			Help: "The most volume disk this node promises to live sandbox sessions; 0 is no budget."},
+			Help: "The most volume disk this node gives to sandbox sessions, jobs and the copies apps read; 0 is no budget."},
 			func() float64 { return float64(volumes.BudgetBytes()) }),
 		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "vmmd_sandbox_volume_refusals_total",
-			Help: "Sandbox sessions and volume file writes refused because the node had no disk to promise their volumes."},
+			Help: "Sandbox sessions, volume file writes, and volumes of apps and jobs refused because the node had no disk for them."},
 			func() float64 { return float64(volumes.RefusedClaims()) }),
 	)
 }

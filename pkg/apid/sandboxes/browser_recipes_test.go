@@ -127,16 +127,17 @@ func TestSaveBrowserRecipe(t *testing.T) {
 		body, code string
 		setup      func()
 	}{
-		"a name in use":     {saveMug + `}`, api.CodeBrowserRecipeExists, nil},
-		"a bad name":        {strings.Replace(saveMug, `"mug"`, `"My Mug"`, 1) + `}`, api.CodeValidation, nil},
-		"an unused input":   {strings.Replace(saveMug, `blue mug`, `red mug`, 1) + `}`, api.CodeValidation, nil},
-		"a like value":      {strings.Replace(saveMug, `{"product"`, `{"other":"blue mug","product"`, 1) + `}`, api.CodeValidation, nil},
-		"another run":       {strings.Replace(saveMug, `run-done`, `run-none`, 1) + `}`, api.CodeSandboxDesktopRunNotFound, nil},
-		"a failed run":      {saveMug + `}`, api.CodeBrowserRecipeRun, func() { store.run.State = api.SandboxDesktopRunFailed }},
-		"a desktop's run":   {saveMug + `}`, api.CodeBrowserRecipeRun, func() { store.run.View = "" }},
-		"a screenshots run": {saveMug + `}`, api.CodeBrowserRecipeRun, func() { store.run.View = "screenshots" }},
-		"one past the cap":  {saveMug + `}`, api.CodeAgentLimit, func() { store.saveErr = agentstore.ErrBrowserRecipesFull }},
-		"switched off":      {saveMug + `}`, api.CodeBrowserRecipeUnavailable, func() { f.h.BrowserRecipes = false }},
+		"a name in use":      {saveMug + `}`, api.CodeBrowserRecipeExists, nil},
+		"a bad name":         {strings.Replace(saveMug, `"mug"`, `"My Mug"`, 1) + `}`, api.CodeValidation, nil},
+		"an unused input":    {strings.Replace(saveMug, `blue mug`, `red mug`, 1) + `}`, api.CodeValidation, nil},
+		"a like value":       {strings.Replace(saveMug, `{"product"`, `{"other":"blue mug","product"`, 1) + `}`, api.CodeValidation, nil},
+		"another run":        {strings.Replace(saveMug, `run-done`, `run-none`, 1) + `}`, api.CodeSandboxDesktopRunNotFound, nil},
+		"a failed run":       {saveMug + `}`, api.CodeBrowserRecipeRun, func() { store.run.State = api.SandboxDesktopRunFailed }},
+		"a run off its goal": {saveMug + `}`, api.CodeBrowserRecipeRun, func() { store.run.GoalReached = new(bool) }},
+		"a desktop's run":    {saveMug + `}`, api.CodeBrowserRecipeRun, func() { store.run.View = "" }},
+		"a screenshots run":  {saveMug + `}`, api.CodeBrowserRecipeRun, func() { store.run.View = "screenshots" }},
+		"one past the cap":   {saveMug + `}`, api.CodeAgentLimit, func() { store.saveErr = agentstore.ErrBrowserRecipesFull }},
+		"switched off":       {saveMug + `}`, api.CodeBrowserRecipeUnavailable, func() { f.h.BrowserRecipes = false }},
 	} {
 		store.run, store.saveErr, f.h.BrowserRecipes = done, nil, true
 		if tc.setup != nil {
