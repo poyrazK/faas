@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -83,6 +84,11 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
+		// A conversation holds the files of all its turns, not only of the
+		// one that failed.
+		if claim.Continue.FromUnsuccessful && claim.ConversationID == "" {
+			env[agentrunproto.ReturnKeptOutputsEnv] = "1"
+		}
 	}
 	command = wireCommand(claim, env, command, preset, presetCommand)
 	var notes []string
@@ -112,6 +118,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if presetCommand && len(claim.ResultSchema) > 0 {
 		notes = append(notes, agentharness.ResultSchemaNote)
 	}
+	if presetCommand && env[agentrunproto.ReturnKeptOutputsEnv] != "" {
+		notes = append(notes, agentharness.KeptOutputsNote)
+	}
 	if note := deliveryNotes(claim.Deliveries); presetCommand && note != "" {
 		notes = append(notes, note)
 	}
@@ -132,6 +141,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		},
 		TimeoutSec: claim.TimeoutSec, MaxLogBytes: api.AgentRunLogMaxBytes, MaxResultBytes: api.AgentResultMaxBytes[idx],
 		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes,
+	}
+	if _, built := agentimage.Digest(claim.Harness.Image); built && isPreset && claim.Override.TestCommand == "" {
+		req.PresetBase = preset.Name // a test command starts no harness
 	}
 	if len(claim.ResultSchema) > 0 {
 		req.Files = append(req.Files, agentrunproto.File{Path: api.AgentResultSchemaFile, Content: claim.ResultSchema})

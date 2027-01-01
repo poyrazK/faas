@@ -87,7 +87,7 @@ var agentConversationCommands = map[string]agentConversationCommand{
 		f.fs.Var(&f.files, "file", "file to send instead of the message's files")
 		f.fs.BoolVar(&f.noWait, "no-wait", false, "do not wait for the reply")
 	}},
-	"version": {min: 2, max: 2, run: setAgentConversationVersion},
+	"move": {min: 2, max: 2, run: moveAgentConversation},
 	"token-create": {min: 1, max: 1, run: createAgentConversationToken, flags: func(f *agentConversationFlags) {
 		f.fs.Var(&f.origins, "origin", "web origin that may use the token")
 		f.fs.DurationVar(&f.ttl, "ttl", 0, "how long the token lasts")

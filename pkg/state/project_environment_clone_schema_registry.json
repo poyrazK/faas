@@ -28583,6 +28583,8 @@
       "dedupe_key",
       "error_code",
       "question",
+      "replaced_by",
+      "replaces",
       "role",
       "run_id",
       "seq",
@@ -33075,6 +33077,7 @@
       "site_more",
       "site_read_at",
       "site_url",
+      "tests",
       "updated_at"
     ],
     "kind": "configuration",
@@ -33090,6 +33093,27 @@
       "created_at",
       "revision",
       "settings"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "web_agent_test_runs",
+    "columns": [
+      "active_at",
+      "app_id",
+      "created_at",
+      "detail",
+      "finished_at",
+      "id",
+      "invocation_id",
+      "publish",
+      "published_revision",
+      "results",
+      "revision",
+      "settings",
+      "state",
+      "tests",
+      "url"
     ],
     "kind": "operational"
   },

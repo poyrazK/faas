@@ -3641,7 +3641,7 @@ CREATE TABLE agent_trace_span_contents (
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
 );
--- ADR-20270101104445 (migration 20270101104445100).
+-- ADR-20270101104445 (migration 20270101153132100).
 CREATE TABLE agent_inbox_people (
  account_id uuid NOT NULL,
  email text NOT NULL,

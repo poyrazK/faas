@@ -1,6 +1,6 @@
--- filename: 20270101104445300_agent_chat_person_messages_validate.sql
+-- filename: 20270101153132300_agent_chat_person_messages_validate.sql
 -- migration-compat: expand
--- Validates the CHECKs 20270101104445200 added, in a later transaction, so the scans do
+-- Validates the CHECKs 20270101153132200 added, in a later transaction, so the scans do
 -- not hold that one's locks.
 
 -- +goose Up

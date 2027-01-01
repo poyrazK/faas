@@ -75,7 +75,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
 		"20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql", "20261225155208100_agent_conversations.sql",
-		"20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql", "20270101094013100_agent_conversation_edits.sql",
+		"20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql", "20270101131616100_agent_conversation_edits.sql",
 		"20261225193535100_agent_run_restarts.sql",
 		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql",
 		"20261227122333100_agent_run_checkpoints.sql",
@@ -108,7 +108,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 		"20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql",
-		"20270101104445100_agent_chat_takeovers.sql", "20270101104445200_agent_chat_person_messages.sql", "20270101104445300_agent_chat_person_messages_validate.sql", "20270101104445400_agent_chat_person_messages_narrow.sql"} {
+		"20270101153132100_agent_chat_takeovers.sql", "20270101153132200_agent_chat_person_messages.sql", "20270101153132300_agent_chat_person_messages_validate.sql", "20270101153132400_agent_chat_person_messages_narrow.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

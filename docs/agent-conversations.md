@@ -79,7 +79,7 @@ curl -X PATCH -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applic
 `0` is the version that a new conversation would get now; you can also name one. A turn
 that runs keeps its version, and the next one uses the new one. It has the files and the
 messages so far, but starts a new session of the harness, so that the new instructions
-apply. From a terminal: `gregale agent conversation version <id> latest`.
+apply. From a terminal: `gregale agent conversation move <id> latest`.
 
 ## Send files
 

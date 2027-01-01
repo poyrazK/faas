@@ -4839,7 +4839,10 @@ func (s *server) handler() http.Handler {
 	// the caller picks where a secret is sent.
 	// Agents for websites (ADR-20261223163000 decisions 14 and 15).
 	mux.HandleFunc("POST /v1/web-agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.createWebAgent)))))
-	mux.HandleFunc("GET /v1/runtime/web-agent", s.webAgentLiveRoute())
+	mux.HandleFunc("GET /v1/runtime/web-agent", s.webAgentRuntimeRoute((*webagents.Handler).Live))
+	mux.HandleFunc("POST /v1/runtime/web-agent/test-runs/{run}/start", s.webAgentRuntimeRoute((*webagents.Handler).StartRun))
+	mux.HandleFunc("GET /v1/runtime/web-agent/test-runs/{run}", s.webAgentRuntimeRoute((*webagents.Handler).Job))
+	mux.HandleFunc("POST /v1/runtime/web-agent/test-runs/{run}/results", s.webAgentRuntimeRoute((*webagents.Handler).Report))
 	mux.HandleFunc("GET /v1/apps/{slug}/web-agent", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).Get)))))
 	mux.HandleFunc("PATCH /v1/apps/{slug}/web-agent", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).Change)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).Versions)))))
@@ -4848,6 +4851,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/apps/{slug}/web-agent/site", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).Forget)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/site/pages", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).ListPages)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/update", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.webAgentRoute((*webagents.Handler).Update))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/tests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).Tests)))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/web-agent/tests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.webAgentRoute((*webagents.Handler).SetTests)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/test-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).TestRuns)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/test-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.webAgentRoute((*webagents.Handler).StartTest))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/web-agent/test-runs/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.webAgentRoute((*webagents.Handler).TestRun)))))
+	// It opens a page for the owner, as a secret request does, and takes the same scope.
+	mux.HandleFunc("POST /v1/apps/{slug}/web-agent/key-requests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretRequestSurface...)(s.webAgentRoute((*webagents.Handler).RequestKey)))))
 	// Traces of agents that run outside Gregale (ADR-20261228150000). The
 	// intake asks for no MFA, as other telemetry pushes: exporters are programs.
 	mux.HandleFunc("POST /v1/agent-traces/v1/traces", s.authLimited(s.requireScope(api.ScopesTracesWriteSurface...)(s.agentTracesRoute((*agenttraces.Handler).Ingest))))

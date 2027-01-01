@@ -205,9 +205,9 @@ faas_githubd_automation_events: true
 
 # ADR-20261227143703 amendment 1: sandbox commands that keep their session
 # running with nobody connected, up to a spend limit (FAAS_SANDBOX_KEEP_AWAKE).
-# Off until every node and the agent base image run the release that carries
-# it. Runbook section 15.
-faas_sandbox_keep_awake: false
+# On in production since 2027-01-01 (owner OK; every node runs rc.425). Turn it
+# off before a rollback below v0.1.18-rc.424. Runbook section 15.
+faas_sandbox_keep_awake: true
 
 # ADR-20261202083459 §1: customer egress proxies (a web session leaves through
 # the account's own HTTP CONNECT proxy). vmmd, schedd and agentd carry them

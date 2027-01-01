@@ -62,6 +62,11 @@ Gregale reads up to 100 public pages and the agent answers from them at once.
 Run it without an address to read the same site again. It obeys `robots.txt`
 and does not run JavaScript. You can read your sites 20 times an hour.
 
+## Try a change first
+
+[Ask your agent test questions](web-agent-tests.md) with new settings before
+visitors get them.
+
 ## Go back
 
 ```bash
@@ -82,6 +87,9 @@ gregale agent update
 gregale deploy --rollout immediate
 ```
 
+If Gregale deployed the agent itself, from your website's address, run
+`gregale agent update --app NAME` instead. It has no files on your machine.
+
 ## Create an agent over the API
 
 `POST /v1/web-agents` creates and deploys an agent from your website's address.
@@ -97,6 +105,7 @@ curl https://api.gregale.dev/v1/web-agents \
 |---|---|
 | `site` | Your website. It may show the chat, and its pages are read. |
 | `anthropic_key` or `integration_id` | A new key, which Gregale seals, or an Anthropic integration you have. |
+| `key_later` | `true` creates the agent without a key. The answer has `needs_key`; ask for the key with `key-requests`. |
 | `name` | The app's name. Without it, one is made from the address. |
 | `settings` | Any of `name`, `greeting`, `color`, `instructions`, `model`, `allowed_origins`, `answers`. |
 | `daily_cost_limit_millicents` | What the agent may spend a day. The default is 500000, which is $5. |
@@ -115,4 +124,5 @@ two. If the call breaks off, send it again: it continues where it stopped.
 | `POST /v1/apps/{app}/web-agent/site` | Reads the website again, or the one in `url` |
 | `DELETE /v1/apps/{app}/web-agent/site` | Deletes the pages |
 | `GET /v1/apps/{app}/web-agent/site/pages` | Lists the pages |
+| `POST /v1/apps/{app}/web-agent/key-requests` | Opens a one-time page on which you enter the Anthropic key; send a `reason` to show there |
 | `POST /v1/apps/{app}/web-agent/update` | Deploys the newest agent code, if Gregale made the last deployment |

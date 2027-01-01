@@ -26336,7 +26336,7 @@ Exit status 0 completes the task and any other fails it, unless the command sett
 
 ### agent conversation
 
-start · list · get · message · send · retry · version · file · budget · watch · stop · delete · token
+start · list · get · message · send · retry · move · file · budget · watch · stop · delete · token
 
 #### agent conversation start
 
@@ -26449,11 +26449,11 @@ The agent forgets the last turn and starts from the files before it. What its to
 
 Without a message the same one is sent again. Its files go along unless you give others.
 
-#### agent conversation version
+#### agent conversation move
 
 Move the conversation to another version of its agent
 
-`gregale agent conversation version [--json] <conversation-id> <N|latest>`
+`gregale agent conversation move [--json] <conversation-id> <N|latest>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -26462,7 +26462,7 @@ Move the conversation to another version of its agent
 Examples:
 
 ```sh
-gregale agent conversation version <conversation-id> latest
+gregale agent conversation move <conversation-id> latest
 ```
 
 The next turn uses it, with the files and the messages so far. A turn that runs keeps its version.

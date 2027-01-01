@@ -56,9 +56,9 @@ func lastUserMessage(ctx context.Context, client *Client, id string) (int64, err
 	return 0, errors.New("the conversation has no message yet")
 }
 
-// setAgentConversationVersion moves the conversation's next turns to another
+// moveAgentConversation moves the conversation's next turns to another
 // version of its agent.
-func setAgentConversationVersion(ctx context.Context, client *Client, f *agentConversationFlags) int {
+func moveAgentConversation(ctx context.Context, client *Client, f *agentConversationFlags) int {
 	const failed = "Could not change the agent version"
 	version := 0
 	if raw := f.fs.Arg(1); raw != "latest" {

@@ -226,13 +226,13 @@ touch them. The tables below map each earlier name.
 | `gregale agents conversations get` | `gregale agent conversation get` |
 | `gregale agents conversations list` | `gregale agent conversation list` |
 | `gregale agents conversations messages` | `gregale agent conversation message list` |
+| `gregale agents conversations move` | `gregale agent conversation move` |
 | `gregale agents conversations retry` | `gregale agent conversation retry` |
 | `gregale agents conversations send` | `gregale agent conversation send` |
 | `gregale agents conversations start` | `gregale agent conversation start` |
 | `gregale agents conversations stop` | `gregale agent conversation stop` |
 | `gregale agents conversations token-create` | `gregale agent conversation token create` |
 | `gregale agents conversations token-revoke` | `gregale agent conversation token revoke` |
-| `gregale agents conversations version` | `gregale agent conversation version` |
 | `gregale agents conversations watch` | `gregale agent conversation watch` |
 | `gregale agents dev` | `gregale agent dev` |
 | `gregale agents directory get` | `gregale agent directory get` |
@@ -297,18 +297,11 @@ touch them. The tables below map each earlier name.
 | `gregale agents oauth-clients list` | `gregale agent oauth client list` |
 | `gregale agents offers charge-waive` | `gregale agent offer charge waive` |
 | `gregale agents offers charges` | `gregale agent offer charge list` |
-| `gregale agents offers chat-answer` | `gregale agent offer chat answer` |
-| `gregale agents offers chat-get` | `gregale agent offer chat get` |
-| `gregale agents offers chat-join` | `gregale agent offer chat join` |
-| `gregale agents offers chat-leave` | `gregale agent offer chat leave` |
-| `gregale agents offers chats` | `gregale agent offer chat list` |
 | `gregale agents offers delete` | `gregale agent offer delete` |
 | `gregale agents offers dispute-accept` | `gregale agent offer dispute accept` |
 | `gregale agents offers dispute-reject` | `gregale agent offer dispute reject` |
 | `gregale agents offers disputes` | `gregale agent offer dispute list` |
 | `gregale agents offers get` | `gregale agent offer get` |
-| `gregale agents offers inbox-set` | `gregale agent offer inbox set` |
-| `gregale agents offers inbox` | `gregale agent offer inbox get` |
 | `gregale agents offers key-delete` | `gregale agent offer key delete` |
 | `gregale agents offers keys` | `gregale agent offer key list` |
 | `gregale agents offers limits-set` | `gregale agent offer limits set` |
@@ -1056,6 +1049,7 @@ touch them. The tables below map each earlier name.
 | `gregale web-agents knowledge` | `gregale agent knowledge` |
 | `gregale web-agents questions` | `gregale agent questions` |
 | `gregale web-agents settings` | `gregale agent settings` |
+| `gregale web-agents tests` | `gregale agent checks` |
 | `gregale web-agents update` | `gregale agent update` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |

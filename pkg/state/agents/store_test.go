@@ -275,7 +275,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261224213000: conversations.
-		"20261225155208100_agent_conversations.sql", "20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql", "20261229073511200_agent_conversation_files_validate.sql", "20270101094013100_agent_conversation_edits.sql", "20270101094013200_agent_conversation_edits_validate.sql",
+		"20261225155208100_agent_conversations.sql", "20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql", "20261229073511200_agent_conversation_files_validate.sql", "20270101131616100_agent_conversation_edits.sql", "20270101131616200_agent_conversation_edits_validate.sql",
 		// ADR-20261223120000 §11: gradual rollouts. Not at the end, where every branch adds its own.
 		"20261226012107100_agent_rollouts.sql", "20261226012107200_agent_runs_version_idx.sql", "20261226012107300_agent_runs_version_fixed.sql",
 		// ADR-20261223130000: private app calls and session groups.
@@ -336,7 +336,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 		"20270101090500100_agent_widgets.sql", "20270101090500200_agent_widgets_validate.sql", "20270101090500300_agent_conversation_visitors.sql",
-		"20270101104445100_agent_chat_takeovers.sql", "20270101104445200_agent_chat_person_messages.sql", "20270101104445300_agent_chat_person_messages_validate.sql", "20270101104445400_agent_chat_person_messages_narrow.sql",
+		"20270101153132100_agent_chat_takeovers.sql", "20270101153132200_agent_chat_person_messages.sql", "20270101153132300_agent_chat_person_messages_validate.sql", "20270101153132400_agent_chat_person_messages_narrow.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
