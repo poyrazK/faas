@@ -278,14 +278,10 @@ func TestAgentTriggerEvents(t *testing.T) {
 	if runID, err = f.store.AdmitEventWorkflow(ctx, work.ID, work.ClaimToken, work.RecipientSnapshot[0].ID); err != nil || runID == "" {
 		t.Fatalf("webhook run %q %v", runID, err)
 	}
-	// adr: 20261231160000 §3 — a platform event starts the agent too.
+	// adr: 20261231160000 §3 — a platform event starts the agent too. One that
+	// nothing starts from is not stored.
 	for _, typ := range []string{"issue.resolved", "issue.created"} {
-		envelope, err := (eventcontract.Envelope{ID: uuid.NewString(), Source: api.IssueEventSource, Type: typ, Data: json.RawMessage(`{"kind":"crash"}`)}).Normalize(f.app.AccountID, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		payload, _ := json.Marshal(envelope)
-		if _, err := f.store.AcceptPublishedEvent(ctx, "platform", f.app.AccountID, payload); err != nil {
+		if _, err := f.owner.Exec(ctx, `SELECT publish_platform_event($1, $2, $3, '{"kind":"crash"}', NULL, 'app:test')`, f.app.AccountID, api.IssueEventSource, typ); err != nil {
 			t.Fatal(err)
 		}
 	}
