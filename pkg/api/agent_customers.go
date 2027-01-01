@@ -262,6 +262,14 @@ type AgentPageSession struct {
 	Public string `json:"public,omitempty"`
 	// Seller is that page's name: the seller in ?seller= on Gregale's host.
 	Seller string `json:"seller,omitempty"`
+	// Token is the widget's session, once, when it starts. The page's is in a
+	// cookie instead.
+	Token string `json:"token,omitempty"`
+	// Visitor: nobody signed in. The session reaches ConversationID only, and
+	// may send VisitorMessages.
+	Visitor         bool   `json:"visitor,omitempty"`
+	ConversationID  string `json:"conversation_id,omitempty"`
+	VisitorMessages int    `json:"visitor_messages,omitempty"`
 }
 
 // AgentCustomerSettingsRequest is the body of

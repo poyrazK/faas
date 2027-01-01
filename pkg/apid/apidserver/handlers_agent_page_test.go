@@ -243,6 +243,11 @@ func TestCustomerAgentPageRendersNoHTML(t *testing.T) {
 			t.Errorf("%s policy = %q", suffix, policy)
 		}
 		body := rec.Body.String()
+		// A frame has no cookie, so the widget alone keeps its session's
+		// secret in the browser (ADR-20261231165000 §2), and nothing else.
+		for _, kept := range []string{"localStorage.setItem(tokenKey, secret)", "localStorage.removeItem(tokenKey)", "localStorage.getItem(tokenKey)"} {
+			body = strings.ReplaceAll(body, kept, "")
+		}
 		for _, sink := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "eval(", "srcdoc", "localStorage", "sessionStorage"} {
 			if strings.Contains(body, sink) {
 				t.Errorf("%s uses %s", suffix, sink)
