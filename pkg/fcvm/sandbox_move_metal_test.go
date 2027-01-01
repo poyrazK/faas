@@ -61,7 +61,7 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 	vmm := newMetalVMM(t, 120*time.Second).WithStorage(source).WithSandboxDiffSnapshots(true, os.Getenv("FAAS_TEST_FC_VERSION"))
 	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
 	m.WithStorage(source)
-	const instance = "sbx-move-1"
+	const instance = "sandbox-move-1" // the prefix vmmd tracks dirty pages for
 	req := SandboxWakeRequest{Instance: instance, SandboxID: moveTestSandbox, AccountID: moveTestAccount, Plan: api.PlanPro,
 		BaseKey: base, LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: metalSandboxMemMiB(t), CPUMillicores: 1000,
 		Network: api.SandboxNetworkNone}
@@ -73,11 +73,18 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 		t.Fatalf("prepare: %q exit %d", out, code)
 	}
 
-	lines := startMetalCounter(t, m, instance, 100)
+	lines := startMetalCounter(t, m, instance)
 	lines.reach(t, 10)
 	from, to := NewSandboxMoves(t.TempDir(), nil), NewSandboxMoves(t.TempDir(), nil)
 	prevMem := ""
 	for round := 1; round <= 2; round++ {
+		if round > 1 {
+			parent, err := vmm.sandboxDiff.beginCapture(instance, "")
+			if err != nil || parent == nil {
+				t.Fatalf("round %d has no parent to differ from: %v", round, err)
+			}
+			_ = parent.Close()
+		}
 		release := lines.hold()
 		begun := time.Now()
 		got, err := m.CaptureSandboxMove(ctx, SandboxMoveRound{Instance: instance, SandboxID: moveTestSandbox, AccountID: moveTestAccount,
@@ -152,6 +159,11 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 	if out, code := userExec(t, m, instance, moveTestSandbox, `cat /tmp/mem.txt`); code != 0 || !strings.Contains(out, "kept-in-memory") {
 		t.Fatalf("memory after the move: %q exit %d", out, code)
 	}
+	// It counts on from where it was, on the restored VM, until it is stopped.
+	lines.more(t, 10)
+	if out, code := userExec(t, m, instance, moveTestSandbox, `touch /tmp/stop`); code != 0 {
+		t.Fatalf("stop: %q exit %d", out, code)
+	}
 	lines.finish(t)
 }
 
@@ -174,14 +186,13 @@ func metalCopy(t *testing.T, dst, src string) {
 	}
 }
 
-// metalCounter reads a command that prints 1 to n, one line each 100 ms, as a
+// metalCounter reads a command that prints 1, 2, 3, one line each 100 ms, as a
 // resumable call continued each time the VM's connections break.
 //
 // As vmmd does, it closes its connection before each snapshot and opens none
 // during one: the guest drops its end without a word, so a caller that only
 // reads would wait forever.
 type metalCounter struct {
-	n    int
 	gate sync.Mutex
 	conn *sandboxproto.Conn
 	link *sandboxproto.Link
@@ -196,7 +207,7 @@ func (c *metalCounter) hold() (release func()) {
 	return c.gate.Unlock
 }
 
-func startMetalCounter(t *testing.T, m *Manager, instance string, n int) *metalCounter {
+func startMetalCounter(t *testing.T, m *Manager, instance string) *metalCounter {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -213,7 +224,7 @@ func startMetalCounter(t *testing.T, m *Manager, instance string, n int) *metalC
 		}
 		return c, nil
 	}
-	counter := &metalCounter{n: n, seen: make(chan int, n), done: make(chan error, 1)}
+	counter := &metalCounter{seen: make(chan int, 10_000), done: make(chan error, 1)}
 	resume := func(link *sandboxproto.Link) error {
 		counter.gate.Lock()
 		defer counter.gate.Unlock()
@@ -235,7 +246,7 @@ func startMetalCounter(t *testing.T, m *Manager, instance string, n int) *metalC
 		return link.Attach(ctx, c, resumed.Received, nil)
 	}
 	conn, err := open(sandboxproto.Request{Op: sandboxproto.OpExec, CallID: id, TimeoutMillis: 600_000, MaxOutputBytes: 1 << 20,
-		Argv: []string{"/bin/sh", "-c", fmt.Sprintf("i=1; while [ $i -le %d ]; do echo $i; i=$((i+1)); sleep 0.1; done", n)}})
+		Argv: []string{"/bin/sh", "-c", "i=1; while [ ! -e /tmp/stop ]; do echo $i; i=$((i+1)); sleep 0.1; done; echo over"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +269,7 @@ func startMetalCounter(t *testing.T, m *Manager, instance string, n int) *metalC
 
 func (c *metalCounter) read(ctx context.Context) error {
 	var partial string
-	next := 1
+	next, over := 1, false
 	for {
 		typ, body, err := c.link.Read(ctx)
 		if err != nil {
@@ -272,7 +283,11 @@ func (c *metalCounter) read(ctx context.Context) error {
 				if !ok {
 					break
 				}
-				if line != fmt.Sprint(next) {
+				if line == "over" {
+					over, partial = true, rest
+					continue
+				}
+				if over || line != fmt.Sprint(next) {
 					return fmt.Errorf("line %q, want %d", line, next)
 				}
 				partial = rest
@@ -280,14 +295,24 @@ func (c *metalCounter) read(ctx context.Context) error {
 				next++
 			}
 		case sandboxproto.FrameResult:
-			if next != c.n+1 {
-				return fmt.Errorf("the command ended after line %d of %d", next-1, c.n)
+			if !over {
+				return fmt.Errorf("the command ended after line %d without its last one", next-1)
 			}
 			return nil
 		case sandboxproto.FrameError:
 			return fmt.Errorf("the guest refused the command: %s", body)
 		}
 	}
+}
+
+// more waits for n lines beyond those already read.
+func (c *metalCounter) more(t *testing.T, n int) {
+	t.Helper()
+	last := 0
+	for len(c.seen) > 0 {
+		last = <-c.seen
+	}
+	c.reach(t, last+n)
 }
 
 // reach waits for line n.
