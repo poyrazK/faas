@@ -158,3 +158,9 @@ func agentMemoryEnabled() bool {
 func sandboxMCPEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_SANDBOX_MCP")) == "1"
 }
+
+// agentScoringEnabled grades a sample of finished agent runs
+// (ADR-20261222121500 amendment 8).
+func agentScoringEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_SCORING")) == "1"
+}

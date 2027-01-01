@@ -62,7 +62,8 @@ func (s *Store) rolloutVersion(ctx context.Context, tx pgx.Tx, accountID, agentI
 		return versionChoice{number: released}, s.settleVersion(ctx, tx, accountID, agentID, current, released)
 	}
 	err = s.q.StartAgentRollout(ctx, tx, sqlc.StartAgentRolloutParams{AccountID: accountID, AgentID: agentID, FromVersion: int32(current),
-		ToVersion: int32(released), SharePercent: int32(settings.Share), RunsWanted: int32(settings.Runs), MaxSpendIncrease: optInt(settings.MaxSpendIncrease)})
+		ToVersion: int32(released), SharePercent: int32(settings.Share), RunsWanted: int32(settings.Runs), MaxSpendIncrease: optInt(settings.MaxSpendIncrease),
+		MaxScoreDrop: optInt(settings.MaxScoreDrop)})
 	if err != nil {
 		return none, fmt.Errorf("start rollout: %w", err)
 	}
@@ -172,7 +173,7 @@ func (s *Store) latestRollout(ctx context.Context, tx pgx.Tx, agentID string) (s
 		return "", api.AgentRollout{}, fmt.Errorf("read rollout: %w", err)
 	}
 	out := api.AgentRollout{State: row.State, Reason: row.Reason.String, StartedAt: row.StartedAt.Time,
-		Settings: api.AgentRolloutSettings{Share: int(row.SharePercent), Runs: int(row.RunsWanted), MaxSpendIncrease: int(row.MaxSpendIncrease)},
+		Settings: api.AgentRolloutSettings{Share: int(row.SharePercent), Runs: int(row.RunsWanted), MaxSpendIncrease: int(row.MaxSpendIncrease), MaxScoreDrop: int(row.MaxScoreDrop)},
 		Old:      api.AgentRolloutSide{Version: int(row.FromVersion)}, New: api.AgentRolloutSide{Version: int(row.ToVersion)}}
 	if row.FinishedAt.Valid {
 		out.FinishedAt = &row.FinishedAt.Time
@@ -188,8 +189,31 @@ func (s *Store) latestRollout(ctx context.Context, tx pgx.Tx, agentID string) (s
 	if out.New, err = s.versionRuns(ctx, tx, agentID, out.New.Version, row.StartedAt, api.AgentRolloutRunsMax); err != nil {
 		return "", api.AgentRollout{}, err
 	}
-	out.Old, err = s.versionRuns(ctx, tx, agentID, out.Old.Version, pgtype.Timestamptz{}, api.AgentRolloutBaselineRuns)
-	return row.ID, out, err
+	if out.Old, err = s.versionRuns(ctx, tx, agentID, out.Old.Version, pgtype.Timestamptz{}, api.AgentRolloutBaselineRuns); err != nil {
+		return "", api.AgentRollout{}, err
+	}
+	return row.ID, out, s.rolloutScores(ctx, tx, agentID, row.StartedAt, &out)
+}
+
+// rolloutScores adds the grades of both versions' runs since the start to a
+// rollout that compares them.
+func (s *Store) rolloutScores(ctx context.Context, tx pgx.Tx, agentID string, since pgtype.Timestamptz, r *api.AgentRollout) error {
+	if r.Settings.MaxScoreDrop == 0 {
+		return nil
+	}
+	rows, err := s.q.AgentRolloutScores(ctx, tx, sqlc.AgentRolloutScoresParams{AgentID: agentID, FromVersion: int32(r.Old.Version),
+		ToVersion: int32(r.New.Version), Since: since})
+	if err != nil {
+		return fmt.Errorf("read rollout scores: %w", err)
+	}
+	for _, row := range rows {
+		side := &r.Old
+		if int(row.Version) == r.New.Version {
+			side = &r.New
+		}
+		side.Scores = append(side.Scores, api.AgentRolloutScore{Name: row.Name, Runs: int(row.Runs), Average: row.Average})
+	}
+	return nil
 }
 
 type rolloutEvidence struct {
@@ -218,6 +242,11 @@ func JudgeRollout(r api.AgentRollout) (state, reason string) {
 		r.New.Finished >= api.AgentRolloutSpendRunsMin && r.Old.Finished >= api.AgentRolloutSpendRunsMin &&
 		r.New.ModelSpendMillicents*int64(r.Old.Finished)*100 > r.Old.ModelSpendMillicents*int64(r.New.Finished)*(100+limit) {
 		return api.AgentRolloutReverted, api.AgentRolloutReasonSpend
+	}
+	// The small margin keeps a rounding error of the averages from deciding.
+	if _, before, after, ok := api.WorstAgentRolloutDrop(r); ok && r.Settings.MaxScoreDrop > 0 &&
+		(before-after)*100 > float64(r.Settings.MaxScoreDrop)+1e-6 {
+		return api.AgentRolloutReverted, api.AgentRolloutReasonScore
 	}
 	if r.New.Finished >= r.Settings.Runs {
 		return api.AgentRolloutCompleted, ""
@@ -273,6 +302,19 @@ func (s *Store) judgeRollout(ctx context.Context, tx pgx.Tx, d sqlc.ClaimDueAgen
 	r.Agent = d.AgentName
 	if r.State, r.Reason = JudgeRollout(r); r.State == api.AgentRolloutRunning {
 		return nil, nil
+	}
+	if r.State == api.AgentRolloutCompleted && r.Settings.MaxScoreDrop > 0 {
+		// The last runs' grades may still send it back.
+		if err := s.q.SettleAgentRollout(ctx, tx, id); err != nil {
+			return nil, fmt.Errorf("settle rollout: %w", err)
+		}
+		pending, err := s.q.CountPendingAgentGradings(ctx, tx, sqlc.CountPendingAgentGradingsParams{ID: id, MaxSeconds: api.AgentScoringSettleSec})
+		if err != nil {
+			return nil, fmt.Errorf("count pending gradings: %w", err)
+		}
+		if pending > 0 {
+			return nil, nil
+		}
 	}
 	if err := s.finishRollout(ctx, tx, id, r); err != nil {
 		return nil, err
@@ -367,7 +409,7 @@ func (s *Store) ClaimRolloutNotices(ctx context.Context, limit int, lease time.D
 		}
 		out = append(out, RolloutNotice{ID: r.ID, AccountID: r.AccountID, App: r.AppSlug, Attempts: int(r.NoticeAttempts),
 			AgentRollout: api.AgentRollout{Agent: r.AgentName, State: api.AgentRolloutReverted, Reason: r.Reason.String,
-				Settings: api.AgentRolloutSettings{MaxSpendIncrease: int(r.MaxSpendIncrease)}, Old: sides.Old, New: sides.New}})
+				Settings: api.AgentRolloutSettings{MaxSpendIncrease: int(r.MaxSpendIncrease), MaxScoreDrop: int(r.MaxScoreDrop)}, Old: sides.Old, New: sides.New}})
 	}
 	return out, nil
 }

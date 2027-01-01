@@ -97,6 +97,12 @@ func TestMetalWakeResumesTheSynchronizedStandby(t *testing.T) {
 	if got := query(ctx, t, b.rt, id, password, "SELECT count(*)::text FROM kept WHERE v = 'first after the wake'"); got != "1" {
 		t.Fatalf("the commit acknowledged right after the wake is missing on rb (%s)", got)
 	}
+	// The wake's attach fails once it notices ra is gone. That must leave
+	// rb, the primary by now, running.
+	s.standbyWG.Wait()
+	if got := query(ctx, t, b.rt, id, password, "SELECT count(*)::text FROM kept WHERE v = 'first after the wake'"); got != "1" {
+		t.Fatalf("rows on rb after the old attach ended = %s, want 1", got)
+	}
 	t.Logf("wake %v (synchronous before its first client); first commit waited %v for the resumed standby; it survived the primary's loss",
 		wake.Round(time.Millisecond), commit.Round(time.Millisecond))
 }

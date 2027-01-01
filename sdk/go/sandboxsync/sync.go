@@ -151,6 +151,12 @@ type Conflict struct {
 	Base   string `json:"base"`
 }
 
+// Skipped is a local path a sync cannot carry, and why.
+type Skipped struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // HeldDelete is one side's deletes that stopped the sync: Side is push for
 // files in the sandbox and pull for local ones, Lost how many of the Of
 // synced files would be gone, and Paths every delete planned there.
@@ -185,6 +191,10 @@ type Result struct {
 	LeftRemote []string    `json:"left_remote,omitempty"`
 	// LeftOut are the paths Only did not pick that differ.
 	LeftOut []string `json:"left_out,omitempty"`
+	// Skipped are local paths no rule skips that a sync cannot carry: ones
+	// this user may not read, or with a line break in the name. They stay as
+	// they are on both sides.
+	Skipped []Skipped `json:"skipped,omitempty"`
 	// InheritedFrom is the session whose record this first sync of a fork
 	// compared with.
 	InheritedFrom string `json:"inherited_from,omitempty"`
@@ -265,7 +275,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	} else {
 		hashes = openHashes(stateDir, local)
 	}
-	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true,
+	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true, SkipUnreadable: true,
 		Limits: wsync.ScanLimits{MaxEntries: MaxEntries}})
 	if err != nil {
 		return Result{}, fmt.Errorf("read the local directory: %w", err)
@@ -292,6 +302,11 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		state.tree = scanned.Tree()
 		state.matcher.Store(matcher)
 	}
+	unreadable := scanned.Unreadable()
+	heldFiles := unreadable.Hold(agreed, before, remoteIdx)
+	if err := unreadable.Reviewed(only); err != nil {
+		return Result{}, err
+	}
 	if changed := only.ChangedSince(remoteIdx); len(changed) > 0 {
 		return Result{}, fmt.Errorf("the sandbox changed %s since the reviewed version; nothing was changed here", strings.Join(changed, ", "))
 	}
@@ -311,9 +326,12 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	base, localIdx := m.rebase(agreed, before, remoteIdx)
 	plan := wsync.PlanSync(base, localIdx, remoteIdx, direction, policy)
 	res := Result{SandboxID: sandboxID, Local: local, Remote: "/workspace/" + rel, Direction: direction, DryRun: o.DryRun,
-		InSync: plan.InSync - leftOut.Agreed, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, InheritedFrom: inherited}
+		InSync: plan.InSync - leftOut.Agreed - heldFiles, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, InheritedFrom: inherited}
 	if rel == "." {
 		res.Remote = "/workspace"
+	}
+	for _, s := range scanned.Skipped {
+		res.Skipped = append(res.Skipped, Skipped(s))
 	}
 	for _, cf := range plan.Conflicts {
 		res.Conflicts = append(res.Conflicts, Conflict(cf))
@@ -336,6 +354,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		localAfter, remoteAfter := plan.After(localIdx, remoteIdx)
 		dirs = wsync.PlanDirs(kept.Dirs, base, wsync.DirSide{Dirs: scanned.Dirs, Files: localIdx, After: localAfter},
 			wsync.DirSide{Dirs: remoteDirs, Files: remoteIdx, After: remoteAfter}, direction)
+		unreadable.HoldDirs(&dirs, kept.Dirs)
 	}
 	for _, op := range dirs.PullOps() {
 		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: op.Kind, Path: op.Path})

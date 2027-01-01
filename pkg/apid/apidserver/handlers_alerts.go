@@ -255,7 +255,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if prob := validateAlertFailureFilter(r.Context(), s.store, state.AlertRule{AccountID: acct.ID, AppID: app.ID, EnvironmentID: environmentID,
-		Metric: state.AlertMetric(req.Metric), FailureSource: state.AlertFailureSource(req.FailureSource), JobName: req.JobName, CronID: req.CronID, AgentName: req.AgentName}, true); prob != nil {
+		Metric: state.AlertMetric(req.Metric), FailureSource: state.AlertFailureSource(req.FailureSource), JobName: req.JobName, CronID: req.CronID, AgentName: req.AgentName, AgentScoreName: req.AgentScoreName}, true); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -310,6 +310,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		JobName:                         req.JobName,
 		CronID:                          req.CronID,
 		AgentName:                       req.AgentName,
+		AgentScoreName:                  req.AgentScoreName,
 		Action:                          alertRuleActionFrom(req.Action),
 		WebhookURL:                      req.WebhookURL,
 		WebhookSecretSealed:             sealed,
@@ -371,6 +372,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		"job_name":                            row.JobName,
 		"cron_id":                             row.CronID,
 		"agent_name":                          row.AgentName,
+		"agent_score_name":                    row.AgentScoreName,
 		"edge_rule_id":                        row.EdgeRuleID,
 		"webhook_url":                         row.WebhookURL,
 		"enabled":                             row.Enabled,
@@ -673,6 +675,7 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		JobName:                         req.JobName,
 		CronID:                          req.CronID,
 		AgentName:                       req.AgentName,
+		AgentScoreName:                  req.AgentScoreName,
 	})
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -921,6 +924,7 @@ func alertRuleResponseFromRow(r state.AlertRule) api.AlertRuleResponse {
 		JobName:                         r.JobName,
 		CronID:                          r.CronID,
 		AgentName:                       r.AgentName,
+		AgentScoreName:                  r.AgentScoreName,
 		Action:                          string(r.Action),
 		WebhookURL:                      r.WebhookURL,
 		NotifyResolved:                  r.NotifyResolved,
@@ -1378,6 +1382,9 @@ func alertRuleRowForValidation(existing state.AlertRule, req api.UpdateAlertRule
 	}
 	if req.AgentName != nil {
 		merged.AgentName = *req.AgentName
+	}
+	if req.AgentScoreName != nil {
+		merged.AgentScoreName = *req.AgentScoreName
 	}
 	return merged
 }

@@ -30,7 +30,7 @@ export { keptSyncs, undoSync } from './synckeep.js';
 export type { RunSyncedOpts, RunSyncedResult } from './syncrun.js';
 export type { SyncWatch, SyncWatchOpts } from './syncwatch.js';
 export type { KeptSync, UndoSyncOpts, UndoSyncResult } from './synckeep.js';
-export type { BulkDelete as SyncBulkDelete, Selected as SyncSelected } from './wsync.js';
+export type { BulkDelete as SyncBulkDelete, Selected as SyncSelected, Skipped as SyncSkipped } from './wsync.js';
 export type { SyncOpts, SyncPlannedOp, SyncResult, SyncSide } from './sync.js';
 export type { TransferChange, TransferConflict, TransferOpts, TransferResult } from './transfer.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';

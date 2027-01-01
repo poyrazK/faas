@@ -1,4 +1,4 @@
--- filename: 20261231155701593_sandbox_mcp.sql
+-- filename: 20270101071451593_sandbox_mcp.sql
 -- migration-compat: expand
 -- ADR-20261231093237: the account's MCP servers a sandbox session may call
 -- through its gateway, whose key allowed it, and the session's calls today.
