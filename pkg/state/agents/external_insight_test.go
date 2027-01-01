@@ -69,10 +69,10 @@ func TestExternalTraceLoops(t *testing.T) {
 	if got := settle(t, pool, s); got != 3 {
 		t.Fatalf("settled %d traces, want 3", got)
 	}
-	for trace, want := range map[string]agents.ExternalTrace{trace1: {LoopTool: "search", LoopRepeats: n, LoopCalls: 1}, trace2: {}, trace3: {}} {
+	for trace, want := range map[string]string{trace1: fmt.Sprintf("search %d 1", n), trace2: " 0 0", trace3: " 0 0"} {
 		got, _, err := s.ExternalTrace(ctx, account, trace)
-		if err != nil || got.LoopTool != want.LoopTool || got.LoopRepeats != want.LoopRepeats || got.LoopCalls != want.LoopCalls {
-			t.Errorf("trace %s: %+v, %v", trace, got, err)
+		if loop := fmt.Sprint(got.Loop.Tool, " ", got.Loop.Repeats, " ", got.Loop.Calls); err != nil || loop != want {
+			t.Errorf("trace %s: loop %q, %v, want %q", trace, loop, err, want)
 		}
 	}
 	if got := settle(t, pool, s); got != 0 {
@@ -82,7 +82,7 @@ func TestExternalTraceLoops(t *testing.T) {
 	if got := settle(t, pool, s); got != 1 {
 		t.Errorf("a trace that grew was settled %d times", got)
 	}
-	if got, _, err := s.ExternalTrace(ctx, account, trace1); err != nil || got.LoopRepeats != n+1 {
+	if got, _, err := s.ExternalTrace(ctx, account, trace1); err != nil || got.Loop.Repeats != n+1 {
 		t.Errorf("after one more call: %+v, %v", got, err)
 	}
 }

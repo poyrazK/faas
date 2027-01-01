@@ -44,6 +44,7 @@ type fakeStore struct {
 	traces  []agentstore.ExternalTrace
 	err     error
 	hold    chan struct{}
+	scoreFakes
 }
 
 func (f *fakeStore) ExternalTraceAccount(context.Context, string) (agentstore.ExternalTraceAccount, error) {
@@ -71,7 +72,10 @@ func (f *fakeStore) ExternalSpanContent(context.Context, string, string, string)
 	return agentstore.ExternalSpanContent{Input: "in", RecordedAt: time.Now()}, f.err
 }
 func (f *fakeStore) DeleteExternalTrace(context.Context, string, string) error { return f.err }
-func (f *fakeStore) ExternalTraceStats(context.Context, string, time.Time) ([]api.AgentTraceStats, error) {
+func (f *fakeStore) ExternalDailyStats(context.Context, string, string, time.Time) ([]api.AgentDayStats, error) {
+	return []api.AgentDayStats{{Day: "2026-12-27", Runs: 3}}, f.err
+}
+func (f *fakeStore) ExternalTraceStats(context.Context, string, string, time.Time) ([]api.AgentTraceStats, error) {
 	return []api.AgentTraceStats{{Agent: "a"}}, f.err
 }
 
@@ -267,6 +271,9 @@ func TestReading(t *testing.T) {
 		"delete":          {(*agenttraces.Handler).Delete, get("/", "trace", traceID), false, nil, 204, ""},
 		"delete, missing": {(*agenttraces.Handler).Delete, get("/", "trace", traceID), false, missing, 404, ""},
 		"stats":           {(*agenttraces.Handler).Stats, get("/?days=30"), false, nil, 200, `"since":"2026-11-28`},
+		"stats, agent":    {(*agenttraces.Handler).Stats, get("/?agent=a"), false, nil, 200, `"daily":[{"day":"2026-12-27"`},
+		"bad search":      {(*agenttraces.Handler).List, get("/?q=ab"), false, nil, 400, "3 to 200"},
+		"slow search":     {(*agenttraces.Handler).List, get("/?q=abc"), false, agentstore.ErrSearchTooSlow, 422, "since and until"},
 		"bad days":        {(*agenttraces.Handler).Stats, get("/?days=91"), false, nil, 400, ""},
 		"settings":        {(*agenttraces.Handler).GetSettings, get("/"), false, nil, 200, `"resets_at":"2027-01-01`},
 		"off: list":       {(*agenttraces.Handler).List, get("/"), true, nil, 404, ""},

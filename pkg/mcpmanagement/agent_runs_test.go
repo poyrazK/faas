@@ -107,3 +107,43 @@ func TestAgentTraceAndScoreTools(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261222121500 — runs and traces are searched, shown by day and
+// compared with people's scores.
+func TestAgentInsightTools(t *testing.T) {
+	const trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+	var seen []string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/v1/agent") {
+			http.NotFound(w, r)
+			return
+		}
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"name":"solved"}`))
+	}))
+	t.Cleanup(backend.Close)
+	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true}, "2026-07-28")
+	search := map[string]any{"tool": "web_fetch", "min_cost_usd": 0.5, "min_seconds": 90, "since": "2026-12-31T08:00:00Z", "looped": true, "text": "no access", "score_below": 0.5}
+	const query = "looped=true&min_cost_millicents=50000&min_duration_ms=90000&q=no+access&score_below=0.5&since=2026-12-31T08%3A00%3A00Z&tool=web_fetch"
+	callTool(t, ctx, cs, listAgentTracesTool, search, false)
+	search["version"] = 3
+	callTool(t, ctx, cs, listAgentRunsTool, search, false)
+	callTool(t, ctx, cs, getAgentStatsTool, map[string]any{"agent": "triage", "daily": true}, false)
+	callTool(t, ctx, cs, listAgentTracesTool, map[string]any{"stats": true, "agent": "Support Bot"}, false)
+	callTool(t, ctx, cs, suggestTestsTool, map[string]any{"agent": "triage", "days": 30}, false)
+	callTool(t, ctx, cs, getAgentScoringTool, map[string]any{"agent": "triage"}, false)
+	callTool(t, ctx, cs, getAgentScoringTool, map[string]any{}, false)
+	callTool(t, ctx, cs, scoreAgentRunTool, map[string]any{"run": trace, "value": 1, "name": "solved"}, false)
+	want := []string{"GET /v1/agent-traces?" + query, "GET /v1/agent-runs?" + query + "&version=3", "GET /v1/agents/triage/stats?daily=true", "GET /v1/agent-trace-stats?agent=Support+Bot",
+		"GET /v1/agents/triage/test-suggestions?days=30", "GET /v1/agents/triage/scoring", "GET /v1/agent-trace-scoring", "PUT /v1/agent-traces/" + trace + "/scores/solved"}
+	if strings.Join(seen, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests = %q, want %q", seen, want)
+	}
+	for tool, args := range map[string]map[string]any{listAgentRunsTool: {"since": "yesterday"}, listAgentTracesTool: {"min_cost_usd": -1}, suggestTestsTool: {"agent": "triage", "days": 91}, getAgentScoringTool: {"agent": "../x"}} {
+		callTool(t, ctx, cs, tool, args, true)
+	}
+	if len(seen) != len(want) {
+		t.Errorf("a refused call sent a request: %q", seen[len(want):])
+	}
+}

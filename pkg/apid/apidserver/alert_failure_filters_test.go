@@ -78,6 +78,17 @@ func (f failureFilterLookups) AgentRunScoreAverage(context.Context, string, stri
 	return state.AgentRunScores{}, errors.ErrUnsupported
 }
 
+func (f failureFilterLookups) AgentTraceAlertAllowed(_ context.Context, appID string) (bool, error) {
+	if appID == "app-broken" {
+		return false, errors.New("db down")
+	}
+	return appID != "app-of-org", nil
+}
+
+func (f failureFilterLookups) ObserveAgentTraces(context.Context, state.AlertMetric, state.AgentTraceWindow) (state.AgentTraceObservation, error) {
+	return state.AgentTraceObservation{}, errors.ErrUnsupported
+}
+
 func (f failureFilterLookups) ListAgentSchedules(context.Context, state.AgentScheduleFilter) ([]state.AgentSchedule, error) {
 	return nil, errors.ErrUnsupported
 }
@@ -152,6 +163,24 @@ func TestValidateAlertFailureFilter(t *testing.T) {
 		{"failures of an agent no app declares", agentRule(state.AlertMetricAgentRunFailures, "from-api"), 0, false},
 		{"missed runs of the app's agent", agentRule(state.AlertMetricAgentMissedRuns, "triage"), 0, false},
 		{"missed runs of an agent no app declares", agentRule(state.AlertMetricAgentMissedRuns, "from-api"), 400, false},
+		{"outside agents", agentRule(state.AlertMetricAgentTraceFailures, ""), 0, false},
+		{"an outside agent nobody saw yet", agentRule(state.AlertMetricAgentTraceCost, "Support Bot"), 0, false},
+		{"an outside agent's name on two lines", agentRule(state.AlertMetricAgentTraceCost, "a\nb"), 400, false},
+		{"one score of an outside agent", func() state.AlertRule {
+			r := agentRule(state.AlertMetricAgentTraceScore, "Support Bot")()
+			r.AgentScoreName = "solved"
+			return r
+		}, 0, false},
+		{"outside agents on a shared app", func() state.AlertRule {
+			r := agentRule(state.AlertMetricAgentTraceLoops, "")()
+			r.AppID = "app-of-org"
+			return r
+		}, 400, false},
+		{"outside agents, lookup fails", func() state.AlertRule {
+			r := agentRule(state.AlertMetricAgentTraceLoops, "")()
+			r.AppID = "app-broken"
+			return r
+		}, 503, false},
 		{"unknown agent", agentRule(state.AlertMetricAgentRunFailures, "nope"), 400, false},
 		{"agent lookup fails", agentRule(state.AlertMetricAgentRunFailures, "broken"), 503, false},
 		{"not an agent name", agentRule(state.AlertMetricAgentRunFailures, "Triage Bot"), 400, true},
