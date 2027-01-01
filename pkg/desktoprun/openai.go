@@ -437,7 +437,7 @@ func OpenAIRequest(in Input) ([]byte, error) {
 				input = append(input, it)
 			}
 		}
-		input = append(input, userText("Your answer does not match the schema ("+in.Retry.Problem+"). Answer again with only the JSON value."))
+		input = append(input, userText("Your answer does not match the schema ("+in.Retry.Problem+"). "+retryPrompt))
 	}
 	body := map[string]any{
 		"model":             in.Model,

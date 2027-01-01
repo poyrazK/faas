@@ -32,11 +32,26 @@ type FunnelReleaseMonitorClaim struct {
 	LeaseUntil time.Time
 }
 
+// FunnelReleaseMonitorCheck is the outcome for one release activation or, from
+// ADR-20261225220000 amendment 1 on, one ordinary deploy.
 type FunnelReleaseMonitorCheck struct {
+	// ActivationID is the activation's ID, or the deployment traffic change's.
 	ActivationID string
 	At           time.Time
 	Review       *api.AnalyticsReleaseReview
 	Notify       bool
+	// Overlap is set for a deploy. It then alerts only when no earlier alert
+	// of the same monitor settings covers the same time, and its review is
+	// saved only when it alerts.
+	Overlap *FunnelReleaseMonitorOverlap
+}
+
+// FunnelReleaseMonitorOverlap is a deploy's place in time: what its
+// comparison observed, From to Until, and when it took all traffic. An
+// earlier alert covers it when that change took over within the observed time
+// and was itself still observed when this deploy took over.
+type FunnelReleaseMonitorOverlap struct {
+	From, ChangedAt, Until time.Time
 }
 
 type FunnelReleaseMonitorNotification struct {
@@ -55,6 +70,10 @@ type FunnelReleaseMonitorStore interface {
 	DeleteFunnelReleaseMonitor(ctx context.Context, environmentID string) error
 	ClaimFunnelReleaseMonitors(ctx context.Context, now, leaseUntil time.Time, limit int) ([]FunnelReleaseMonitorClaim, error)
 	NextFunnelReleaseMonitorActivation(ctx context.Context, claim FunnelReleaseMonitorClaim) (api.ProjectReleaseActivation, error)
+	// NextFunnelReleaseMonitorDeployment returns the oldest unchecked deploy
+	// of any app in the project's environment since the monitor started and
+	// not before since.
+	NextFunnelReleaseMonitorDeployment(ctx context.Context, claim FunnelReleaseMonitorClaim, since time.Time) (api.DeploymentTrafficChange, error)
 	DeferFunnelReleaseMonitor(ctx context.Context, claim FunnelReleaseMonitorClaim, next time.Time) error
 	CompleteFunnelReleaseMonitorCheck(ctx context.Context, claim FunnelReleaseMonitorClaim, check FunnelReleaseMonitorCheck) (bool, error)
 	ClaimFunnelReleaseMonitorNotification(ctx context.Context, now time.Time) (FunnelReleaseMonitorNotification, error)
@@ -62,6 +81,9 @@ type FunnelReleaseMonitorStore interface {
 	// that made no provider call to the queue until retryAt. attempted counts
 	// the claim against the notification's attempts.
 	RetryFunnelReleaseMonitorNotification(ctx context.Context, notice FunnelReleaseMonitorNotification, retryAt time.Time, attempted bool) error
+	// DropFunnelReleaseMonitorNotification records that a claimed
+	// notification reached nobody, so it does not keep later deploys quiet.
+	DropFunnelReleaseMonitorNotification(ctx context.Context, notice FunnelReleaseMonitorNotification) error
 }
 
 func (s *PgStore) GetFunnelReleaseMonitor(ctx context.Context, environmentID string) (FunnelReleaseMonitor, error) {
@@ -155,6 +177,41 @@ ORDER BY e.recorded_at, e.activation_id LIMIT 1`, uuidToPgtype(claim.Report.Envi
 	return activation, mapErr(err)
 }
 
+func (s *PgStore) NextFunnelReleaseMonitorDeployment(ctx context.Context, claim FunnelReleaseMonitorClaim, since time.Time) (api.DeploymentTrafficChange, error) {
+	report := claim.Report
+	if since.Before(claim.StartedAt) {
+		since = claim.StartedAt
+	}
+	var id string
+	// The same definition of a deploy as ListDeploymentTrafficChanges.
+	err := s.pool.QueryRow(ctx, `
+SELECT c.id::text
+FROM project_environments e
+JOIN apps a ON a.project_id = e.project_id AND a.account_id = e.account_id
+JOIN deployment_full_traffic_intervals c ON c.app_id = a.id AND c.scope = e.slug
+JOIN LATERAL (
+    SELECT b.deployment_id FROM deployment_full_traffic_intervals b
+    WHERE b.app_id = c.app_id AND b.scope = c.scope AND b.started_at < c.started_at
+    ORDER BY b.started_at DESC, b.id DESC LIMIT 1
+) previous ON previous.deployment_id <> c.deployment_id
+WHERE e.id = $1::uuid AND c.started_at >= e.created_at AND c.started_at >= $2
+  AND NOT EXISTS (SELECT 1 FROM funnel_release_monitor_checks k
+                  WHERE k.environment_id = e.id AND k.activation_id = c.id)
+ORDER BY c.started_at, c.id LIMIT 1`, uuidToPgtype(report.EnvironmentID), since).Scan(&id)
+	if err != nil {
+		return api.DeploymentTrafficChange{}, mapErr(err)
+	}
+	changes, err := s.ListDeploymentTrafficChanges(ctx, report.AccountID, report.ProjectID, report.EnvironmentSlug,
+		DeploymentTrafficChangeFilter{ID: id, Limit: 1})
+	if err != nil {
+		return api.DeploymentTrafficChange{}, err
+	}
+	if len(changes) == 0 {
+		return api.DeploymentTrafficChange{}, ErrNotFound
+	}
+	return changes[0], nil
+}
+
 func (s *PgStore) DeferFunnelReleaseMonitor(ctx context.Context, claim FunnelReleaseMonitorClaim, next time.Time) error {
 	_, err := s.pool.Exec(ctx, `
 UPDATE funnel_release_monitors SET next_check_at = $4, lease_until = NULL
@@ -183,17 +240,42 @@ FOR UPDATE OF m FOR SHARE OF si`, env, uuidToPgtype(claim.Revision), claim.Lease
 	if err != nil {
 		return false, err
 	}
+	notify := check.Notify
+	if o := check.Overlap; o != nil && notify {
+		// The monitor row is locked, so no other check can alert meanwhile.
+		if err := tx.QueryRow(ctx, `
+SELECT NOT EXISTS (
+    SELECT 1 FROM funnel_release_monitor_checks c
+    JOIN funnel_release_comparison_reviews r ON r.id = c.review_id
+    CROSS JOIN LATERAL (SELECT
+        COALESCE(r.snapshot #>> '{deployment_comparison,change,started_at}',
+                 r.snapshot #>> '{release_comparison,activation,recorded_at}')::timestamptz AS changed_at,
+        COALESCE(r.snapshot #>> '{deployment_comparison,observation_until}',
+                 r.snapshot #>> '{release_comparison,observation_until}')::timestamptz AS observed_until) a
+    WHERE c.environment_id = $1::uuid AND c.monitor_revision = $2::uuid AND c.notify
+      AND a.changed_at >= $3 AND a.changed_at < $5 AND a.observed_until > $4)`,
+			env, uuidToPgtype(claim.Revision), o.From, o.ChangedAt, o.Until).Scan(&notify); err != nil {
+			return false, err
+		}
+	}
 	var reviewID string
-	if review := check.Review; review != nil {
+	if review := check.Review; review != nil && (notify || check.Overlap == nil) {
 		reviewID = review.ID
 		snapshot, err := json.Marshal(review)
 		if err != nil {
 			return false, err
 		}
-		err = sqlc.New().InsertFunnelReleaseComparisonReview(ctx, tx, sqlc.InsertFunnelReleaseComparisonReviewParams{
-			ID: uuidToPgtype(review.ID), EnvironmentID: env, ReleaseID: uuidToPgtype(review.ReleaseID),
-			ReportName: review.ReportName, CreatedAt: pgTimestamptzUTC(review.CreatedAt), Snapshot: snapshot,
-		})
+		if review.Kind == api.AnalyticsReviewFunnelDeploymentComparison {
+			err = sqlc.New().InsertFunnelDeploymentComparisonReview(ctx, tx, sqlc.InsertFunnelDeploymentComparisonReviewParams{
+				ID: uuidToPgtype(review.ID), EnvironmentID: env, ChangeID: uuidToPgtype(review.ChangeID),
+				ReportName: review.ReportName, CreatedAt: pgTimestamptzUTC(review.CreatedAt), Snapshot: snapshot,
+			})
+		} else {
+			err = sqlc.New().InsertFunnelReleaseComparisonReview(ctx, tx, sqlc.InsertFunnelReleaseComparisonReviewParams{
+				ID: uuidToPgtype(review.ID), EnvironmentID: env, ReleaseID: uuidToPgtype(review.ReleaseID),
+				ReportName: review.ReportName, CreatedAt: pgTimestamptzUTC(review.CreatedAt), Snapshot: snapshot,
+			})
+		}
 		if err != nil {
 			return false, err
 		}
@@ -202,7 +284,7 @@ FOR UPDATE OF m FOR SHARE OF si`, env, uuidToPgtype(claim.Revision), claim.Lease
 INSERT INTO funnel_release_monitor_checks
   (environment_id, activation_id, monitor_revision, checked_at, review_id, notify)
 VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, $6)`,
-		env, uuidToPgtype(check.ActivationID), uuidToPgtype(claim.Revision), check.At, uuidToPgtype(reviewID), check.Notify)
+		env, uuidToPgtype(check.ActivationID), uuidToPgtype(claim.Revision), check.At, uuidToPgtype(reviewID), notify)
 	if err != nil {
 		return false, err
 	}
@@ -254,5 +336,13 @@ UPDATE funnel_release_monitor_checks
 SET dispatch_started_at = NULL, dispatch_retry_at = $3, dispatch_attempts = dispatch_attempts + $4
 WHERE environment_id = $1::uuid AND activation_id = $2::uuid AND dispatch_started_at IS NOT NULL`,
 		uuidToPgtype(notice.EnvironmentID), uuidToPgtype(notice.ActivationID), retryAt.UTC(), attempts)
+	return err
+}
+
+func (s *PgStore) DropFunnelReleaseMonitorNotification(ctx context.Context, notice FunnelReleaseMonitorNotification) error {
+	_, err := s.pool.Exec(ctx, `
+UPDATE funnel_release_monitor_checks SET notify = false
+WHERE environment_id = $1::uuid AND activation_id = $2::uuid AND dispatch_started_at IS NOT NULL`,
+		uuidToPgtype(notice.EnvironmentID), uuidToPgtype(notice.ActivationID))
 	return err
 }

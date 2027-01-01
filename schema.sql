@@ -32376,6 +32376,7 @@ BEGIN
         'run_id', NEW.id,
         'state', NEW.state,
         'error_code', NEW.error_code,
+        'goal_reached', NEW.goal_reached,
         'steps', NEW.steps,
         'result_url', '/v1/sandboxes/' || NEW.session_id::text || '/runs/' || NEW.id::text,
         'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.session_id)));
@@ -41374,6 +41375,76 @@ CREATE TABLE public.agent_context_semantic_search (
 
 
 --
+-- Name: agent_context_suggestion_fixes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_suggestion_fixes (
+    suggestion_id uuid NOT NULL,
+    n integer NOT NULL,
+    proposal_id uuid NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    run_keys text[] DEFAULT '{}'::text[] NOT NULL,
+    topics text[] DEFAULT '{}'::text[] NOT NULL,
+    evaluation_id uuid,
+    test_state text DEFAULT 'waiting'::text NOT NULL,
+    test_error text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_context_suggestion_fixes_n_check CHECK ((n >= 1)),
+    CONSTRAINT agent_context_suggestion_fixes_reason_check CHECK ((octet_length(reason) <= 1024)),
+    CONSTRAINT agent_context_suggestion_fixes_test_error_check CHECK ((octet_length(test_error) <= 64)),
+    CONSTRAINT agent_context_suggestion_fixes_test_state_check CHECK ((test_state = ANY (ARRAY['waiting'::text, 'started'::text, 'skipped'::text])))
+);
+
+
+--
+-- Name: TABLE agent_context_suggestion_fixes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_suggestion_fixes IS 'ADR-20261218233807 amendment 15: the proposals a request led to, the runs and need topics each is about, and its test; apid only.';
+
+
+--
+-- Name: agent_context_suggestions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_suggestions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    base_version integer NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    fixes_max integer NOT NULL,
+    test_samples integer NOT NULL,
+    failures integer NOT NULL,
+    questions integer NOT NULL,
+    evidence jsonb NOT NULL,
+    drafts jsonb DEFAULT '[]'::jsonb NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    claimed_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_context_suggestions_base_version_check CHECK ((base_version >= 1)),
+    CONSTRAINT agent_context_suggestions_drafts_check CHECK (((jsonb_typeof(drafts) = 'array'::text) AND (octet_length((drafts)::text) <= 131072))),
+    CONSTRAINT agent_context_suggestions_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT agent_context_suggestions_evidence_check CHECK ((octet_length((evidence)::text) <= 262144)),
+    CONSTRAINT agent_context_suggestions_failures_check CHECK ((failures >= 0)),
+    CONSTRAINT agent_context_suggestions_fixes_max_check CHECK (((fixes_max >= 1) AND (fixes_max <= 5))),
+    CONSTRAINT agent_context_suggestions_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 256))),
+    CONSTRAINT agent_context_suggestions_questions_check CHECK ((questions >= 0)),
+    CONSTRAINT agent_context_suggestions_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'answered'::text, 'done'::text, 'failed'::text]))),
+    CONSTRAINT agent_context_suggestions_test_samples_check CHECK (((test_samples >= 0) AND (test_samples <= 20)))
+);
+
+
+--
+-- Name: TABLE agent_context_suggestions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_suggestions IS 'ADR-20261218233807 amendment 15: requests for suggested fixes. evidence holds outcome notes and questions until the request ends; apid writes, outboundd stores drafts.';
+
+
+--
 -- Name: agent_context_suite_trials; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -44536,7 +44607,10 @@ CREATE TABLE public.agent_run_checkpoints (
     image_bytes bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    checkout_sha256 text,
+    checkout_bytes bigint,
     CONSTRAINT agent_run_checkpoints_attempt_check CHECK ((attempt > 0)),
+    CONSTRAINT agent_run_checkpoints_checkout_check CHECK ((((checkout_sha256 IS NULL) AND (checkout_bytes IS NULL)) OR ((checkout_sha256 IS NOT NULL) AND (checkout_bytes IS NOT NULL) AND (checkout_sha256 ~ '^[0-9a-f]{64}$'::text) AND (checkout_bytes > 0) AND (step = 0)))),
     CONSTRAINT agent_run_checkpoints_image_bytes_check CHECK ((image_bytes > 0)),
     CONSTRAINT agent_run_checkpoints_image_check CHECK ((((image_sha256 IS NULL) = (image_bytes IS NULL)) AND ((image_sha256 IS NULL) OR (image_key IS NOT NULL)))),
     CONSTRAINT agent_run_checkpoints_image_key_check CHECK (((char_length(image_key) >= 1) AND (char_length(image_key) <= 512))),
@@ -45215,7 +45289,14 @@ CREATE TABLE public.agent_run_workspaces (
     expires_at timestamp with time zone NOT NULL,
     conversation_id uuid,
     checkpoints_stopped text,
+    checkout_sha256 text,
+    checkout_bytes bigint,
+    image_key text,
+    image_sha256 text,
+    image_bytes bigint,
+    CONSTRAINT agent_run_workspaces_checkout_check CHECK ((((checkout_sha256 IS NULL) AND (checkout_bytes IS NULL)) OR ((checkout_sha256 IS NOT NULL) AND (checkout_bytes IS NOT NULL) AND (checkout_sha256 ~ '^[0-9a-f]{64}$'::text) AND (checkout_bytes > 0)))),
     CONSTRAINT agent_run_workspaces_checkpoints_stopped_check CHECK (((char_length(checkpoints_stopped) >= 1) AND (char_length(checkpoints_stopped) <= 64))),
+    CONSTRAINT agent_run_workspaces_image_check CHECK ((((image_key IS NULL) OR (((char_length(image_key) >= 1) AND (char_length(image_key) <= 512)) AND (checkout_sha256 IS NOT NULL))) AND ((image_sha256 IS NULL) = (image_bytes IS NULL)) AND ((image_sha256 IS NULL) OR ((image_key IS NOT NULL) AND (image_sha256 ~ '^[0-9a-f]{64}$'::text) AND (image_bytes > 0))))),
     CONSTRAINT agent_run_workspaces_kept_check CHECK (((status <> 'kept'::text) OR ((storage_key IS NOT NULL) AND (sha256 IS NOT NULL) AND (size_bytes IS NOT NULL)))),
     CONSTRAINT agent_run_workspaces_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 64))),
     CONSTRAINT agent_run_workspaces_refusal_check CHECK (((status = 'not_kept'::text) = (reason IS NOT NULL))),
@@ -83052,6 +83133,8 @@ CREATE TABLE public.sandbox_desktop_runs (
     files_error text,
     files_deleted_at timestamp with time zone,
     input_files jsonb,
+    goal_reached boolean,
+    goal_problem text,
     CONSTRAINT sandbox_desktop_runs_answer_check CHECK (((answer IS NULL) OR (octet_length(answer) <= 65536))),
     CONSTRAINT sandbox_desktop_runs_browser_check CHECK ((((view IS NULL) = (confirm IS NULL)) AND ((view IS NULL) OR (view = ANY (ARRAY['text'::text, 'screenshots'::text]))) AND ((confirm IS NULL) OR (confirm = ANY (ARRAY['ask'::text, 'never'::text]))))),
     CONSTRAINT sandbox_desktop_runs_cache_read_tokens_check CHECK ((cache_read_tokens >= 0)),
@@ -83064,6 +83147,7 @@ CREATE TABLE public.sandbox_desktop_runs (
     CONSTRAINT sandbox_desktop_runs_files_check CHECK ((((files_mode IS NULL) OR (files_mode = ANY (ARRAY['folder'::text, 'downloads'::text]))) AND ((ending IS NULL) OR ((files_mode IS NOT NULL) AND (jsonb_typeof(ending) = 'object'::text) AND ((ending ->> 'state'::text) = ANY (ARRAY['succeeded'::text, 'failed'::text])))) AND ((files IS NULL) OR ((jsonb_typeof(files) = 'array'::text) AND (octet_length((files)::text) <= 131072))) AND (files_left_out >= 0) AND ((files_error IS NULL) OR ((char_length(files_error) >= 1) AND (char_length(files_error) <= 1000))))),
     CONSTRAINT sandbox_desktop_runs_finished_check CHECK (((state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT sandbox_desktop_runs_goal_check CHECK (((char_length(goal) >= 1) AND (char_length(goal) <= 8000))),
+    CONSTRAINT sandbox_desktop_runs_goal_problem_check CHECK (((goal_problem IS NULL) OR ((goal_reached IS FALSE) AND ((octet_length(goal_problem) >= 1) AND (octet_length(goal_problem) <= 4000))))),
     CONSTRAINT sandbox_desktop_runs_help_check CHECK (((state = 'waiting_for_person'::text) <= ((help_reason IS NOT NULL) AND (help_asked_at IS NOT NULL)))),
     CONSTRAINT sandbox_desktop_runs_help_reason_v2_check CHECK (((help_reason IS NULL) OR (help_reason = ANY (ARRAY['sign_in'::text, 'verification_code'::text, 'captcha'::text, 'confirmation'::text, 'other'::text, 'payment'::text])))),
     CONSTRAINT sandbox_desktop_runs_idempotency_key_check CHECK (((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))),
@@ -89804,6 +89888,22 @@ ALTER TABLE ONLY public.agent_context_runs
 
 ALTER TABLE ONLY public.agent_context_semantic_search
     ADD CONSTRAINT agent_context_semantic_search_pkey PRIMARY KEY (package_id);
+
+
+--
+-- Name: agent_context_suggestion_fixes agent_context_suggestion_fixes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestion_fixes
+    ADD CONSTRAINT agent_context_suggestion_fixes_pkey PRIMARY KEY (suggestion_id, n);
+
+
+--
+-- Name: agent_context_suggestions agent_context_suggestions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestions
+    ADD CONSTRAINT agent_context_suggestions_pkey PRIMARY KEY (id);
 
 
 --
@@ -111041,6 +111141,48 @@ CREATE INDEX agent_context_semantic_search_account_idx ON public.agent_context_s
 --
 
 CREATE INDEX agent_context_semantic_search_integration_idx ON public.agent_context_semantic_search USING btree (integration_id);
+
+
+--
+-- Name: agent_context_suggestion_fixes_evaluation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suggestion_fixes_evaluation_idx ON public.agent_context_suggestion_fixes USING btree (evaluation_id);
+
+
+--
+-- Name: agent_context_suggestion_fixes_proposal_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_context_suggestion_fixes_proposal_idx ON public.agent_context_suggestion_fixes USING btree (proposal_id);
+
+
+--
+-- Name: agent_context_suggestion_fixes_waiting_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suggestion_fixes_waiting_idx ON public.agent_context_suggestion_fixes USING btree (suggestion_id) WHERE (test_state = 'waiting'::text);
+
+
+--
+-- Name: agent_context_suggestions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suggestions_account_idx ON public.agent_context_suggestions USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_context_suggestions_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suggestions_open_idx ON public.agent_context_suggestions USING btree (created_at) WHERE (state = ANY (ARRAY['pending'::text, 'answered'::text]));
+
+
+--
+-- Name: agent_context_suggestions_package_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_context_suggestions_package_open_idx ON public.agent_context_suggestions USING btree (package_id) WHERE (state = ANY (ARRAY['pending'::text, 'answered'::text]));
 
 
 --
@@ -138874,6 +139016,46 @@ ALTER TABLE ONLY public.agent_context_semantic_search
 
 ALTER TABLE ONLY public.agent_context_semantic_search
     ADD CONSTRAINT agent_context_semantic_search_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suggestion_fixes agent_context_suggestion_fixes_evaluation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestion_fixes
+    ADD CONSTRAINT agent_context_suggestion_fixes_evaluation_id_fkey FOREIGN KEY (evaluation_id) REFERENCES public.agent_context_evaluations(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_context_suggestion_fixes agent_context_suggestion_fixes_proposal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestion_fixes
+    ADD CONSTRAINT agent_context_suggestion_fixes_proposal_id_fkey FOREIGN KEY (proposal_id) REFERENCES public.agent_context_proposals(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suggestion_fixes agent_context_suggestion_fixes_suggestion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestion_fixes
+    ADD CONSTRAINT agent_context_suggestion_fixes_suggestion_id_fkey FOREIGN KEY (suggestion_id) REFERENCES public.agent_context_suggestions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suggestions agent_context_suggestions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestions
+    ADD CONSTRAINT agent_context_suggestions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suggestions agent_context_suggestions_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestions
+    ADD CONSTRAINT agent_context_suggestions_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
 
 
 --

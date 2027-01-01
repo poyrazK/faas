@@ -187,6 +187,17 @@ func (p *pooledNATSPoller) NackUntil(ctx context.Context, t sqlc.Trigger, ids []
 	return p.Nack(ctx, t, ids, triggerReasonBrokerError)
 }
 
+// keepLeases keeps a batch being delivered from being handed out again. The
+// wrapper used to hide it, so the server did so after 30 seconds.
+func (p *pooledNATSPoller) keepLeases(ctx context.Context, ids []string) func() {
+	if keeper, ok := p.triggerSource.(interface {
+		keepLeases(context.Context, []string) func()
+	}); ok {
+		return keeper.keepLeases(ctx, ids)
+	}
+	return func() {}
+}
+
 // BrokerStats forwards the consumer's pending counts.
 func (p *pooledNATSPoller) BrokerStats(ctx context.Context, t sqlc.Trigger) BrokerStats {
 	if stats, ok := p.triggerSource.(triggerStatsSource); ok {

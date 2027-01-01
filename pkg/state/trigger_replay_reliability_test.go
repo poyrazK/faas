@@ -85,6 +85,14 @@ func TestExternalTriggerReplayGuards(t *testing.T) {
 			if _, err = store.ReplayDeadLetterEvent(t.Context(), account.ID, app.ID, entries[0].ID); !errors.Is(err, state.ErrDeadLetterNotReplayable) {
 				t.Fatalf("unified replay omitted payload=%v", err)
 			}
+			// Nor one whose broker dropped it before it was stored.
+			missing, err := store.InsertTriggerRecord(t.Context(), trigger.ID.String(), "orders/0/4", []byte(`{}`), nil, []byte(`{"payload_missing":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.RetryTriggerRecordByOperator(t.Context(), app.ID, trigger.ID.String(), missing); !errors.Is(err, state.ErrDeadLetterNotReplayable) {
+				t.Fatalf("retry missing payload=%v", err)
+			}
 			valid, generation := seedReplayReliabilityRecord(t, store, trigger, "orders/0/3", false)
 			if err = store.(state.TriggerClaimFinisher).RouteClaimedTriggerDeadLetter(t.Context(), valid, generation, trigger.ID.String(), "max_attempts", []byte(`{}`)); err != nil {
 				t.Fatal(err)

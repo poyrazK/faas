@@ -6473,6 +6473,9 @@ const (
 	// WakeFailoverReasonNodeSetup: vmmd failed to acquire a jail lease or
 	// set up the network before the VM started (wake_stage=pre_start).
 	WakeFailoverReasonNodeSetup = "node_setup"
+	// WakeFailoverReasonVolumeDisk: the node has no disk for the volumes the
+	// app reads (ADR-20270101200000). The node is healthy for other apps.
+	WakeFailoverReasonVolumeDisk = "volume_disk"
 	// WakeFailoverReasonVMMDUnreachable: the boot request never reached the
 	// node's vmmd (ADR-20261029085904).
 	WakeFailoverReasonVMMDUnreachable = "vmmd_unreachable"
@@ -6487,7 +6490,7 @@ const (
 // WakeFailoverReasons and WakeFailoverOutcomes are pre-instantiated so the
 // counter reads zero, not absent, on a fleet that has never failed over.
 var (
-	WakeFailoverReasons  = []string{WakeFailoverReasonBaseGeneration, WakeFailoverReasonScanSidecarMissing, WakeFailoverReasonNodeSetup, WakeFailoverReasonVMMDUnreachable}
+	WakeFailoverReasons  = []string{WakeFailoverReasonBaseGeneration, WakeFailoverReasonScanSidecarMissing, WakeFailoverReasonNodeSetup, WakeFailoverReasonVolumeDisk, WakeFailoverReasonVMMDUnreachable}
 	WakeFailoverOutcomes = []string{WakeFailoverOutcomeSucceeded, WakeFailoverOutcomeRefusedAgain, WakeFailoverOutcomeNoAlternate, WakeFailoverOutcomeOutOfTime, WakeFailoverOutcomeFailed}
 )
 

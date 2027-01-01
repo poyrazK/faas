@@ -65,7 +65,7 @@ func savedFunnelForComparison(ctx context.Context, w http.ResponseWriter, store 
 
 func (s *server) getSavedFunnelReleaseComparison(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	scope, ok := s.savedFunnelRelease(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, scope.acct) {
+	if !ok || !s.advancedAnalyticsAllows(w, scope.acct) {
 		return
 	}
 	if property := r.URL.Query().Get("segment_property"); property != "" {

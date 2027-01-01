@@ -68,13 +68,14 @@ func messagesResponse(content string, stop string) string {
 func TestSandboxDesktopRunWorker(t *testing.T) {
 	answers := []string{
 		messagesResponse(`[{"type":"thinking","thinking":"","signature":"s1"},{"type":"tool_use","id":"t1","name":"screenshot","toolset_name":"computer","input":{}}]`, "tool_use"),
-		messagesResponse(`[{"type":"text","text":"Exported 42 rows to leads.csv."}]`, "end_turn"),
-		messagesResponse(`[{"type":"text","text":"42 rows"}]`, "end_turn"),
+		messagesResponse(`[{"type":"text","text":"GOAL: not reached - 3 leads have no email\nExported 42 rows to leads.csv."}]`, "end_turn"),
+		messagesResponse(`[{"type":"text","text":"GOAL: reached\n42 rows"}]`, "end_turn"),
 		messagesResponse(`[{"type":"text","text":"{\"rows\": 42}"}]`, "end_turn"),
 		messagesResponse(`[]`, "refusal"),
 		`{"id":"resp_1","object":"response","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"e1"},` +
 			`{"type":"computer_call","id":"cu_1","call_id":"call_1","actions":[{"type":"click","button":"left","x":10,"y":20}],"pending_safety_checks":[],"status":"completed"}],` +
 			`"usage":{"input_tokens":900,"output_tokens":30,"input_tokens_details":{"cached_tokens":100}}}`,
+		messagesResponse(`[{"type":"text","text":"GOAL: not reached"}]`, "end_turn"),
 	}
 	var mu sync.Mutex
 	var bodies []string
@@ -134,12 +135,13 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 			job("limit", "claude", nil, 3),
 			job("openai", "gpt", nil, 0),
 			job("foreign", "foreign", nil, 0),
+			job("no reason", "claude", nil, 1),
 		}}
 	// ADR-20261215080439 amendment 8: only a run that keeps files is told so.
 	store.jobs[0].FilesMode = api.SandboxDesktopRunFilesDownloads
 	store.jobs[1].InputFiles = []string{"orders.csv"} // amendment 9
 	worker := &SandboxDesktopRunWorker{Store: store, Handler: handler}
-	for range 7 {
+	for range 8 {
 		if processed, err := worker.ProcessOne(context.Background()); !processed || err != nil {
 			t.Fatalf("ProcessOne = %v, %v", processed, err)
 		}
@@ -150,7 +152,7 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 		turn.AIRequestID == "" {
 		t.Fatalf("acts turn = %+v, %v", turn, ok)
 	}
-	if len(bodies) != 6 {
+	if len(bodies) != 7 {
 		t.Fatalf("provider calls = %d", len(bodies))
 	}
 	for i, b := range bodies {
@@ -179,17 +181,22 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 	if !strings.Contains(first, "/workspace/outputs") || strings.Contains(bodies[1], "/workspace/outputs") {
 		t.Fatalf("the output folder is in the wrong requests: %s\n%s", first, bodies[1])
 	}
-	if o := store.outcomes["answers"]; o.Answer == nil || *o.Answer != "Exported 42 rows to leads.csv." || o.ErrorCode != "" {
+	if o := store.outcomes["answers"]; o.Answer == nil || *o.Answer != "Exported 42 rows to leads.csv." || o.ErrorCode != "" ||
+		o.GoalReached == nil || *o.GoalReached || o.GoalProblem != "3 leads have no email" {
 		t.Fatalf("answers = %+v", o)
 	}
 	if !strings.Contains(bodies[1], `"toolset_name":"computer"`) || !strings.Contains(bodies[1], `"data":"AAAA"`) {
 		t.Fatalf("the step's screenshot did not go back: %s", bodies[1])
 	}
-	if o := store.outcomes["schema"]; string(o.Data) != `{"rows":42}` || o.Usage.Calls != 2 || o.Answer != nil {
+	if o := store.outcomes["schema"]; string(o.Data) != `{"rows":42}` || o.Usage.Calls != 2 || o.Answer != nil ||
+		o.GoalReached == nil || !*o.GoalReached { // The second answer has no line: the first one's stays.
 		t.Fatalf("schema = %+v", o)
 	}
 	if !strings.Contains(bodies[3], "does not match the schema") {
 		t.Fatalf("retry request = %s", bodies[3])
+	}
+	if o := store.outcomes["no reason"]; o.Answer == nil || *o.Answer == "" || o.ErrorCode != "" || o.GoalReached == nil || *o.GoalReached {
+		t.Fatalf("a missed goal without a reason = %+v", o)
 	}
 	if o := store.outcomes["refused"]; o.ErrorCode != api.CodeSandboxDesktopRunRefused {
 		t.Fatalf("refused = %+v", o)
@@ -204,7 +211,7 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 	if o := store.outcomes["foreign"]; o.ErrorCode != api.CodeSandboxDesktopRunIntegration || o.Usage.Calls != 0 {
 		t.Fatalf("foreign = %+v", o)
 	}
-	if row, ok := backend.AIUsageRollup("claude", AIUsageCallerSandboxDesktopRun, "claude-sonnet-5-5"); !ok || row.Requests != 5 {
+	if row, ok := backend.AIUsageRollup("claude", AIUsageCallerSandboxDesktopRun, "claude-sonnet-5-5"); !ok || row.Requests != 6 {
 		t.Fatalf("sandbox_desktop_run rollup = %+v, %v", row, ok)
 	}
 }
