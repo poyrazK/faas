@@ -3767,9 +3767,13 @@ ON CONFLICT ON CONSTRAINT sandbox_private_calls_group_key DO UPDATE
        bytes_up = sandbox_private_calls.bytes_up + EXCLUDED.bytes_up,
        bytes_down = sandbox_private_calls.bytes_down + EXCLUDED.bytes_down;
 
--- name: CountSandboxPrivateRefusals :many
-SELECT sandbox_id::text AS sandbox_id, count(*)::integer AS kept FROM sandbox_private_refusals
- WHERE sandbox_id = ANY (sqlc.arg(sandbox_ids)::text[]::uuid[]) GROUP BY sandbox_id;
+-- name: TrimSandboxPrivateRefusals :many
+-- Deletes all but each session's newest refusals and returns the deleted ones.
+DELETE FROM sandbox_private_refusals d
+ USING (SELECT id, row_number() OVER (PARTITION BY sandbox_id ORDER BY id DESC) AS place FROM sandbox_private_refusals
+         WHERE sandbox_id = ANY (sqlc.arg(sandbox_ids)::text[]::uuid[])) o
+ WHERE d.id = o.id AND o.place > sqlc.arg(kept)::integer
+RETURNING d.sandbox_id::text AS sandbox_id, d.refused_at, d.direction, d.kind, d.peer_id, d.peer, d.environment, d.attempts;
 
 -- name: AddSandboxPrivateRefusals :execrows
 INSERT INTO sandbox_private_refusals (sandbox_id, refused_at, direction, kind, peer_id, peer, environment, port, reason, attempts, expires_at)
@@ -3807,15 +3811,16 @@ SELECT c.id, c.sandbox_id::text AS sandbox_id, c.minute, c.direction, c.kind, c.
 
 -- name: ListSandboxPrivateRefusals :many
 -- A page of a session's refused private calls for its account, newest first.
-SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, r.environment, r.port, r.reason, r.attempts
+SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, coalesce(m.name, '')::text AS member, r.environment, r.port, r.reason, r.attempts
   FROM sandbox_private_refusals r JOIN sandbox_sessions s ON s.id = r.sandbox_id
+  LEFT JOIN sandbox_private_members m ON r.kind = 'sandbox' AND r.peer = '' AND m.sandbox_id::text = r.peer_id AND m.account_id = s.account_id
  WHERE r.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND r.expires_at > now()
    AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)
  ORDER BY r.id DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ListAppSandboxRefusals :many
 -- A page of the refused private calls between an app and sandbox sessions.
-SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, r.environment, r.port, r.reason, r.attempts
+SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, ''::text AS member, r.environment, r.port, r.reason, r.attempts
   FROM sandbox_private_refusals r
  WHERE r.kind = 'app' AND r.peer_id=sqlc.arg(app_id)::text AND r.expires_at > now()
    AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)

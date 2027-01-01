@@ -34,7 +34,7 @@ func TestSandboxPrivateCalls(t *testing.T) {
 	bad, gone := toApp, toApp
 	bad.Kind, gone.SandboxID = "host", "12345678-9999-9999-9999-999999999999"
 	record(agents.SandboxPrivateCallReport{Groups: []agents.SandboxPrivateCallGroup{group(toApp, 0, 1), group(toApp, 0, 2), group(toApp, time.Minute, 5),
-		group(intoDB, 0, 1), group(bad, 0, 1), group(gone, 0, 1), group(toApp, 48*time.Hour, 1), group(toApp, 0, -4)}})
+		group(intoDB, 0, 1), group(bad, 0, 1), group(gone, 0, 1), group(toApp, 100*24*time.Hour, 1), group(toApp, 0, -4)}})
 	record(agents.SandboxPrivateCallReport{Groups: []agents.SandboxPrivateCallGroup{group(toApp, 0, 4)}})
 
 	// One row at a time pages through all of it.
@@ -72,7 +72,11 @@ func TestSandboxPrivateCalls(t *testing.T) {
 		refusals = append(refusals, agents.SandboxPrivateRefusal{At: now, SandboxPrivateParty: p, Reason: "not_running", Attempts: 1})
 	}
 	record(agents.SandboxPrivateCallReport{Refusals: refusals})
-	record(agents.SandboxPrivateCallReport{Refusals: []agents.SandboxPrivateRefusal{{At: now, SandboxPrivateParty: intoDB, Reason: "not_running", Attempts: 6}}})
+	record(agents.SandboxPrivateCallReport{Refusals: []agents.SandboxPrivateRefusal{{At: now, SandboxPrivateParty: intoDB, Reason: "port", Attempts: 1}}})
+	newest, err := s.SandboxPrivateRefusals(ctx, account, db.ID, 0, 1)
+	if err != nil || len(newest) != 1 || newest[0].Reason != "port" || newest[0].Peer != "web" {
+		t.Fatalf("newest refusal %+v, %v", newest, err)
+	}
 	if rows, err := s.SandboxPrivateRefusals(ctx, account, web.ID, 0, 10); err != nil || len(rows) != 1 || rows[0].Attempts != 3 || rows[0].Reason != "app_refuses" {
 		t.Fatalf("refusals of the caller: %+v, %v", rows, err)
 	}
@@ -90,10 +94,13 @@ func TestSandboxPrivateCalls(t *testing.T) {
 	for _, g := range rows {
 		if g.Result == "refused" {
 			counted += g.Calls
+			if g.PeerID != web.ID || g.Port != 0 {
+				t.Errorf("counted refusals %+v", g)
+			}
 		}
 	}
-	if counted != 6 {
-		t.Fatalf("%d refusals past the cap were counted, want 6", counted)
+	if counted != 1 {
+		t.Fatalf("%d refusals past the cap were counted, want 1", counted)
 	}
 
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_private_calls SET expires_at=now()`); err != nil {

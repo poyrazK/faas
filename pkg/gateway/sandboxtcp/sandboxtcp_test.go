@@ -339,6 +339,52 @@ func TestSpliceLimits(t *testing.T) {
 	}
 }
 
+// brokenConn is a guest whose reads fail with err, after data.
+type brokenConn struct {
+	net.Conn
+	data string
+	err  error
+}
+
+func (c *brokenConn) Read(b []byte) (int, error) {
+	if c.data != "" {
+		n := copy(b, c.data)
+		c.data = c.data[n:]
+		return n, nil
+	}
+	return 0, c.err
+}
+
+// adr: 20270101075000 — a connection that never reached the guest's port says
+// so, and one that the client broke does not.
+func TestSpliceTellsWhatWasNotReached(t *testing.T) {
+	for name, tc := range map[string]struct {
+		data      string
+		err, want error
+	}{
+		"no VM":              {"", sandboxstream.ErrNoSession, sandboxstream.ErrNoSession},
+		"guest failed":       {"", sandboxstream.ErrGuest, sandboxtcp.ErrGuestUnreached},
+		"node lost":          {"", io.ErrUnexpectedEOF, sandboxtcp.ErrGuestUnreached},
+		"failed after bytes": {"hi", io.ErrUnexpectedEOF, nil},
+	} {
+		client, clientPeer := net.Pipe()
+		guest, guestPeer := net.Pipe()
+		go func() { _, _ = io.Copy(io.Discard, clientPeer) }()
+		if err := sandboxtcp.Splice(t.Context(), client, &brokenConn{Conn: guest, data: tc.data, err: tc.err}, sandboxtcp.Limits{}); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+		_, _ = clientPeer.Close(), guestPeer.Close()
+	}
+	for range 50 {
+		client, clientPeer := net.Pipe()
+		guest, guestPeer := net.Pipe()
+		if err := sandboxtcp.Splice(t.Context(), &brokenConn{Conn: client, err: io.ErrUnexpectedEOF}, guest, sandboxtcp.Limits{}); err != nil {
+			t.Fatalf("the client left: %v", err)
+		}
+		_, _ = clientPeer.Close(), guestPeer.Close()
+	}
+}
+
 // adr: 20261224140700 §4 — a port's IP allowlist holds for its public TCP
 // port, and a peer the edge cannot name is refused.
 func TestTargetsCheckTheAllowlist(t *testing.T) {

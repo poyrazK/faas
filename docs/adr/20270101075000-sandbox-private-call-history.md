@@ -18,16 +18,16 @@ The traffic log shows what a sandbox session reached on the internet. Its privat
 
 ### 1. What is recorded
 
-- **Calls** (`sandbox_private_calls`): one row for each session, minute, direction, peer, environment, port and result, with the number of calls, the HTTP responses by class and the bytes each way. A call is an HTTP request when it goes to an app, and a connection otherwise. The result is `allowed`, or `failed` when a connection was let through but did not reach its target. An app that cannot answer shows as a 5xx response.
-- **Refusals** (`sandbox_private_refusals`): one row each with the reason: `not_granted`, `app_refuses`, `not_running`, `not_connected`, `port`, `rate_limit`, `connection_limit` or `unavailable`. Equal refusals within one report are one row with `attempts`.
+- **Calls** (`sandbox_private_calls`): one row for each session, minute, direction, peer, environment, port and result, with the number of calls, the HTTP responses by class and the bytes each way. A call is an HTTP request when it goes to an app, and a connection otherwise. The result is `allowed`, or `failed` when a connection was let through but did not reach its target. A gRPC call is classed by the status in its trailers, as in request logs. A request whose caller left before an answer has no response class. An app that cannot answer shows as a 5xx response.
+- **Refusals** (`sandbox_private_refusals`): one row each with the reason: `not_granted`, `app_refuses`, `not_running`, `not_connected`, `port`, `rate_limit`, `connection_limit` or `unavailable`. A session that paused or moved after it was looked up is `not_running`; `unavailable` covers access that could not be checked and a connector relay that could not be reached. Equal refusals within one report are one row with `attempts`.
 - Rows are from the session's side. A call between two sessions writes one in each history. A name the session was not given is recorded only for the caller: nobody else may learn of the attempt.
 - An app's attempt to reach a session that did not let it in is not recorded, because the gateway then knows no session. Nor is one to port 443, which the private TCP proxy refuses before it looks up where it goes.
 
 ### 2. gatewayd-internal counts
 
-It carries every private call and is the only one that sees the HTTP status. It counts in memory and writes every `SandboxPrivateCallsReportSec` seconds, and once more when it has drained. A connection counts in the minute it connected, and its bytes in the minutes they were carried, so an open one shows while it runs.
+It carries every private call and is the only one that sees the HTTP status. It counts in memory and writes every `SandboxPrivateCallsReportSec` seconds, and once more when it has drained. A connection or request counts in the minute it began, and a connection's bytes in the minutes they were carried, so an open one shows while it runs.
 
-A session's own code chooses the ports and names it calls. Past `SandboxPrivateCallGroupsPerReport` groups in a report its calls are counted without their port, and past `SandboxPrivateRefusalsPerReport` different refusals the rest are counted together. The store keeps at most `SandboxTrafficRefusalsMax` refusals of a session and counts the rest in their minute with result `refused`. Totals stay right.
+A session's own code chooses the ports and names it calls. Past `SandboxPrivateCallGroupsPerReport` groups in a report its calls are counted without their port, and past `SandboxPrivateRefusalsPerReport` different refusals the rest are counted together. The store lists a session's newest `SandboxTrafficRefusalsMax` refusals and counts older ones in their minute with result `refused`. Refusals counted together lose their port and, when access to it was not checked, their peer: an app still finds its own by its id. Totals stay right.
 
 A failed write, or a gateway that crashes, loses at most one report. History never delays or fails a call.
 

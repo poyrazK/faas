@@ -164,8 +164,11 @@ func (s *Server) dial(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrBusy):
 		refuse(w, http.StatusTooManyRequests, "the connector has as many open connections as it may")
 		return
+	case errors.Is(err, ErrNotConnected):
+		refuse(w, http.StatusNotFound, "no connected connector serves the service")
+		return
 	case err != nil:
-		refuse(w, http.StatusServiceUnavailable, "no connected connector reaches the service")
+		refuse(w, http.StatusBadGateway, "the connector did not reach the service")
 		return
 	}
 	socket, err := upgrade(w, r, dialProtocol)

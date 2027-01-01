@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -99,23 +100,39 @@ func (p SandboxPrivateParty) valid() bool {
 		privateText(p.PeerID, 64) && privateText(p.Peer, 253) && privateText(p.Environment, 253)
 }
 
-// RecordSandboxPrivateCalls adds a report to the histories of its sessions. It
-// drops malformed entries and sessions that are gone. Refusals past a
-// session's SandboxTrafficRefusalsMax are counted in their minute instead of
-// listed.
-func (s *Store) RecordSandboxPrivateCalls(ctx context.Context, r SandboxPrivateCallReport, now time.Time) error {
-	inRange := func(at time.Time) bool { return at.After(now.Add(-24*time.Hour)) && at.Before(now.Add(10*time.Minute)) }
-	groups := map[SandboxPrivateCallKey]*SandboxPrivateCallCounts{}
-	add := func(k SandboxPrivateCallKey, c SandboxPrivateCallCounts) {
-		k.Minute = k.Minute.UTC().Truncate(time.Minute)
-		if groups[k] == nil {
-			groups[k] = &SandboxPrivateCallCounts{}
-		}
-		groups[k].Add(c)
+// Together is p for calls counted without their details. It keeps a peer whose
+// access was checked: a session has few of those, and an app finds its calls by
+// its id. Other names are the session's own.
+func (p SandboxPrivateParty) Together() SandboxPrivateParty {
+	p.Port = 0
+	if p.PeerID == "" {
+		p.Peer, p.Environment = "", ""
 	}
+	return p
+}
+
+// privateCallGroups holds one group for each key.
+type privateCallGroups map[SandboxPrivateCallKey]*SandboxPrivateCallCounts
+
+func (g privateCallGroups) add(k SandboxPrivateCallKey, c SandboxPrivateCallCounts) {
+	k.Minute = k.Minute.UTC().Truncate(time.Minute)
+	if g[k] == nil {
+		g[k] = &SandboxPrivateCallCounts{}
+	}
+	g[k].Add(c)
+}
+
+// RecordSandboxPrivateCalls adds a report to the histories of its sessions. It
+// drops malformed entries and sessions that are gone. A session lists its
+// newest SandboxTrafficRefusalsMax refusals; older ones are counted in their
+// minute instead.
+func (s *Store) RecordSandboxPrivateCalls(ctx context.Context, r SandboxPrivateCallReport, now time.Time) error {
+	oldest := now.AddDate(0, 0, -api.SandboxTrafficRetentionDays[api.PlanScale.PlanIndex()])
+	inRange := func(at time.Time) bool { return at.After(oldest) && at.Before(now.Add(10*time.Minute)) }
+	groups := privateCallGroups{}
 	for _, g := range r.Groups {
 		if g.valid() && sandboxPrivateResults[g.Result] && g.nonNegative() && inRange(g.Minute) {
-			add(g.SandboxPrivateCallKey, g.SandboxPrivateCallCounts)
+			groups.add(g.SandboxPrivateCallKey, g.SandboxPrivateCallCounts)
 		}
 	}
 	refusals := make([]SandboxPrivateRefusal, 0, len(r.Refusals))
@@ -124,78 +141,64 @@ func (s *Store) RecordSandboxPrivateCalls(ctx context.Context, r SandboxPrivateC
 			refusals = append(refusals, e)
 		}
 	}
-	refusals, over, err := s.capPrivateRefusals(ctx, refusals)
-	if err != nil {
-		return fmt.Errorf("record private calls: %w", err)
-	}
-	for _, e := range over {
-		add(SandboxPrivateCallKey{Minute: e.At, Result: api.SandboxTrafficRefused,
-			SandboxPrivateParty: SandboxPrivateParty{SandboxID: e.SandboxID, Direction: e.Direction, Kind: e.Kind}}, SandboxPrivateCallCounts{Calls: e.Attempts})
-	}
-	plans, days := sandboxTrafficRetention()
-	if len(groups) > 0 {
-		p := sqlc.AddSandboxPrivateCallsParams{Plans: plans, RetentionDays: days}
-		for k, c := range groups {
-			p.SandboxIds, p.Minutes = append(p.SandboxIds, k.SandboxID), append(p.Minutes, pgtype.Timestamptz{Time: k.Minute, Valid: true})
-			p.Directions, p.Kinds = append(p.Directions, k.Direction), append(p.Kinds, k.Kind)
-			p.PeerIds, p.Peers, p.Environments = append(p.PeerIds, k.PeerID), append(p.Peers, k.Peer), append(p.Environments, k.Environment)
-			p.Ports = append(p.Ports, int32(k.Port)) //nolint:gosec // G115: checked above.
-			p.Results, p.Calls = append(p.Results, k.Result), append(p.Calls, c.Calls)
-			p.Responses2xx, p.Responses3xx = append(p.Responses2xx, c.Responses2xx), append(p.Responses3xx, c.Responses3xx)
-			p.Responses4xx, p.Responses5xx = append(p.Responses4xx, c.Responses4xx), append(p.Responses5xx, c.Responses5xx)
-			p.BytesUp, p.BytesDown = append(p.BytesUp, c.BytesUp), append(p.BytesDown, c.BytesDown)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.addPrivateRefusals(ctx, tx, refusals, groups); err != nil {
+			return fmt.Errorf("record refused private calls: %w", err)
 		}
-		if _, err := s.q.AddSandboxPrivateCalls(ctx, s.pool, p); err != nil {
+		if err := s.addPrivateCalls(ctx, tx, groups); err != nil {
 			return fmt.Errorf("record private calls: %w", err)
 		}
+		return nil
+	})
+}
+
+func (s *Store) addPrivateCalls(ctx context.Context, tx pgx.Tx, groups privateCallGroups) error {
+	if len(groups) == 0 {
+		return nil
 	}
+	p := sqlc.AddSandboxPrivateCallsParams{}
+	p.Plans, p.RetentionDays = sandboxTrafficRetention()
+	for k, c := range groups {
+		p.SandboxIds, p.Minutes = append(p.SandboxIds, k.SandboxID), append(p.Minutes, pgtype.Timestamptz{Time: k.Minute, Valid: true})
+		p.Directions, p.Kinds = append(p.Directions, k.Direction), append(p.Kinds, k.Kind)
+		p.PeerIds, p.Peers, p.Environments = append(p.PeerIds, k.PeerID), append(p.Peers, k.Peer), append(p.Environments, k.Environment)
+		p.Ports = append(p.Ports, int32(k.Port)) //nolint:gosec // G115: checked by valid.
+		p.Results, p.Calls = append(p.Results, k.Result), append(p.Calls, c.Calls)
+		p.Responses2xx, p.Responses3xx = append(p.Responses2xx, c.Responses2xx), append(p.Responses3xx, c.Responses3xx)
+		p.Responses4xx, p.Responses5xx = append(p.Responses4xx, c.Responses4xx), append(p.Responses5xx, c.Responses5xx)
+		p.BytesUp, p.BytesDown = append(p.BytesUp, c.BytesUp), append(p.BytesDown, c.BytesDown)
+	}
+	_, err := s.q.AddSandboxPrivateCalls(ctx, tx, p)
+	return err
+}
+
+// addPrivateRefusals lists refusals and moves those that no longer fit to
+// groups.
+func (s *Store) addPrivateRefusals(ctx context.Context, tx pgx.Tx, refusals []SandboxPrivateRefusal, groups privateCallGroups) error {
 	if len(refusals) == 0 {
 		return nil
 	}
-	p := sqlc.AddSandboxPrivateRefusalsParams{Plans: plans, RetentionDays: days}
+	p := sqlc.AddSandboxPrivateRefusalsParams{}
+	p.Plans, p.RetentionDays = sandboxTrafficRetention()
 	for _, e := range refusals {
 		p.SandboxIds, p.RefusedAt = append(p.SandboxIds, e.SandboxID), append(p.RefusedAt, pgtype.Timestamptz{Time: e.At, Valid: true})
 		p.Directions, p.Kinds = append(p.Directions, e.Direction), append(p.Kinds, e.Kind)
 		p.PeerIds, p.Peers, p.Environments = append(p.PeerIds, e.PeerID), append(p.Peers, e.Peer), append(p.Environments, e.Environment)
-		p.Ports = append(p.Ports, int32(e.Port)) //nolint:gosec // G115: checked above.
+		p.Ports = append(p.Ports, int32(e.Port)) //nolint:gosec // G115: checked by valid.
 		p.Reasons, p.Attempts = append(p.Reasons, e.Reason), append(p.Attempts, e.Attempts)
 	}
-	if _, err := s.q.AddSandboxPrivateRefusals(ctx, s.pool, p); err != nil {
-		return fmt.Errorf("record refused private calls: %w", err)
+	if _, err := s.q.AddSandboxPrivateRefusals(ctx, tx, p); err != nil {
+		return err
+	}
+	gone, err := s.q.TrimSandboxPrivateRefusals(ctx, tx, sqlc.TrimSandboxPrivateRefusalsParams{SandboxIds: p.SandboxIds, Kept: api.SandboxTrafficRefusalsMax})
+	if err != nil {
+		return err
+	}
+	for _, e := range gone {
+		party := SandboxPrivateParty{SandboxID: e.SandboxID, Direction: e.Direction, Kind: e.Kind, PeerID: e.PeerID, Peer: e.Peer, Environment: e.Environment}
+		groups.add(SandboxPrivateCallKey{Minute: e.RefusedAt.Time, SandboxPrivateParty: party.Together(), Result: api.SandboxTrafficRefused}, SandboxPrivateCallCounts{Calls: e.Attempts})
 	}
 	return nil
-}
-
-// capPrivateRefusals splits refusals into those that fit their sessions' lists
-// and the rest. Gateways that report at once can go past the cap by a report.
-func (s *Store) capPrivateRefusals(ctx context.Context, refusals []SandboxPrivateRefusal) (keep, over []SandboxPrivateRefusal, err error) {
-	if len(refusals) == 0 {
-		return nil, nil, nil
-	}
-	kept := map[string]int{}
-	var ids []string
-	for _, e := range refusals {
-		if _, ok := kept[e.SandboxID]; !ok {
-			kept[e.SandboxID] = 0
-			ids = append(ids, e.SandboxID)
-		}
-	}
-	rows, err := s.q.CountSandboxPrivateRefusals(ctx, s.pool, ids)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, r := range rows {
-		kept[r.SandboxID] = int(r.Kept)
-	}
-	for _, e := range refusals {
-		if kept[e.SandboxID] >= api.SandboxTrafficRefusalsMax {
-			over = append(over, e)
-			continue
-		}
-		kept[e.SandboxID]++
-		keep = append(keep, e)
-	}
-	return keep, over, nil
 }
 
 // sandboxTrafficRetention is SandboxTrafficRetentionDays by plan name.
@@ -288,6 +291,9 @@ func (s *Store) AppSandboxRefusals(ctx context.Context, appID string, before int
 }
 
 func privateRefusal(r sqlc.ListSandboxPrivateRefusalsRow) SandboxPrivateRefusal {
+	if r.Peer == "" {
+		r.Peer = r.Member
+	}
 	return SandboxPrivateRefusal{ID: r.ID, At: r.RefusedAt.Time, Reason: r.Reason, Attempts: r.Attempts,
 		SandboxPrivateParty: SandboxPrivateParty{SandboxID: r.SandboxID, Direction: r.Direction, Kind: r.Kind, PeerID: r.PeerID, Peer: r.Peer,
 			Environment: r.Environment, Port: int(r.Port)}}

@@ -224,7 +224,7 @@ func (t *tunnel) dial(ctx context.Context, d Dial) (*stream, error) {
 		_ = resp.Body.Close()
 	}
 	if err == nil && resp.StatusCode != http.StatusOK {
-		err = ErrNotConnected
+		err = ErrUnreachable
 		_ = resp.Body.Close()
 	}
 	if err != nil {

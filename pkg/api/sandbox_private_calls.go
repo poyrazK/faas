@@ -67,8 +67,9 @@ type SandboxPrivatePeer struct {
 	Direction string `json:"direction"`
 	Kind      string `json:"kind"`
 	// Peer is an app's slug, a session's name in its group, or
-	// service.connector. It is empty for refusals counted together and for a
-	// session that is no longer in the group.
+	// service.connector. It is empty for a session that is no
+	// longer in the group, and for refusals of names the session was not
+	// given that are counted together.
 	Peer string `json:"peer"`
 	// PeerID is the app's or the other session's id, when it has one.
 	PeerID string `json:"peer_id,omitempty"`

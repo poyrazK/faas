@@ -220,12 +220,15 @@ func TestDialRefusals(t *testing.T) {
 	}
 	closed := service(t, echo)
 	r.run(t, Services{"echo": service(t, echo), "down": "127.0.0.1:1", "other": closed})
-	for name, tc := range map[string]struct{ service, account string }{
-		"unlisted service":   {"billing", accountID},
-		"another account":    {"echo", "44444444-4444-4444-4444-444444444444"},
-		"unreachable server": {"down", accountID},
+	for name, tc := range map[string]struct {
+		service, account string
+		want             error
+	}{
+		"unlisted service":   {"billing", accountID, ErrNotConnected},
+		"another account":    {"echo", "44444444-4444-4444-4444-444444444444", ErrNotConnected},
+		"unreachable server": {"down", accountID, ErrUnreachable},
 	} {
-		if _, result := r.connect(t, r.store.ticket(t, tc.service, tc.account)); !errors.Is(<-result, ErrNotConnected) {
+		if _, result := r.connect(t, r.store.ticket(t, tc.service, tc.account)); !errors.Is(<-result, tc.want) {
 			t.Errorf("%s was not refused", name)
 		}
 	}

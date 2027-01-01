@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -74,11 +76,11 @@ func (r *Recorder) session(id string) *session {
 	return s
 }
 
-// add counts c for p. A session's groups past the cap are counted without
-// their port: it is the one part its own code chooses freely.
-func (r *Recorder) add(p Party, result string, c agentstore.SandboxPrivateCallCounts) {
+// add counts c for p in the minute of at. A session's groups past the cap are
+// counted without their port: it is the one part its own code chooses freely.
+func (r *Recorder) add(p Party, result string, c agentstore.SandboxPrivateCallCounts, at time.Time) {
 	s := r.session(p.SandboxID)
-	k := agentstore.SandboxPrivateCallKey{Minute: r.now().UTC().Truncate(time.Minute), SandboxPrivateParty: p, Result: result}
+	k := agentstore.SandboxPrivateCallKey{Minute: at.UTC().Truncate(time.Minute), SandboxPrivateParty: p, Result: result}
 	if s.groups[k] == nil && len(s.groups) >= api.SandboxPrivateCallGroupsPerReport {
 		k.Port = 0
 	}
@@ -103,16 +105,16 @@ func (r *Recorder) Refuse(reason string, parties ...Party) {
 			continue
 		}
 		if len(s.refusals) >= api.SandboxPrivateRefusalsPerReport {
-			r.add(Party{SandboxID: p.SandboxID, Direction: p.Direction, Kind: p.Kind}, api.SandboxTrafficRefused, agentstore.SandboxPrivateCallCounts{Calls: 1})
+			r.add(p.Together(), api.SandboxTrafficRefused, agentstore.SandboxPrivateCallCounts{Calls: 1}, r.now())
 			continue
 		}
 		s.refusals[k] = &agentstore.SandboxPrivateRefusal{At: r.now(), SandboxPrivateParty: p, Reason: reason, Attempts: 1}
 	}
 }
 
-// Request records an HTTP request an app was sent and the status it answered,
-// or 0 for none.
-func (r *Recorder) Request(p Party, status int) {
+// Request records an HTTP request an app was sent at began, and the status it
+// answered, or 0 for none.
+func (r *Recorder) Request(p Party, began time.Time, status int) {
 	if r == nil {
 		return
 	}
@@ -129,7 +131,7 @@ func (r *Recorder) Request(p Party, status int) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.add(p, api.SandboxTrafficAllowed, c)
+	r.add(p, api.SandboxTrafficAllowed, c, began)
 }
 
 // Conn is a caller's connection whose bytes are counted: what is read from it
@@ -233,40 +235,45 @@ func (c *Conn) Refuse(reason string) {
 	c.r.Refuse(reason, parties...)
 }
 
-// Serve serves conn as one call of every party until serve returns. busy is
-// the error that refuses it because its target has its most connections.
-func (r *Recorder) Serve(conn net.Conn, busy error, serve func(net.Conn) error, parties ...Party) error {
+// Serve serves conn as one call of every party until serve, which carries it
+// to a session, returns.
+func (r *Recorder) Serve(conn net.Conn, serve func(net.Conn) error, parties ...Party) error {
 	c := r.Conn(conn)
 	c.Serve(parties...)
 	err := serve(c)
-	if errors.Is(err, busy) {
+	switch {
+	case errors.Is(err, sandboxtcp.ErrSessionConns):
 		c.Refuse(api.SandboxPrivateConnectionLimit)
-		return err
+	case errors.Is(err, sandboxstream.ErrNoSession): // it paused or moved since it was looked up
+		c.Refuse(api.SandboxPrivateNotRunning)
+	default:
+		c.End(err != nil)
 	}
-	c.End(err != nil)
 	return err
 }
 
-// collect counts what c carried since the last time.
+// collect counts c in the minute it opened, and what it carried since the last
+// time in this one.
 func (r *Recorder) collect(c *Conn, result string) {
 	if len(c.parties) == 0 {
 		return
 	}
 	read, sent := c.read.Load(), c.written.Load()
-	counts := agentstore.SandboxPrivateCallCounts{BytesUp: read - c.countedRead, BytesDown: sent - c.countedSent}
-	if c.call && !c.counted {
-		counts.Calls = 1
-	}
+	up, down := read-c.countedRead, sent-c.countedSent
+	began := c.call && !c.counted
 	c.countedRead, c.countedSent, c.counted = read, sent, true
-	if counts == (agentstore.SandboxPrivateCallCounts{}) {
-		return
-	}
 	for _, p := range c.parties {
-		side := counts
-		if p.Direction == api.SandboxPrivateIn {
-			side.BytesUp, side.BytesDown = counts.BytesDown, counts.BytesUp
+		if began {
+			r.add(p, result, agentstore.SandboxPrivateCallCounts{Calls: 1}, c.opened)
 		}
-		r.add(p, result, side)
+		if up == 0 && down == 0 {
+			continue
+		}
+		side := agentstore.SandboxPrivateCallCounts{BytesUp: up, BytesDown: down}
+		if p.Direction == api.SandboxPrivateIn {
+			side.BytesUp, side.BytesDown = down, up
+		}
+		r.add(p, result, side, r.now())
 	}
 }
 

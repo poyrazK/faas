@@ -147,7 +147,7 @@ func newServiceTCPSandboxes(deps runDeps, store state.Store) *gateway.ServiceTCP
 	}
 	return &gateway.ServiceTCPSandboxes{Resolve: callers.target,
 		Forward: func(ctx context.Context, conn net.Conn, t gateway.SandboxSessionTarget, port int) error {
-			return deps.sandboxCallLog.Serve(conn, sandboxtcp.ErrSessionConns, func(conn net.Conn) error {
+			return deps.sandboxCallLog.Serve(conn, func(conn net.Conn) error {
 				return deps.sandboxForwarder.ServeConn(ctx, conn, gateway.Target{AppID: t.SandboxID, NodeID: t.NodeID, InstanceID: t.InstanceID, Port: port})
 			}, sandboxCallerParty(t, port))
 		},

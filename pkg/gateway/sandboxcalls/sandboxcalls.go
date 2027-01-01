@@ -227,7 +227,7 @@ func (s *Server) servePeer(ctx context.Context, conn net.Conn, h sandboxprivate.
 		s.Calls.Refuse(api.SandboxPrivateNotRunning, caller, called)
 		return
 	}
-	err = s.Calls.Serve(conn, sandboxtcp.ErrSessionConns, func(conn net.Conn) error {
+	err = s.Calls.Serve(conn, func(conn net.Conn) error {
 		return s.Peer(ctx, conn, gateway.Target{AppID: target.PeerID, NodeID: target.PeerNode, InstanceID: target.PeerInstance, Port: h.Port})
 	}, caller, called)
 	switch {
@@ -276,9 +276,13 @@ func (s *Server) serveService(ctx context.Context, conn net.Conn, h sandboxpriva
 	}
 }
 
-// serviceRefusal is why err refused a connection to a connector, or empty.
+// serviceRefusal is why err refused a connection to a connector, or empty for
+// one that was let through. Any other error is from before its connector was
+// asked: access could not be checked, or the relay could not be reached.
 func serviceRefusal(err error) string {
 	switch {
+	case err == nil, errors.Is(err, sandboxconnector.ErrUnreachable):
+		return ""
 	case errors.Is(err, agentstore.ErrNotFound):
 		return api.SandboxPrivateNotGranted
 	case errors.Is(err, sandboxconnector.ErrNotConnected):
@@ -286,7 +290,7 @@ func serviceRefusal(err error) string {
 	case errors.Is(err, sandboxconnector.ErrBusy):
 		return api.SandboxPrivateConnectionLimit
 	}
-	return ""
+	return api.SandboxPrivateUnavailable
 }
 
 // serveApp answers one HTTP request of a connection to an app.
@@ -316,7 +320,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 	party := partyOf(h, name)
 	party.PeerID = call.Target.AppID
 	conn.counted.Carry(party)
-	w, answered := s.Calls.Response(w, party)
+	w, answered := s.Calls.Response(w, r, party)
 	returned := false
 	defer func() { answered(returned) }()
 	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: call.tenantID, AppAccountID: call.AppAccountID}, call)

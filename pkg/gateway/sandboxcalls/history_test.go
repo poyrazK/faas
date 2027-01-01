@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalllog"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -104,6 +105,8 @@ func TestHistoryOfConnections(t *testing.T) {
 				return sandboxtcp.ErrSessionConns
 			case 2:
 				return io.ErrUnexpectedEOF
+			case 3:
+				return sandboxstream.ErrNoSession
 			}
 			return peer(ctx, c, target)
 		}
@@ -116,6 +119,10 @@ func TestHistoryOfConnections(t *testing.T) {
 				return fmt.Errorf("relay: %w", sandboxconnector.ErrNotConnected)
 			case "busy":
 				return sandboxconnector.ErrBusy
+			case "down":
+				return fmt.Errorf("%w: refused", sandboxconnector.ErrUnreachable)
+			case "unchecked":
+				return context.DeadlineExceeded
 			}
 			_, err := io.WriteString(c, "hello")
 			return err
@@ -124,8 +131,9 @@ func TestHistoryOfConnections(t *testing.T) {
 		for _, to := range []struct {
 			name string
 			port int
-		}{{"db.sandbox.internal", 5432}, {"db.sandbox.internal", 1}, {"db.sandbox.internal", 2}, {"asleep.sandbox.internal", 80}, {"nobody.sandbox.internal", 80},
-			{"orders.office.connector.internal", 5432}, {"wiki.office.connector.internal", 80}, {"off.office.connector.internal", 80}, {"busy.office.connector.internal", 80}} {
+		}{{"db.sandbox.internal", 5432}, {"db.sandbox.internal", 1}, {"db.sandbox.internal", 2}, {"db.sandbox.internal", 3}, {"asleep.sandbox.internal", 80}, {"nobody.sandbox.internal", 80},
+			{"orders.office.connector.internal", 5432}, {"wiki.office.connector.internal", 80}, {"off.office.connector.internal", 80}, {"busy.office.connector.internal", 80},
+			{"down.office.connector.internal", 80}, {"unchecked.office.connector.internal", 80}} {
 			_, _ = io.ReadAll(dial(to.name, to.port))
 		}
 	})
@@ -136,6 +144,10 @@ func TestHistoryOfConnections(t *testing.T) {
 		"peer in sandbox " + callerID + "||:1 connection_limit x1",
 		"6f3c out sandbox peer|db|:2 failed 1/0/0 bytes=false",
 		"peer in sandbox " + callerID + "||:2 failed 1/0/0 bytes=false",
+		"6f3c out sandbox peer|db|:3 not_running x1",
+		"peer in sandbox " + callerID + "||:3 not_running x1",
+		"6f3c out connector |down.office|:80 failed 1/0/0 bytes=false",
+		"6f3c out connector |unchecked.office|:80 unavailable x1",
 		"6f3c out sandbox peer|asleep|:80 not_running x1",
 		"peer in sandbox " + callerID + "||:80 not_running x1",
 		"6f3c out sandbox |nobody|:80 not_granted x1",
