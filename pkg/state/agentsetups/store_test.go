@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -170,4 +171,27 @@ func TestSetupStaysWithItsRuns(t *testing.T) {
 	if view, err := s.View(ctx, acct, first.ID); err != nil || view.State != api.AgentRunSetupDeleted {
 		t.Fatalf("view %+v, %v", view, err)
 	}
+}
+
+// Runs that start at once, as the members of a fan-out do, take one setup
+// without waiting for each other for ever.
+func TestRunsTakeASetupAtOnce(t *testing.T) {
+	s, pool := open(t)
+	first := startRun(t, pool, "a")
+	ready(t, s, first, "1")
+	var wg sync.WaitGroup
+	for _, n := range []string{"2", "3", "4", "5", "6", "7", "8", "9"} {
+		run := startRun(t, pool, n)
+		wg.Go(func() {
+			got, err := s.Ask(context.Background(), run, ask("1"))
+			for range 20 {
+				if err != nil || got.State != agentsetups.Ready {
+					t.Errorf("run %s: %+v, %v", run.ID, got, err)
+					return
+				}
+				got, err = s.ForRun(context.Background(), run)
+			}
+		})
+	}
+	wg.Wait()
 }

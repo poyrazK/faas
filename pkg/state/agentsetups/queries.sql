@@ -5,14 +5,15 @@ SELECT id FROM agent_runs
    AND lease_token=sqlc.arg(lease_token)::text AND state='starting' FOR UPDATE;
 
 -- name: RunSetup :one
--- FOR SHARE of the setup waits for a sweep that deletes it.
 SELECT l.setup_id, l.waited, l.told_end, l.created_at AS linked_at FROM agent_run_setups l
  WHERE l.run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: LockSetup :one
+-- Waits for a sweep that deletes the setup. Not FOR SHARE: two runs that take
+-- it at once both go on to touch it, and would wait for each other.
 SELECT id::text AS id, key, scope, state, coalesce(storage_key,'')::text AS storage_key, coalesce(bytes,0)::bigint AS bytes,
   changed_files, coalesce(error_code,'')::text AS error_code, exit_code, log_tail, requested_at, finished_at
- FROM agent_setups WHERE id=sqlc.arg(id)::uuid FOR SHARE;
+ FROM agent_setups WHERE id=sqlc.arg(id)::uuid FOR NO KEY UPDATE;
 
 -- name: ReadySetup :one
 SELECT id::text AS id FROM agent_setups

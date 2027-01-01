@@ -289,7 +289,7 @@ func (q *Queries) LinkRunSetup(ctx context.Context, db DBTX, arg LinkRunSetupPar
 const lockSetup = `-- name: LockSetup :one
 SELECT id::text AS id, key, scope, state, coalesce(storage_key,'')::text AS storage_key, coalesce(bytes,0)::bigint AS bytes,
   changed_files, coalesce(error_code,'')::text AS error_code, exit_code, log_tail, requested_at, finished_at
- FROM agent_setups WHERE id=$1::uuid FOR SHARE
+ FROM agent_setups WHERE id=$1::uuid FOR NO KEY UPDATE
 `
 
 type LockSetupRow struct {
@@ -307,6 +307,8 @@ type LockSetupRow struct {
 	FinishedAt   pgtype.Timestamptz
 }
 
+// Waits for a sweep that deletes the setup. Not FOR SHARE: two runs that take
+// it at once both go on to touch it, and would wait for each other.
 func (q *Queries) LockSetup(ctx context.Context, db DBTX, id pgtype.UUID) (LockSetupRow, error) {
 	row := db.QueryRow(ctx, lockSetup, id)
 	var i LockSetupRow
@@ -386,7 +388,6 @@ type RunSetupRow struct {
 	LinkedAt pgtype.Timestamptz
 }
 
-// FOR SHARE of the setup waits for a sweep that deletes it.
 func (q *Queries) RunSetup(ctx context.Context, db DBTX, runID string) (RunSetupRow, error) {
 	row := db.QueryRow(ctx, runSetup, runID)
 	var i RunSetupRow
