@@ -140,6 +140,7 @@ plain invocation_work_lanes.key_digest
 plain invocations.work_fairness_digest
 plain invocations.work_key_digest
 # ADR-20261209093623: HMAC-SHA256 of an end user's SHA-256(sub) under the account subject key; not a credential.
+plain issue_browser_source_map_files.content
 plain issue_events.verified_subject_digest
 plain issue_ingest_tokens.token_hash
 plain job_run_attach_sessions.attach_token_sha256

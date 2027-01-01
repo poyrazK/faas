@@ -76,6 +76,18 @@ var spanIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 // deriving a fingerprint. Full request bodies, locals, and arbitrary tags are
 // deliberately absent from the envelope.
 func Normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits) (api.IssueEvent, string, string, error) {
+	if in.Symbolication != nil {
+		return in, "", "", errors.New("symbolication is read-only evidence")
+	}
+	if in.SourceKind == api.IssueSourceBrowser {
+		return in, "", "", errors.New("browser evidence is accepted only from a browser key")
+	}
+	return normalizeEvent(in, now, limits)
+}
+
+// normalizeEvent is Normalize for events the server built: NormalizeBrowser
+// reports what the source maps showed.
+func normalizeEvent(in api.IssueEvent, now time.Time, limits api.IssueLimits) (api.IssueEvent, string, string, error) {
 	// Normalization mutates nested slices, so the grouping-stable pass works
 	// on its own copy of the submitted event.
 	stable, cloneErr := cloneIssueEvent(in)
@@ -147,9 +159,6 @@ func normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits, groupin
 	case "", "newest-first", "oldest-first":
 	default:
 		return in, "", "", errors.New("invalid frame_order")
-	}
-	if in.Symbolication != nil {
-		return in, "", "", errors.New("symbolication is read-only evidence")
 	}
 	if in.SymbolicationStrategy != "" && (in.SymbolicationStrategy != DeploymentSourceMapStrategy || (in.GroupingStrategy != FailureSiteStrategy && in.GroupingStrategy != CauseStrategy)) {
 		return in, "", "", errors.New("deployment-source-maps-v1 requires failure-site-v1 or cause-chain-v1")
