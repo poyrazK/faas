@@ -815,7 +815,7 @@ func TestListAccountSandboxRuns(t *testing.T) {
 	if got := list(account, agents.SandboxRunFilter{Limit: 2, Before: first[1].Cursor()}); !slices.Equal(got, ids[2:]) {
 		t.Errorf("second page = %v, want %v", got, ids[2:])
 	}
-	if _, err := pool.Exec(ctx, `UPDATE sandbox_desktop_runs SET view='text' WHERE id=$1::uuid`, ids[1]); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_desktop_runs SET view='text', confirm='ask' WHERE id=$1::uuid`, ids[1]); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {
