@@ -13,7 +13,7 @@ type RouteStore interface {
 	PreviewRoute(ctx context.Context, sandboxID string) (agentstore.SandboxPreviewRoute, error)
 }
 
-// NewCalls keeps calls through a move of their session (ADR-20270101150000
+// NewCalls keeps calls through a move of their session (ADR-20270101161500
 // §5), finding it again in store. A call's caller was admitted when it began,
 // so only the session's end stops it.
 func NewCalls(nodes Nodes, store RouteStore) *sandboxstream.Calls {

@@ -1,6 +1,6 @@
 package sandboxstream
 
-// Resumable calls (ADR-20270101150000 §5). A session that moves to another
+// Resumable calls (ADR-20270101161500 §5). A session that moves to another
 // node closes every connection to its guest. The gateway keeps the caller's
 // side of a resumable call (sandboxproto.Link) and continues it on the
 // session's VM wherever that runs next, so its own caller sees a short pause.

@@ -16469,7 +16469,7 @@ type RunSandboxPause struct {
 	// captured with its memory, which holds the unwritten files.
 	DiskOnly bool `protobuf:"varint,4,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	// cut_resumable_calls ends the calls in flight when their callers can
-	// continue all of them on the session's next VM (ADR-20270101150000
+	// continue all of them on the session's next VM (ADR-20270101161500
 	// section 5); any other call still refuses the pause.
 	CutResumableCalls bool `protobuf:"varint,5,opt,name=cut_resumable_calls,json=cutResumableCalls,proto3" json:"cut_resumable_calls,omitempty"`
 	unknownFields     protoimpl.UnknownFields
@@ -22930,7 +22930,7 @@ type SandboxCallStart struct {
 	// request is the sandboxproto request as JSON.
 	Request []byte `protobuf:"bytes,3,opt,name=request,proto3" json:"request,omitempty"`
 	// call_id, a UUID, asks for a call that outlives its connection
-	// (ADR-20270101150000 section 5): the answer's first event is then a mode.
+	// (ADR-20270101161500 section 5): the answer's first event is then a mode.
 	// A vmmd from before it ignores the field and sends none.
 	CallId        string `protobuf:"bytes,4,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`
 	unknownFields protoimpl.UnknownFields

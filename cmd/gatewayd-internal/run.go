@@ -1581,7 +1581,7 @@ type runDeps struct {
 	// §11); "" keeps sandbox previews off.
 	sandboxPreviewDomain string
 	// sandboxResumableCalls is FAAS_SANDBOX_RESUMABLE_CALLS
-	// (ADR-20270101150000 §5): calls into sessions outlive a move.
+	// (ADR-20270101161500 §5): calls into sessions outlive a move.
 	sandboxResumableCalls bool
 	trafficRevocations    *trafficrevocation.Registry
 	// publicRoutingView admits ordinary public requests (ADR-20261027085556);

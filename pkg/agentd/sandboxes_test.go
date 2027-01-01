@@ -355,7 +355,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			}
 			var volumeBackup, heldNode string
 			if script == "move" || script == "move-cold" {
-				// schedd carried the capture to the next node (ADR-20270101150000).
+				// schedd carried the capture to the next node (ADR-20270101161500).
 				heldNode = "agents-2"
 			}
 			if start.GetVolumeGb() > 0 {

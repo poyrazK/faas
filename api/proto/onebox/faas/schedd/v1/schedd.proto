@@ -1961,7 +1961,7 @@ message SandboxRunEvacuate {
   // reason is node_draining or vmmd_stopping.
   string reason = 1;
   // live_move: another node is ready to take the session over as soon as it
-  // pauses (ADR-20270101150000), so an ephemeral session may pause too
+  // pauses (ADR-20270101161500), so an ephemeral session may pause too
   // rather than end.
   bool live_move = 2;
 }
@@ -2112,7 +2112,7 @@ message SandboxRunPaused {
   // memory keys name no object and its sizes are zero.
   bool disk_only = 10;
   // held_node_id is the node that holds the capture when a live move carried
-  // it off the session's node (ADR-20270101150000); empty: that node does.
+  // it off the session's node (ADR-20270101161500); empty: that node does.
   string held_node_id = 11;
 }
 

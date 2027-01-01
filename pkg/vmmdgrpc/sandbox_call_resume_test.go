@@ -1,6 +1,6 @@
 package vmmdgrpc_test
 
-// adr: 20270101150000 §5 — a gateway's tunnel into a session stays open, and
+// adr: 20270101161500 §5 — a gateway's tunnel into a session stays open, and
 // loses and repeats nothing, while rounds of the session are taken and it
 // moves to another node; a call that cannot be resumed holds both off.
 

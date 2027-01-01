@@ -85,7 +85,7 @@ faas_agent_caller_tools: false
 # ignore the rules of a version it runs.
 faas_agent_tool_rules: false
 
-# ADR-20270101150000: a draining node's sandbox sessions move to another node
+# ADR-20270101161500: a draining node's sandbox sessions move to another node
 # while they run. Last of the four switches in
 # docs/runbooks/SandboxSessionsSwitchOn.md section 17.
 faas_schedd_sandbox_live_move: false

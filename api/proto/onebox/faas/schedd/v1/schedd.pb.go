@@ -6731,7 +6731,7 @@ type SandboxRunEvacuate struct {
 	// reason is node_draining or vmmd_stopping.
 	Reason string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
 	// live_move: another node is ready to take the session over as soon as it
-	// pauses (ADR-20270101150000), so an ephemeral session may pause too
+	// pauses (ADR-20270101161500), so an ephemeral session may pause too
 	// rather than end.
 	LiveMove      bool `protobuf:"varint,2,opt,name=live_move,json=liveMove,proto3" json:"live_move,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -7825,7 +7825,7 @@ type SandboxRunPaused struct {
 	// memory keys name no object and its sizes are zero.
 	DiskOnly bool `protobuf:"varint,10,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	// held_node_id is the node that holds the capture when a live move carried
-	// it off the session's node (ADR-20270101150000); empty: that node does.
+	// it off the session's node (ADR-20270101161500); empty: that node does.
 	HeldNodeId    string `protobuf:"bytes,11,opt,name=held_node_id,json=heldNodeId,proto3" json:"held_node_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

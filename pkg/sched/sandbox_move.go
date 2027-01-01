@@ -1,6 +1,6 @@
 package sched
 
-// adr: 20270101150000 — live moves. A session on a draining node is copied to
+// adr: 20270101161500 — live moves. A session on a draining node is copied to
 // another while it runs: each round captures it and sends what changed since
 // the round before. Then it is evacuated as ever (sandbox_evacuate.go), but
 // its pause capture goes straight to the other node, which resumes it at once.

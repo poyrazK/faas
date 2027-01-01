@@ -1,6 +1,6 @@
 package vmmdgrpc_test
 
-// adr: 20270101150000 — a live move over two vmmds: rounds of the running
+// adr: 20270101161500 — a live move over two vmmds: rounds of the running
 // session, then its pause capture, reach the next node byte for byte; each
 // round after the first sends only what changed; and no node but the one
 // schedd named reads a capture.

@@ -24,7 +24,7 @@ import (
 // and the dirtied pages are written over it. What is published is an
 // ordinary full memory image, so restore, upload, storage and retention see
 // no chain and no new format. A cold-booted session tracks from its boot
-// (ADR-20270101150000): its first capture is Full, the next ones Diffs. One
+// (ADR-20270101161500): its first capture is Full, the next ones Diffs. One
 // whose parent is unknown takes a Full capture as before; any failure after a
 // Diff falls back to a Full capture of the still-paused guest, which never
 // depends on the dirty bitmap.
@@ -117,7 +117,7 @@ func (s *sandboxDiffSnapshots) booted(instance string) {
 }
 
 // withSandboxDirtyTracking returns cfg with dirty page tracking on for a
-// sandbox session VM when diff captures are (ADR-20270101150000): the second
+// sandbox session VM when diff captures are (ADR-20270101161500): the second
 // capture of a cold-booted session, a live move's next round or its pause,
 // then takes only what changed.
 func (v *JailerVMM) withSandboxDirtyTracking(l Lease, cfg VMConfig) VMConfig {

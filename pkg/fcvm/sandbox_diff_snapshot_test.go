@@ -84,7 +84,7 @@ func TestSandboxDiffParentLifecycle(t *testing.T) {
 	}
 }
 
-// adr: 20270101150000 — a cold-booted session's first capture is Full and its
+// adr: 20270101161500 — a cold-booted session's first capture is Full and its
 // next ones Diffs over it; only sandbox sessions on an enabled VMM track.
 func TestSandboxDiffParentAfterAColdBoot(t *testing.T) {
 	var s sandboxDiffSnapshots

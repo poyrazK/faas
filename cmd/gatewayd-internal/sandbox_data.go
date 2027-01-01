@@ -48,7 +48,7 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 }
 
 // sandboxCalls keeps calls into sessions through a move
-// (ADR-20270101150000 §5), or nil for plain calls.
+// (ADR-20270101161500 §5), or nil for plain calls.
 func sandboxCalls(deps runDeps) *sandboxstream.Calls {
 	if !deps.sandboxResumableCalls || deps.pool == nil || deps.nodeCache == nil {
 		return nil

@@ -1,6 +1,6 @@
 package storage
 
-// adr: 20270101150000 — a live sandbox move copies the session's files
+// adr: 20270101161500 — a live sandbox move copies the session's files
 // straight from its node to the next one. A round after the first sends only
 // the ranges that differ from the round before, found by comparing extent
 // maps of two reflink clones, so nothing unchanged is read or sent.

@@ -4,7 +4,7 @@ package agentd
 // stop) asks agentd to move a session off its node. A persistent session
 // pauses and asks for its resume at once, which waits for the upload on a
 // draining node and for the restart on a stopping vmmd; another session
-// ends with node_evacuated. A live move (adr: 20270101150000) has another
+// ends with node_evacuated. A live move (adr: 20270101161500) has another
 // node ready to resume the session as soon as it pauses, so there every kind
 // pauses and none ends.
 

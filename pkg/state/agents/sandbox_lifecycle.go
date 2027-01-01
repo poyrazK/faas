@@ -460,7 +460,7 @@ func (s *Store) WarnSandboxExpiring(ctx context.Context, id, token, reason strin
 }
 
 // BeginSandboxPause moves a running persistent session to pausing. moving
-// pauses any kind: the session goes to another node (ADR-20270101150000).
+// pauses any kind: the session goes to another node (ADR-20270101161500).
 func (s *Store) BeginSandboxPause(ctx context.Context, id, token string, moving bool) error {
 	n, err := s.q.BeginSandboxSessionPause(ctx, s.pool, sqlc.BeginSandboxSessionPauseParams{SessionID: id, LeaseToken: token, Moving: moving})
 	return fenced(n, err, "begin session pause")

@@ -862,7 +862,7 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 		return Sandbox{}, err
 	}
 	if !req.pause && sb.Kind != SandboxPersistent && sb.CloseRequestedAt == nil && (sb.State == SandboxPausing || sb.State == SandboxPaused) {
-		// It moves to another node, where it resumes (ADR-20270101150000).
+		// It moves to another node, where it resumes (ADR-20270101161500).
 		return sb, nil
 	}
 	if sb.Kind != SandboxPersistent || SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil {

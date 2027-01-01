@@ -174,7 +174,7 @@ type Config struct {
 	// TOML.
 	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
 	// SandboxLiveMove lets sandbox sessions move to and from this node while
-	// they run (ADR-20270101150000). Off by default (built dark);
+	// they run (ADR-20270101161500). Off by default (built dark);
 	// FAAS_SANDBOX_LIVE_MOVE=1 overrides TOML.
 	SandboxLiveMove bool `toml:"sandbox_live_move"`
 	// SandboxCaptureDeltas uploads a restored session's Diff pause capture

@@ -1086,7 +1086,7 @@ API key that created it or delete it.
 
 ## 17. Live moves
 
-ADR-20270101150000. With this on, a draining node's sessions are copied to
+ADR-20270101161500. With this on, a draining node's sessions are copied to
 another node while they run and continue there after a short pause, with the
 calls into them. Off, persistent sessions go through the shared store and
 ephemeral ones end with `node_evacuated`.

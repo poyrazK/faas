@@ -80,7 +80,7 @@ func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID s
 	case agentstore.SandboxPaused, agentstore.SandboxPausing:
 		if sb.Kind != api.SandboxKindPersistent {
 			// It moves to another node and resumes there without being asked
-			// (ADR-20270101150000).
+			// (ADR-20270101161500).
 			return CallState{State: sb.State}, nil
 		}
 		if !h.Persistent {

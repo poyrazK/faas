@@ -1,6 +1,6 @@
 package main
 
-// adr: 20270101150000 — live sandbox moves: a vmmd fetches a session's
+// adr: 20270101161500 — live sandbox moves: a vmmd fetches a session's
 // captures straight from the vmmd of the node it moves from.
 
 import (

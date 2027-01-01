@@ -1,6 +1,6 @@
 //go:build metal
 
-// adr: 20270101150000 — a live move over a real VM: rounds are taken while it
+// adr: 20270101161500 — a live move over a real VM: rounds are taken while it
 // runs, its pause capture reaches another node's cache without the shared
 // store, and it restores there with its memory. A command stream open all
 // the while continues on the restored VM with no line lost or repeated.

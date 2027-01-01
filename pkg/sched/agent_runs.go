@@ -66,7 +66,7 @@ type AgentRunConfig struct {
 	// every session cold-boots.
 	SandboxSnapshots bool
 	// SandboxLiveMove copies a session off a draining node while it runs
-	// (ADR-20270101150000; FAAS_SCHEDD_SANDBOX_LIVE_MOVE). Off: it is paused
+	// (ADR-20270101161500; FAAS_SCHEDD_SANDBOX_LIVE_MOVE). Off: it is paused
 	// and resumes once the shared store holds its capture.
 	// SandboxMoveMetrics, if set, counts the moves.
 	SandboxLiveMove    bool

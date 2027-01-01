@@ -1,6 +1,6 @@
 package vmmdgrpc
 
-// adr: 20270101150000 — live moves. schedd drives one: the session's node
+// adr: 20270101161500 — live moves. schedd drives one: the session's node
 // takes rounds while it runs, the next node pulls each from it, and after the
 // session's pause pulls the pause capture. Node to node, only the node schedd
 // named for a capture may read it, known by its certificate.

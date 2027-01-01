@@ -26000,7 +26000,7 @@ const (
 	SandboxResumeRetrySec           = 30
 )
 
-// Live sandbox moves (ADR-20270101150000): a session on a draining node is
+// Live sandbox moves (ADR-20270101161500): a session on a draining node is
 // captured in up to SandboxMoveRoundsMax rounds while it runs, each sending
 // what changed since the one before, until a round sends at most
 // SandboxMoveSettledBytes; then it pauses and resumes on the other node. A

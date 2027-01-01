@@ -1,6 +1,6 @@
 package sandboxproto
 
-// Resumable calls (adr: 20270101150000 §5). A snapshot closes every vsock
+// Resumable calls (adr: 20270101161500 §5). A snapshot closes every vsock
 // connection of its guest, and a moved session's VM is on another node, so a
 // call that must outlive either is not one connection but a Link: both ends
 // keep the frames the other has not acknowledged, and when the connection

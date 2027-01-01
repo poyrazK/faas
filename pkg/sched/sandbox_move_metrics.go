@@ -6,7 +6,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// SandboxMoveMetrics counts live moves (ADR-20270101150000).
+// SandboxMoveMetrics counts live moves (ADR-20270101161500).
 type SandboxMoveMetrics struct {
 	moves    *prometheus.CounterVec
 	sent     *prometheus.CounterVec

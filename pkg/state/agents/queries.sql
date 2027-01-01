@@ -2043,7 +2043,7 @@ UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, i
   -- restored one kept those it had (ADR-20261214102716 §3).
   browser_request_rules_applied=CASE WHEN sqlc.arg(resumed_cold)::boolean THEN sb.browser_request_rules_revision
     ELSE sb.browser_request_rules_applied END,
-  -- A moved ephemeral session keeps its lifetime (ADR-20270101150000).
+  -- A moved ephemeral session keeps its lifetime (ADR-20270101161500).
   expires_at=CASE WHEN sb.kind='persistent' THEN now()+make_interval(secs=>sqlc.arg(run_seconds)::double precision)
     ELSE sb.expires_at END, updated_at=now()
  WHERE sb.id IN (SELECT id FROM session);
@@ -2052,7 +2052,7 @@ UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, i
 -- agentd pauses a running persistent session (ADR-20261122132055 §1). A
 -- resume asked for before this pause began belongs to an earlier one. An
 -- ephemeral session pauses only to move to another node (moving,
--- ADR-20270101150000).
+-- ADR-20270101161500).
 UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
  AND (kind='persistent' OR sqlc.arg(moving)::boolean) AND state IN ('ready','frozen');
@@ -2084,7 +2084,7 @@ UPDATE sandbox_sessions SET state='paused',
 -- as a delta against (ADR-20261122132055 memory delta amendment), '' for a
 -- whole image; the capture sits one deeper in the chain. An ephemeral
 -- session is only ever paused on its way to another VM: it always asks for
--- its resume and keeps its lifetime (ADR-20270101150000).
+-- its resume and keeps its lifetime (ADR-20270101161500).
 WITH session AS (
   SELECT id, account_id FROM sandbox_sessions
    WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='pausing'

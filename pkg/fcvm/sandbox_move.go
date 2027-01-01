@@ -1,6 +1,6 @@
 package fcvm
 
-// adr: 20270101150000 — a live move carries a running session to another
+// adr: 20270101161500 — a live move carries a running session to another
 // node. Each round is a capture taken like a fork's: the guest pauses only
 // while Firecracker writes the snapshot and its volume is cloned. A round is
 // kept as plain files on this node, never uploaded, and the next node copies

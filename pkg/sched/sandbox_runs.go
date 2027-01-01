@@ -304,7 +304,7 @@ type SandboxPaused struct {
 	// (ADR-20261224185300).
 	DiskOnly bool
 	// HeldNodeID is the node a live move carried the capture to, or empty
-	// when the session's own node holds it (ADR-20270101150000).
+	// when the session's own node holds it (ADR-20270101161500).
 	HeldNodeID string
 }
 

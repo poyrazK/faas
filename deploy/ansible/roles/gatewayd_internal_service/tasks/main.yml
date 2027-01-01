@@ -193,7 +193,7 @@
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible. ADR-20270101150000 section 5.
+      # Managed by Ansible. ADR-20270101161500 section 5.
       [Service]
       Environment=FAAS_SANDBOX_RESUMABLE_CALLS=1
   when: faas_sandbox_resumable_calls | default(false) | bool

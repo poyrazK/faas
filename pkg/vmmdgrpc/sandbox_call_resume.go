@@ -1,6 +1,6 @@
 package vmmdgrpc
 
-// Resumable calls (ADR-20270101150000 §5). Taking a snapshot closes every
+// Resumable calls (ADR-20270101161500 §5). Taking a snapshot closes every
 // vsock connection of the guest, and a moved session's VM is on another
 // node, so a call that must outlive a move is kept by its two ends, the
 // gateway and the guest (sandboxproto.Link). vmmd between them only learns

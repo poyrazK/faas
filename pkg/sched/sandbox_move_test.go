@@ -1,6 +1,6 @@
 package sched_test
 
-// adr: 20270101150000 — a session on a draining node is copied to another
+// adr: 20270101161500 — a session on a draining node is copied to another
 // while it runs, holds room there, and its pause capture goes straight to
 // it; whatever fails leaves the ordinary evacuation.
 

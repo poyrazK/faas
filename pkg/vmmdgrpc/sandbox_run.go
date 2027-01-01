@@ -104,7 +104,7 @@ type sandboxActivity struct {
 	// (sandbox_stats.go).
 	lastCheck sync.WaitGroup
 	// round is set while a move's round is taken, and closes after it: calls
-	// and holds wait for it (ADR-20270101150000 §5).
+	// and holds wait for it (ADR-20270101161500 §5).
 	round chan struct{}
 	// guestResumes caches whether the guest keeps resumable calls.
 	guestResumes atomic.Int32
@@ -284,7 +284,7 @@ var errSandboxCallMoves = errors.New("the sandbox is moving")
 
 // sandboxCall is one call a cutting pause can end. resumable, under the
 // activity's mu, is set once its caller can continue it on the next
-// connection (ADR-20270101150000 §5).
+// connection (ADR-20270101161500 §5).
 type sandboxCall struct {
 	cancel    context.CancelCauseFunc
 	resumable bool

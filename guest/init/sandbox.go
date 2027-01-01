@@ -228,7 +228,7 @@ type sandboxServer struct {
 	// (ADR-20261207161113 §3).
 	docker *dockerEngine
 	// calls are the calls that outlive their connection
-	// (ADR-20270101150000 §5).
+	// (ADR-20270101161500 §5).
 	calls *sandboxproto.Calls
 	// captureClock answers when the restored capture was taken, for a
 	// fork's record of its workspace.

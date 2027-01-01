@@ -1415,7 +1415,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	captureID, node, asked, evacuated := ss.captureID, ss.placedNode, ss.pauseAsked, ss.evacuate != ""
 	if held := p.GetHeldNodeId(); held != "" {
 		// A live move: another node holds the capture and the volume backup
-		// it names, and resumes the session (ADR-20270101150000).
+		// it names, and resumes the session (ADR-20270101161500).
 		node = held
 	}
 	restored := ss.restoredFrom
@@ -1960,7 +1960,7 @@ func (s *Sandboxes) requeueForkElsewhere(ctx context.Context, claim agentstore.S
 // returnResume puts a resume that never booted back to paused.
 func (s *Sandboxes) returnResume(ctx context.Context, claim agentstore.SandboxClaim, retry bool, cause error, refused *agentstore.SandboxRefusal) {
 	if !retry && claim.Kind != agentstore.SandboxPersistent {
-		// An ephemeral session is never left paused (ADR-20270101150000).
+		// An ephemeral session is never left paused (ADR-20270101161500).
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEvacuated, "the session's node stopped serving sessions and the session could not be moved"})
 		return
 	}

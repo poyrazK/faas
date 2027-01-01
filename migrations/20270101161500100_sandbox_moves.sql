@@ -1,7 +1,7 @@
--- filename: 20270101150000100_sandbox_moves.sql
+-- filename: 20270101161500100_sandbox_moves.sql
 -- migration-compat: expand
 
--- ADR-20270101150000: an ephemeral sandbox session moving to another node is
+-- ADR-20270101161500: an ephemeral sandbox session moving to another node is
 -- paused for as long as its resume takes. Paused, it always asks for that
 -- resume, so none is ever left paused. The previous release pauses only
 -- persistent sessions, which this check accepts as before. The next

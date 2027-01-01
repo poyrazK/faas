@@ -178,7 +178,7 @@ service Vmmd {
   // this node's cache, starting no VM, so a later start from it reads local
   // files (ADR-20261218142233 §8). It waits while the node copies others.
   rpc CopySandboxCapture(CopySandboxCaptureRequest) returns (CopySandboxCaptureResponse);
-  // A live move (ADR-20270101150000) carries a running session to another
+  // A live move (ADR-20270101161500) carries a running session to another
   // node straight from this one. schedd drives it: CaptureSandboxMove takes a
   // round on the session's node while it keeps running, PullSandboxMove has
   // the next node fetch what changed since the round before, and once
@@ -3862,7 +3862,7 @@ message RunSandboxPause {
   // captured with its memory, which holds the unwritten files.
   bool disk_only = 4;
   // cut_resumable_calls ends the calls in flight when their callers can
-  // continue all of them on the session's next VM (ADR-20270101150000
+  // continue all of them on the session's next VM (ADR-20270101161500
   // section 5); any other call still refuses the pause.
   bool cut_resumable_calls = 5;
 }
@@ -4930,7 +4930,7 @@ message SandboxCallStart {
   // request is the sandboxproto request as JSON.
   bytes request = 3;
   // call_id, a UUID, asks for a call that outlives its connection
-  // (ADR-20270101150000 section 5): the answer's first event is then a mode.
+  // (ADR-20270101161500 section 5): the answer's first event is then a mode.
   // A vmmd from before it ignores the field and sends none.
   string call_id = 4;
 }

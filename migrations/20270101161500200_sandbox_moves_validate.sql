@@ -1,7 +1,7 @@
--- filename: 20270101150000200_sandbox_moves_validate.sql
+-- filename: 20270101161500200_sandbox_moves_validate.sql
 -- migration-compat: expand
 
--- ADR-20270101150000: validate the wider paused check, then drop the
+-- ADR-20270101161500: validate the wider paused check, then drop the
 -- narrower one it replaces, so a moving ephemeral session can be written.
 -- Every row any release wrote passes the wider check.
 

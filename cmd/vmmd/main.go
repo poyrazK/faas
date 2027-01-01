@@ -2260,7 +2260,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	scheddClientRotator.Set(scheddClientTLS)
 	deps.scheddClientTLS = scheddClientTLS
 	// The same leaf toward other compute nodes' vmmds, which the registry
-	// names (live sandbox moves, ADR-20270101150000).
+	// names (live sandbox moves, ADR-20270101161500).
 	var peerTLS *tls.Config
 	if nodeVerifier != nil {
 		if peerTLS, err = cfg.LoadScheddClientTLSWithPrefixAndVerifierAndReload(nodeVerifier, scheddClientRotator.Reload(scheddClientTLS)); err != nil {

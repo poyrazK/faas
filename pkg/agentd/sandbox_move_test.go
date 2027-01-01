@@ -1,4 +1,4 @@
-// adr: 20270101150000 — a live move pauses every kind of session and resumes
+// adr: 20270101161500 — a live move pauses every kind of session and resumes
 // it at once on the node its capture was carried to; an ephemeral session
 // keeps its lifetime and never stays paused.
 package agentd_test

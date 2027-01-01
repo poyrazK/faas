@@ -1,4 +1,4 @@
-// adr: 20270101150000 — a resumable call delivers every frame once and in
+// adr: 20270101161500 — a resumable call delivers every frame once and in
 // order over connections that break at any point, ends when its caller
 // abandons it, and is given up when nobody continues it.
 

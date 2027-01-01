@@ -307,7 +307,7 @@ type VmmdClient interface {
 	// this node's cache, starting no VM, so a later start from it reads local
 	// files (ADR-20261218142233 §8). It waits while the node copies others.
 	CopySandboxCapture(ctx context.Context, in *CopySandboxCaptureRequest, opts ...grpc.CallOption) (*CopySandboxCaptureResponse, error)
-	// A live move (ADR-20270101150000) carries a running session to another
+	// A live move (ADR-20270101161500) carries a running session to another
 	// node straight from this one. schedd drives it: CaptureSandboxMove takes a
 	// round on the session's node while it keeps running, PullSandboxMove has
 	// the next node fetch what changed since the round before, and once
@@ -2461,7 +2461,7 @@ type VmmdServer interface {
 	// this node's cache, starting no VM, so a later start from it reads local
 	// files (ADR-20261218142233 §8). It waits while the node copies others.
 	CopySandboxCapture(context.Context, *CopySandboxCaptureRequest) (*CopySandboxCaptureResponse, error)
-	// A live move (ADR-20270101150000) carries a running session to another
+	// A live move (ADR-20270101161500) carries a running session to another
 	// node straight from this one. schedd drives it: CaptureSandboxMove takes a
 	// round on the session's node while it keeps running, PullSandboxMove has
 	// the next node fetch what changed since the round before, and once
