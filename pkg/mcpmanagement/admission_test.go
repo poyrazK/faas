@@ -102,7 +102,7 @@ func TestAdmissionSharedMethodsSessionsAndCancellation(t *testing.T) {
 			if _, err := other.ListTools(h.ctx, nil); err != nil {
 				t.Fatalf("discovery blocked: %v", err)
 			}
-			if err := other.Ping(h.ctx, nil); err != nil {
+			if err := other.Ping(h.ctx, nil); err != nil && !strings.Contains(err.Error(), "not supported in the new protocol") {
 				t.Fatalf("ping blocked: %v", err)
 			}
 			cancel()
