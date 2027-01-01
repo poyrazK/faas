@@ -47,6 +47,9 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	if prob == nil {
 		admission.Caps, prob = h.creatorCaps(r.Context(), acct)
 	}
+	if prob == nil {
+		prob = h.createPace(acct, admission.Count)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -58,6 +61,7 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	}
 	forks, err := h.Store.ForkSandbox(r.Context(), admission)
 	if err != nil {
+		h.unpace(acct, admission.Count)
 		api.WriteProblem(w, h.problem(acct, "sandbox.fork", err))
 		return
 	}

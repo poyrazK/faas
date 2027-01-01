@@ -281,6 +281,9 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 	if prob == nil {
 		a.Caps, prob = h.creatorCaps(ctx, acct)
 	}
+	if prob == nil {
+		prob = h.createPace(acct, a.Count)
+	}
 	if prob != nil {
 		return nil, prob
 	}
@@ -290,6 +293,7 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 	}
 	sessions, err := store.StartSandboxCheckpoint(ctx, a)
 	if err != nil {
+		h.unpace(acct, a.Count)
 		return nil, h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err)
 	}
 	return sessions, nil

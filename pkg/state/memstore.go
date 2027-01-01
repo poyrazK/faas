@@ -366,6 +366,8 @@ type MemStore struct {
 	discoveryReceipts                          map[string]struct{}
 	revisionPins                               map[string]time.Time
 	releaseNoteSummaries                       []ReleaseNoteSummary
+	visualChecks                               map[string]VisualCheck
+	releaseVisualChecks                        map[string]*memReleaseVisualCheck
 	releaseNotesDeliveries                     map[string]ReleaseNotesDelivery
 	releaseNotesSends                          map[string]*memReleaseNotesSend
 	migrationChecks                            map[string]MigrationCheckRecord

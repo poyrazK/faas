@@ -139,6 +139,8 @@ const (
 	// FailureWorkspace: the workspace the run continues from could not be
 	// restored.
 	FailureWorkspace = "workspace"
+	// FailureImageUnsupported: the agent's own image cannot run its preset.
+	FailureImageUnsupported = "agent_image_unsupported"
 )
 
 var (
@@ -190,6 +192,12 @@ type Request struct {
 	// Repair and Changes (ADR-20261224190100) are sent behind a switch too.
 	Repair  *Repair  `json:"repair,omitempty"`
 	Changes *Changes `json:"changes,omitempty"`
+	// PresetBase names the preset the command uses when the VM's root is an
+	// image of the agent's own: guest-init lends it from the shared base
+	// (ADR-20261231150500 §2). An older guest refuses the field, but an older
+	// schedd or vmmd drops it; versions that need it are admitted behind the
+	// platform flag agent_environments.
+	PresetBase string `json:"preset_base,omitempty"`
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.
@@ -230,15 +238,8 @@ func (r Request) Validate() error {
 	case len(r.Files) > api.AgentRunInputFilesMax:
 		return fmt.Errorf("%w: at most %d input files", ErrInvalidRequest, api.AgentRunInputFilesMax)
 	}
-	total := 0
-	for i, arg := range r.Command {
-		if len(arg) > MaxCommandArgBytes || strings.ContainsRune(arg, 0) {
-			return fmt.Errorf("%w: command argument %d is invalid", ErrInvalidRequest, i)
-		}
-		total += len(arg)
-	}
-	if total > MaxCommandTotalBytes {
-		return fmt.Errorf("%w: the command holds %d bytes; at most %d", ErrInvalidRequest, total, MaxCommandTotalBytes)
+	if err := ValidateArguments(r.Command); err != nil {
+		return err
 	}
 	for name, value := range r.Env {
 		if !envName.MatchString(name) || len(value) > MaxEnvValueBytes || strings.ContainsRune(value, 0) {
@@ -297,6 +298,21 @@ func (r Request) Validate() error {
 				return fmt.Errorf("%w: input %q is inside the checkout", ErrInvalidRequest, f.Path)
 			}
 		}
+	}
+	return nil
+}
+
+// ValidateArguments checks each argument of a command and their total size.
+func ValidateArguments(command []string) error {
+	total := 0
+	for i, arg := range command {
+		if len(arg) > MaxCommandArgBytes || strings.ContainsRune(arg, 0) {
+			return fmt.Errorf("%w: command argument %d is invalid", ErrInvalidRequest, i)
+		}
+		total += len(arg)
+	}
+	if total > MaxCommandTotalBytes {
+		return fmt.Errorf("%w: the command holds %d bytes; at most %d", ErrInvalidRequest, total, MaxCommandTotalBytes)
 	}
 	return nil
 }

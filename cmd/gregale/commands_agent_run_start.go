@@ -17,14 +17,14 @@ import (
 )
 
 const (
-	agentRunStartUsage = "usage: gregale agent run start <agent> [--prompt TEXT] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT] [--github OWNER/REPO#NUMBER] [--fanout N] [--variants PRESET,...] [--test COMMAND] [--pick cheapest|first|escalate|judge] [--judge-instructions TEXT] [--fanout-budget USD] [--no-wait] [--json]"
+	agentRunStartUsage = "usage: gregale agent run start <agent> [--prompt TEXT] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT] [--github OWNER/REPO#NUMBER] [--fanout N] [--variants PRESET,...] [--test COMMAND] [--pick cheapest|first|escalate|judge] [--retry feedback|fresh] [--judge-instructions TEXT] [--fanout-budget USD] [--no-wait] [--json]"
 )
 
 type agentRunStartOptions struct {
-	agent, prompt, input, checkout, github     string
-	variants, test, pick, instructions, budget string
-	count                                      int
-	noWait                                     bool
+	agent, prompt, input, checkout, github            string
+	variants, test, pick, retry, instructions, budget string
+	count                                             int
+	noWait                                            bool
 }
 
 // cmdAgentRunStart starts a run of a deployed agent and follows it.
@@ -78,6 +78,7 @@ func parseAgentRunStart(args []string) (agentRunStartOptions, bool) {
 	fs.StringVar(&o.variants, "variants", "", "comma-separated harness presets the tries take turns on")
 	fs.StringVar(&o.test, "test", "", "shell command that must pass on a try's files")
 	fs.StringVar(&o.pick, "pick", "", "how to pick among tries that passed: cheapest, first or judge; escalate makes one try at a time until one passes")
+	fs.StringVar(&o.retry, "retry", "", "what a later try hears of the ones that failed (with --pick escalate): feedback, the default, or fresh for nothing")
 	fs.StringVar(&o.instructions, "judge-instructions", "", "what the judge should look for (with --pick judge)")
 	fs.StringVar(&o.budget, "fanout-budget", "", "model spend cap in US dollars for all tries together")
 	fs.BoolVar(&o.noWait, "no-wait", false, "return once the run is queued")
@@ -112,12 +113,12 @@ func (o agentRunStartOptions) request() (api.CreateAgentRunRequest, error) {
 // test and budget. --fanout 1 alone turns it off.
 func (o agentRunStartOptions) fanout() (*api.AgentFanout, error) {
 	if o.count == 0 && o.variants == "" {
-		if o.test != "" || o.pick != "" || o.instructions != "" || o.budget != "" {
-			return nil, errors.New("--test, --pick, --judge-instructions and --fanout-budget need --fanout or --variants")
+		if o.test != "" || o.pick != "" || o.retry != "" || o.instructions != "" || o.budget != "" {
+			return nil, errors.New("--test, --pick, --retry, --judge-instructions and --fanout-budget need --fanout or --variants")
 		}
 		return nil, nil
 	}
-	f := &api.AgentFanout{Extend: o.count != 1, Count: o.count, Test: o.test, Pick: o.pick}
+	f := &api.AgentFanout{Extend: o.count != 1, Count: o.count, Test: o.test, Pick: o.pick, Retry: o.retry}
 	if o.variants != "" {
 		for _, name := range strings.Split(o.variants, ",") {
 			f.Variants = append(f.Variants, strings.TrimSpace(name))
