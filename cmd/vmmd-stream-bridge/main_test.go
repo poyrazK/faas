@@ -45,7 +45,7 @@ func TestHandleH1Stream_FlushesFirstSSEEventBeforeGuestCompletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handleH1Stream(w, r, host, uint16(port), time.Now().Add(5*time.Second))
+		handleH1Stream(w, r, host, uint16(port), 5*time.Second)
 	}))
 	defer bridge.Close()
 
@@ -157,61 +157,34 @@ func TestNewGuestRequest_PreservesInboundBodyFraming(t *testing.T) {
 	}
 }
 
-func TestParseDeadline_DurationString(t *testing.T) {
-	before := time.Now()
-	got, err := parseDeadline("24h")
-	if err != nil {
-		t.Fatalf("parseDeadline(24h): %v", err)
-	}
-	delta := time.Until(got)
-	// 24h minus the time spent in this test = roughly 24h. Allow
-	// 1s slack on either side for clock granularity.
-	if delta < 24*time.Hour-time.Second || delta > 24*time.Hour+time.Second {
-		t.Errorf("parseDeadline(24h) = %v from now, want ~24h (got delta %v since %v)",
-			got, delta, before)
-	}
-}
-
-func TestParseDeadline_RFC3339(t *testing.T) {
-	now := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
-	got, err := parseDeadline(now)
-	if err != nil {
-		t.Fatalf("parseDeadline(RFC3339): %v", err)
-	}
-	if d := time.Until(got); d < time.Hour || d > 3*time.Hour {
-		t.Errorf("parseDeadline(RFC3339) delta = %v, want ~2h", d)
-	}
-}
-
-func TestParseDeadline_EmptyFallsBackToDefault(t *testing.T) {
-	before := time.Now()
-	got, err := parseDeadline("")
-	if err != nil {
-		t.Fatalf("parseDeadline(\"\"): %v", err)
-	}
-	delta := time.Until(got)
-	if delta < defaultSessionDeadline-time.Second || delta > defaultSessionDeadline+time.Second {
-		t.Errorf("parseDeadline(\"\") = %v, want ~%v from now (got delta %v since %v)",
-			got, defaultSessionDeadline, delta, before)
-	}
-}
-
-func TestParseDeadline_Garbage(t *testing.T) {
-	if _, err := parseDeadline("not-a-time"); err == nil {
-		t.Errorf("parseDeadline(\"not-a-time\") should fail, got nil")
-	}
-}
-
-func TestParseDeadline_NegativeDuration(t *testing.T) {
-	if _, err := parseDeadline("-1h"); err == nil {
-		t.Errorf("parseDeadline(\"-1h\") must reject negative durations (would produce a past-time deadline and 502 every request)")
-	}
-}
-
-func TestParseDeadline_PastTimestamp(t *testing.T) {
-	past := time.Now().Add(-1 * time.Hour).UTC().Format(time.RFC3339)
-	if _, err := parseDeadline(past); err == nil {
-		t.Errorf("parseDeadline(<past RFC3339>) must reject timestamps in the past")
+func TestParseSessionLimit(t *testing.T) {
+	stamp := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
+	for _, tc := range []struct {
+		name, arg string
+		want      time.Duration // 0 means the argument is refused
+	}{
+		{"duration", "24h", 24 * time.Hour},
+		{"what vmmd passes", (24 * time.Hour).String(), 24 * time.Hour},
+		{"empty means the default", "", defaultSessionDeadline},
+		{"an older vmmd's timestamp is the time left until it", stamp(2 * time.Hour), 2 * time.Hour},
+		{"garbage", "not-a-time", 0},
+		// Either would fail every request.
+		{"negative duration", "-1h", 0},
+		{"past timestamp", stamp(-time.Hour), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseSessionLimit(tc.arg)
+			if tc.want == 0 {
+				if err == nil {
+					t.Fatalf("parseSessionLimit(%q) = %v, want an error", tc.arg, got)
+				}
+				return
+			}
+			// RFC3339 has whole seconds; allow for the one cut off.
+			if err != nil || got > tc.want || got < tc.want-2*time.Second {
+				t.Fatalf("parseSessionLimit(%q) = %v, %v; want %v", tc.arg, got, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -320,7 +293,7 @@ func TestNewHandler_WritesHTTP11RequestLine(t *testing.T) {
 		t.Fatalf("bridge listen: %v", err)
 	}
 	defer func() { _ = lnBridge.Close() }()
-	srv := &http.Server{Handler: newHandler("127.0.0.1", mustPort(t, portStr), time.Now().Add(time.Minute))}
+	srv := &http.Server{Handler: newHandler("127.0.0.1", mustPort(t, portStr), time.Minute)}
 	// Test seam: H1-only over the unix socket. The H2C wire is
 	// verified separately in pkg/vmmdgrpc/forward_test.go.
 	srv.Protocols = new(http.Protocols)
@@ -391,7 +364,7 @@ func TestNewHandler_ChunkedEncodesBody(t *testing.T) {
 		t.Fatalf("bridge listen: %v", err)
 	}
 	defer func() { _ = lnBridge.Close() }()
-	srv := &http.Server{Handler: newHandler("127.0.0.1", mustPort(t, portStr), time.Now().Add(time.Minute))}
+	srv := &http.Server{Handler: newHandler("127.0.0.1", mustPort(t, portStr), time.Minute)}
 	srv.Protocols = new(http.Protocols)
 	srv.Protocols.SetHTTP1(true)
 	go func() { _ = srv.Serve(lnBridge) }()
@@ -473,7 +446,7 @@ func TestNewHandler_PropagatesContextCancellation(t *testing.T) {
 		t.Fatalf("bridge listen: %v", err)
 	}
 	defer func() { _ = lnBridge.Close() }()
-	srv := &http.Server{Handler: newHandler("127.0.0.1", mustPort(t, portStr), time.Now().Add(time.Minute))}
+	srv := &http.Server{Handler: newHandler("127.0.0.1", mustPort(t, portStr), time.Minute)}
 	srv.Protocols = new(http.Protocols)
 	srv.Protocols.SetHTTP1(true)
 	go func() { _ = srv.Serve(lnBridge) }()
@@ -586,7 +559,7 @@ func TestNewHandler_SanitizesCRLFInEnvVars(t *testing.T) {
 		t.Fatalf("bridge listen: %v", err)
 	}
 	defer func() { _ = lnBridge.Close() }()
-	srv := &http.Server{Handler: newHandler("127.0.0.1", mustPort(t, portStr), time.Now().Add(time.Minute))}
+	srv := &http.Server{Handler: newHandler("127.0.0.1", mustPort(t, portStr), time.Minute)}
 	srv.Protocols = new(http.Protocols)
 	srv.Protocols.SetHTTP1(true)
 	go func() { _ = srv.Serve(lnBridge) }()
@@ -767,7 +740,7 @@ func TestMain_ServerHardeners(t *testing.T) {
 	// buildServer() is the test seam. Calling it pins main()'s
 	// actual srv literal — see the package docstring for
 	// buildServer() at main.go for the canonical pin rationale.
-	srv := buildServer("10.0.0.2", 8080, time.Now().Add(time.Minute))
+	srv := buildServer("10.0.0.2", 8080, time.Minute)
 
 	if srv.MaxHeaderBytes != api.DefaultMaxHeaderBytes {
 		t.Errorf("srv.MaxHeaderBytes = %d, want %d (1 MiB per ADR-127 §D2)",
@@ -834,7 +807,7 @@ func TestNewHandler_FramingSlog(t *testing.T) {
 	// test deterministic, we run the handler against a closed
 	// TCP port (the dial fails, the handler returns, but the
 	// slog line has already been written).
-	h := newHandler("127.0.0.1", 1, time.Now().Add(time.Minute))
+	h := newHandler("127.0.0.1", 1, time.Minute)
 	req := httptest.NewRequest("GET", "/foo?bar=1", nil)
 	rw := &httptest.ResponseRecorder{}
 	h.ServeHTTP(rw, req)
@@ -898,7 +871,7 @@ func TestNewHandler_BridgeFramingHeader(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("FAAS_BRIDGE_PROTOCOL", tc.env)
-			h := newHandler("127.0.0.1", 1, time.Now().Add(time.Minute))
+			h := newHandler("127.0.0.1", 1, time.Minute)
 			req := httptest.NewRequest("GET", "/probe", nil)
 			rw := &httptest.ResponseRecorder{}
 			h.ServeHTTP(rw, req)

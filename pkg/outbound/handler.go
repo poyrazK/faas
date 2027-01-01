@@ -87,7 +87,10 @@ type Handler struct {
 	MissionStopEnabled func(accountID string, plan api.Plan) bool
 	// Capabilities serves CapabilityMCPPath to agent runs (ADR-20261027090016);
 	// without it the path is not found.
-	Capabilities       http.Handler
+	Capabilities http.Handler
+	// SandboxMCP serves CapabilityMCPPath to sandbox sessions
+	// (ADR-20261231093237); without it a session reaches nothing here.
+	SandboxMCP         http.Handler
 	WorkflowAuthorizer WorkflowAuthorizer
 	workflowClient     *http.Client
 	CredentialResolver ManagedCredentialResolver
@@ -126,6 +129,8 @@ type Handler struct {
 	// injection (ADR-20261218233807 §3); nil answers 503 to that header.
 	AgentContextPins AgentContextPinner
 	contextRenders   contextRenders
+	nearestRules     nearestRules
+	storedRuns       runMemory[storedRun]
 	Development      DevelopmentLedger
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).
@@ -242,6 +247,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.SimulationHandler.ServeHTTP(w, r)
+		return
+	}
+	if _, ok := relaySandboxFromContext(r.Context()); ok {
+		h.serveSandbox(w, r)
 		return
 	}
 	if r.URL.Path == "/readyz" {
@@ -1169,6 +1178,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settlement.videoSeconds, settlement.videoResolution = aiPlan.facts.videoSeconds, aiPlan.facts.videoResolution
 			settlement.codeGB = aiPlan.facts.tools.codeGB
 			settlement.requestModel = aiPlan.facts.model
+			settlement.outlivesCaller = aiPlan.facts.background || aiPlan.bodyUnread
 		}
 		return settlement
 	}
@@ -1536,10 +1546,20 @@ func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter str
 	w.Header().Del(AIOutputCappedHeader)
 	p := api.NewProblem(status, code, title, title)
 	p.Type = "https://gregale.dev/docs/errors/" + code
-	if retryAfter != "" {
-		p = p.WithHeader("Retry-After", retryAfter)
-	}
+	setRetryAfter(w, retryAfter)
 	api.WriteProblem(w, p)
+}
+
+// setRetryAfter sets a refusal's Retry-After, if it has one, and tells SDKs not
+// to wait out a long one. Every refusal the gateway writes goes through it.
+func setRetryAfter(w http.ResponseWriter, retryAfter string) {
+	if retryAfter == "" {
+		return
+	}
+	w.Header().Set("Retry-After", retryAfter)
+	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > sdkRetryWaitLimit {
+		w.Header().Set(ShouldRetryHeader, "false")
+	}
 }
 
 var _ http.Handler = (*Handler)(nil)
@@ -1642,9 +1662,12 @@ const (
 // retrying a 429: "false" stops their default retries (two, with backoff).
 const ShouldRetryHeader = "X-Should-Retry"
 
-// sdkRetryWaitLimit bounds the Retry-After the OpenAI and Anthropic SDKs
-// wait out: they honor 0 <= t < 60 s and retry on their own short backoff
-// (about 0.5-8 s) for anything longer, including exactly 60.
+// sdkRetryWaitLimit is the longest Retry-After, in seconds, an SDK should wait
+// out. Older OpenAI and Anthropic SDKs honor 0 <= t < 60 s and retry on their
+// own short backoff for anything longer; newer ones (@anthropic-ai/sdk 1.25)
+// wait whatever they are told, so a limit that resets tomorrow would hold the
+// app's request until then. setRetryAfter stops the retry above this limit; a
+// per-minute limit can name exactly 60 s and is still worth waiting for.
 const sdkRetryWaitLimit = 60
 
 // refusalWorthRetrying reports whether an SDK's default retry of a refusal

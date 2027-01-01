@@ -313,12 +313,16 @@ const AIUsageCallerSandboxExtract = "sandbox_extract"
 // runs for facts to remember (ADR-20261224201500).
 const AIUsageCallerAgentMemory = "agent_memory"
 
+// AIUsageCallerAgentScoring aggregates the calls that grade finished agent
+// runs (ADR-20261222121500 amendment 8).
+const AIUsageCallerAgentScoring = "agent_scoring"
+
 // appCaller reports whether a settled caller is an app ID, which has app
 // budgets, minute counters and alert webhooks.
 func appCaller(caller string) bool {
 	switch caller {
 	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache,
-		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerAgentMemory, AIUsageCallerContextSearch, aiBatchReader:
+		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerAgentMemory, AIUsageCallerAgentScoring, AIUsageCallerContextSearch, aiBatchReader:
 		return false
 	}
 	return true
@@ -593,6 +597,9 @@ type aiEnvelope struct {
 	Status            json.RawMessage `json:"status"`
 	IncompleteDetails json.RawMessage `json:"incomplete_details"`
 	PromptFeedback    json.RawMessage `json:"promptFeedback"`
+	// Error is an error a provider ends a started stream with
+	// (ADR-20261231150000).
+	Error json.RawMessage `json:"error"`
 	// Predictions carries Vertex AI text-embedding token counts (ADR-995).
 	Predictions []struct {
 		Embeddings *struct {
@@ -992,6 +999,11 @@ type aiUsageObserver struct {
 	tools aiToolCalls
 	// quality follows the answer's quality flags (ADR 20261021171712).
 	quality aiQuality
+	// answer is how much of a streamed answer arrived, for a call that ends
+	// before its usage (ADR-20261231150000); responsesStream marks OpenAI
+	// Responses events, which say when the model thinks.
+	answer          aiAnswerSeen
+	responsesStream bool
 }
 
 // newAIUsageObserver observes a call in the provider's default format.
@@ -1022,6 +1034,7 @@ func newAIUsageObserverFormat(format aiWireFormat, contentType string, now func(
 	case mediaType == awsEventStreamMediaType:
 		o.mode = aiBodyAWSEventStream
 		o.frames.onPayload = o.applyAWSEventPayload
+		o.frames.onMessage = o.noteAWSMessage
 	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
 		o.mode = aiBodyJSON
 	}
@@ -1083,6 +1096,9 @@ func (o *aiUsageObserver) Write(p []byte) (int, error) {
 		o.writeEventStream(p)
 	case aiBodyAWSEventStream:
 		o.frames.write(p)
+		if o.frames.skip > 0 {
+			o.answer.hidden = true // What a skipped event held is not known.
+		}
 	}
 	return len(p), nil
 }
@@ -1188,7 +1204,15 @@ func (o *aiUsageObserver) endLine() {
 func (o *aiUsageObserver) dispatchEvent() {
 	data, overflow := o.data, o.dataOverflow
 	o.data, o.dataOverflow = o.data[:0], false
-	if overflow || len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+	if bytes.Equal(data, []byte("[DONE]")) {
+		o.answer.ended = true
+		return
+	}
+	if overflow {
+		// What a skipped event held is not known.
+		o.answer.hidden = true
+	}
+	if overflow || len(data) == 0 {
 		return
 	}
 	o.applyJSON(data)
@@ -1207,7 +1231,8 @@ func (o *aiUsageObserver) applyJSON(data []byte) {
 		return
 	}
 	var envelope aiEnvelope
-	if json.Unmarshal(trimmed, &envelope) != nil {
+	if err := json.Unmarshal(trimmed, &envelope); err != nil {
+		o.noteMalformed(err, &envelope)
 		return
 	}
 	o.applyEnvelope(envelope)
@@ -1239,6 +1264,10 @@ func (o *aiUsageObserver) applyImageCount(body []byte) {
 }
 
 func (o *aiUsageObserver) applyEnvelope(envelope aiEnvelope) {
+	if o.streams() {
+		o.answer.note(o.format, &envelope)
+		o.responsesStream = o.responsesStream || strings.HasPrefix(envelope.Type, "response.")
+	}
 	o.raw.merge(envelope.Usage)
 	o.raw.merge(envelope.UsageMetadata)
 	o.raw.merge(envelope.Metrics)

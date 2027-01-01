@@ -42,6 +42,10 @@ type FunctionSpec struct {
 	// (ADR-20261225170000). An omitted key leaves the app's image alone and
 	// an empty one, `image: {}`, clears it.
 	Image *api.FunctionImage `yaml:"image,omitempty"`
+	// Volumes are the named volumes the function reads (ADR-20261228093500).
+	// An omitted key leaves the app's volumes alone and an empty list removes
+	// them.
+	Volumes []VolumeMount `yaml:"volumes,omitempty"`
 	// PruneEnv makes Env the function's whole default-scope env: a deploy
 	// removes every other key. Off, keys the manifest drops stay on the app.
 	PruneEnv bool `yaml:"prune_env,omitempty"`
@@ -96,7 +100,7 @@ type FunctionSpec struct {
 // be on its app before the deployment is built: RAM, concurrency and image shape
 // the build, and env and secrets reach the first wake.
 func (fn FunctionSpec) HasPreDeploySettings() bool {
-	return fn.RAMMB != 0 || fn.Image != nil || fn.RequestTimeoutS != 0 || fn.Concurrency != 0 || len(fn.Env) > 0 || fn.PruneEnv || len(fn.SecretsFromEnv) > 0 ||
+	return fn.RAMMB != 0 || fn.Image != nil || fn.Volumes != nil || fn.RequestTimeoutS != 0 || fn.Concurrency != 0 || len(fn.Env) > 0 || fn.PruneEnv || len(fn.SecretsFromEnv) > 0 ||
 		len(fn.Hooks) > 0
 }
 
@@ -308,6 +312,12 @@ func validateFunctionSettings(field string, fn FunctionSpec, limits api.Limits) 
 	}
 	if err := fn.Image.Validate(fn.Runtime); err != nil {
 		return fmt.Errorf("%s.%w", field, err)
+	}
+	if err := validateVolumes(fn.Volumes); err != nil {
+		return fmt.Errorf("%s.%w", field, err)
+	}
+	if maxN := api.SandboxVolumeAttachMax[limits.Plan.PlanIndex()]; len(fn.Volumes) > maxN {
+		return fmt.Errorf("%s.volumes lists %d volumes; the %s plan allows %d", field, len(fn.Volumes), limits.Plan, maxN)
 	}
 	for _, key := range slices.Sorted(maps.Keys(fn.Env)) {
 		if problem := api.ValidateEnvKey(key); problem != nil {

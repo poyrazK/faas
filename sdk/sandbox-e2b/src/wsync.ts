@@ -12,6 +12,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { gunzipSync, gzipSync, constants as zlibConstants } from 'node:zlib';
 
+import { canonicalSegment, findRepo, foldSegment, gitConfig, gitExcludesFile, trimPattern } from './gitignore.js';
+
 export const STAGING_PREFIX = '.gregale-sync-';
 export const DEFAULT_IGNORE = ['node_modules/', '.venv/', '__pycache__/', '.pytest_cache/', '.mypy_cache/', '.DS_Store', '.gregale-workspace'];
 export const MAX_PATTERNS = 4096;
@@ -22,7 +24,7 @@ export const MAX_LINE_BYTES = MAX_PATTERN_BYTES + 2 * 4096 + 8;
 export const MAX_PATTERN_LIST_BYTES = 448 << 10;
 export const ABSENT = '-';
 export const CONFLICT_COPY_SUFFIX = '.remote-conflict';
-const ROOT_IGNORE_FILES = ['.gitignore', '.gregaleignore'];
+const IGNORE_FILES = ['.gitignore', '.gregaleignore'];
 
 export type EntryType = 'file' | 'symlink';
 /** One file or link of a tree, as pkg/wsync's Entry. */
@@ -53,6 +55,38 @@ export const newIndex = (entries: Entry[]): Index => new Map(entries.map((e) => 
 /** Byte-order comparison, as Go sorts strings. */
 export function compareBytes(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}
+
+/**
+ * Windows has no executable bit. What the sandbox's file has is remembered
+ * there, as Git does with core.fileMode=false, so a pulled script does not
+ * look changed and lose its bit in the next push. An object, for tests.
+ */
+export const fileModes = { keepsExec: process.platform !== 'win32' };
+
+/** Gives a local file's entry the executable bit this system cannot hold. */
+export function recallExec(e: Entry, executable: boolean): void {
+  if (!fileModes.keepsExec && e.type === 'file') e.mode = executable ? 0o755 : 0o644;
+}
+
+/**
+ * recallExec for a scan. kept says which files a sync replaced here were
+ * executable, by path and hash (synckeep.ts's keptExec): an undo brings them
+ * back. Otherwise it is the bit both sides last agreed on; for a file never
+ * synced, that of the sandbox's file at the path; and for one the sandbox does
+ * not have, that of a file with these contents that is gone from here: it was
+ * renamed.
+ */
+export function recallExecFrom(local: Index, base: Index, remote: Index, kept: Map<string, boolean>): void {
+  if (fileModes.keepsExec) return;
+  const executable = (e: Entry | undefined) => version(e).endsWith(':x');
+  const moved = new Set([...base].filter(([p, e]) => !local.has(p) && executable(e)).map(([, e]) => e.hash));
+  for (const [p, e] of local) {
+    const b = base.get(p);
+    const known = b?.hash === e.hash ? undefined : kept.get(`${p}\0${e.hash}`);
+    const there = b ?? remote.get(p);
+    recallExec(e, known ?? (there ? executable(there) : moved.has(e.hash)));
+  }
 }
 
 /** What a sync compares: type, contents and the executable bit. */
@@ -250,7 +284,7 @@ function validGlob(segment: string): boolean {
 type Pattern = { segments: string[]; anchored: boolean; dirOnly: boolean; negate: boolean };
 
 function parsePattern(line: string): Pattern | null {
-  line = line.replace(/[ \t]+$/, '');
+  line = trimPattern(line);
   if (line === '' || line.startsWith('#')) return null;
   const p: Pattern = { segments: [], anchored: false, dirOnly: false, negate: false };
   if (line.startsWith('!')) {
@@ -269,7 +303,7 @@ function parsePattern(line: string): Pattern | null {
   }
   if (line === '') return null;
   if (line.includes('/')) p.anchored = true;
-  p.segments = line.split('/');
+  p.segments = line.split('/').map(canonicalSegment);
   for (const s of p.segments) {
     if (s === '') throw new Error(`ignore pattern ${JSON.stringify(line)} has an empty path segment`);
     if (!validGlob(s)) throw new Error(`ignore pattern ${JSON.stringify(line)}: syntax error in pattern`);
@@ -295,6 +329,8 @@ function globSegments(parts: string[], pat: string[]): boolean {
 export class Matcher {
   #patterns: Pattern[] = [];
   #raw: string[] = [];
+  /** Ignore files the scan finds match in any letter case, as Git's core.ignorecase makes them. */
+  fold = false;
 
   constructor(lines: string[] = []) {
     this.add(lines);
@@ -353,6 +389,11 @@ function escapeGlob(p: string): string {
   return p.replace(/[\\*?[]/g, (c) => '\\' + c);
 }
 
+/** pkg/wsync's escapeLine: escapeGlob for the end of a line, whose blanks are trimmed. */
+function escapeLine(p: string): string {
+  return escapeGlob(p).replace(/[ \t]$/, (c) => `[${c}]`);
+}
+
 function rebase(dir: string, p: Pattern): string {
   dir = escapeGlob(dir);
   let body = p.segments.join('/');
@@ -365,13 +406,64 @@ function rebase(dir: string, p: Pattern): string {
   return body;
 }
 
-/** An ignore file found in dir (root-relative, "." for the root), as root-relative lines. */
-export function parseIgnoreFile(dir: string, data: string): string[] {
-  const out: string[] = [];
-  const lines = data.split('\n');
+/** A pattern of a file that stands above the sync root by the segments of below. */
+type FoundPattern = { pattern: Pattern; below: string[] };
+
+/**
+ * Drops the patterns that ignore the sync root, or a directory between it and
+ * the repository's top, depth segments up: the user named that directory to be
+ * synced. One that a later negated pattern overrules there ignores no such
+ * directory and stays: with "*" and "!*\/", "*" still holds for the files in it.
+ */
+function keepNamed(found: FoundPattern[], depth: number): FoundPattern[] {
+  const drop = new Set<number>();
+  for (let up = 0; up < depth; up++) {
+    for (let i = found.length - 1; i >= 0; i--) {
+      const { pattern: p, below } = found[i]!;
+      if (up >= below.length) continue;
+      const parts = below.slice(0, below.length - up);
+      if (!(p.anchored ? globSegments(parts, p.segments) : pathMatch(p.segments[0]!, parts[parts.length - 1]!))) continue;
+      if (p.negate) break;
+      drop.add(i);
+    }
+  }
+  return found.filter((_, i) => !drop.has(i));
+}
+
+/** The patterns that do in the directory below what p does in the one above it. */
+function beneath(p: Pattern, below: string[]): Pattern[] {
+  if (below.length === 0 || !p.anchored) return [p];
+  return restBeneath(p.segments, below).map((segments) => ({ ...p, segments }));
+}
+
+function restBeneath(pat: string[], dir: string[]): string[][] {
+  if (pat.length === 0) return [];
+  if (dir.length === 0) return [pat];
+  if (pat[0] === '**') return [...restBeneath(pat, dir.slice(1)), ...restBeneath(pat.slice(1), dir)];
+  return pathMatch(pat[0]!, dir[0]!) ? restBeneath(pat.slice(1), dir.slice(1)) : [];
+}
+
+/** What the found patterns do beneath the sync root, depth segments below the repository's top, as lines. */
+function linesBeneath(found: FoundPattern[], depth: number): string[] {
+  return keepNamed(found, depth).flatMap(({ pattern, below }) => beneath(pattern, below).map((q) => rebase('.', q)));
+}
+
+/**
+ * An ignore file found in dir (root-relative, "." for the root), as
+ * root-relative lines; or one above the root by the segments of below.
+ */
+export function parseIgnoreFile(dir: string, data: string, opts: { below?: string[]; fold?: boolean } = {}): string[] {
+  const patterns = readPatterns(dir, data, opts.fold);
+  const { below } = opts;
+  return below ? linesBeneath(patterns.map((pattern) => ({ pattern, below })), below.length) : patterns.map((p) => rebase(dir, p));
+}
+
+function readPatterns(dir: string, data: string, fold = false): Pattern[] {
+  const out: Pattern[] = [];
+  const lines = data.replace(/^\ufeff/, '').split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
   for (let line of lines) {
-    line = line.replace(/\r$/, '');
+    line = line.replace(/\r+$/, '');
     if (Buffer.byteLength(line) > MAX_PATTERN_BYTES) {
       throw new Error(`${path.posix.join(dir, '.gitignore')}: an ignore line is over ${MAX_PATTERN_BYTES} bytes`);
     }
@@ -381,25 +473,51 @@ export function parseIgnoreFile(dir: string, data: string): string[] {
     } catch {
       continue; // git skips a line it cannot read; so does sync
     }
-    if (p) out.push(rebase(dir, p));
+    if (!p) continue;
+    if (fold) p.segments = p.segments.map(foldSegment);
+    out.push(p);
   }
   return out;
 }
 
-/** The defaults, then the root's .gitignore and .gregaleignore. */
-export async function rootIgnore(root: string): Promise<string[]> {
-  const lines = [...DEFAULT_IGNORE];
-  for (const name of ROOT_IGNORE_FILES) {
-    let data: string;
-    try {
-      data = await fsp.readFile(path.join(root, name), 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw err;
-    }
-    lines.push(...parseIgnoreFile('.', data));
+/** A missing file, or one that is no regular file, adds none; one that cannot be read is an error, for it may name a secret. */
+async function ignoreFilePatterns(file: string | undefined, below: string[], fold: boolean): Promise<FoundPattern[]> {
+  if (file === undefined) return [];
+  try {
+    if (!(await fsp.stat(file)).isFile()) return [];
+    return readPatterns('.', await fsp.readFile(file, 'utf8'), fold).map((pattern) => ({ pattern, below }));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
   }
-  return lines;
+}
+
+/**
+ * What a sync of the local directory root skips before the scan adds the
+ * nested ignore files. In a Git repository that is what Git skips there too:
+ * the user's and the repository's own exclude lists and the ignore files of
+ * every directory above root, up to the repository's top.
+ */
+export async function localMatcher(root: string): Promise<Matcher> {
+  root = await fsp.realpath(root);
+  const found: FoundPattern[] = [];
+  const repo = await findRepo(root);
+  let fold = false;
+  if (repo) {
+    fold = (await gitConfig(root, 'bool', 'core.ignorecase')) === 'true';
+    for (const file of [await gitExcludesFile(root, repo.top), path.join(repo.gitDir, 'info', 'exclude')]) {
+      found.push(...(await ignoreFilePatterns(file, repo.inside, fold)));
+    }
+    for (let i = 0; i < repo.inside.length; i++) {
+      for (const name of IGNORE_FILES) {
+        found.push(...(await ignoreFilePatterns(path.join(repo.top, ...repo.inside.slice(0, i), name), repo.inside.slice(i), fold)));
+      }
+    }
+  }
+  for (const name of IGNORE_FILES) found.push(...(await ignoreFilePatterns(path.join(root, name), [], fold)));
+  const m = new Matcher([...DEFAULT_IGNORE, ...linesBeneath(found, repo?.inside.length ?? 0)]);
+  m.fold = fold;
+  return m;
 }
 
 // ---- Manifests -----------------------------------------------------------
@@ -411,6 +529,81 @@ export interface HashCache {
 }
 
 export type ScanLimits = { maxEntries?: number; maxBytes?: number; cache?: HashCache };
+
+/** A path a sync leaves out although no rule skips it, and why. */
+export type Skipped = { path: string; reason: string };
+export const SKIPPED_NAME = 'its name holds a line break or is not UTF-8';
+export const SKIPPED_LINK = 'it is a link, which this Windows account may not make; turn on Developer Mode';
+export const SKIPPED_UNREADABLE = 'it cannot be read';
+
+const notPermitted = (err: unknown) => ['EACCES', 'EPERM'].includes((err as NodeJS.ErrnoException).code ?? '');
+
+/** pkg/wsync's Unreadable: the paths a scan could not read; a directory stands for everything beneath it. */
+export class Unreadable {
+  readonly #paths: Set<string>;
+
+  constructor(skipped: Skipped[]) {
+    this.#paths = new Set(skipped.filter((s) => s.reason === SKIPPED_UNREADABLE).map((s) => s.path));
+  }
+
+  /** Whether p, or a directory it is in, could not be read. */
+  has(p: string): boolean {
+    if (this.#paths.size === 0) return false;
+    for (let i = p.indexOf('/'); i >= 0; i = p.indexOf('/', i + 1)) if (this.#paths.has(p.slice(0, i))) return true;
+    return this.#paths.has(p);
+  }
+
+  /**
+   * Plans these paths as they were after the last sync, on both sides:
+   * nothing happens to them, and the next record still has them, so that once
+   * they can be read again a sync knows which side changed them. It answers
+   * how many files that are.
+   */
+  hold(base: Index, local: Index, remote: Index): number {
+    let n = 0;
+    for (const [p, e] of base) {
+      if (!this.has(p)) continue;
+      local.set(p, e);
+      remote.set(p, e);
+      n++;
+    }
+    return n;
+  }
+
+  /** The matcher skips these paths from now on. */
+  exclude(matcher: Matcher): void {
+    const paths = [...this.#paths].sort(compareBytes);
+    try {
+      matcher.add(paths.map((p) => `/${escapeLine(p)}`));
+    } catch (err) {
+      throw new Error(
+        `${paths.length} files or directories cannot be read, such as ${paths.slice(0, 3).join(', ')}; make them readable, or name them or their directory in .gregaleignore: ${(err as Error).message}`,
+      );
+    }
+  }
+}
+
+const CLOSED_DIR = Symbol('a directory in which nothing can be read');
+
+/**
+ * An ignore file below the root. One that is missing or a directory is
+ * skipped, as Git does. One that cannot be read is an error, as for the
+ * root's: it may name a secret, which would then be sent.
+ */
+async function readNestedIgnore(full: string, rel: string): Promise<string | undefined | typeof CLOSED_DIR> {
+  try {
+    return await fsp.readFile(full, 'utf8');
+  } catch (err) {
+    if (!notPermitted(err)) return undefined;
+    try {
+      await fsp.lstat(full);
+    } catch (statErr) {
+      return notPermitted(statErr) ? CLOSED_DIR : undefined;
+    }
+    if (await fsp.stat(full).then((st) => st.isDirectory(), () => false)) return undefined;
+    throw new Error(`${rel} cannot be read, and a file it names could be sent by mistake; make it readable`, { cause: err });
+  }
+}
 
 /** Files hashed at once. */
 const HASH_WORKERS = 8;
@@ -428,15 +621,23 @@ async function hashFile(file: string): Promise<string> {
 
 /**
  * The manifest of root: every file and link the matcher keeps, links not
- * followed, sorted by path. Each directory's .gitignore joins the matcher
- * as the walk reaches it (the root's own come from rootIgnore). dirs are the
- * directories that hold nothing synced; they count toward maxEntries.
+ * followed, sorted by path. Each directory's ignore files join the matcher
+ * as the walk reaches it (the root's own come from localMatcher). dirs are the
+ * directories that hold nothing synced; they count toward maxEntries. A file
+ * or directory this user may not read is left out, and the matcher skips it
+ * from then on: a side that only did not list it would look like it deleted it.
  */
-export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number; dirs: Dirs }> {
+export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number; dirs: Dirs; skipped: Skipped[] }> {
+  const skipped: Skipped[] = [];
   const entries: Entry[] = [];
   const dirs: Dirs = new Map();
   let bytes = 0;
   const pending: { e: Entry; full: string; st: BigIntStats }[] = [];
+  const unreadable = (r: string, parent: string) => {
+    skipped.push({ path: r, reason: SKIPPED_UNREADABLE });
+    dirs.delete(r);
+    if (dirs.has(parent)) dirs.set(parent, true);
+  };
   const walk = async (rel: string): Promise<void> => {
     const dir = rel === '' ? root : path.join(root, ...rel.split('/'));
     let names: import('node:fs').Dirent[];
@@ -444,7 +645,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       names = await fsp.readdir(dir, { withFileTypes: true });
     } catch (err) {
       if (rel !== '' && (err as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw err;
+      if (rel === '' || !notPermitted(err)) throw err;
+      unreadable(rel, path.posix.dirname(rel));
+      return;
     }
     names.sort((a, b) => compareBytes(a.name, b.name));
     for (const d of names) {
@@ -452,7 +655,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       const isDir = d.isDirectory();
       // A name with a line break could never be fetched, and one that is not UTF-8 (read here as
       // U+FFFD) names a different path on the other side: both sides skip them.
-      if (matcher.ignoredEntry(r, isDir) || /[\n\r\ufffd]/.test(d.name)) {
+      const ignored = matcher.ignoredEntry(r, isDir);
+      if (ignored || /[\n\r\ufffd]/.test(d.name)) {
+        if (!ignored) skipped.push({ path: r, reason: SKIPPED_NAME });
         if (dirs.has(rel)) dirs.set(rel, true);
         continue;
       }
@@ -461,26 +666,37 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       if (isDir) {
         dirs.delete(rel);
         dirs.set(r, false);
-        let data: string | undefined;
-        try {
-          data = await fsp.readFile(path.join(full, '.gitignore'), 'utf8');
-        } catch {
-          data = undefined; // missing or unreadable: skipped, as git does
+        let closed = false;
+        for (const name of IGNORE_FILES) {
+          const data = await readNestedIgnore(path.join(full, name), `${r}/${name}`);
+          closed = data === CLOSED_DIR;
+          if (closed) break;
+          if (typeof data === 'string') matcher.add(parseIgnoreFile(r, data, { fold: matcher.fold }));
         }
-        if (data !== undefined) matcher.add(parseIgnoreFile(r, data));
-        await walk(r);
+        if (closed) unreadable(r, rel);
+        else await walk(r);
         continue;
       }
       if (d.isSymbolicLink()) {
+        let target: string;
+        try {
+          target = await readLink(full);
+        } catch (err) {
+          if (!notPermitted(err)) throw err;
+          unreadable(r, rel);
+          continue;
+        }
         dirs.delete(rel);
-        entries.push({ path: r, type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
+        entries.push({ path: r, type: 'symlink', hash: hashLink(target) });
       } else if (d.isFile()) {
         let st;
         try {
           st = await fsp.lstat(full, { bigint: true });
         } catch (err) {
           if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed while walking
-          throw err;
+          if (!notPermitted(err)) throw err;
+          unreadable(r, rel);
+          continue;
         }
         dirs.delete(rel);
         const size = Number(st.size);
@@ -507,7 +723,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
         f.e.hash = await hashFile(f.full);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed since the walk
-        throw err;
+        if (!notPermitted(err)) throw err;
+        unreadable(f.e.path, path.posix.dirname(f.e.path));
+        continue;
       }
       limits.cache?.put(f.e.path, f.st, f.e.hash);
     }
@@ -515,7 +733,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
   await Promise.all(Array.from({ length: HASH_WORKERS }, worker));
   for (const f of pending) if (f.e.hash) entries.push(f.e);
   entries.sort((a, b) => compareBytes(a.path, b.path));
-  return { entries, bytes, dirs };
+  skipped.sort((a, b) => compareBytes(a.path, b.path));
+  new Unreadable(skipped).exclude(matcher);
+  return { entries, bytes, dirs, skipped };
 }
 
 /**
@@ -760,7 +980,7 @@ export async function writeStream(root: string, ops: (Op | DirOp)[]): Promise<Bu
     const e = op.entry!;
     const full = path.join(root, ...op.path.split('/'));
     if (e.type === 'symlink') {
-      const target = await fsp.readlink(full);
+      const target = await readLink(full);
       if (hashLink(target) !== e.hash) throw new Error(`${op.path} changed while syncing; run the sync again`);
       parts.push(...tarEntry(op.path, '2', 0o777, Buffer.alloc(0), records, target));
       continue;
@@ -947,6 +1167,84 @@ export function readChunkTar(gz: Uint8Array, maxChunks: number): [string, Buffer
 
 // ---- The local side of a pull --------------------------------------------
 
+/** A link's target with the slashes the sandbox uses: Windows stores backslashes. */
+export async function readLink(full: string): Promise<string> {
+  const target = await fsp.readlink(full);
+  return process.platform === 'win32' ? target.replaceAll('\\', '/') : target;
+}
+
+/**
+ * Makes a link to target. Windows keeps targets with backslashes, which
+ * fs.symlink writes itself, and whether each is a directory.
+ */
+export async function makeLink(target: string, full: string, directory: boolean): Promise<void> {
+  try {
+    await fsp.symlink(target, full, directory ? 'dir' : 'file');
+  } catch (err) {
+    if (process.platform !== 'win32' || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+    throw new Error(`${target}: this Windows account may not make links; turn on Developer Mode`, { cause: err });
+  }
+}
+
+/** Whether this account may make links: on Windows it takes Developer Mode or an administrator. An object, for tests. */
+export const linkRights = {
+  async granted(): Promise<boolean> {
+    if (process.platform !== 'win32') return true;
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'gregale-link-'));
+    try {
+      await makeLink('target', path.join(dir, 'link'), false);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  },
+};
+
+/**
+ * The links plan would make here, planned instead as they were after the last
+ * sync, on both sides: for an account that may not make them.
+ */
+export async function holdLinks(plan: SyncPlan, base: Index, local: Index, remote: Index): Promise<string[]> {
+  const pulls = plan.pull.filter((op) => op.entry?.type === 'symlink').map((op) => op.path);
+  const held = [...pulls, ...plan.keepBoth.filter((p) => remote.get(p)?.type === 'symlink')].sort(compareBytes);
+  if (held.length === 0 || (await linkRights.granted())) return [];
+  for (const p of held) {
+    const b = base.get(p);
+    for (const side of [local, remote]) {
+      if (b) side.set(p, b);
+      else side.delete(p);
+    }
+  }
+  return held;
+}
+
+/** Every directory above paths. */
+function parentsOf(paths: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const p of paths) for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) out.add(p.slice(0, i));
+  return out;
+}
+
+/**
+ * Whether the link the pull makes at dest leads to a directory, counting what
+ * else the pull writes: links by target, files, and the dirs above them.
+ */
+async function linksToDir(root: string, dest: string, targets: Map<string, string>, files: Set<string>, dirs: Set<string>): Promise<boolean> {
+  const seen = new Set<string>();
+  for (let at = dest; !seen.has(at); ) {
+    seen.add(at);
+    const target = targets.get(at)!;
+    const next = path.posix.normalize(path.posix.join(path.posix.dirname(at), target)).replace(/\/$/, '');
+    if (dirs.has(next)) return true;
+    if (files.has(next)) return false;
+    if (!targets.has(next)) return fsp.stat(path.resolve(root, path.posix.dirname(at), target)).then((st) => st.isDirectory(), () => false);
+    at = next;
+  }
+  return false;
+}
+
 /** What a path holds now: nothing, a directory (or special file), or a file or link. */
 async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | undefined> {
   let st;
@@ -956,7 +1254,7 @@ async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | 
     if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
     throw err;
   }
-  if (st.isSymbolicLink()) return { path: rel, type: 'symlink', hash: hashLink(await fsp.readlink(full)) };
+  if (st.isSymbolicLink()) return { path: rel, type: 'symlink', hash: hashLink(await readLink(full)) };
   if (st.isFile()) return { path: rel, type: 'file', mode: st.mode & 0o777, ...(st.size > 0 ? { size: st.size } : {}), hash: await hashFile(full) };
   return 'dir';
 }
@@ -1047,6 +1345,63 @@ async function linkClimbsThroughLink(root: string, rel: string, target: string, 
   return false;
 }
 
+/**
+ * The name the filesystem holds the existing rel under, which is another one
+ * where letter case or the way an accent is written does not tell names apart
+ * (macOS and Windows by default).
+ */
+async function heldName(root: string, rel: string): Promise<string> {
+  let held = '';
+  for (const part of rel.split('/')) {
+    const name = await heldPart(path.join(root, held), part);
+    held = held ? `${held}/${name}` : name;
+  }
+  return held;
+}
+
+const alike = (name: string) => name.normalize('NFC').toLowerCase();
+
+/** heldName for the entry part of dir. Two entries can be one file (hard links), so the name must be alike too. */
+async function heldPart(dir: string, part: string): Promise<string> {
+  const names = await fsp.readdir(dir);
+  if (names.includes(part)) return part;
+  const want = await fsp.lstat(path.join(dir, part));
+  for (const other of names) {
+    if (alike(other) !== alike(part)) continue;
+    const st = await fsp.lstat(path.join(dir, other)).catch(() => undefined);
+    if (st && st.ino === want.ino && st.dev === want.dev) return other;
+  }
+  return part;
+}
+
+/**
+ * Gives a directory whose files the pull moves to the same name in another
+ * letter case that name. The deletes leave it when it also holds files a sync
+ * skips, and the files would land in it under its old name, which the next
+ * sync would take for a rename back.
+ */
+async function renameHeldDirs(root: string, staging: string, dests: string[], deleted: Set<string>): Promise<void> {
+  const left = new Set<string>();
+  for (const p of deleted) for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) left.add(p.slice(0, i));
+  if (left.size === 0 || !(await caseInsensitive(staging))) return;
+  const was = new Map<string, string>([['', '']]); // the name each directory seen had
+  for (const dest of dests) {
+    let at = '';
+    for (const part of dest.split('/').slice(0, -1)) {
+      const next = at ? `${at}/${part}` : part;
+      if (!was.has(next)) {
+        const full = path.join(root, next);
+        if (!(await fsp.lstat(full).catch(() => undefined))?.isDirectory()) break;
+        const held = await heldPart(path.join(root, at), part);
+        const old = was.get(at) ? `${was.get(at)}/${held}` : held;
+        if (held !== part && left.has(old)) await fsp.rename(path.join(root, at, held), full);
+        was.set(next, old);
+      }
+      at = next;
+    }
+  }
+}
+
 /** Whether the filesystem holding dir opens a name in another letter case as the same file. */
 async function caseInsensitive(dir: string): Promise<boolean> {
   const probe = path.join(dir, 'case-probe');
@@ -1076,7 +1431,8 @@ export type ApplyResult = { applied: boolean; written: number; deleted: number; 
  * the sandbox; anything else means it changed. preserve sees every file about
  * to be replaced or deleted once nothing else can stop the pull. An undo puts
  * back this machine's own files: force skips the destination checks, and
- * ownLinks allows links that leave the directory.
+ * ownLinks allows links that leave the directory. makeDirs are the empty
+ * directories to be made after the pull, which a link may lead to.
  */
 export async function applyPull(
   root: string,
@@ -1089,8 +1445,13 @@ export async function applyPull(
     preserve?: (files: Replaced[]) => Promise<void>;
     force?: boolean;
     ownLinks?: boolean;
+    makeDirs?: string[];
   },
 ): Promise<ApplyResult> {
+  const destOf = (op: StreamOp) => args.rename.get(op.path) ?? op.path;
+  const targets = new Map(ops.filter((op) => op.type === 'symlink').map((op) => [destOf(op), op.target!]));
+  const files = new Set(ops.filter((op) => op.type !== 'symlink').map(destOf));
+  const above = parentsOf([...targets.keys(), ...files, ...(args.makeDirs ?? []).map((d) => `${d}/.`)]);
   const want = new Map(args.want);
   const deletes = args.deletes ?? [];
   const deleted = new Set(deletes.map((op) => op.path));
@@ -1104,11 +1465,11 @@ export async function applyPull(
       if (v === undefined) throw new Error(`the sandbox sent ${op.path}, which was not asked for`);
       if (streamOpVersion(op) !== v) throw new Error(`${op.path}: the sandbox changed while syncing; run the sync again`);
       want.delete(op.path);
-      const dest = args.rename.get(op.path) ?? op.path;
+      const dest = destOf(op);
       const tmp = path.join(staging, String(i));
       if (op.type === 'symlink') {
         if (!args.ownLinks && !linkStaysInside(dest, op.target!)) throw new Error(`${dest}: the link points outside the synced directory`);
-        await fsp.symlink(op.target!, tmp);
+        await makeLink(op.target!, tmp, await linksToDir(root, dest, targets, files, above));
       } else {
         if (!op.data && !op.source) throw new Error(`${op.path}: its chunks did not arrive`);
         if ((op.source ? await hashFile(op.source) : createHash('sha256').update(op.data!).digest('hex')) !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
@@ -1152,6 +1513,7 @@ export async function applyPull(
     for (const op of deletes) {
       await refuseLinkedParents(root, op.path, deleted);
       const held = await currentEntry(path.join(root, ...op.path.split('/')), op.path);
+      if (held && held !== 'dir') recallExec(held, op.base.endsWith(':x'));
       const cur = held === 'dir' ? held : version(held);
       if (held && held !== 'dir') replaced.push({ ...held, now: ABSENT });
       if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
@@ -1159,7 +1521,17 @@ export async function applyPull(
     const emptied: string[] = [];
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
-      const held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      let held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      if (held && held !== 'dir') recallExec(held, (args.expect.get(s.dest) ?? ABSENT).endsWith(':x'));
+      if (held && held !== 'dir' && !args.force && (args.expect.get(s.dest) ?? ABSENT) === ABSENT) {
+        const name = await heldName(root, s.dest);
+        if (name !== s.dest && !deleted.has(name)) {
+          throw new Error(`${name} and ${s.dest} have names this filesystem cannot hold apart (letter case or accents); rename one`);
+        }
+        // A rename to another letter case: the file found here is the one
+        // this pull deletes under its old name.
+        if (name !== s.dest) held = undefined;
+      }
       let cur = held === 'dir' ? held : version(held);
       const now = streamOpVersion(s.op);
       if (held && held !== 'dir' && cur !== now) replaced.push({ ...held, now });
@@ -1192,9 +1564,15 @@ export async function applyPull(
     }
     // What is left of a directory a file replaces is empty directories.
     for (const d of emptied) await removeEmptyTree(path.join(root, ...d.split('/')));
+    await renameHeldDirs(root, staging, staged.map((s) => s.dest), deleted);
     for (const s of staged) {
       const full = path.join(root, ...s.dest.split('/'));
       await fsp.mkdir(path.dirname(full), { recursive: true });
+      if (process.platform === 'win32') {
+        // A rename there replaces no link to a directory.
+        const st = await fsp.lstat(full).catch(() => undefined);
+        if (st && (st.isSymbolicLink() || s.op.type === 'symlink')) await fsp.rm(full, { force: true });
+      }
       await fsp.rename(s.tmp, full);
       res.written++;
     }
@@ -1227,7 +1605,7 @@ export function userCacheDir(): string {
   }
 }
 
-type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; synced_at_ms?: number };
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; local_id?: string; synced_at_ms?: number };
 
 /** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
 export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
@@ -1249,10 +1627,12 @@ export async function loadBase(file: string, sandboxId: string, local: string, r
   }
 }
 
-export async function saveBase(file: string, b: Omit<BaseFile, 'version' | 'synced_at_ms'>): Promise<void> {
+/** Saves the pair's record. local_id, by which the CLI knows a directory that was moved, is kept from the one before. */
+export async function saveBase(file: string, b: Omit<BaseFile, 'version' | 'local_id' | 'synced_at_ms'>): Promise<void> {
   await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = path.join(path.dirname(file), `.sync-${randomUUID()}`);
-  const body: BaseFile = { version: 1, ...b, synced_at_ms: Date.now() };
+  const localId = await fsp.readFile(file, 'utf8').then((s) => (JSON.parse(s) as BaseFile).local_id, () => undefined).catch(() => undefined);
+  const body: BaseFile = { version: 1, ...b, ...(typeof localId === 'string' ? { local_id: localId } : {}), synced_at_ms: Date.now() };
   if (!body.git_head) delete body.git_head;
   if (!body.dirs?.length) delete body.dirs;
   await fsp.writeFile(tmp, JSON.stringify(body), { mode: 0o600 });

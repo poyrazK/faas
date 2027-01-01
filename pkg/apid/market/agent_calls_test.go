@@ -17,7 +17,7 @@ import (
 	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
-// An agent calls no MCP services yet. A GET service gets its input as query
+// An MCP service published without its tools' definitions takes no calls. A GET service gets its input as query
 // parameters.
 func TestAgentCallsByKind(t *testing.T) {
 	h := newHandler(t)
@@ -52,14 +52,14 @@ func TestAgentCallsByKind(t *testing.T) {
 	agent := apidmarket.Buyer{AccountID: buyer, OrgID: org}
 	refusal := func(service, input string) string {
 		t.Helper()
-		_, _, err := h.AgentCall(t.Context(), agent, uuid.NewString(), service, json.RawMessage(input))
+		_, _, err := h.AgentCall(t.Context(), agent, uuid.NewString(), service, "", json.RawMessage(input))
 		var refused *apidmarket.Refused
 		if !errors.As(err, &refused) {
 			t.Fatalf("%s %s: %v", service, input, err)
 		}
 		return refused.Reason
 	}
-	if got := refusal("acme/mcp", ""); !strings.Contains(got, "cannot call yet") {
+	if got := refusal("acme/mcp", ""); !strings.Contains(got, "as tool") {
 		t.Error(got)
 	}
 	for _, input := range []string{`[1]`, `{"a":{"b":1}}`, `{"a":null}`} {
@@ -70,7 +70,7 @@ func TestAgentCallsByKind(t *testing.T) {
 	if len(jobs) != 0 {
 		t.Fatalf("%d refused calls started", len(jobs))
 	}
-	call, _, err := h.AgentCall(t.Context(), agent, uuid.NewString(), "acme/route", json.RawMessage(`{"from":"EUR & USD","days":3,"live":true}`))
+	call, _, err := h.AgentCall(t.Context(), agent, uuid.NewString(), "acme/route", "", json.RawMessage(`{"from":"EUR & USD","days":3,"live":true}`))
 	if err != nil || call.State != "running" || len(jobs) != 1 {
 		t.Fatalf("%+v, %v", call, err)
 	}
@@ -132,7 +132,7 @@ func TestAgentCallRetries(t *testing.T) {
 	id := reserve()
 	busy := &apidmarket.Refused{Reason: "busy"}
 	h.StartJob = func(context.Context, apidmarket.Job) (string, error) { return "", busy }
-	if _, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", nil); !errors.Is(err, busy) {
+	if _, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", "", nil); !errors.Is(err, busy) {
 		t.Fatalf("a call that never started: %v", err)
 	}
 	reserved(0)
@@ -148,7 +148,7 @@ func TestAgentCallRetries(t *testing.T) {
 		}
 		return "", errors.New("connection lost")
 	}
-	if c, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", nil); err != nil || c.State != "running" {
+	if c, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", "", nil); err != nil || c.State != "running" {
 		t.Fatalf("a stored job: %+v %v", c, err)
 	}
 	reserved(1000)
@@ -161,7 +161,7 @@ func TestAgentCallRetries(t *testing.T) {
 	if err := h.Store.Unpublish(t.Context(), seller, "rates"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", nil); err == nil {
+	if _, _, err := h.AgentCall(t.Context(), b, id, "acme/rates", "", nil); err == nil {
 		t.Fatal("called a withdrawn service")
 	}
 	reserved(0)

@@ -78,6 +78,9 @@ type Client struct {
 	deployHTTP *http.Client // optional, used by DeployMultipart
 }
 
+// defaultClientTimeout bounds every request a NewClient makes.
+const defaultClientTimeout = 30 * time.Second
+
 // NewClient builds a client for baseURL with the given bearer token.
 // An empty token disables Authorization (useful for the anonymous
 // device-code endpoints).
@@ -85,7 +88,7 @@ func NewClient(baseURL, token string) *Client {
 	return &Client{
 		baseURL: baseURL,
 		token:   token,
-		http:    &http.Client{Timeout: 30 * time.Second, Transport: newClientTransport()},
+		http:    &http.Client{Timeout: defaultClientTimeout, Transport: newClientTransport()},
 	}
 }
 

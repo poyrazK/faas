@@ -58,3 +58,33 @@ func TestEdgeRuleHeaderOpsCannotWriteForwardingHeaders(t *testing.T) {
 		t.Error("redirect header Forwarded was accepted")
 	}
 }
+
+// Prod hunt r191: a redirect accepted `javascript:` and other targets a
+// browser must not follow.
+func TestEdgeRuleRedirectTargets(t *testing.T) {
+	for _, tc := range []struct {
+		to       string
+		template bool
+		ok       bool
+	}{
+		{to: "/next", ok: true},
+		{to: "/time/12:30", ok: true},
+		{to: "next?at=1:2", ok: true},
+		{to: "https://example.com/x", ok: true},
+		{to: "HTTP://example.com", ok: true},
+		{to: "//cdn.example.com/x", ok: true},
+		{to: "javascript:alert(1)"},
+		{to: "data:text/html,x"},
+		{to: " /next"},
+		{to: "/next\r\nX: y"},
+		{to: "javascript:$path", template: true},
+		{to: "$scheme://example.com$path", template: true, ok: true},
+	} {
+		if got := validEdgeRuleRedirectTarget(tc.to, tc.template); got != tc.ok {
+			t.Errorf("target %q (template %t) valid = %t, want %t", tc.to, tc.template, got, tc.ok)
+		}
+	}
+	if (&EdgeRuleRedirectAction{StatusCode: 302, To: "javascript:alert(1)"}).Validate() == nil {
+		t.Error("Validate accepted a javascript: target")
+	}
+}

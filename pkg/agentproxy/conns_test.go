@@ -129,7 +129,7 @@ func TestANewBrokerEndsOpenConnections(t *testing.T) {
 			reg := p.Registry.regs[vm]
 			reg.Broker = next
 			p.Registry.regs[vm] = reg
-			stale := p.Registry.staleConns(vm, next)
+			stale := p.Registry.staleConns(vm, next, false)
 			p.Registry.mu.Unlock()
 			for _, c := range stale {
 				c.cut()

@@ -7,6 +7,7 @@ export { CancelablePromise, CancelError } from './core/CancelablePromise.js';
 export { OpenAPI } from './core/OpenAPI.js';
 export type { OpenAPIConfig } from './core/OpenAPI.js';
 
+export type { AcceptVisualCheckRequest } from './models/AcceptVisualCheckRequest.js';
 export type { AccountAbuseHold } from './models/AccountAbuseHold.js';
 export type { AccountAbuseHoldAction } from './models/AccountAbuseHoldAction.js';
 export type { AccountAbuseHoldActionResponse } from './models/AccountAbuseHoldActionResponse.js';
@@ -3430,6 +3431,7 @@ export type { PostgresBackupRefreshOperationID } from './models/PostgresBackupRe
 export type { PostgresBackupSchedulePlanID } from './models/PostgresBackupSchedulePlanID.js';
 export type { PostgresBackupVerificationRunID } from './models/PostgresBackupVerificationRunID.js';
 export type { PostgresChangeFeed } from './models/PostgresChangeFeed.js';
+export type { PostgresChangesDeliveryIssue } from './models/PostgresChangesDeliveryIssue.js';
 export type { PostgresChangesPendingInstall } from './models/PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './models/PostgresChangesResponse.js';
 export type { PostgresDatabaseTask } from './models/PostgresDatabaseTask.js';
@@ -4243,7 +4245,10 @@ export type { ReleaseGitHubWorkflowDelivery } from './models/ReleaseGitHubWorkfl
 export type { ReleaseNextAction } from './models/ReleaseNextAction.js';
 export type { ReleaseNotes } from './models/ReleaseNotes.js';
 export type { ReleaseNotesCommit } from './models/ReleaseNotesCommit.js';
+export type { ReleaseNotesDelivery } from './models/ReleaseNotesDelivery.js';
+export type { ReleaseNotesDeliveryLast } from './models/ReleaseNotesDeliveryLast.js';
 export type { ReleaseNotesPullRequest } from './models/ReleaseNotesPullRequest.js';
+export type { ReleaseNotesReadyWebhookPayload } from './models/ReleaseNotesReadyWebhookPayload.js';
 export type { ReleaseNotesSummary } from './models/ReleaseNotesSummary.js';
 export type { ReleaseOutcomeCheck } from './models/ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './models/ReleasePerformanceCaptureSource.js';
@@ -4816,6 +4821,7 @@ export type { SetProjectEnvironmentSharedSecretRequest } from './models/SetProje
 export type { SetQueueBindingReleasePolicyRequest } from './models/SetQueueBindingReleasePolicyRequest.js';
 export type { SetReleaseApprovalPolicyRequest } from './models/SetReleaseApprovalPolicyRequest.js';
 export type { SetReleaseAutomationRequest } from './models/SetReleaseAutomationRequest.js';
+export type { SetReleaseNotesDeliveryRequest } from './models/SetReleaseNotesDeliveryRequest.js';
 export type { SetReleaseRecoveryFixRequest } from './models/SetReleaseRecoveryFixRequest.js';
 export type { SetRouteHealthGateRequest } from './models/SetRouteHealthGateRequest.js';
 export type { SetRouteMonitorRequest } from './models/SetRouteMonitorRequest.js';
@@ -4830,6 +4836,7 @@ export type { SetServiceWakeAheadRequest } from './models/SetServiceWakeAheadReq
 export type { SetStoredWorkflowEnabledRequest } from './models/SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './models/SetStoredWorkflowFailurePolicyRequest.js';
 export type { SetStoredWorkflowPublishPolicyRequest } from './models/SetStoredWorkflowPublishPolicyRequest.js';
+export type { SetVisualCheckRequest } from './models/SetVisualCheckRequest.js';
 export type { SetWorkflowRecoveryPolicyRequest } from './models/SetWorkflowRecoveryPolicyRequest.js';
 export type { SeverityCounts } from './models/SeverityCounts.js';
 export type { Sidecar } from './models/Sidecar.js';
@@ -5098,6 +5105,9 @@ export type { UsageSummaryResponse } from './models/UsageSummaryResponse.js';
 export type { ValidateStoredWorkflowRequest } from './models/ValidateStoredWorkflowRequest.js';
 export type { ValidateStoredWorkflowResponse } from './models/ValidateStoredWorkflowResponse.js';
 export type { VerificationContract } from './models/VerificationContract.js';
+export type { VisualCheck } from './models/VisualCheck.js';
+export type { VisualCheckPage } from './models/VisualCheckPage.js';
+export type { VisualCheckSettings } from './models/VisualCheckSettings.js';
 export type { Vulnerability } from './models/Vulnerability.js';
 export type { WakeTimelineApp } from './models/WakeTimelineApp.js';
 export type { WakeTimelineEvent } from './models/WakeTimelineEvent.js';

@@ -95,13 +95,13 @@ func (f *fakeMarket) AttachJob(_ context.Context, callID, invocationID string, _
 	return nil
 }
 
-func (f *fakeMarket) JobCall(_ context.Context, invocationID string) (string, error) {
+func (f *fakeMarket) JobCall(_ context.Context, invocationID string) (marketstore.ServedCall, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if owner, ok := f.jobs[invocationID]; ok {
-		return owner, nil
+		return marketstore.ServedCall{ID: owner}, nil
 	}
-	return "", marketstore.ErrNotFound
+	return marketstore.ServedCall{}, marketstore.ErrNotFound
 }
 
 func (f *fakeMarket) Call(_ context.Context, orgID, callID string, _ time.Time) (marketstore.Call, error) {

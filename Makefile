@@ -117,6 +117,10 @@ test-managed-operation-native: ## Run native Firecracker managed workflow recove
 test-managed-postgres-native: ## Run strict deployed PostgreSQL SQL, rotation and snapshot acceptance
 	@GO="$(GO)" sh scripts/test-managed-postgres-native.sh
 
+.PHONY: test-database-metal
+test-database-metal: ## Native managed PostgreSQL on real database VMs, failing on any skip (ADR-1027; SUITES= picks some)
+	@GO="$(GO)" bash scripts/test-database-metal.sh $(SUITES)
+
 .PHONY: test-object-storage-native
 test-object-storage-native: ## Run strict shipped storage starter rotation, snapshot and cold-boot acceptance
 	@GO="$(GO)" sh scripts/test-object-storage-native.sh
@@ -521,6 +525,10 @@ cloudflare-ranges-check: ## Compare the pinned Cloudflare ranges with Cloudflare
 .PHONY: ai-prices-check
 ai-prices-check: ## Compare the AI gateway price catalog with LiteLLM's newest prices (network; ADR-994)
 	bash scripts/ci/check_ai_price_catalog.sh "$(CURDIR)"
+
+.PHONY: ai-prices-refresh
+ai-prices-refresh: ## Regenerate the AI gateway price files from LiteLLM's newest prices (network; ADR-994)
+	bash scripts/ci/check_ai_price_catalog.sh --write "$(CURDIR)"
 
 .PHONY: test-ai-sdk-compat
 test-ai-sdk-compat: ## Official OpenAI/Anthropic/Gemini SDKs through the AI gateway against a provider stand-in (needs Node + npm; network for npm ci)
@@ -959,13 +967,8 @@ e2e-sandbox: ## Live Paddle sandbox walk (operator-only; PR-P3). Reads secrets f
 	FAAS_PADDLE_SANDBOX_E2E=1 $(GO) test -tags paddle_sandbox_e2e -race -count=1 -run=PaddleSandbox -timeout=10m ./cmd/e2e/...
 
 .PHONY: e2e-kafka
-e2e-kafka: ## Issue #757 / ADR-118: real-broker Kafka poller e2e (testcontainers). Requires Docker on host.
-	# Build tag: kafka_e2e keeps this out of the default `make test`
-	# surface. The test is in pkg/sched/poller_kafka_e2e_test.go
-	# (whitebox — `newKafkaPoller` is unexported). Runs against a
-	# `confluentinc/confluent-local:7.5.0` container by default;
-	# override with KAFKA_TEST_IMAGE=...
-	$(GO) test -tags kafka_e2e -race -count=1 -run TestKafkaPollerE2E -timeout=5m ./pkg/sched/...
+e2e-kafka: ## ADR-20261231180000: broker trigger e2e. Set FAAS_TEST_KAFKA_ADDR, FAAS_TEST_REDIS_ADDR and DATABASE_URL for real brokers.
+	$(GO) test -count=1 -run TestBrokerE2E -timeout=15m ./pkg/sched
 
 .PHONY: doctor-paddle
 doctor-paddle: ## PR-P4 operator smoke: run `gregale billing status --watch` for 60s + tail faas-apid journal for paddle_webhook.verify_failed lines. Operator-only.
@@ -1323,6 +1326,10 @@ serving-probe-test: ## Test the compute-node serving probe (ADR-20261023124955 �
 cgroup-metrics-test: ## Test the per-slice cgroup metrics collector (ADR-20261023124955)
 	python3 scripts/ops/faas_cgroup_metrics_test.py
 
+.PHONY: tetragon-events-test
+tetragon-events-test: ## Test the guest-escape event reader (ADR-20261110183000)
+	python3 scripts/ops/faas_tetragon_events_test.py
+
 .PHONY: postgres-activity-metrics-test
 postgres-activity-metrics-test: ## Test the control-plane PostgreSQL activity collector
 	python3 scripts/ops/faas_postgres_activity_metrics_test.py
@@ -1539,7 +1546,9 @@ egress-render: ## (re)generate the host nft ruleset artifact from pkg/netns/poli
 # the source of truth; the Jinja2 template is a per-host
 # verifier. Both must produce byte-identical output for the
 # default values (eth0 + 10.100.0.0/16). A regression in either
-# surface fails the build. CI runs this on every push.
+# surface fails the build. The nightly deploy-config workflow runs every row
+# (egress-render-matrix, through egress-check); dispatch it on a branch that
+# changes either renderer.
 #
 # Trailing-newline normalization: Go's HostPolicy.Render() ends
 # its output with a final `\n` (the closing brace of the
@@ -1550,7 +1559,7 @@ egress-render: ## (re)generate the host nft ruleset artifact from pkg/netns/poli
 # This mirrors what cmd/e2e/sec11_sweep_test.go's
 # TestSec11_PerHostEgressTemplating does.
 .PHONY: egress-render-cross-check
-egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the canonical default-local input (CI per-push gate)
+egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the canonical default-local input
 	@FAAS_EGRESS_ROW_SELECTOR=default-local bash scripts/egress-render-cross-check.sh $(CURDIR)
 
 # CI matrix (ADR-055): exercise the renderer for a non-default
@@ -1560,8 +1569,7 @@ egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the ca
 # a Hetzner compute node on `ens5`.
 #
 # Mega-PR-C: the matrix now exercises the overlay + v6 branches
-# too. The 5-row shape (default-local, mesh-overlay, mesh-overlay-v6,
-# hetzner-ens5, multi-overlay) is the canonical input space the
+# too. Its rows are the canonical input space the
 # Ansible host_vars can carry; a future Hetzner multi-host fleet
 # populates overlay_cidrs with the per-box /14 slices and
 # masquerade_cidr_v6 with the ULA pool. The script
@@ -1569,17 +1577,18 @@ egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the ca
 # keeping the row table in one place avoids the cross-check and
 # matrix diverging over time.
 .PHONY: egress-render-matrix
-egress-render-matrix: ## Render + cross-check the full 5-row matrix (default-local, mesh-overlay, mesh-overlay-v6, hetzner-ens5, multi-overlay)
+egress-render-matrix: ## Render + cross-check every row of scripts/egress-render-cross-check.sh
 	@bash scripts/egress-render-cross-check.sh $(CURDIR)
 
 .PHONY: egress-check
-egress-check: egress-render-cross-check ## Cross-check the Go render against the Jinja2 template + nft -c -f if available + bridge-name guard test
+egress-check: egress-render-matrix ## Cross-check the Go render against the Jinja2 template + nft -c -f if available + bridge-name guard test
 	# Post-ADR-055: there is no committed static artifact any more —
 	# the Jinja2 template `policy_nftables.conf.j2` is the
 	# ansible-side verifier, the Go renderer is the source of truth,
 	# and the byte-equality of the two surfaces for the default
 	# values is what this gate enforces (delegated to
-	# egress-render-cross-check via the prerequisite above).
+	# egress-render-matrix via the prerequisite above).
+	@bash scripts/egress-render-cross-check_test.sh
 	@bash -c 'set -e; status=0; \
 	  if command -v nft >/dev/null 2>&1; then \
 	    if go run ./cmd/faas-nft-render > /tmp/faas-egress-check.conf && nft -c -f /tmp/faas-egress-check.conf 2>/tmp/faas-egress.stderr; then \

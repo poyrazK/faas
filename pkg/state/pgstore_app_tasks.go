@@ -812,6 +812,16 @@ func (s *PgStore) ClaimNextAppTask(ctx context.Context, owner string, claimedAt 
 // nodeID may place: apps it owns and unowned apps. An empty nodeID claims
 // any app.
 func (s *PgStore) ClaimNextAppTaskForNode(ctx context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
+	return s.claimNextAppTask(ctx, owner, nodeID, false, claimedAt, leaseDuration)
+}
+
+// ClaimNextReleaseAppTaskForNode is ClaimNextAppTaskForNode for release
+// commands and schema runs only.
+func (s *PgStore) ClaimNextReleaseAppTaskForNode(ctx context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
+	return s.claimNextAppTask(ctx, owner, nodeID, true, claimedAt, leaseDuration)
+}
+
+func (s *PgStore) claimNextAppTask(ctx context.Context, owner, nodeID string, releaseOnly bool, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
 	if owner == "" || leaseDuration <= 0 || claimedAt.IsZero() {
 		return AppTask{}, ErrAppTaskInvalid
 	}
@@ -830,7 +840,7 @@ func (s *PgStore) ClaimNextAppTaskForNode(ctx context.Context, owner, nodeID str
 	params := sqlc.ClaimNextUnfencedAppTaskParams{
 		Owner: owner, ClaimedAt: pgtype.Timestamptz{Time: claimedAt, Valid: true},
 		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
-		NodeID:    node,
+		NodeID:    node, ReleaseOnly: releaseOnly,
 	}
 	// A claim that lost the run-limit race to another worker is undone; by
 	// then the winner has committed, so the next attempt skips that account.

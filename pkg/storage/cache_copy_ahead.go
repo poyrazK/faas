@@ -63,32 +63,20 @@ func (c *LocalCacheBackend) openAheadFill(ctx context.Context, key string, stall
 	if fill == nil {
 		return nil, false
 	}
-	tick := time.NewTicker(max(stall/10, time.Millisecond))
-	defer tick.Stop()
-	last, moved := fill.state(), time.Now()
-	for {
-		select {
-		case <-fill.done:
-			if fill.err != nil {
-				return nil, false
-			}
-			return c.openCache(key)
-		case <-ctx.Done():
-			return nil, false
-		case <-tick.C:
-			if now := fill.state(); now != last {
-				last, moved = now, time.Now()
-			}
-			if time.Since(moved) < stall {
-				continue
-			}
-			// An installed copy has no spool left to look at.
-			if cached, ok := c.openCache(key); ok {
-				return cached, true
-			}
-			slog.Default().Warn("storage cache: copy ahead is stuck; reading the store", "key", key,
-				"running_ms", time.Since(fill.started).Milliseconds())
+	switch fill.wait(ctx, stall) {
+	case fillDone:
+		if fill.err != nil {
 			return nil, false
 		}
+		return c.openCache(key)
+	case fillCallerGone:
+		return nil, false
 	}
+	// An installed copy has no spool left to look at.
+	if cached, ok := c.openCache(key); ok {
+		return cached, true
+	}
+	slog.Default().Warn("storage cache: copy ahead is stuck; reading the store", "key", key,
+		"running_ms", time.Since(fill.started).Milliseconds())
+	return nil, false
 }

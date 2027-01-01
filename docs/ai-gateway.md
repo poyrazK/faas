@@ -219,6 +219,13 @@ A call the provider received but never answered, because the timeout ran out
 or your app went away, counts toward your caps at its reservation: the
 provider may still bill it.
 
+A streamed answer that is cut before the provider reports its usage counts at
+an estimate of the text you received, never above the call's output ceiling.
+If no text arrived yet, or the model may have been thinking, writing a tool
+call or running a provider tool, the call counts at its full output ceiling.
+So does a Responses call with `background`, which the provider finishes
+without you. Set `max_tokens` to limit what a cut call can count.
+
 ## Caps and policies
 
 Set limits and policies with the `gregale ai` commands:
@@ -364,7 +371,7 @@ refusals into a clear error.
 | --- | --- |
 | `403 outbound_ai_model_unpriced` | A cost cap applies to the call and its model has no price, so the cap could not count it. Add the model to the integration's price list (`gregale ai prices`), or let such calls through outside the cost caps with `--allow-unmetered on`. |
 | `429 outbound_budget_exhausted` | A token or cost cap is spent; `Retry-After` says when it resets. When calls in flight hold the rest of the budget, `Retry-After` is a few seconds. Trace limits (`trace_call_limit`, `trace_cost_limit`, `trace_tool_loop`) never reset: start a new trace. `X-Gregale-Outbound-Rejection` names the cap. |
-| `429 outbound_ai_reservation_exceeds_budget` | The budget is not spent, but this call's reservation does not fit what is left. A call reserves its output ceiling for every answer it asks for (`n`, `best_of`, `candidateCount`), or its model's longest response when it names none, and its model's context window when it continues stored context (`previous_response_id`, a conversation, cached content, an uploaded file). A call that names no output ceiling is given one that fits instead (see Hard caps), so this answers one that named its own or whose budget left covers fewer than 256 output tokens. A cap that is already spent, or a budget held by calls in flight, is refused as `outbound_budget_exhausted` instead. Set a smaller `max_tokens` or fewer answers; there is no `Retry-After`, as the same call would be refused until the cap resets. |
+| `429 outbound_ai_reservation_exceeds_budget` | The budget is not spent, but this call's reservation does not fit what is left. A call reserves its output ceiling for every answer it asks for (`n`, `best_of`, `candidateCount`), or its model's longest response when it names none, and its model's context window when it continues stored context (`previous_response_id`, a conversation, cached content, an uploaded file). If the model costs more for long prompts, as GPT-5.4 and most newer OpenAI models do above 272,000 tokens, that window is reserved at the higher price; you still pay only for what the call used. Sending the messages in the call instead reserves only their size. A call that names no output ceiling is given one that fits instead (see Hard caps), so this answers one that named its own or whose budget left covers fewer than 256 output tokens. A cap that is already spent, or a budget held by calls in flight, is refused as `outbound_budget_exhausted` instead. Set a smaller `max_tokens` or fewer answers; there is no `Retry-After`, as the same call would be refused until the cap resets. |
 | `429 outbound_rate_limited` | A rate, concurrency, requests-per-minute or tokens-per-minute limit was reached; retry after `Retry-After`. |
 | `429 outbound_provider_cooldown` | The provider is cooling down after failing calls or asked the gateway to wait; retry after `Retry-After`. |
 | `404 outbound_ai_call_not_found` | Feedback named a call that is not in the integration's request log, or that another app made. |
@@ -403,7 +410,7 @@ refusals into a clear error.
 | `403 outbound_ai_realtime_policy_unenforceable` | The integration's content policy checks requests or responses, which a realtime session's audio cannot be checked against. |
 | Realtime `error` event, then close code `1008` | A cap or limit refused the session's next response (the codes of the `429` rows above), the session reached its one-hour limit, or the provider sent a message the gateway could not read. |
 
-The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets carries `X-Should-Retry: false`: `outbound_ai_reservation_exceeds_budget`, `outbound_budget_exhausted` with a `Retry-After` of 60 seconds or more, and `outbound_budget_exhausted` with no `Retry-After` (the trace limits, which never reset). Those SDKs honor it, so the error reaches your code at once instead of after the retries.
+The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets carries `X-Should-Retry: false`: `outbound_ai_reservation_exceeds_budget`, any refusal with a `Retry-After` above 60 seconds, and `outbound_budget_exhausted` with 60 seconds or no `Retry-After` (the trace limits, which never reset). Those SDKs honor it, so the error reaches your code at once instead of after the retries. Recent versions of them would otherwise wait as long as `Retry-After` says.
 
 A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).

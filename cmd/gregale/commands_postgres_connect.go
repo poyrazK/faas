@@ -202,6 +202,10 @@ var errPostgresBindingReleaseOnly = errors.New("migration credentials reach only
 	"run schema changes from a release command (release.command in gregale.yaml, a Procfile release: process, or a Compose service the app waits for with " +
 	"service_completed_successfully)")
 
+// errPostgresBindingNotReady is a binding that exists but still provisions, or
+// failed; attaching another would not help (prod hunt r159).
+var errPostgresBindingNotReady = errors.New("the binding is not ready")
+
 // choosePostgresBinding is choosePostgresConnectBinding with the access
 // preference given: only bindings whose access is in order are considered.
 // A migration binding is never chosen (errPostgresBindingReleaseOnly).
@@ -216,9 +220,10 @@ func choosePostgresBinding(bindings []api.ManagedPostgresBinding, apps []api.App
 	}
 	var candidates []candidate
 	releaseOnly := false
+	pending := ""
 	for _, binding := range bindings {
 		slug := slugByID[binding.AppID]
-		if binding.State != "ready" || slug == "" || !slices.Contains(order, binding.Access) {
+		if slug == "" || !slices.Contains(order, binding.Access) {
 			continue
 		}
 		if (appSlug != "" && slug != appSlug) || (envKey != "" && binding.EnvironmentKey != envKey) || (access != "" && binding.Access != access) {
@@ -228,9 +233,16 @@ func choosePostgresBinding(bindings []api.ManagedPostgresBinding, apps []api.App
 			releaseOnly = true
 			continue
 		}
+		if binding.State != "ready" {
+			pending = fmt.Sprintf("%s's %s binding is %s", slug, binding.EnvironmentKey, binding.State)
+			continue
+		}
 		candidates = append(candidates, candidate{binding, slug})
 	}
 	if len(candidates) == 0 {
+		if pending != "" {
+			return api.ManagedPostgresBinding{}, "", fmt.Errorf("%w: %s; try again once `gregale postgres get` shows it ready", errPostgresBindingNotReady, pending)
+		}
 		if releaseOnly && (access == "migration" || envKey != "") {
 			return api.ManagedPostgresBinding{}, "", errPostgresBindingReleaseOnly
 		}
@@ -245,7 +257,7 @@ func choosePostgresBinding(bindings []api.ManagedPostgresBinding, apps []api.App
 // postgresBindingChoiceError adds the attach hint, except to a release-only
 // refusal, which another binding of the same kind would not fix.
 func postgresBindingChoiceError(err error, database string) error {
-	if errors.Is(err, errPostgresBindingReleaseOnly) {
+	if errors.Is(err, errPostgresBindingReleaseOnly) || errors.Is(err, errPostgresBindingNotReady) {
 		return err
 	}
 	return fmt.Errorf("%w; attach one with `gregale postgres attach %s <app>`", err, database)
@@ -262,11 +274,24 @@ func withoutString(items []string, drop string) []string {
 }
 
 // readAppTaskEnv runs `printenv KEY` in a fresh task VM of slug. The value
-// never reaches the terminal.
+// never reaches the terminal. The command runs with the runtime base's debug
+// tools on PATH, after the image's own: the minimal bases source builds run on
+// have no printenv (prod hunt r155). A deployment whose base predates those
+// tools runs the image's own printenv.
 func readAppTaskEnv(ctx context.Context, client *api.Client, slug, key string, waitTimeout time.Duration) (string, error) {
-	session, closeSession, err := openAppTaskStreamSession(ctx, client, slug, []string{"printenv", key}, waitTimeout)
+	value, noDebugTools, err := runAppTaskPrintenv(ctx, client, slug, key, []string{api.AppTaskDebugCommand, "printenv", key}, waitTimeout)
+	if noDebugTools {
+		value, _, err = runAppTaskPrintenv(ctx, client, slug, key, []string{"printenv", key}, waitTimeout)
+	}
+	return value, err
+}
+
+// runAppTaskPrintenv reads key with command. noDebugTools reports that the
+// deployment's runtime base refused the debug command before running it.
+func runAppTaskPrintenv(ctx context.Context, client *api.Client, slug, key string, command []string, waitTimeout time.Duration) (value string, noDebugTools bool, err error) {
+	session, closeSession, err := openAppTaskStreamSession(ctx, client, slug, command, waitTimeout)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer closeSession()
 	_ = session.CloseStdin()
@@ -275,24 +300,32 @@ func readAppTaskEnv(ctx context.Context, client *api.Client, slug, key string, w
 	defer cancel()
 	terminal, waitErr := session.Wait(waitCtx)
 	if waitErr != nil {
-		return "", waitErr
+		return "", false, waitErr
+	}
+	if terminal.Failure != nil && terminal.Failure.Code == "debug_tools_unavailable" {
+		return "", true, fmt.Errorf("%s (%s)", terminal.Failure.Message, terminal.Failure.Code)
+	}
+	// A command that exits non-zero also carries a failure, so the exit code
+	// goes first: it says more.
+	if terminal.ExitCode != nil && *terminal.ExitCode == 127 {
+		return "", false, errors.New("the app's image has no printenv; redeploy the app to move it to a current runtime base, or deploy an image with coreutils or busybox")
+	}
+	if terminal.ExitCode != nil && *terminal.ExitCode == 1 {
+		return "", false, fmt.Errorf("%s is not set in the app's environment; redeploy after attaching", key)
 	}
 	if terminal.Failure != nil {
-		return "", fmt.Errorf("%s (%s)", terminal.Failure.Message, terminal.Failure.Code)
-	}
-	if terminal.ExitCode != nil && *terminal.ExitCode == 127 {
-		return "", errors.New("the app image has no printenv; deploy an image with coreutils or busybox to use this command")
+		return "", false, fmt.Errorf("%s (%s)", terminal.Failure.Message, terminal.Failure.Code)
 	}
 	if terminal.ExitCode != nil && *terminal.ExitCode != 0 {
-		return "", fmt.Errorf("%s is not set in the app's environment; redeploy after attaching", key)
+		return "", false, fmt.Errorf("reading %s exited with code %d", key, *terminal.ExitCode)
 	}
 	if readErr != nil && !errors.Is(readErr, io.ErrClosedPipe) {
-		return "", readErr
+		return "", false, readErr
 	}
 	if len(out) > postgresConnectDSNLimit {
-		return "", errors.New("the value is larger than a connection string")
+		return "", false, errors.New("the value is larger than a connection string")
 	}
-	return strings.TrimRight(string(out), "\r\n"), nil
+	return strings.TrimRight(string(out), "\r\n"), false, nil
 }
 
 type postgresConnectTarget struct {

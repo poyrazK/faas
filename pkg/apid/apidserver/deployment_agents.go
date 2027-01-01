@@ -87,6 +87,10 @@ func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app s
 		return pins, prob
 	}
 	// A preview's teams stay its own: nothing is managed by name across apps.
+	// It never starts one from a trigger, and has no endpoints to look up.
+	if m != nil && app.PreviewOfSlug != "" {
+		m = m.WithoutTeamTriggers()
+	}
 	if pins.teams, prob = s.agentAPI.ResolveTeams(ctx, acct, app.ID, m); prob != nil || m == nil || len(m.Agents) == 0 {
 		return pins, prob
 	}
@@ -126,7 +130,8 @@ func settleAgentsOnlyApp(ctx context.Context, store any, app state.App, m *grega
 }
 
 func declaresAgentTriggers(m *gregalemanifest.Manifest) bool {
-	return m != nil && slices.ContainsFunc(m.Agents, func(a gregalemanifest.AgentConfig) bool { return len(a.Triggers) > 0 })
+	return m != nil && (slices.ContainsFunc(m.Agents, func(a gregalemanifest.AgentConfig) bool { return len(a.Triggers) > 0 }) ||
+		slices.ContainsFunc(m.Teams, func(t gregalemanifest.TeamConfig) bool { return len(t.Triggers) > 0 }))
 }
 
 // resolveSourceAgents loads the prompts the manifest's agents name from the

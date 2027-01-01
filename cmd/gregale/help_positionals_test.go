@@ -42,7 +42,7 @@ func TestLeafHelpNamesPositionalArguments(t *testing.T) {
 		{"orgs members invite", []string{"--org <SLUG>", "--email <ADDR>"}},
 		{"orgs keys info", []string{"gregale org key get --org <SLUG> <key-id>"}},
 		{"realtime auth", []string{"rotate", "finalize", "status"}},
-		{"queue bindings update", []string{"gregale queue bindings update <slug> <binding-id>"}},
+		{"queue bindings update", []string{"gregale queue bindings update <slug> <binding-id|name>"}},
 		{"jobs registry set", []string{"--registry <HOST>", "--user <USER>", "<job>"}},
 		// Prod hunt #9: rename help omitted the required new slug.
 		{"app my-api rename", []string{"gregale app <slug> rename <new-slug>", "old hostname stops routing"}},

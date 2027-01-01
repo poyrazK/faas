@@ -156,6 +156,7 @@ export type { APISandboxSuiteSaveRequest } from './APISandboxSuiteSaveRequest.js
 export type { APISandboxSuiteScenarioResult } from './APISandboxSuiteScenarioResult.js';
 export type { APISandboxVerification } from './APISandboxVerification.js';
 export type { APISecondInvoiceReview } from './APISecondInvoiceReview.js';
+export type { AcceptVisualCheckRequest } from './AcceptVisualCheckRequest.js';
 export type { AccountAbuseHold } from './AccountAbuseHold.js';
 export type { AccountAbuseHoldAction } from './AccountAbuseHoldAction.js';
 export type { AccountAbuseHoldActionResponse } from './AccountAbuseHoldActionResponse.js';
@@ -3424,6 +3425,7 @@ export type { PostgresBackupRefreshOperationID } from './PostgresBackupRefreshOp
 export type { PostgresBackupSchedulePlanID } from './PostgresBackupSchedulePlanID.js';
 export type { PostgresBackupVerificationRunID } from './PostgresBackupVerificationRunID.js';
 export type { PostgresChangeFeed } from './PostgresChangeFeed.js';
+export type { PostgresChangesDeliveryIssue } from './PostgresChangesDeliveryIssue.js';
 export type { PostgresChangesPendingInstall } from './PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './PostgresChangesResponse.js';
 export type { PostgresDatabaseTask } from './PostgresDatabaseTask.js';
@@ -4237,7 +4239,10 @@ export type { ReleaseGitHubWorkflowDelivery } from './ReleaseGitHubWorkflowDeliv
 export type { ReleaseNextAction } from './ReleaseNextAction.js';
 export type { ReleaseNotes } from './ReleaseNotes.js';
 export type { ReleaseNotesCommit } from './ReleaseNotesCommit.js';
+export type { ReleaseNotesDelivery } from './ReleaseNotesDelivery.js';
+export type { ReleaseNotesDeliveryLast } from './ReleaseNotesDeliveryLast.js';
 export type { ReleaseNotesPullRequest } from './ReleaseNotesPullRequest.js';
+export type { ReleaseNotesReadyWebhookPayload } from './ReleaseNotesReadyWebhookPayload.js';
 export type { ReleaseNotesSummary } from './ReleaseNotesSummary.js';
 export type { ReleaseOutcomeCheck } from './ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './ReleasePerformanceCaptureSource.js';
@@ -4813,6 +4818,7 @@ export type { SetProjectEnvironmentSharedSecretRequest } from './SetProjectEnvir
 export type { SetQueueBindingReleasePolicyRequest } from './SetQueueBindingReleasePolicyRequest.js';
 export type { SetReleaseApprovalPolicyRequest } from './SetReleaseApprovalPolicyRequest.js';
 export type { SetReleaseAutomationRequest } from './SetReleaseAutomationRequest.js';
+export type { SetReleaseNotesDeliveryRequest } from './SetReleaseNotesDeliveryRequest.js';
 export type { SetReleaseRecoveryFixRequest } from './SetReleaseRecoveryFixRequest.js';
 export type { SetRouteHealthGateRequest } from './SetRouteHealthGateRequest.js';
 export type { SetRouteMonitorRequest } from './SetRouteMonitorRequest.js';
@@ -4827,6 +4833,7 @@ export type { SetServiceWakeAheadRequest } from './SetServiceWakeAheadRequest.js
 export type { SetStoredWorkflowEnabledRequest } from './SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './SetStoredWorkflowFailurePolicyRequest.js';
 export type { SetStoredWorkflowPublishPolicyRequest } from './SetStoredWorkflowPublishPolicyRequest.js';
+export type { SetVisualCheckRequest } from './SetVisualCheckRequest.js';
 export type { SetWorkflowRecoveryPolicyRequest } from './SetWorkflowRecoveryPolicyRequest.js';
 export type { SeverityCounts } from './SeverityCounts.js';
 export type { Sidecar } from './Sidecar.js';
@@ -5092,6 +5099,9 @@ export type { UsageSummaryResponse } from './UsageSummaryResponse.js';
 export type { ValidateStoredWorkflowRequest } from './ValidateStoredWorkflowRequest.js';
 export type { ValidateStoredWorkflowResponse } from './ValidateStoredWorkflowResponse.js';
 export type { VerificationContract } from './VerificationContract.js';
+export type { VisualCheck } from './VisualCheck.js';
+export type { VisualCheckPage } from './VisualCheckPage.js';
+export type { VisualCheckSettings } from './VisualCheckSettings.js';
 export type { Vulnerability } from './Vulnerability.js';
 export type { WakeTimelineApp } from './WakeTimelineApp.js';
 export type { WakeTimelineEvent } from './WakeTimelineEvent.js';

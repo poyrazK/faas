@@ -24,8 +24,13 @@ import (
 // manifests. PostgreSQL 16 through 18 include pgvector. The database_vmmd role's
 // defaults carry the same pins (a test keeps them equal). Guest-init runs
 // every major the same way.
+//
+// Raise the majors' minors together: PostgreSQL 15.20 stores a column option
+// (pg_attver) that 16.16, 17.12 and 18.7 know but 17.11 does not, so pg_upgrade
+// from 15.20 to 17.11 fails.
 var PostgresImages = map[int]string{
-	15: "docker.io/library/postgres@sha256:bbbf67eadd2381a2738a4a2e36d4c3936c36edd82d80e7ef00411194385d3829",
+	// postgres:15.20-bookworm (PostgreSQL 15.20).
+	15: "docker.io/library/postgres@sha256:345221c76319d9ebc9a11196356e7d51a19b76d26ad102be2d2258c612eed3e9",
 	// pgvector/pgvector:0.8.7-pg16-bookworm (PostgreSQL 16.16).
 	16: "docker.io/pgvector/pgvector@sha256:018b4a92e634c3a5715f613dd43497e3d8028ae051be7ba6fd127bcffb0e7957",
 	// pgvector/pgvector:0.8.7-pg17-bookworm (PostgreSQL 17.12).

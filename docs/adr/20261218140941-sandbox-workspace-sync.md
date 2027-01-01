@@ -40,7 +40,7 @@ push is about to overwrite.
 The CLI and guest-init run the same package, so both sides pick and hash
 files identically.
 
-- **Ignore rules.** `.gitignore` grammar (`!`, trailing `/`, leading or inner
+- **Ignore rules** (widened by amendment 23). `.gitignore` grammar (`!`, trailing `/`, leading or inner
   `/` anchors, `*`, `?`, `[...]`, `**`), last match wins. A sync starts from
   defaults (`node_modules/`, `.venv/`, `__pycache__/`, `.pytest_cache/`,
   `.mypy_cache/`, `.DS_Store`), then the root's `.gitignore`, then its
@@ -684,6 +684,128 @@ gateway first (`files:transfer`, amendment 20).
 - **A dry run stays with the caller.** It moves only file lists and the small
   files a merge reads, and its answer is complete where the gateway's lists
   stop at 1,000 paths.
+
+### Ignored files as Git sees them (amendment 23, owner 2026-12-30)
+
+A sync read only the ignore files in the directory it was given. In a
+subdirectory of a repository, files the repository's own `.gitignore` names,
+`.env` among them, were sent. Now a sync of a local directory skips what Git
+skips there (`wsync.LocalMatcher`; ports in the TypeScript and Python SDKs):
+
+- After the defaults come, each overriding the ones before: the user's ignore
+  file (`core.excludesFile`, or `$XDG_CONFIG_HOME/git/ignore`),
+  `.git/info/exclude`, the `.gitignore` and `.gregaleignore` of each directory
+  from the repository's top down, the root's own, and nested ones as the walk
+  reaches them. `.gregaleignore` now works in every directory.
+- A pattern above the root is rewritten to what it matches beneath it. One
+  that ignores the root itself, or a directory between, is dropped: the user
+  named that directory. One that a later `!` line overrules for that directory
+  stays: with `*`, `!*/` and `!*.go`, a sync of `pkg` still skips `pkg/.env`.
+- An empty `core.excludesFile` names no file, so the default one is not read.
+- Git's grammar is read as Git reads it: `[!a]`, `]` and `-` at the edge of a
+  class, an escaped trailing space, a byte order mark, and letter case under
+  `core.ignorecase`. All of it is rewritten into the patterns guests already
+  understand, so a guest of an older release skips the same files. Were the two
+  sides to differ, a file only one of them skips would look deleted.
+- An ignore file above the root or at it that cannot be read stops the sync.
+
+A file already in a sandbox that becomes ignored stays there and stops
+syncing. The repository is found without the `git` binary; the two settings
+need it, and without it have their defaults. A sync of a directory outside any
+repository reads the same files as before.
+
+### Tracked files, resets and subdirectories (amendment 24, owner 2026-12-30)
+
+- **Tracked files sync.** A file added with `git add -f` was skipped, so the
+  sandbox's checkout showed it as deleted and an agent's `git commit -a`
+  deleted it in the branch that came back. The CLI now lists the tracked files
+  its matcher skips (`git ls-files`) and appends lines that keep exactly those
+  (`Matcher.KeepTracked`), after all others. The lines use the grammar guests
+  already read. A file `.gregaleignore` names stays out, also when that
+  `.gregaleignore` stands in a skipped directory. Over 4,096 lines the
+  files stay out as before and the first sync says so. The SDKs do not do this:
+  they sync no Git state. The record names these files (`tracked`), so one
+  removed with `git rm` is deleted in the sandbox too, although no rule keeps it
+  any more; one that only left the index becomes an ignored file.
+- **A reset to an older commit** left the sandbox ahead, with an error about an
+  empty bundle. Nothing is sent now; HEAD moves back, and a commit older than
+  the sandbox's shallow history is fetched from origin.
+- **Subdirectories.** `--commits` in one is refused with the directory to sync
+  instead, as it is outside a repository. Without it the report says that the
+  sandbox has no history.
+
+### Syncs that could not finish (amendment 25, owner 2026-12-30)
+
+- **A rename to the same name.** `Foo.txt` to `foo.txt` in the sandbox, or the
+  same accent written another way, met its own old file on macOS and was a
+  conflict no policy could clear. An apply now sees that the file it finds is
+  the one it deletes under the old name (all SDKs). Two files the local file
+  system cannot hold apart are named in an error. A directory renamed that way
+  takes its new name although files a sync skips keep it from being pruned.
+- **A moved directory.** The record is keyed by the local path. A sync without
+  one now takes the record of the same session and sandbox directory whose own
+  directory is gone and was this one: `local_id` holds the inode and, on macOS,
+  the creation time. Linux can reuse an inode, so there most of the files must
+  be here as recorded. A file missing here gets no base, so it comes back
+  instead of being deleted there. The old record is removed, so a directory
+  moved back does not start from it. The SDKs do not look for a moved
+  directory, but keep `local_id` in the record.
+- **Unreadable files** are left out on both sides and named, instead of failing
+  the sync (`skipped` in `--json`; the SDKs since amendment 27). Files whose name holds a line
+  break or is not UTF-8 were already left out; they are named now too. A watch
+  syncs an unreadable file or directory once it can be read.
+
+### Line endings (amendment 26, 2026-12-31)
+
+Files sync as they are on disk. With `core.autocrlf=true` (usual on Windows)
+text files hold CRLF here, and Git in the sandbox, without that setting, showed
+every one as changed; an agent's `git commit -a` rewrote them all. The sandbox's
+repository now gets the local values of `core.autocrlf` and `core.eol` (`crlf`
+for an unset `core.eol` on Windows) before its first checkout, which then
+writes the same bytes as here, and with each later sync that follows the local
+HEAD, so a repository synced before is repaired by the next one. For that the
+script also writes the index entries of files Git calls modified again, with the
+same content: Git takes a file for changed when its size is not the one in the
+index, without reading it. What is staged there stays staged. A setting that
+is not set here is left alone there. No file is converted by the sync itself.
+
+### Unreadable files in the SDKs (amendment 27, 2026-12-31)
+
+One file or directory the user may not read made every SDK sync fail. The three
+SDKs now leave it out on both sides and name it in `skipped` / `Skipped`, as the
+CLI does since amendment 25, and also name files left out for their name. A
+watch finds a path made readable by its next scan.
+
+For the CLI and the SDKs alike:
+
+- An ignore file below the synced directory that cannot be read stops the
+  sync, as the root's does. It may name a secret, and skipping the file, as
+  amendment 25 first did, would send it. Where the directory cannot be
+  entered either, nothing in it can be sent, and the directory is left out.
+- The sync record keeps an unreadable path as both sides last agreed on it. An
+  edit or delete made on either side meanwhile is synced once the path can be
+  read, instead of being a conflict or coming back.
+- Over 4,096 unreadable paths stop the sync with an error that names some. A
+  reviewed version of an unreadable path is refused for that reason.
+
+### The SDKs on Windows (amendment 28, 2026-12-31)
+
+`sandbox-sync-macos.yml` runs the sync's Go tests on macOS, and
+`sandbox-sync-sdks.yml` those of the TypeScript and Python SDKs on macOS and
+Windows; the CLI is not built for Windows. Those two SDKs differ there:
+
+- **Executable bit.** Windows has none, so a pulled script looked changed and
+  the next push took its bit away in the sandbox. As Git does with
+  `core.fileMode=false`, a sync remembers the bit: the one both sides last
+  agreed on, or that of the sandbox's file at a path never synced. A file
+  renamed here, or brought back by an undo, keeps its own. One renamed and
+  edited between two syncs has none.
+- **Links.** Windows stores targets with backslashes, and whether each is a
+  directory. A pull writes both, and reads targets back with slashes. Making a
+  link takes Developer Mode or an administrator: without them a sync leaves
+  each new link out, names it in `skipped`, and syncs the rest.
+
+The Go SDK does neither yet.
 
 ### Tool surfaces (slice 5b)
 

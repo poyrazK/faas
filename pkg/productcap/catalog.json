@@ -153,6 +153,7 @@
         "/v1/account/platform-tenants/{}/agent-charges",
         "/v1/account/platform-tenants/{}/agent-model-keys",
         "/v1/platform-tenant-self/agent-model-keys",
+        "/v1/account/agent-charge-disputes",
         "/v1/account/agent-customer-settings",
         "/v1/account/platform-tenants/{}/agent-settings",
         "/v1/platform-tenant-self/agents",
@@ -164,6 +165,7 @@
         "/v1/account/platform-tenants/{}/agent-schedules",
         "/v1/account/agent-page",
         "/v1/account/agent-signups",
+        "/v1/account/agent-widget",
         "/v1/account/platform-tenants/{}/agent-standing",
         "/v1/account/platform-tenants/{}/agents-link",
         "/v1/customer-agents",
@@ -221,6 +223,7 @@
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
+        "/v1/sandbox-network-policies",
         "/v1/sandbox-jobs",
         "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
@@ -257,6 +260,7 @@
         "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-network-policy",
         "sandbox-preview-domains",
         "sandbox-preview-policy",
         "sandbox-sdk",
@@ -304,6 +308,7 @@
         "agents replay",
         "agents capture",
         "agents export",
+        "agents scoring get",
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
@@ -815,6 +820,27 @@
       "cli": [
         "app exec",
         "app tasks"
+      ]
+    },
+    {
+      "id": "app-volumes",
+      "name": "Volumes for apps, functions and jobs",
+      "category": "runtime",
+      "description": "Apps and functions read stored versions of named volumes, fixed at each deploy; jobs read them and write new ones. Needs apid's FAAS_APP_VOLUMES switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261228093500-volumes-for-functions-and-jobs",
+      "acceptance_test": "pkg/state/agents/app_volumes_test.go::TestDeploymentsKeepTheVolumeVersionsTheyRead",
+      "routes": [
+        "/v1/apps/{}/volumes",
+        "/v1/jobs/{}/runs/{}/volumes",
+        "/v1/jobs/{}/volumes"
+      ],
+      "settings": [
+        "manifest.volumes"
+      ],
+      "cli": [
+        "app-volumes"
       ]
     },
     {
@@ -6280,7 +6306,7 @@
       "id": "release-notes",
       "name": "Release notes",
       "category": "delivery",
-      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request.",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request, and send them to Slack, email or a webhook.",
       "maturity": "preview",
       "plans": [
         "free",
@@ -6291,10 +6317,12 @@
       "docs_url": "/docs/release-notes",
       "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
       "routes": [
-        "/v1/deployments/{}/release-notes"
+        "/v1/deployments/{}/release-notes",
+        "/v1/apps/{}/release-notes-delivery"
       ],
       "cli": [
-        "deployment notes"
+        "deployment notes",
+        "deployment notes-delivery"
       ]
     },
     {
@@ -6830,6 +6858,17 @@
       ]
     },
     {
+      "id": "sandbox-code-interpreter",
+      "name": "Sandbox code interpreter",
+      "category": "runtime",
+      "description": "Run Python as notebook cells in a sandbox session: the code-interpreter preset, whose Jupyter kernels keep variables between runs and answer charts and tables. Needs apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261027090013-sandbox-sessions",
+      "acceptance_test": "pkg/apid/sandboxes/code_interpreter_test.go::TestCodeInterpreterNeedsTheAccountsFlag",
+      "parent": "agents"
+    },
+    {
       "id": "sandbox-handoff",
       "name": "Sandbox handoff",
       "category": "runtime",
@@ -6861,6 +6900,17 @@
       ]
     },
     {
+      "id": "sandbox-private-networking",
+      "name": "Sandbox private networking",
+      "category": "runtime",
+      "description": "Private calls between sandbox sessions and apps, and between sessions of a group (private.apps, private.callers and private.group on create). Needs apid's FAAS_SANDBOX_PRIVATE_* switches as well as this flag. Connectors to a customer's own network are separate.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261225075804-apps-call-sandboxes-and-shared-private-access",
+      "acceptance_test": "pkg/apid/sandboxes/private_test.go::TestSandboxPrivateNetworkingNeedsTheAccountsFlag",
+      "parent": "agents"
+    },
+    {
       "id": "sandbox-tools",
       "name": "Sandbox tools",
       "category": "runtime",
@@ -6878,6 +6928,17 @@
       "cli": [
         "sandbox-tools"
       ]
+    },
+    {
+      "id": "sandbox-ubuntu",
+      "name": "Ubuntu sandbox",
+      "category": "runtime",
+      "description": "Start a sandbox session on Ubuntu 24.04 (glibc) with the ubuntu preset, for tools that do not support Alpine Linux, such as VS Code and Cursor over SSH. Needs apid's FAAS_SANDBOX_UBUNTU_IMAGE or FAAS_SANDBOX_UBUNTU_BASE as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261128180407-sandbox-ubuntu-computer-and-ephemeral-shapes",
+      "acceptance_test": "pkg/apid/sandboxes/ubuntu_flag_test.go::TestUbuntuNeedsTheAccountsFlag",
+      "parent": "agents"
     },
     {
       "id": "saved-insights",
@@ -7651,6 +7712,28 @@
       ]
     },
     {
+      "id": "visual-checks",
+      "name": "Visual checks of releases",
+      "category": "delivery",
+      "description": "Compare pictures of your pages in each release with the one before it, and hold a release that looks different until someone accepts it.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/visual-checks",
+      "acceptance_test": "pkg/apid/apidserver/visual_check_test.go::TestVisualCheckHoldsAChangedRelease",
+      "routes": [
+        "/v1/apps/{}/visual-check",
+        "/v1/deployments/{}/visual-check"
+      ],
+      "cli": [
+        "deployment visual",
+        "deployment visual-check"
+      ]
+    },
+    {
       "id": "wake-page",
       "name": "Wake page",
       "category": "runtime",
@@ -7716,7 +7799,7 @@
       "id": "web-agents",
       "name": "Web agents without a CLI",
       "category": "runtime",
-      "description": "Create an AI agent for a website from its address and an Anthropic key, and change what it says and looks like without a deploy.",
+      "description": "Create an AI agent for a website from its address, change what it says and looks like without a deploy, and test a change before visitors get it.",
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/adr/20261223163000-agents-on-any-site",
@@ -7726,7 +7809,8 @@
         "/v1/web-agents"
       ],
       "cli": [
-        "web-agents settings"
+        "web-agents settings",
+        "web-agents tests"
       ]
     },
     {

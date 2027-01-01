@@ -160,6 +160,19 @@ type AgentConversationMessage struct {
 	CreatedAt time.Time        `json:"created_at"`
 }
 
+// AgentConversationWebhookPayload is agent_conversation.replied and
+// agent_conversation.message_failed.
+type AgentConversationWebhookPayload struct {
+	ConversationID string `json:"conversation_id"`
+	Agent          string `json:"agent"`
+	AgentID        string `json:"agent_id"`
+	Tenant         string `json:"tenant,omitempty"`
+	// MessageSeq is the user's message that ended.
+	MessageSeq int64 `json:"message_seq"`
+	// Message is the reply, or the user's message when no turn ran for it.
+	Message AgentConversationMessage `json:"message"`
+}
+
 // AgentConversationQuestion is what an agent asks its user at the end of a
 // turn. Choices are suggestions: any message answers it.
 type AgentConversationQuestion struct {

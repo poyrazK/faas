@@ -56,14 +56,17 @@ type WorkflowManagedOperationExecutor interface {
 
 // WorkflowOrchestrator coordinates workflow state transitions and step dispatch (ADR-081).
 type WorkflowOrchestrator struct {
-	store       state.Store
-	executor    WorkflowStepExecutor
-	outbound    WorkflowOutboundExecutor
-	agents      WorkflowAgents
-	sandboxJobs WorkflowSandboxJobs
-	auditor     *audit.Auditor
-	metrics     *wire.WorkflowMetrics
-	log         *slog.Logger
+	store    state.Store
+	executor WorkflowStepExecutor
+	outbound WorkflowOutboundExecutor
+	agents   WorkflowAgents
+	// teams starts agent teams for the apps teamsAllowed reports.
+	teams        WorkflowTeams
+	teamsAllowed func(account state.Account, app state.App) bool
+	sandboxJobs  WorkflowSandboxJobs
+	auditor      *audit.Auditor
+	metrics      *wire.WorkflowMetrics
+	log          *slog.Logger
 	// capabilityAllowed holds a claimed run while workflows are switched off
 	// for its app's account (ADR-20261023115741); nil allows every run.
 	capabilityAllowed func(ctx context.Context, appID string) bool
@@ -1077,6 +1080,9 @@ func (o *WorkflowOrchestrator) executeStep(ctx context.Context, run *state.Workf
 	}
 	if spec.Agent != "" {
 		return o.executeAgentStep(ctx, run, step, spec, steps)
+	}
+	if spec.Team != nil {
+		return o.executeTeamStep(ctx, run, step, spec, steps)
 	}
 	// A duration wait has no executor call: only a persisted deadline is left
 	// behind while the run is parked. The step's first started_at is the source

@@ -330,6 +330,12 @@ These are built but switched off. Write to us if you need one.
 - Public TCP ports (a raw TCP address on the edge, for Postgres or SSH).
   `gregale sandbox session port-forward` works.
 - Checkpoints and named volumes.
+- Named network policies. Save egress rules once with
+  `gregale sandbox network policy set ci --allow github.com` and start web
+  sessions on them with `--policy ci` (`network.policy` in the API). An edit
+  reaches the running sessions within seconds, and a session's own rules can
+  only narrow its policy. A policy cannot be deleted while a running session or
+  a saved checkpoint uses it. Free has 1, Hobby 5, Pro 20 and Scale 100.
 - Static egress addresses. A session created with
   `network.static_egress: "shared"` (Hobby and up) leaves from a short,
   published list of addresses you can allowlist. `GET

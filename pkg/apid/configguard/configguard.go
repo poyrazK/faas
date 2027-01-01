@@ -16,6 +16,7 @@ import (
 const (
 	RuleFirstWake5xx   = "fail_first_wake_5xx"
 	Rule5xxRegression  = "fail_5xx_regression"
+	RuleFailedBoots    = "fail_boot"
 	RuleClean          = "clean"
 	RuleNoTraffic      = "no_traffic"
 	RuleChangedOutside = "changed_outside_guard"
@@ -60,6 +61,19 @@ func Judge(s state.ConfigGuardSample) (Decision, bool) {
 	}
 	return sampleDecision(RuleClean, fmt.Sprintf("no 5xx regression (new config %d/%d; old config %d/%d)",
 		s.NewServerErrors, s.NewRequests, s.OldServerErrors, s.OldRequests), s), false
+}
+
+// JudgeBoots reports whether the new config stops the app from starting: the
+// live deployment's instances failed to boot since the change, and none did in
+// the baseline before it. It applies only while no request was served with the
+// new config; the old instances keep serving, so request telemetry alone never
+// shows the failure (prod hunt r168).
+func JudgeBoots(before, after int) (Decision, bool) {
+	if before > 0 || after < api.ConfigGuardMinFailedBoots {
+		return Decision{}, false
+	}
+	return Decision{Rule: RuleFailedBoots,
+		Summary: fmt.Sprintf("the app failed to start with the new config (%d failed boots, none in the hour before the change)", after)}, true
 }
 
 // NoTraffic is the verdict for a guard that never saw new-config traffic.

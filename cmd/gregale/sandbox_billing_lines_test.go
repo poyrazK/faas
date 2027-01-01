@@ -54,3 +54,24 @@ func TestUsageRowNamesSandboxSessions(t *testing.T) {
 		t.Errorf("label = %q", got)
 	}
 }
+
+// `gregale usage` totalled sandbox sessions as apps: "across 49 apps" on an
+// account with no app (prod probe 2026-12-29).
+func TestUsageTotalCountsSandboxSessionsApart(t *testing.T) {
+	for _, tc := range []struct {
+		apps, sandboxes int
+		want            string
+	}{
+		{3, 0, "3 apps"},
+		{1, 0, "1 app"},
+		{0, 0, "0 apps"},
+		{0, 49, "49 sandbox sessions"},
+		{0, 1, "1 sandbox session"},
+		{1, 2, "1 app and 2 sandbox sessions"},
+		{2, 1, "2 apps and 1 sandbox session"},
+	} {
+		if got := main.UsageRowsCount(tc.apps, tc.sandboxes); got != tc.want {
+			t.Errorf("UsageRowsCount(%d, %d) = %q, want %q", tc.apps, tc.sandboxes, got, tc.want)
+		}
+	}
+}

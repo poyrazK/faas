@@ -66,9 +66,10 @@ vmmd_sandbox_cpu_slice: true
 # idle node; on a node full of busy one-vCPU sessions of different accounts
 # it halves their CPU throughput. Sessions pick it up when they start. On for
 # the nodes listed here, by the name compute_nodes stores. 2026-12-25: bhs-3
-# first (owner), measured at light load with no cost above the noise. Add
-# bhs-2.faas once bhs-3 has run it under real sessions.
+# first (owner), measured at light load with no cost above the noise.
+# 2026-12-31: bhs-2 too (owner).
 vmmd_sandbox_core_scheduling_nodes:
+  - bhs-2.faas
   - bhs-3.faas
 vmmd_sandbox_core_scheduling: "{{ (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_sandbox_core_scheduling_nodes }}"
 

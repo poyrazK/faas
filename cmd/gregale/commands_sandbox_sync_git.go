@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/google/uuid"
@@ -124,6 +125,48 @@ func (r localGitRepo) originBase() string {
 	return ""
 }
 
+// lineEndings answers core.autocrlf and core.eol as Git reads them here, each
+// "" when it is not set. The files sync as they are on this disk, so with
+// core.autocrlf=true Git in the sandbox has to know that their CRLFs are not
+// changes.
+func (r localGitRepo) lineEndings() (autocrlf, eol string) {
+	out, _ := r.git("config", "--get-regexp", `^core\.(autocrlf|eol)$`) // nothing when neither is set
+	for line := range strings.Lines(out) {
+		key, value, given := strings.Cut(strings.TrimSpace(line), " ")
+		value = strings.ToLower(value)
+		switch {
+		case key == "core.autocrlf" && (!given || value == "true" || value == "yes" || value == "on" || value == "1"):
+			autocrlf = "true"
+		case key == "core.autocrlf" && value == "input":
+			autocrlf = "input"
+		case key == "core.autocrlf":
+			autocrlf = "false"
+		case key == "core.eol" && (value == "crlf" || value == "lf"):
+			eol = value
+		case key == "core.eol":
+			eol = ""
+		}
+	}
+	if eol == "" && runtime.GOOS == "windows" {
+		eol = "crlf" // what the default, native, is here
+	}
+	return autocrlf, eol
+}
+
+// sandboxGitLineEndings defines a function for the scripts that gives the
+// repository they are in the line endings lineEndings answers. Git takes a file
+// whose size is not the one in its index for changed without reading it, so
+// one that was checked out with other line endings stays "modified" after the
+// setting is right. Writing such entries to the index again, with the content
+// they have there, drops the size, and Git compares the files.
+const sandboxGitLineEndings = `line_endings() {
+  [ -z "$1" ] || [ "$(git config --local core.autocrlf || :)" = "$1" ] || git config core.autocrlf "$1"
+  [ -z "$2" ] || [ "$(git config --local core.eol || :)" = "$2" ] || git config core.eol "$2"
+  [ -z "$1$2" ] || git diff-files -z --name-only --diff-filter=M |
+    xargs -0 -r git --literal-pathspecs ls-files -s -z -- | git update-index -z --index-info || :
+}
+`
+
 // sandboxGitExec runs a shell script in the sandbox's workspace root.
 func sandboxGitExec(ctx context.Context, client *Client, session api.Sandbox, script string, args ...string) (api.SandboxForegroundExecResult, error) {
 	var res api.SandboxForegroundExecResult
@@ -154,7 +197,7 @@ func sandboxGitExec(ctx context.Context, client *Client, session api.Sandbox, sc
 // timeout) before it could clean up after itself. /workspace of a persistent
 // session is a file system of its own, so it always holds lost+found; Git
 // is told to skip that and what sync keeps there.
-const sandboxGitFetchScript = `set -e
+const sandboxGitFetchScript = sandboxGitLineEndings + `set -e
 dir=$1 url=$2 commit=$3
 mkdir -p -- "$dir"
 cd -- "$dir"
@@ -165,6 +208,7 @@ cleanup() { [ -n "$ok" ] || find . -mindepth 1 -maxdepth 1 ! -name lost+found -e
 trap cleanup EXIT
 git init -q .
 : > .git/gregale-sync-fetch
+line_endings "$4" "$5"
 printf '%s\n' /lost+found/ '` + wsync.StagingPrefix + `*' >> .git/info/exclude
 if ! { git remote add origin "$url" && GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$commit" &&
        git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD; }; then
@@ -195,7 +239,8 @@ func sandboxGitFastPath(ctx context.Context, client *Client, session api.Sandbox
 		return "", "no commit of HEAD is known to be on origin", false
 	}
 	_, _ = fmt.Fprintf(osStderr, "Fetching %s from origin in the sandbox...\n", base[:12])
-	res, err := sandboxGitExec(ctx, client, session, sandboxGitFetchScript, sandboxWorkspaceDir(rel), repo.origin, base)
+	autocrlf, eol := repo.lineEndings()
+	res, err := sandboxGitExec(ctx, client, session, sandboxGitFetchScript, sandboxWorkspaceDir(rel), repo.origin, base, autocrlf, eol)
 	if err != nil {
 		// A fetch killed at its timeout, or one whose connection dropped,
 		// did not clean up after itself.
@@ -214,12 +259,14 @@ func sandboxGitFastPath(ctx context.Context, client *Client, session api.Sandbox
 // drop commits the sandbox made: its HEAD is neither the one the last sync
 // left nor part of the local HEAD's history. Where HEAD is there already it
 // changes nothing, so what an agent has staged stays staged and a branch it
-// made stays checked out. It answers the checked-out branch.
-const sandboxGitMoveScript = `set -e
+// made stays checked out. A commit older than the sandbox's shallow history
+// is fetched from origin. It answers the checked-out branch.
+const sandboxGitMoveScript = sandboxGitLineEndings + `set -e
 dir=$1 expect=$2 head=$3 branch=$4 bundle=$5
 cd -- "$dir"
 cleanup() { [ -z "$bundle" ] || rm -f -- "$bundle"; }
 trap cleanup EXIT
+line_endings "$6" "$7"
 cur=$(git rev-parse -q --verify HEAD || :)
 if [ "$cur" = "$head" ] && { [ -z "$branch" ] || git symbolic-ref -q HEAD >/dev/null; }; then
   git symbolic-ref -q --short HEAD || :
@@ -229,7 +276,9 @@ if [ -n "$bundle" ]; then
   git fetch -q -- "$bundle" HEAD
   [ "$(git rev-parse FETCH_HEAD)" = "$head" ] || { echo "the bundle holds another commit" >&2; exit 4; }
 fi
-git cat-file -e "$head^{commit}"
+if ! git cat-file -e "$head^{commit}" 2>/dev/null && ! GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$head" 2>/dev/null; then
+  echo "it does not have commit $head and could not fetch it from origin" >&2; exit 4
+fi
 if [ "$cur" != "$expect" ] && ! git merge-base --is-ancestor "$cur" "$head" 2>/dev/null; then
   echo "the sandbox's HEAD moved since the last sync" >&2; exit 3
 fi
@@ -262,7 +311,9 @@ func moveSandboxGitHead(ctx context.Context, client *Client, session api.Sandbox
 		}
 	}
 	bundleArg := ""
-	if head != expect {
+	// After a reset to an older commit there is nothing to send: the sandbox
+	// has that commit, or fetches it when its history starts later.
+	if head != expect && !repo.contains(expect, head) {
 		bundle, err := os.CreateTemp("", "gregale-sync-*.bundle")
 		if err != nil {
 			out.Note = err.Error()
@@ -286,7 +337,8 @@ func moveSandboxGitHead(ctx context.Context, client *Client, session api.Sandbox
 		}
 		bundleArg = name
 	}
-	res, err := sandboxGitExec(ctx, client, session, sandboxGitMoveScript, sandboxWorkspaceDir(rel), expect, head, branch, bundleArg)
+	autocrlf, eol := repo.lineEndings()
+	res, err := sandboxGitExec(ctx, client, session, sandboxGitMoveScript, sandboxWorkspaceDir(rel), expect, head, branch, bundleArg, autocrlf, eol)
 	if err != nil {
 		out.Note = "the sandbox keeps its HEAD: " + gitFirstLine(err.Error())
 		return out

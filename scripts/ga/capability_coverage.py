@@ -221,9 +221,11 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
+    # Named volumes read by apps and functions, read and written by jobs (ADR-20261228093500).
+    (r"^/v1/apps/volumes(/|$)|^/v1/jobs/(runs/)?volumes$|^/?volumes(/refresh)?$|^app-volumes?$|^volume-mount\.|^(app|deployment|job|job-run)-volume-attachments$|^(app|job)volumes?$", "Volumes for apps, functions and jobs"),
     # Agents on any site (ADR-20261223163000).
     (r"^add-agent-to-site$|^sitelearn$|^web[-_]?agent|/web-agent", "Gregale Agents"),
-    (r"agent-run|agent-score|agent-trace|agent-context|outcome-?checks?|agent-conversation|agent-chat|agent-mission|agent-team|^team(-(member|plan|task))?-config\.|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|^ext4read$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    (r"^/logo$|agent-run|agent-score|agent-trace|agent-context|outcome-?checks?|agent-conversation|agent-chat|agent-mission|agent-team|^team(-(member|plan|task))?-config\.|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|^ext4read$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -459,6 +461,7 @@ PRIORITY_RULES = [
     (r"^migration-?check$|^migration_check|^release migrations$|^deployment migrations$", "Migration check: new SQL migrations"),
     # ADR-20261225190000: preview, while the release diff is beta.
     (r"release-notes?|^release_note", "Release notes: commits"),
+    (r"visual-?_?checks?|visualcheck|visualdiff", "Visual checks: pictures"),
     # ADR-20261225160000: preview, while sticky revisions are part of rollouts.
     (r"^old-(browser-tabs|tab-protection)$|^old[-_ ]tabs$", "Old browser tab protection"),
     (r"release-report", "Release report: releases"),
@@ -535,6 +538,9 @@ INFRA_RULES = [
     r"^binhttp$",
     # ADR-20261102081618: the records that send Cloudflare to the compute edges.
     r"^edgednsd?(-.*)?$",
+    # ADR-20261110183000 amendment 2: the compute node's guest-escape event
+    # reader, configured through FAAS_TETRAGON_*.
+    r"^tetragon-(export|host|reader-exes|textfile)$",
     # ADR-20261109170000: the control plane's artifact signer.
     r"^signd$",
     # ADR-20261112160000: the control plane's holder of the Neon API keys.

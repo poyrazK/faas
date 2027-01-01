@@ -24,14 +24,24 @@ func (s *server) agentOutcomeChecksAllowed(acct state.Account) bool {
 // runAgentOutcomeChecks runs the outcome checks of finished agent runs until
 // ctx ends (ADR-20261225110748 §3).
 func (s *server) runAgentOutcomeChecks(ctx context.Context, pool *pgxpool.Pool) {
-	if pool == nil || s.managedPostgres == nil {
+	if pool == nil {
 		return
 	}
 	s.agentOutcomeWorker(agentstore.New(pool)).Run(ctx)
 }
 
 func (s *server) agentOutcomeWorker(store outcomechecks.Store) *outcomechecks.Worker {
-	w := &outcomechecks.Worker{Store: store, Databases: s.managedPostgres, Bound: s.databaseBoundToApp, Log: s.log, Audit: s.auditAgentOutcomeQuery}
+	w := &outcomechecks.Worker{Store: store, Log: s.log}
+	if s.managedPostgres != nil {
+		w.SQL = &outcomechecks.SQL{Databases: s.managedPostgres, Bound: s.databaseBoundToApp, Audit: s.auditAgentOutcomeQuery}
+	}
+	if s.objectStorage != nil {
+		w.Object = &outcomechecks.Objects{Find: s.object.OutcomeObject}
+	}
+	if s.domain != "" {
+		w.HTTP = &outcomechecks.HTTP{Apps: s.store, Authorize: s.publishDeploymentChallenge,
+			URL: func(slug string) string { return appURLForDomain(slug, s.domain) }}
+	}
 	if s.ops != nil {
 		w.Metrics = outcomechecks.NewMetrics(s.ops.Registry())
 	}

@@ -278,7 +278,11 @@ func (s *Store) teamOf(ctx context.Context, db sqlc.DBTX, mission pgtype.UUID) (
 	if err != nil {
 		return nil, fmt.Errorf("read the mission's team: %w", err)
 	}
-	out := &api.AgentMissionTeam{App: r.App, Name: r.Name, Version: int(r.Version), Inputs: r.Inputs, ResultTask: int(r.ResultTask)}
+	out := &api.AgentMissionTeam{App: r.App, Name: r.Name, Version: int(r.Version), Inputs: r.Inputs, ResultTask: int(r.ResultTask),
+		Trigger: api.AgentTeamTriggerKind(r.Trigger.String)}
+	if r.GithubRepository.Valid {
+		out.PullRequest = &api.AgentTeamPullRequest{Repository: r.GithubRepository.String, Number: r.GithubNumber.Int64, Commit: r.CheckoutCommit.String}
+	}
 	task, err := s.q.AgentMissionTask(ctx, db, sqlc.AgentMissionTaskParams{MissionID: mission, Number: r.ResultTask})
 	if err != nil {
 		return nil, fmt.Errorf("read the team's result: %w", err)

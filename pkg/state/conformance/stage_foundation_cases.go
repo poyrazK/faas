@@ -115,6 +115,32 @@ func testLayerDeletionClaims(t *testing.T, fx *Fixture) {
 	if err != nil || !eligible || retired.State != state.LayerArtifactDeleted || retired.DeletionID != claim.DeletionID {
 		t.Fatalf("retired identity changed: %+v %v", retired, err)
 	}
+	testRetiredLayerKeys(t, fx, key)
+}
+
+// testRetiredLayerKeys: only a key whose deletion completed before the given
+// time is retired; one still being deleted and one the ledger does not know
+// are not.
+func testRetiredLayerKeys(t *testing.T, fx *Fixture, deleted string) {
+	reader, ok := fx.Store.(state.RetiredLayerReader)
+	if !ok {
+		t.Fatal("store cannot list retired layers")
+	}
+	deleting := "conformance/deleting/" + uuid.NewString()
+	if _, eligible, err := fx.Store.ClaimLayerArtifactDeletion(fx.Ctx, deleting); err != nil || !eligible {
+		t.Fatalf("claim: %t %v", eligible, err)
+	}
+	keys := []string{deleted, deleting, "conformance/unknown/" + uuid.NewString()}
+	got, err := reader.RetiredLayerArtifactKeys(fx.Ctx, keys, time.Now().Add(time.Hour))
+	if err != nil || len(got) != 1 || got[0] != deleted {
+		t.Fatalf("retired layers = %v %v, want only %s", got, err, deleted)
+	}
+	if got, err := reader.RetiredLayerArtifactKeys(fx.Ctx, keys, time.Now().Add(-time.Hour)); err != nil || len(got) != 0 {
+		t.Fatalf("layers inside the grace = %v %v, want none", got, err)
+	}
+	if got, err := reader.RetiredLayerArtifactKeys(fx.Ctx, nil, time.Now()); err != nil || len(got) != 0 {
+		t.Fatalf("no keys = %v %v, want none", got, err)
+	}
 }
 
 func testProductionQueueReader(t *testing.T, fx *Fixture) {
