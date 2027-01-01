@@ -57,6 +57,38 @@ export function compareBytes(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }
 
+/**
+ * Windows has no executable bit. What the sandbox's file has is remembered
+ * there, as Git does with core.fileMode=false, so a pulled script does not
+ * look changed and lose its bit in the next push. An object, for tests.
+ */
+export const fileModes = { keepsExec: process.platform !== 'win32' };
+
+/** Gives a local file's entry the executable bit this system cannot hold. */
+export function recallExec(e: Entry, executable: boolean): void {
+  if (!fileModes.keepsExec && e.type === 'file') e.mode = executable ? 0o755 : 0o644;
+}
+
+/**
+ * recallExec for a scan. kept says which files a sync replaced here were
+ * executable, by path and hash (synckeep.ts's keptExec): an undo brings them
+ * back. Otherwise it is the bit both sides last agreed on; for a file never
+ * synced, that of the sandbox's file at the path; and for one the sandbox does
+ * not have, that of a file with these contents that is gone from here: it was
+ * renamed.
+ */
+export function recallExecFrom(local: Index, base: Index, remote: Index, kept: Map<string, boolean>): void {
+  if (fileModes.keepsExec) return;
+  const executable = (e: Entry | undefined) => version(e).endsWith(':x');
+  const moved = new Set([...base].filter(([p, e]) => !local.has(p) && executable(e)).map(([, e]) => e.hash));
+  for (const [p, e] of local) {
+    const b = base.get(p);
+    const known = b?.hash === e.hash ? undefined : kept.get(`${p}\0${e.hash}`);
+    const there = b ?? remote.get(p);
+    recallExec(e, known ?? (there ? executable(there) : moved.has(e.hash)));
+  }
+}
+
 /** What a sync compares: type, contents and the executable bit. */
 export function version(e: Entry | undefined): string {
   if (!e) return ABSENT;
@@ -501,6 +533,7 @@ export type ScanLimits = { maxEntries?: number; maxBytes?: number; cache?: HashC
 /** A path a sync leaves out although no rule skips it, and why. */
 export type Skipped = { path: string; reason: string };
 export const SKIPPED_NAME = 'its name holds a line break or is not UTF-8';
+export const SKIPPED_LINK = 'it is a link, which this Windows account may not make; turn on Developer Mode';
 export const SKIPPED_UNREADABLE = 'it cannot be read';
 
 const notPermitted = (err: unknown) => ['EACCES', 'EPERM'].includes((err as NodeJS.ErrnoException).code ?? '');
@@ -647,7 +680,7 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       if (d.isSymbolicLink()) {
         let target: string;
         try {
-          target = await fsp.readlink(full);
+          target = await readLink(full);
         } catch (err) {
           if (!notPermitted(err)) throw err;
           unreadable(r, rel);
@@ -947,7 +980,7 @@ export async function writeStream(root: string, ops: (Op | DirOp)[]): Promise<Bu
     const e = op.entry!;
     const full = path.join(root, ...op.path.split('/'));
     if (e.type === 'symlink') {
-      const target = await fsp.readlink(full);
+      const target = await readLink(full);
       if (hashLink(target) !== e.hash) throw new Error(`${op.path} changed while syncing; run the sync again`);
       parts.push(...tarEntry(op.path, '2', 0o777, Buffer.alloc(0), records, target));
       continue;
@@ -1134,6 +1167,84 @@ export function readChunkTar(gz: Uint8Array, maxChunks: number): [string, Buffer
 
 // ---- The local side of a pull --------------------------------------------
 
+/** A link's target with the slashes the sandbox uses: Windows stores backslashes. */
+export async function readLink(full: string): Promise<string> {
+  const target = await fsp.readlink(full);
+  return process.platform === 'win32' ? target.replaceAll('\\', '/') : target;
+}
+
+/**
+ * Makes a link to target. Windows keeps targets with backslashes, which
+ * fs.symlink writes itself, and whether each is a directory.
+ */
+export async function makeLink(target: string, full: string, directory: boolean): Promise<void> {
+  try {
+    await fsp.symlink(target, full, directory ? 'dir' : 'file');
+  } catch (err) {
+    if (process.platform !== 'win32' || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+    throw new Error(`${target}: this Windows account may not make links; turn on Developer Mode`, { cause: err });
+  }
+}
+
+/** Whether this account may make links: on Windows it takes Developer Mode or an administrator. An object, for tests. */
+export const linkRights = {
+  async granted(): Promise<boolean> {
+    if (process.platform !== 'win32') return true;
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'gregale-link-'));
+    try {
+      await makeLink('target', path.join(dir, 'link'), false);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  },
+};
+
+/**
+ * The links plan would make here, planned instead as they were after the last
+ * sync, on both sides: for an account that may not make them.
+ */
+export async function holdLinks(plan: SyncPlan, base: Index, local: Index, remote: Index): Promise<string[]> {
+  const pulls = plan.pull.filter((op) => op.entry?.type === 'symlink').map((op) => op.path);
+  const held = [...pulls, ...plan.keepBoth.filter((p) => remote.get(p)?.type === 'symlink')].sort(compareBytes);
+  if (held.length === 0 || (await linkRights.granted())) return [];
+  for (const p of held) {
+    const b = base.get(p);
+    for (const side of [local, remote]) {
+      if (b) side.set(p, b);
+      else side.delete(p);
+    }
+  }
+  return held;
+}
+
+/** Every directory above paths. */
+function parentsOf(paths: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const p of paths) for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) out.add(p.slice(0, i));
+  return out;
+}
+
+/**
+ * Whether the link the pull makes at dest leads to a directory, counting what
+ * else the pull writes: links by target, files, and the dirs above them.
+ */
+async function linksToDir(root: string, dest: string, targets: Map<string, string>, files: Set<string>, dirs: Set<string>): Promise<boolean> {
+  const seen = new Set<string>();
+  for (let at = dest; !seen.has(at); ) {
+    seen.add(at);
+    const target = targets.get(at)!;
+    const next = path.posix.normalize(path.posix.join(path.posix.dirname(at), target)).replace(/\/$/, '');
+    if (dirs.has(next)) return true;
+    if (files.has(next)) return false;
+    if (!targets.has(next)) return fsp.stat(path.resolve(root, path.posix.dirname(at), target)).then((st) => st.isDirectory(), () => false);
+    at = next;
+  }
+  return false;
+}
+
 /** What a path holds now: nothing, a directory (or special file), or a file or link. */
 async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | undefined> {
   let st;
@@ -1143,7 +1254,7 @@ async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | 
     if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
     throw err;
   }
-  if (st.isSymbolicLink()) return { path: rel, type: 'symlink', hash: hashLink(await fsp.readlink(full)) };
+  if (st.isSymbolicLink()) return { path: rel, type: 'symlink', hash: hashLink(await readLink(full)) };
   if (st.isFile()) return { path: rel, type: 'file', mode: st.mode & 0o777, ...(st.size > 0 ? { size: st.size } : {}), hash: await hashFile(full) };
   return 'dir';
 }
@@ -1320,7 +1431,8 @@ export type ApplyResult = { applied: boolean; written: number; deleted: number; 
  * the sandbox; anything else means it changed. preserve sees every file about
  * to be replaced or deleted once nothing else can stop the pull. An undo puts
  * back this machine's own files: force skips the destination checks, and
- * ownLinks allows links that leave the directory.
+ * ownLinks allows links that leave the directory. makeDirs are the empty
+ * directories to be made after the pull, which a link may lead to.
  */
 export async function applyPull(
   root: string,
@@ -1333,8 +1445,13 @@ export async function applyPull(
     preserve?: (files: Replaced[]) => Promise<void>;
     force?: boolean;
     ownLinks?: boolean;
+    makeDirs?: string[];
   },
 ): Promise<ApplyResult> {
+  const destOf = (op: StreamOp) => args.rename.get(op.path) ?? op.path;
+  const targets = new Map(ops.filter((op) => op.type === 'symlink').map((op) => [destOf(op), op.target!]));
+  const files = new Set(ops.filter((op) => op.type !== 'symlink').map(destOf));
+  const above = parentsOf([...targets.keys(), ...files, ...(args.makeDirs ?? []).map((d) => `${d}/.`)]);
   const want = new Map(args.want);
   const deletes = args.deletes ?? [];
   const deleted = new Set(deletes.map((op) => op.path));
@@ -1348,11 +1465,11 @@ export async function applyPull(
       if (v === undefined) throw new Error(`the sandbox sent ${op.path}, which was not asked for`);
       if (streamOpVersion(op) !== v) throw new Error(`${op.path}: the sandbox changed while syncing; run the sync again`);
       want.delete(op.path);
-      const dest = args.rename.get(op.path) ?? op.path;
+      const dest = destOf(op);
       const tmp = path.join(staging, String(i));
       if (op.type === 'symlink') {
         if (!args.ownLinks && !linkStaysInside(dest, op.target!)) throw new Error(`${dest}: the link points outside the synced directory`);
-        await fsp.symlink(op.target!, tmp);
+        await makeLink(op.target!, tmp, await linksToDir(root, dest, targets, files, above));
       } else {
         if (!op.data && !op.source) throw new Error(`${op.path}: its chunks did not arrive`);
         if ((op.source ? await hashFile(op.source) : createHash('sha256').update(op.data!).digest('hex')) !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
@@ -1396,6 +1513,7 @@ export async function applyPull(
     for (const op of deletes) {
       await refuseLinkedParents(root, op.path, deleted);
       const held = await currentEntry(path.join(root, ...op.path.split('/')), op.path);
+      if (held && held !== 'dir') recallExec(held, op.base.endsWith(':x'));
       const cur = held === 'dir' ? held : version(held);
       if (held && held !== 'dir') replaced.push({ ...held, now: ABSENT });
       if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
@@ -1404,6 +1522,7 @@ export async function applyPull(
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
       let held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      if (held && held !== 'dir') recallExec(held, (args.expect.get(s.dest) ?? ABSENT).endsWith(':x'));
       if (held && held !== 'dir' && !args.force && (args.expect.get(s.dest) ?? ABSENT) === ABSENT) {
         const name = await heldName(root, s.dest);
         if (name !== s.dest && !deleted.has(name)) {
@@ -1449,6 +1568,11 @@ export async function applyPull(
     for (const s of staged) {
       const full = path.join(root, ...s.dest.split('/'));
       await fsp.mkdir(path.dirname(full), { recursive: true });
+      if (process.platform === 'win32') {
+        // A rename there replaces no link to a directory.
+        const st = await fsp.lstat(full).catch(() => undefined);
+        if (st && (st.isSymbolicLink() || s.op.type === 'symlink')) await fsp.rm(full, { force: true });
+      }
       await fsp.rename(s.tmp, full);
       res.written++;
     }

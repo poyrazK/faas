@@ -21,6 +21,11 @@ func httpIssueTitle(in api.IssueEvent) string {
 	if in.GroupingStrategy == HTTPStatusStrategy {
 		// One issue spans every route that returned this status, so the
 		// title names none; the issue lists its routes (r118).
+		if in.HTTPStatus == http.StatusGatewayTimeout {
+			// The gateway writes 504 itself when the app outlasts its request
+			// budget, so a failed service is only one cause (prod hunt r184).
+			return title + " (the app, or a service it calls, did not answer in time)"
+		}
 		if in.ExceptionType == api.IssueUpstreamErrorClass {
 			return title + " from the app (a service it calls failed)"
 		}

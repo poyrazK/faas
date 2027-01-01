@@ -161,6 +161,8 @@ func cmdAlertAdd(args []string) int {
 	if err := resolveAlertSecret(webhookSecret, *webhookSecretStdin); err != nil {
 		return printErr("Invalid webhook secret input", err)
 	}
+	warnShortAlertSecret(*webhookSecret)
+
 	if code, ok := requireAlertCreateFlags(slug, name, metric, comparison, windowSpec, webhookURL, webhookSecret, threshold, cooldown, len(channels) > 0); !ok {
 		return code
 	}
@@ -713,6 +715,16 @@ func validateAlertUpdateFlags(metric, comparison, windowSpec, action *string, th
 	return true
 }
 
+// alertSecretWarnBytes is the length under which a signing secret is easy to
+// guess. The server accepts shorter ones, so the CLI only says so.
+const alertSecretWarnBytes = 16
+
+func warnShortAlertSecret(secret string) {
+	if secret != "" && len(secret) < alertSecretWarnBytes {
+		PrintWarn(osStderr, "The webhook secret has %d characters; anyone who guesses it can forge alerts. Use at least %d random characters.", len(secret), alertSecretWarnBytes)
+	}
+}
+
 func resolveAlertSecret(secret *string, fromStdin bool) error {
 	if fromStdin && *secret != "" {
 		return fmt.Errorf("--webhook-secret and --webhook-secret-stdin are mutually exclusive")
@@ -814,6 +826,7 @@ func cmdAlertRotateSecret(args []string) int {
 	if secret == "" {
 		return printErr("Missing secret", fmt.Errorf("stdin did not contain a secret"))
 	}
+	warnShortAlertSecret(secret)
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
