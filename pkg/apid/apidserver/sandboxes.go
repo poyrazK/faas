@@ -94,6 +94,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// once every node's vmmd and gatewayd-internal carry them.
 		PrivateApps:   strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_APPS")) == "1",
 		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
+		// ADR-20261231093237: MCP servers, once outboundd and every vmmd carry them.
+		MCP: strings.TrimSpace(getenv("FAAS_SANDBOX_MCP")) == "1",
 		// ADR-20261226073706 §6: connectors to a customer's own network, once
 		// bridged and every node's gatewayd-internal, vmmd and agent base image
 		// carry them.
@@ -227,6 +229,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// every gateway enforces them; an older one serves anyone.
 		PreviewAllowlist: strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_ALLOWLIST")) == "1",
 		PreviewDomains:   sandboxPreviewDomains(getenv),
+		// ADR-20261230143000 §4: named network policies.
+		NetworkPolicies: strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_POLICIES")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.

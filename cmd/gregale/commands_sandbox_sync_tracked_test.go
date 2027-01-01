@@ -131,3 +131,40 @@ func TestSandboxSyncNamesUnreadableBesideTracked(t *testing.T) {
 	}
 	r.expect(t, filepath.Join(r.app, "kept.log"), "one")
 }
+
+// TestSandboxSyncUnreadableMeanwhile: what the sandbox did to a file while it
+// could not be read here comes over afterwards, and is no conflict.
+func TestSandboxSyncUnreadableMeanwhile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	r := newSyncedRepo(t, false)
+	names := []string{"edited.bin", "removed.bin"}
+	chmod := func(mode os.FileMode) {
+		for _, p := range names {
+			if err := os.Chmod(filepath.Join(r.local, p), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, p := range names {
+		r.write(t, filepath.Join(r.local, p), "one")
+	}
+	r.sync(t)
+	chmod(0)
+	r.sync(t)
+	r.write(t, filepath.Join(r.app, "edited.bin"), "two")
+	if err := os.Remove(filepath.Join(r.app, "removed.bin")); err != nil {
+		t.Fatal(err)
+	}
+	r.sync(t)
+	chmod(0o644)
+	r.sync(t)
+	r.expect(t, filepath.Join(r.local, "edited.bin"), "two")
+	if _, err := os.Stat(filepath.Join(r.local, "removed.bin")); err == nil {
+		t.Error("the file removed in the sandbox is still here")
+	}
+	if _, err := os.Stat(filepath.Join(r.app, "removed.bin")); err == nil {
+		t.Error("the file removed in the sandbox is back there")
+	}
+}

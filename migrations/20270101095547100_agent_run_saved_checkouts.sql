@@ -1,4 +1,4 @@
--- filename: 20261231202840100_agent_run_saved_checkouts.sql
+-- filename: 20270101095547100_agent_run_saved_checkouts.sql
 -- migration-compat: expand
 -- ADR-20261224211500 amendment 3: a run that started from a commit saves only
 -- what changed since. checkout_* name the commit's archive those changes start

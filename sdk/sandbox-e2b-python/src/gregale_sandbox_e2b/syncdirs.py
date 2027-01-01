@@ -144,6 +144,8 @@ def apply_dirs(root: str, remove: List[str], make: List[str]) -> None:
     for d in reversed(remove):
         if not inside(d):
             continue
+        if os.path.islink(os.path.join(root, *d.split("/"))):
+            continue  # Windows' rmdir would remove the link
         try:
             # The directories it leaves empty go too, as after a deleted file.
             while d:
@@ -158,6 +160,10 @@ def apply_dirs(root: str, remove: List[str], make: List[str]) -> None:
             os.makedirs(os.path.join(root, *d.split("/")), exist_ok=True)
         except (FileExistsError, NotADirectoryError):
             pass
+        except FileNotFoundError:
+            # Windows' answer for a directory beneath a file.
+            if os.name != "nt":
+                raise
 
 
 def tree_of(files: Index, dirs: Dirs) -> Dict[str, str]:

@@ -645,6 +645,7 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 | `checks` | Conditions on `result.json`: a `pointer` with `equals`, `contains` or `exists` |
 | `test` | A shell command that must exit 0 on a copy of the try's files, in the checkout if there is one |
 | `pick` | `cheapest` (default), `first`, `escalate` or `judge` |
+| `retry` | With `escalate`, what a later try hears of the ones that failed: `feedback` (default) or `fresh` for nothing |
 | `judge` | `preset` and `instructions` of the run that compares the tries. It needs a model integration too |
 | `ai_budget_millicents` | Most that all the runs together may spend on models |
 
@@ -652,6 +653,11 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
   did not pass, so an easy task costs one run. List `variants` from cheap to
   strong. It needs a `test` or `checks` to tell a bad result from a good one;
   without them only a run that fails counts as not passed.
+- A later try under `escalate` starts from the original files and is told why the
+  ones before it failed: the reason, their results and the end of what the test
+  printed, in `/input/earlier-tries/`. It starts as untrusted if one of them had
+  read untrusted content. Set `retry: fresh` when an agent must not see the test
+  or its output, for example because it could write its answer to fit the test.
 - `cheapest` stops a try as soon as it has cost more than one that passed. Its
   verdict is `stopped`.
 - `first` takes the first try that passes and cancels the rest. `judge` starts
@@ -750,7 +756,8 @@ claude-code  40     91%     16 of 40 runs  USD 0.31        1m22s
   the judge took.
 - With `cheapest`, the preset that costs less wins more often. Compare `PASSED`
   to see which one solves more tasks.
-- With `escalate`, a later preset only gets the tasks that the ones before it
+- With `escalate`, a later preset is told why the ones before it failed, unless
+  `retry` is `fresh`, and only gets the tasks that the ones before it
   failed, so its share looks worse than it is. To compare presets fairly, run
   them side by side.
 

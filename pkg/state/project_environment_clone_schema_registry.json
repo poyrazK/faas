@@ -149,6 +149,55 @@
     "kind": "operational"
   },
   {
+    "table": "app_visual_checks",
+    "columns": [
+      "account_id",
+      "app_id",
+      "enabled_at",
+      "hold_since",
+      "max_difference",
+      "paths",
+      "updated_at",
+      "updated_by",
+      "width"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_visual_checks",
+    "columns": [
+      "accept_comment",
+      "accepted_at",
+      "accepted_by",
+      "account_id",
+      "app_id",
+      "attempts",
+      "base_deployment_id",
+      "created_at",
+      "deployment_id",
+      "detail",
+      "finished_at",
+      "max_difference",
+      "next_attempt_at",
+      "pages",
+      "paths",
+      "pictures_deleted_at",
+      "state",
+      "width"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "visual_check_orphaned_pictures",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deployment_id",
+      "pages"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "deployment_migration_checks",
     "columns": [
       "accepted",
@@ -21548,6 +21597,20 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_mcp_grants",
+    "columns": [
+      "calls_count",
+      "calls_day",
+      "calls_per_day",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "refused_calls",
+      "sandbox_id",
+      "servers"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_connector_dials",
     "columns": [
       "connector_id",
@@ -22143,10 +22206,15 @@
       "network_live_lease",
       "network_live_update",
       "network_mode",
+      "network_policy_id",
+      "network_policy_revision",
       "network_revision",
       "node_id",
       "outcome_code",
       "outcome_message",
+      "own_egress_allow",
+      "own_egress_deny",
+      "own_egress_report",
       "pause_disk_only",
       "pause_requested_at",
       "paused_at",
@@ -27012,6 +27080,7 @@
     "table": "agent_page_sessions",
     "columns": [
       "account_id",
+      "conversation_id",
       "created_at",
       "expires_at",
       "id",
@@ -27019,7 +27088,22 @@
       "scopes",
       "seller_name",
       "session_sha256",
-      "tenant_id"
+      "site",
+      "tenant_id",
+      "visitor"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_widgets",
+    "columns": [
+      "account_id",
+      "sites",
+      "updated_at",
+      "visitor_messages",
+      "visitor_messages_per_day",
+      "visitor_tenant_id",
+      "widget_key"
     ],
     "kind": "account_identity"
   },
@@ -28445,7 +28529,8 @@
       "next_seq",
       "offer_revision",
       "tenant_id",
-      "version_fixed"
+      "version_fixed",
+      "visitor"
     ],
     "kind": "operational"
   },
@@ -30676,6 +30761,21 @@
       "kind",
       "observed_at",
       "payload"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_network_policies",
+    "columns": [
+      "account_id",
+      "allow_rules",
+      "created_at",
+      "deny_rules",
+      "enforcement",
+      "id",
+      "name",
+      "revision",
+      "updated_at"
     ],
     "kind": "operational"
   },

@@ -159,8 +159,7 @@ func (p *PublicHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	client := accessTokenClientKey(r)
 	if p.guesses.blocked(client, p.now()) {
 		p.Handler.Metrics.ObserveAIAccessTokenLookup("limited")
-		w.Header().Set("Retry-After", "60")
-		writeProblem(w, http.StatusTooManyRequests, "outbound_access_token_rate_limited", "Too many unknown AI gateway access tokens from this network; retry later", "")
+		writeProblem(w, http.StatusTooManyRequests, "outbound_access_token_rate_limited", "Too many unknown AI gateway access tokens from this network; retry later", "60")
 		return
 	}
 	token, err := p.lookup(r.Context(), sha256.Sum256([]byte(raw)))

@@ -121,6 +121,11 @@ func (s *server) createAppTCPListener(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, api.ErrCapacity("TCP listeners are not available"))
 		return
 	}
+	if !s.tcpListenersEnabled {
+		// Nothing at the edge would listen on the port (prod hunt r182).
+		api.WriteProblem(w, publicListenerUnavailableProblem("tcp-listeners"))
+		return
+	}
 	var req api.CreateTCPListenerRequest
 	if err := decodeJSON(r, &req); err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,

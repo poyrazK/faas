@@ -1124,6 +1124,20 @@ func ErrAgentSandboxCap(limit string, max, observed int) *Problem {
 		WithDocs(AgentGuardrailsDocsURL)
 }
 
+// ErrSandboxCreateRate refuses new sandbox sessions past the account's pace
+// (SandboxCreatesPerMinute): a 429 that clears by itself.
+func ErrSandboxCreateRate(plan Plan, perMinute int, retryAfter time.Duration) *Problem {
+	secs := int64((retryAfter + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return NewProblem(http.StatusTooManyRequests, CodeAgentLimit, "Sandbox limit reached",
+		fmt.Sprintf("The %s plan starts %d new sandbox sessions a minute; retry after %d s (limit SandboxCreatesPerMinute). Open sessions are not affected.", plan, perMinute, secs)).
+		WithLimit(int64(perMinute), int64(perMinute)+1).
+		WithHeader("Retry-After", strconv.FormatInt(secs, 10)).
+		WithDocs(docsBase + "/plans")
+}
+
 // ErrAgentWriteRateLimited refuses an agent connection's write beyond its
 // per-minute rate (ADR-20261213183141 §3).
 func ErrAgentWriteRateLimited(perMinute int, retryAfter time.Duration) *Problem {

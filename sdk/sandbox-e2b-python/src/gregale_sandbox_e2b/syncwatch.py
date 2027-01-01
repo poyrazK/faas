@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 import posixpath
-import socket
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -20,7 +19,7 @@ from typing import Any, Callable, Optional
 from . import wsync
 from .connection import LIVE, PLACED, Connection
 from .errors import NotFoundException, UnsupportedException
-from .filesystem import _response_socket, _sse_events
+from .filesystem import _response_socket, _sse_events, _wake_reader
 from .sync import SYNC_MAX_ENTRIES, SyncResult, SyncState, sync_workspace
 from .syncdirs import tree_of
 from .synckeep import HashFile, default_state_dir
@@ -104,6 +103,8 @@ class SyncWatch:
             entries, _ = wsync.scan(self._local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=self._state.hashes, dirs=dirs)
         except (OSError, ValueError):
             return True  # let the sync report it
+        for e in entries:
+            wsync.recall_exec(e, self._state.tree.get(e.path, "").endswith(":x"))
         return tree_of(wsync.new_index(entries), dirs) != self._state.tree
 
     def _run(self) -> None:
@@ -212,10 +213,7 @@ def _cut(res: Any) -> None:
     if sock is None:
         res.close()
         return
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass
+    _wake_reader(sock)
 
 
 def watch_workspace(conn: Connection, local_dir: str, *, poll: float = 2.0, on_sync: Any = None, on_error: Any = None, **options: Any) -> SyncWatch:

@@ -150,6 +150,13 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/deployments/{id}/release-notes":          authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/release-notes/summary":  authz.OrgActionReadApp,
 	"POST /v1/deployments/{id}/release-notes/summary": authz.OrgActionDeployApp,
+
+	"GET /v1/apps/{slug}/visual-check":                             authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/visual-check":                             authz.OrgActionConfigureApp,
+	"DELETE /v1/apps/{slug}/visual-check":                          authz.OrgActionConfigureApp,
+	"GET /v1/deployments/{id}/visual-check":                        authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/visual-check/pages/{page}/{picture}": authz.OrgActionReadApp,
+	"POST /v1/deployments/{id}/visual-check/accept":                authz.OrgActionDeployApp,
 	// Release timeline (ADR-20261022120744).
 	"GET /v1/deployments/{id}/timeline":                        authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/rebuilds/{rebuild_id}":           authz.OrgActionReadApp,
