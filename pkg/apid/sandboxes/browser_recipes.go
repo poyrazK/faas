@@ -86,6 +86,16 @@ func (h *Handler) SaveBrowserRecipe(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrValidation(refusal))
 		return
 	}
+	// A recipe copies the run's steps, so its session's app access applies.
+	sb, err := h.Store.Sandbox(r.Context(), acct.ID, body.SandboxID)
+	if err != nil {
+		api.WriteProblem(w, h.runProblem(acct, err))
+		return
+	}
+	if prob := linkedAppAccess(r, acct, sb); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	recipe, p := h.recipeFromRun(r.Context(), runs, acct, body)
 	if p != nil {
 		api.WriteProblem(w, p)
