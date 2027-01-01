@@ -9,7 +9,7 @@ own answer.
 ## Wrap the handler
 
 ```js
-// handler.js
+// functions/embed/handler.js
 import { batched } from '@gregale/sdk-node/functions/runtime';
 
 export const config = { concurrency: 16 };
@@ -21,7 +21,7 @@ export const handler = batched(async (events) => {
 ```
 
 ```python
-# handler.py
+# functions/embed/handler.py
 from gregale import batched, function
 
 @function(concurrency=16)
@@ -34,6 +34,11 @@ async def handler(events, contexts):
 The handler gets a list of [events](handler-api.md) and returns a list of the
 same length and order. Each entry is what a normal handler returns for that
 event.
+
+`gregale deploy` reads `concurrency` from the code of a function in
+`functions/<name>/` or listed in [`gregale.yaml`](functions-config-in-code.md).
+For a function deployed on its own with `--function`, set it with
+`gregale app NAME --function-concurrency 16` and deploy again.
 
 ## Set both numbers
 
