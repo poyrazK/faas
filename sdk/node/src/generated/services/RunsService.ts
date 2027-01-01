@@ -2483,7 +2483,7 @@ export class RunsService {
      */
     wait?: number,
     /**
-     * With wait
+     * The state you last saw. Only used together with wait.
      */
     state?: 'queued' | 'thinking' | 'acting' | 'waiting_for_person' | 'succeeded' | 'failed' | 'cancelled',
   }): CancelablePromise<SandboxDesktopRun> {

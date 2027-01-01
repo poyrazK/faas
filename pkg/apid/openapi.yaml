@@ -75417,7 +75417,7 @@ paths:
         - $ref: '#/components/parameters/SandboxRunId'
         - { name: steps, in: query, description: Set to 1 to include the model turns in trace., schema: { type: string, enum: ['1'] } }
         - { name: wait, in: query, description: Wait up to this many seconds for the run to change., schema: { type: integer, minimum: 0 } }
-        - { name: state, in: query, description: With wait, the state you last saw., schema: { type: string, enum: [queued, thinking, acting, waiting_for_person, succeeded, failed, cancelled] } }
+        - { name: state, in: query, description: The state you last saw. Only used together with wait., schema: { type: string, enum: [queued, thinking, acting, waiting_for_person, succeeded, failed, cancelled] } }
       responses:
         '200':
           description: The run with its answer.
