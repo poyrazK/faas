@@ -13022,7 +13022,7 @@ type LogEvent struct {
 	Fields        []byte
 }
 
-type LogEvents202612 struct {
+type LogEvents202701 struct {
 	ID            pgtype.UUID
 	OccurredAt    pgtype.Timestamptz
 	AccountID     pgtype.UUID
@@ -13045,7 +13045,7 @@ type LogEvents202612 struct {
 	Fields        []byte
 }
 
-type LogEvents202701 struct {
+type LogEvents202702 struct {
 	ID            pgtype.UUID
 	OccurredAt    pgtype.Timestamptz
 	AccountID     pgtype.UUID
@@ -22072,54 +22072,6 @@ type RequestTelemetry struct {
 	SubjectDigest []byte
 }
 
-type RequestTelemetry202612 struct {
-	ID                          pgtype.UUID
-	AccountID                   pgtype.UUID
-	AppID                       pgtype.UUID
-	DeploymentID                pgtype.UUID
-	Route                       string
-	Method                      string
-	Status                      int32
-	LatencyMs                   int32
-	ColdBoot                    bool
-	TraceID                     pgtype.Text
-	SpansSummary                []byte
-	ReceivedAt                  pgtype.Timestamptz
-	Count                       int32
-	UaFamily                    string
-	ReferrerHost                string
-	Country                     string
-	WakeID                      pgtype.Text
-	InstanceID                  pgtype.Text
-	GuestDurationMs             int32
-	GuestRuntime                string
-	GuestOutcome                string
-	GuestErrorClass             string
-	ConsumerID                  pgtype.UUID
-	NodeID                      string
-	Region                      string
-	CommitSha                   string
-	DeploymentTag               string
-	DeploymentCreatedAt         string
-	ImageDigest                 string
-	PlatformTenantID            pgtype.UUID
-	GuestCpuTimeMs              int32
-	GuestPeakRssMb              int32
-	GuestResourceUsageAvailable bool
-	FlagEvidence                []byte
-	ContentOutcome              string
-	TraceInferred               bool
-	PlatformRefusal             bool
-	DeploymentPinned            bool
-	LongLived                   bool
-	ExecutionPath               string
-	ExecutionWakeID             string
-	WakeWaitMs                  int32
-	LatencySumMs                pgtype.Int8
-	AdmittedMinute              pgtype.Timestamptz
-	SubjectDigest               []byte
-}
-
 type RequestTelemetry202701 struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
@@ -22169,6 +22121,54 @@ type RequestTelemetry202701 struct {
 }
 
 type RequestTelemetry202702 struct {
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	AppID                       pgtype.UUID
+	DeploymentID                pgtype.UUID
+	Route                       string
+	Method                      string
+	Status                      int32
+	LatencyMs                   int32
+	ColdBoot                    bool
+	TraceID                     pgtype.Text
+	SpansSummary                []byte
+	ReceivedAt                  pgtype.Timestamptz
+	Count                       int32
+	UaFamily                    string
+	ReferrerHost                string
+	Country                     string
+	WakeID                      pgtype.Text
+	InstanceID                  pgtype.Text
+	GuestDurationMs             int32
+	GuestRuntime                string
+	GuestOutcome                string
+	GuestErrorClass             string
+	ConsumerID                  pgtype.UUID
+	NodeID                      string
+	Region                      string
+	CommitSha                   string
+	DeploymentTag               string
+	DeploymentCreatedAt         string
+	ImageDigest                 string
+	PlatformTenantID            pgtype.UUID
+	GuestCpuTimeMs              int32
+	GuestPeakRssMb              int32
+	GuestResourceUsageAvailable bool
+	FlagEvidence                []byte
+	ContentOutcome              string
+	TraceInferred               bool
+	PlatformRefusal             bool
+	DeploymentPinned            bool
+	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
+}
+
+type RequestTelemetry202703 struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
 	AppID                       pgtype.UUID
@@ -26326,6 +26326,7 @@ type WebAgent struct {
 	SeenAt        pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	Tests         []byte
 }
 
 type WebAgentPage struct {
@@ -26334,6 +26335,24 @@ type WebAgentPage struct {
 	Url      string
 	Title    string
 	Text     string
+}
+
+type WebAgentTestRun struct {
+	ID                pgtype.UUID
+	AppID             pgtype.UUID
+	State             string
+	Revision          int64
+	Settings          []byte
+	Tests             []byte
+	Results           []byte
+	Url               string
+	Publish           bool
+	PublishedRevision pgtype.Int8
+	InvocationID      string
+	Detail            string
+	CreatedAt         pgtype.Timestamptz
+	ActiveAt          pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
 }
 
 type WebAgentVersion struct {
