@@ -44,6 +44,33 @@ func TestSandboxCallTarget(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §1 — an agent's run needs the app's own setting for
+// agents; the one for sandbox sessions does not let it in, nor the reverse.
+func TestSandboxCallTargetForAgentRuns(t *testing.T) {
+	live := []state.Deployment{{ID: "prod", AppID: "app", Scope: state.DefaultEnvScope, TrafficPercent: 100}}
+	app := func(m state.AppManifest) state.App {
+		return state.App{ID: "app", AccountID: "acct", Status: state.AppActive, Manifest: m}
+	}
+	agents := app(state.AppManifest{AgentCallerEnvironments: []string{state.DefaultEnvScope}})
+	sessions := app(state.AppManifest{SandboxCallerEnvironments: []string{state.DefaultEnvScope}, TenantSandboxCallerEnvironments: []string{state.DefaultEnvScope}})
+	for _, tc := range []struct {
+		name string
+		app  state.App
+		q    sandboxcalls.AppQuery
+		err  error
+	}{
+		{"run", agents, sandboxcalls.AppQuery{AgentRunID: "run"}, nil},
+		{"run, app takes sessions only", sessions, sandboxcalls.AppQuery{AgentRunID: "run"}, sandboxcalls.ErrAppRefuses},
+		{"session, app takes agents only", agents, sandboxcalls.AppQuery{SandboxID: "session"}, sandboxcalls.ErrAppRefuses},
+	} {
+		tc.q.AppID, tc.q.AccountID, tc.q.Environment = "app", "acct", state.DefaultEnvScope
+		_, got, err := sandboxCallTarget(t.Context(), sandboxAccessFake{app: tc.app, deployments: live}, tc.q)
+		if !errors.Is(err, tc.err) || (got.ID == "prod") != (tc.err == nil) {
+			t.Errorf("%s: %q, %v", tc.name, got.ID, err)
+		}
+	}
+}
+
 // adr: 20261223130000 §3 — a call follows the environment's own protocol and
 // WebSocket setting, both on and off, not the app row's.
 func TestSandboxCallServiceTargetUsesTheEnvironmentsSettings(t *testing.T) {

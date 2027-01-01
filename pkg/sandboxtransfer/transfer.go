@@ -456,6 +456,7 @@ func readManifest(ctx context.Context, client *api.Client, end End, matcher *wsy
 
 func readManifestOnce(ctx context.Context, client *api.Client, end End, matcher *wsync.Matcher, most int, dirs bool) (tree, error) {
 	t, lines, names := tree{files: wsync.Index{}, dirs: wsync.Dirs{}}, 0, 0
+	kept := matcher.Walk()
 	req := api.SandboxManifestRequest{Path: end.Dir, Ignore: matcher.Patterns(), Dirs: dirs}
 	last, err := client.ManifestSandboxFiles(ctx, end.SandboxID, end.Token, req, func(l api.SandboxManifestLine) error {
 		if lines++; lines > most {
@@ -465,13 +466,13 @@ func readManifestOnce(ctx context.Context, client *api.Client, end End, matcher 
 			return refused("the file names are too long to compare")
 		}
 		if l.Type == wsync.TypeDir {
-			if wsync.SyncableRemoteDir(l.Path, matcher) {
+			if wsync.SyncableRemoteDir(l.Path, kept) {
 				t.dirs[l.Path] = l.Size > 0
 			}
 			return nil
 		}
 		e := wsync.Entry{Path: l.Path, Type: l.Type, Mode: l.Mode, Size: l.Size, Hash: l.Hash}
-		if wsync.SyncableRemoteEntry(e, matcher) {
+		if wsync.SyncableRemoteEntry(e, kept) {
 			t.files[e.Path] = e
 		}
 		return nil

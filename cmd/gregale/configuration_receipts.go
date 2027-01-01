@@ -101,6 +101,7 @@ var appSettingsAdditionalLabels = map[string]string{
 	"allowed_service_callers":            "Allowed service callers",
 	"sandbox_caller_environments":        "Environments that accept sandbox calls",
 	"tenant_sandbox_caller_environments": "Environments that accept platform tenants' sandbox calls",
+	"agent_caller_environments":          "Environments that accept hosted agents' calls",
 	"sandbox_target_environments":        "Environments that connect to sandboxes",
 	"allowed_service_call_scopes":        "Allowed service call scopes",
 	"service_binding_targets":            "Service binding targets",

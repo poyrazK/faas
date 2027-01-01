@@ -135,6 +135,37 @@ func TestPrepareCapabilityEnv(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §2 — the VM resolves the names of the version's private
+// access and a preset's model is told of them; a platform tenant's run has none.
+func TestPreparePrivateAccess(t *testing.T) {
+	codex, _ := agentpresets.Lookup("codex")
+	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: "go",
+		Harness: agentstore.Harness{Preset: "codex", Run: codex.Run}, CapabilityPolicy: &api.AgentCapabilityPolicy{Private: &api.AgentPrivateAccess{
+			Apps:       []api.AgentPrivateApp{{App: "orders", ReadOnly: true}, {App: "billing", Environment: "staging"}},
+			Connectors: []api.AgentPrivateConnector{{Connector: "office", Services: []string{"db"}, Trusted: true}}}}}
+	want := []string{"orders.internal", "billing.staging.internal", "db.office.connector.internal"}
+	_, req, err := prepare(claim)
+	if err != nil || !slices.Equal(req.PrivateHosts, want) {
+		t.Fatalf("hosts %v, %v", req.PrivateHosts, err)
+	}
+	prompt := req.Command[len(req.Command)-1]
+	for _, line := range []string{"http://orders.internal (read-only)", "http://billing.staging.internal\n", "db.office.connector.internal, over TCP"} {
+		if !strings.Contains(prompt, line) {
+			t.Errorf("the prompt does not say %q: %s", line, prompt)
+		}
+	}
+	for name, change := range map[string]func(*agentstore.Claim){
+		"a tenant's run": func(c *agentstore.Claim) { c.TenantID = "tenant-1" },
+		"no policy":      func(c *agentstore.Claim) { c.CapabilityPolicy = nil },
+	} {
+		c := claim
+		change(&c)
+		if _, req, err := prepare(c); err != nil || len(req.PrivateHosts) != 0 || strings.Contains(req.Command[len(req.Command)-1], ".internal") {
+			t.Errorf("%s: hosts %v, %v", name, req.PrivateHosts, err)
+		}
+	}
+}
+
 func TestAIBudget(t *testing.T) {
 	for _, tc := range []struct {
 		plan   string

@@ -96,7 +96,7 @@ func appConfigActivityChangesForUpdate(req api.UpdateAppRequest, before, after s
 	add(req.Visibility != nil, "visibility", string(api.NormalizeAppVisibility(before.Visibility)), string(api.NormalizeAppVisibility(after.Visibility)))
 	add(req.EgressAllowlist != nil, "egress_allowlist", egressStringList(before.EgressAllowlist), egressStringList(after.EgressAllowlist))
 	add(callerPolicySet, "allowed_service_callers", before.Manifest.AllowedServiceCallers, after.Manifest.AllowedServiceCallers)
-	sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments}.changes(before.Manifest, after.Manifest,
+	sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments, req.AgentCallerEnvironments}.changes(before.Manifest, after.Manifest,
 		func(field string, was, is any) { add(true, field, was, is) })
 	add(callScopesSet, "allowed_service_call_scopes", before.Manifest.AllowedServiceCallScopes, after.Manifest.AllowedServiceCallScopes)
 	add(req.ServiceBindingTargets != nil, "service_bindings", before.Manifest.ServiceBindings, after.Manifest.ServiceBindings)

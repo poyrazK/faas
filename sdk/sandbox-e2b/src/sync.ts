@@ -29,6 +29,7 @@ import {
   type StreamOp,
   ABSENT,
   Matcher,
+  WalkMatcher,
   Unreadable,
   applyPull,
   basePath,
@@ -175,6 +176,7 @@ async function readManifest(conn: Connection, ask: { path: string; ignore: strin
   const text = await res.text();
   const entries: Entry[] = [];
   const dirs: Dirs = new Map();
+  const kept = new WalkMatcher(matcher);
   let end: ManifestLine['end'];
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue;
@@ -182,10 +184,10 @@ async function readManifest(conn: Connection, ask: { path: string; ignore: strin
     if (l.end) {
       end = l.end;
     } else if (l.type === 'dir') {
-      if (syncableRemoteDir(l.path, matcher)) dirs.set(l.path, (l.size ?? 0) > 0);
+      if (syncableRemoteDir(l.path, kept)) dirs.set(l.path, (l.size ?? 0) > 0);
     } else {
       const e: Entry = { path: l.path!, type: l.type!, mode: l.mode, size: l.size, hash: l.hash! };
-      if (syncableRemoteEntry(e, matcher)) entries.push(e);
+      if (syncableRemoteEntry(e, kept)) entries.push(e);
     }
   }
   if (!end) throw new Error('the sandbox manifest was cut short; sync again');
