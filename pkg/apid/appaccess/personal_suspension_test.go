@@ -3,6 +3,7 @@ package appaccess
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/state"
@@ -45,5 +46,39 @@ func TestBillingSuspendedMemberKeepsCompanyAppsButNotPersonalOnes(t *testing.T) 
 				t.Fatalf("status = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// A personal app of an account stopped by its month's quota answered "resolve
+// billing to continue", though nothing is owed (prod test 2026-12-31). It
+// names the allowance; a suspension the store does not record as a quota stop
+// keeps the billing wording.
+func TestPersonalAppRefusalNamesTheQuotaStop(t *testing.T) {
+	store, _, actor, _, _ := fixture(t, state.OrgRoleDeveloper)
+	personal, err := store.CreateApp(t.Context(), state.App{AccountID: actor.ID, Slug: "hobby", Type: state.AppTypeApp, Runtime: "node22"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := func() string {
+		r := request(actor, nil, "GET /v1/apps/{slug}", "/v1/apps/hobby", personal.Slug, "")
+		w := httptest.NewRecorder()
+		Wrap(store, nil, func(http.ResponseWriter, *http.Request, state.Account) {
+			t.Fatal("a suspended account reached its personal app")
+		})(w, r, actor)
+		if w.Code != http.StatusPaymentRequired {
+			t.Fatalf("status = %d, want 402: %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	actor.Status = state.AccountSuspended
+	if got := body(); !strings.Contains(got, "Account suspended") {
+		t.Fatalf("a suspension that is not a quota stop reads %s, want the billing wording", got)
+	}
+	// The store still holds the account active: the quota stop suspends it there.
+	if ok, err := store.SuspendAccountForFreeQuota(t.Context(), actor.ID); err != nil || !ok {
+		t.Fatalf("SuspendAccountForFreeQuota = %v, %v", ok, err)
+	}
+	if got := body(); !strings.Contains(got, "Plan allowance used up") || !strings.Contains(got, "starts again next month") {
+		t.Fatalf("a quota stop reads %s, want the allowance wording", got)
 	}
 }

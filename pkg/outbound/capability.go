@@ -118,6 +118,8 @@ type AgentRunCapabilities struct {
 	// Conversation: the run is a turn of a conversation, so it has a user to
 	// ask (ADR-20261224213000 amendment 5).
 	Conversation bool
+	// tenantID is a sandbox session's tenant. A run's comes with its lease.
+	tenantID string
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -209,6 +211,8 @@ type CapabilityGateway struct {
 	Now func() time.Time
 
 	mcp http.Handler
+	// sandboxes: the callers are sandbox sessions, not agent runs.
+	sandboxes bool
 }
 
 // NewCapabilityGateway returns the gateway. The relay authenticates every
@@ -232,11 +236,11 @@ type capabilityRun struct {
 	caps AgentRunCapabilities
 }
 
-// ServeHTTP answers only agent-run relay requests: every other caller gets
+// ServeHTTP answers only its own callers' relay requests: every other gets
 // 404, as if the path did not exist. Each request re-checks the run's lease,
 // so a finished or cancelled run loses its tools at once.
 func (g *CapabilityGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	run, ok := relayAgentRunFromContext(r.Context())
+	run, ok := g.caller(r.Context())
 	if !ok {
 		writeProblem(w, http.StatusNotFound, "outbound_integration_not_found", "Outbound integration not found", "")
 		return
@@ -244,6 +248,10 @@ func (g *CapabilityGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	caps, allowed, err := g.Store.AgentRunCapabilities(r.Context(), run)
 	if err != nil {
 		writeProblem(w, http.StatusServiceUnavailable, "outbound_agent_run_authorization_unavailable", "Agent run outbound authorization is unavailable", "1")
+		return
+	}
+	if !allowed && g.sandboxes {
+		writeProblem(w, http.StatusForbidden, "outbound_sandbox_not_authorized", "This sandbox session may not use MCP servers", "")
 		return
 	}
 	if !allowed {
@@ -256,8 +264,21 @@ func (g *CapabilityGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// its deadline keeps the server's.
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait))
 	}
+	if g.sandboxes {
+		run.TenantID = caps.tenantID
+	}
 	ctx := context.WithValue(r.Context(), capabilityRunKey{}, capabilityRun{run: run, caps: caps})
 	g.mcp.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// caller is the relay connection's agent run, or its session on the
+// sandboxes' gateway.
+func (g *CapabilityGateway) caller(ctx context.Context) (AgentRunIdentity, bool) {
+	if !g.sandboxes {
+		return relayAgentRunFromContext(ctx)
+	}
+	session, ok := relaySandboxFromContext(ctx)
+	return AgentRunIdentity{AccountID: session.AccountID, SandboxID: session.SandboxID, InstanceID: session.InstanceID}, ok
 }
 
 // preflightTool validates the model's input before requesting approval.
@@ -400,6 +421,9 @@ func (g *CapabilityGateway) filterTools(cr capabilityRun, registered map[string]
 				return next(ctx, method, req)
 			}
 			decision, why := CapabilityDenied, fmt.Sprintf("%s is not allowed by this agent version's capability policy", name)
+			if g.sandboxes {
+				why = name + " is not one of the tools this session may call"
+			}
 			named := g.named(cr.caps.Policy, name)
 			if named != nil && !named.Enabled() {
 				decision, why = CapabilityDisabled, fmt.Sprintf("%s is switched off on this Gregale region", name)
@@ -571,6 +595,9 @@ func (g *CapabilityGateway) chargeFailedCall(ctx context.Context, cr capabilityR
 func (g *CapabilityGateway) budgetExhausted(ctx context.Context, cr capabilityRun, tool string, budget int, began time.Time) *mcp.CallToolResult {
 	g.Metrics.observe(capabilitySource(g.named(cr.caps.Policy, tool)), CapabilityBudget, began)
 	g.record(ctx, cr.run, tool, CapabilityBudget)
+	if g.sandboxes {
+		return errorResult(fmt.Sprintf("this session has used its %d tool calls for today, UTC (SandboxMCPCallsPerDayMax)", budget))
+	}
 	return errorResult(fmt.Sprintf("this run has used its %d tool calls (AgentToolCallsPerRunMax)", budget))
 }
 
