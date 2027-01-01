@@ -31,6 +31,9 @@ type CustomerChat struct {
 	// FilesID is one of the tenant's uploads, which the conversation keeps.
 	FilesID     string
 	CheckInputs func(schema string) error
+	// VisitorSession is set for somebody who has not signed in: the session
+	// that gets the conversation.
+	VisitorSession string
 }
 
 // StartCustomerConversation opens a tenant's own conversation with its first
@@ -58,6 +61,9 @@ func (s *Store) checkCustomerChat(ctx context.Context, tx pgx.Tx, n NewConversat
 	}
 	if err := n.Customer.CheckInputs(offer.InputSchema); err != nil {
 		return err
+	}
+	if n.Customer.VisitorSession != "" {
+		return nil // visitors' messages a day bound their conversations, which take no customer's place
 	}
 	open, err := s.q.CountCustomerConversations(ctx, tx, sqlc.CountCustomerConversationsParams{TenantID: n.TenantID, AccountID: n.AccountID})
 	if err != nil {

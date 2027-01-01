@@ -1,4 +1,4 @@
--- filename: 20270101073631710_agent_trace_insight.sql
+-- filename: 20270101095531443_agent_trace_insight.sql
 -- migration-compat: expand
 -- ADR-20261228150000 amendment 1: traces of outside agents get an estimated
 -- cost, loop marks, scores and a model's grades, as hosted runs have.

@@ -46975,6 +46975,135 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/visual-check:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: getVisualCheckSettings
+      summary: Show which pages are compared when an app is released.
+      description: "`enabled` is false when the app's releases are not checked."
+      responses:
+        '200':
+          description: The app's visual check settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisualCheckSettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [deployments]
+      operationId: setVisualCheckSettings
+      summary: Compare an app's pages in each production release.
+      description: "Turns the check on or replaces its settings. Needs the admin scope and a plan with sandbox browsers. After each production release goes live, a sandbox browser opens the pages in the serving release and in the new one; its time counts as the account's sandbox usage. With `hold`, a release that looks different stays in its first canary stage until someone accepts it."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetVisualCheckRequest' }
+            example: {"paths": ["/", "/pricing"], "hold": true}
+      responses:
+        '200':
+          description: The saved visual check settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisualCheckSettings' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [deployments]
+      operationId: deleteVisualCheckSettings
+      summary: Stop comparing an app's pages.
+      description: "Needs the admin scope. A release held by its visual check goes on at the canary's next step."
+      responses:
+        '204':
+          description: Releases of the app are no longer compared.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/deployments/{id}/visual-check:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getVisualCheck
+      summary: Show what looks different in a release.
+      description: "404 when the release was not checked: the check was off, or the release never went live in production."
+      responses:
+        '200':
+          description: The release's visual check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisualCheck' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/deployments/{id}/visual-check/accept:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    post:
+      tags: [deployments]
+      operationId: acceptVisualCheck
+      summary: Accept how a release looks.
+      description: "A release held by its visual check goes on at the canary's next step. The first acceptance stands. 409 `visual_check_not_ready` while the pages are still compared."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AcceptVisualCheckRequest' }
+            example: {"comment": "new pricing page"}
+      responses:
+        '200':
+          description: The accepted visual check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisualCheck' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/deployments/{id}/visual-check/pages/{page}/{picture}:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+      - name: page
+        in: path
+        required: true
+        description: The page's place in the check, from 1.
+        schema: { type: integer, minimum: 1 }
+      - name: picture
+        in: path
+        required: true
+        description: Which picture of the page.
+        schema: { type: string, enum: [before, after, difference] }
+    get:
+      tags: [deployments]
+      operationId: getVisualCheckPicture
+      summary: Download a picture of a checked page.
+      description: "A JPEG of the whole page. `difference` is the page in the new release with what changed in red. Pictures are deleted 30 days after the check once the release no longer serves."
+      responses:
+        '200':
+          description: The picture.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/apps/{slug}/release-notes-delivery:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -140844,7 +140973,7 @@ components:
         kind: { type: string, enum: [advance, hold, abort] }
         rule:
           type: string
-          enum: [advance_healthy, advance_probe_evidence, advance_low_traffic, advance_no_predecessor, advance_manual, advance_event_loss, hold_insufficient_samples, hold_signal_unavailable, hold_observation_unavailable, hold_health_alert, abort_5xx, abort_p95_latency, abort_cold_boot_p95, abort_cpu_per_request, abort_dependency_errors, abort_oom, abort_crash_loop, abort_manual, abort_worker_lease_expired, abort_post_release_5xx, abort_post_release_p95_latency, abort_release_gate, abort_post_release_gate, hold_awaiting_approval, hold_event_loss, abort_event_loss_timeout, abort_approval_rejected, abort_approval_timeout, abort_route_health_timeout]
+          enum: [advance_healthy, advance_probe_evidence, advance_low_traffic, advance_no_predecessor, advance_manual, advance_event_loss, hold_insufficient_samples, hold_signal_unavailable, hold_observation_unavailable, hold_health_alert, abort_5xx, abort_p95_latency, abort_cold_boot_p95, abort_cpu_per_request, abort_dependency_errors, abort_oom, abort_crash_loop, abort_manual, abort_worker_lease_expired, abort_post_release_5xx, abort_post_release_p95_latency, abort_release_gate, abort_post_release_gate, hold_awaiting_approval, hold_event_loss, abort_event_loss_timeout, abort_approval_rejected, abort_approval_timeout, abort_route_health_timeout, hold_visual_check, abort_visual_check_timeout]
           description: "Closed set; the breaker rules reuse the canary_progression_circuit_breaker_total event names."
         summary: { type: string, maxLength: 256, description: "The circuit breaker's aggregate-only reason." }
         step: { type: integer, minimum: 0, description: "Zero-based canary step that was evaluated." }
@@ -167424,6 +167553,78 @@ components:
         integration_id: { type: string, format: uuid }
         model: { type: string, maxLength: 200, description: "Required with integration_id." }
         regenerate: { type: boolean }
+    VisualCheckSettings:
+      description: "Which pages of an app are compared when it is released."
+      type: object
+      required: [app, enabled, paths, max_difference_percent, hold]
+      properties:
+        app: { type: string }
+        enabled: { type: boolean }
+        paths:
+          type: array
+          items: { type: string }
+        width: { type: integer, description: "Browser width in CSS pixels." }
+        max_difference_percent: { type: number, description: "Share of a page that may differ before it counts as changed." }
+        hold: { type: boolean, description: "A changed release waits in its first canary stage until someone accepts it." }
+        enabled_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    SetVisualCheckRequest:
+      description: "The pages to compare and what to do when they changed."
+      type: object
+      required: [paths]
+      properties:
+        paths:
+          type: array
+          minItems: 1
+          maxItems: 5
+          description: "Paths of the app, such as / or /pricing."
+          items: { type: string, maxLength: 512 }
+        width: { type: integer, minimum: 320, maximum: 1920, default: 1280 }
+        max_difference_percent: { type: number, minimum: 0, maximum: 100, default: 0.02 }
+        hold: { type: boolean, default: false }
+    VisualCheck:
+      description: "How a release's pages look next to the release before it."
+      type: object
+      required: [deployment_id, app, state, width, max_difference_percent, pages, holding]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        app: { type: string }
+        state:
+          type: string
+          enum: [pending, first, unchanged, changed, failed]
+          description: "first means there was nothing to compare with. failed means a page could not be compared."
+        detail: { type: string, description: "Why the check failed, or why it is tried again." }
+        base_deployment_id: { type: string, format: uuid, description: "The release it was compared with." }
+        width: { type: integer }
+        max_difference_percent: { type: number }
+        pages:
+          type: array
+          items: { $ref: '#/components/schemas/VisualCheckPage' }
+        holding: { type: boolean, description: "The release takes no more traffic until the check passes or someone accepts it." }
+        finished_at: { type: string, format: date-time }
+        accepted_at: { type: string, format: date-time }
+        accepted_by: { type: string }
+        accept_comment: { type: string }
+    VisualCheckPage:
+      description: "One page's result in a visual check."
+      type: object
+      required: [path, state, pictures]
+      properties:
+        path: { type: string }
+        state: { type: string, enum: [first, unchanged, changed, failed] }
+        note: { type: string, description: "What the pictures do not show, such as another status." }
+        changed_percent: { type: number, description: "Share of the page that differs. Absent when the pictures were not compared." }
+        status_before: { type: integer }
+        status_after: { type: integer }
+        pictures:
+          type: array
+          description: "The pictures that can be downloaded."
+          items: { type: string, enum: [before, after, difference] }
+    AcceptVisualCheckRequest:
+      description: "Why a changed release may go on."
+      type: object
+      properties:
+        comment: { type: string, maxLength: 1000 }
     ReleaseNotesDelivery:
       description: "Where an app's release notes are sent when a release takes over production."
       type: object

@@ -972,6 +972,7 @@ type AgentConversation struct {
 	CustomerFilesID        pgtype.UUID
 	OfferRevision          pgtype.Int4
 	AiBudgetMillicents     pgtype.Int8
+	Visitor                bool
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
@@ -1865,15 +1866,18 @@ type AgentOfferRevision struct {
 }
 
 type AgentPageSession struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	TenantID      pgtype.UUID
-	SellerName    string
-	Scopes        []string
-	LinkSha256    pgtype.Text
-	SessionSha256 pgtype.Text
-	ExpiresAt     pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	TenantID       pgtype.UUID
+	SellerName     string
+	Scopes         []string
+	LinkSha256     pgtype.Text
+	SessionSha256  pgtype.Text
+	ExpiresAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	Site           pgtype.Text
+	Visitor        bool
+	ConversationID pgtype.UUID
 }
 
 // ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
@@ -2994,6 +2998,16 @@ type AgentWebhookReceipt struct {
 	ReceivedAt     pgtype.Timestamptz
 	EventBody      []byte
 	DeliveredAt    pgtype.Timestamptz
+}
+
+type AgentWidget struct {
+	AccountID             pgtype.UUID
+	WidgetKey             string
+	Sites                 []string
+	VisitorMessages       int32
+	VisitorMessagesPerDay int32
+	VisitorTenantID       pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
 }
 
 type AgentWorkArtifactUse struct {
@@ -5327,6 +5341,18 @@ type AppVerificationContract struct {
 	Revision       int64
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+}
+
+type AppVisualCheck struct {
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Paths         []string
+	Width         int32
+	MaxDifference int32
+	HoldSince     pgtype.Timestamptz
+	UpdatedBy     string
+	EnabledAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261228093500 §1: named volumes an app attaches read-only.
@@ -21878,6 +21904,27 @@ type ReleaseSecretRekeyDocument struct {
 	Payload []byte
 }
 
+type ReleaseVisualCheck struct {
+	DeploymentID      pgtype.UUID
+	AppID             pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseDeploymentID  pgtype.UUID
+	Paths             []string
+	Width             int32
+	MaxDifference     int32
+	State             string
+	Detail            string
+	Pages             []byte
+	Attempts          int32
+	NextAttemptAt     pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	AcceptedAt        pgtype.Timestamptz
+	AcceptedBy        string
+	AcceptComment     string
+	PicturesDeletedAt pgtype.Timestamptz
+}
+
 // Per gateway node and app: the last analytics loss or late rollup and the requests still late (ADR-20261103113952 amendment 6); written only by apid.
 type RequestAnalyticsAppGap struct {
 	NodeName     string
@@ -26288,6 +26335,13 @@ type UsageStatementInvoiceExport struct {
 	StripeIssue          []byte
 	AmountRefundedMinor  pgtype.Int8
 	NextRefundCheckAt    pgtype.Timestamptz
+}
+
+type VisualCheckOrphanedPicture struct {
+	DeploymentID pgtype.UUID
+	AccountID    pgtype.UUID
+	Pages        []byte
+	CreatedAt    pgtype.Timestamptz
 }
 
 type WarmHint struct {

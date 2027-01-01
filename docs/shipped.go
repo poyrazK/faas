@@ -455,6 +455,7 @@ import "embed"
 //go:embed tracing.md
 //go:embed troubleshooting.md
 //go:embed verification-contracts.md
+//go:embed visual-checks.md
 //go:embed waf.md
 //go:embed waf-false-positives.md
 //go:embed wake-timeline.md
@@ -914,6 +915,7 @@ var Shipped = []ShippedPage{
 	{Slug: "tracing", File: "tracing.md"},
 	{Slug: "troubleshooting", File: "troubleshooting.md"},
 	{Slug: "verification-contracts", File: "verification-contracts.md", Capabilities: []string{"verification-contracts"}},
+	{Slug: "visual-checks", File: "visual-checks.md"},
 	{Slug: "waf", File: "waf.md"},
 	{Slug: "waf-false-positives", File: "waf-false-positives.md"},
 	{Slug: "wake-timeline", File: "wake-timeline.md"},
