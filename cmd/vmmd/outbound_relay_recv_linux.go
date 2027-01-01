@@ -161,6 +161,7 @@ func (r *OutboundRelayReceiver) connect(instance string, guest net.Conn) (net.Co
 }
 
 // relayPreamble identifies the instance as an agent run (ADR-20261027090010 §7), a
+// sandbox session (ADR-20261231093237), a
 // Run with granted integrations (ADR-990) or an app (ADR-989). A Run
 // without grants, an agent run without a relay principal, or any other
 // instance, gets no relay.
@@ -185,6 +186,19 @@ func (r *OutboundRelayReceiver) relayPreamble(instance string) (relaywire.Preamb
 			workloadidentity.OutboundRelayAudience)
 		if mintErr != nil {
 			return relaywire.Preamble{}, fmt.Errorf("outbound relay: mint agent run assertion: %w", mintErr)
+		}
+		return relaywire.Preamble{Assertion: token.BearerValue()}, nil
+	}
+	accountID, sandboxID, err := r.mgr.SandboxRelayIdentity(instance)
+	if errors.Is(err, fcvm.ErrSandboxRelayLimited) {
+		return relaywire.Preamble{}, err
+	}
+	if err == nil {
+		// ADR-20261231093237: a session's relay reaches its MCP gateway alone;
+		// outboundd reads what it may call on every request.
+		token, mintErr := r.signer.MintSandboxRelay(r.now(), accountID, sandboxID, instance)
+		if mintErr != nil {
+			return relaywire.Preamble{}, fmt.Errorf("outbound relay: mint sandbox assertion: %w", mintErr)
 		}
 		return relaywire.Preamble{Assertion: token.BearerValue()}, nil
 	}

@@ -2732,6 +2732,17 @@ type SandboxJobWaiter struct {
 	Deadline  pgtype.Timestamptz
 }
 
+type SandboxMcpGrant struct {
+	SandboxID              pgtype.UUID
+	Servers                []byte
+	CallsPerDay            int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+	CallsDay               pgtype.Date
+	CallsCount             int32
+	RefusedCalls           int64
+}
+
 type SandboxNamedVolume struct {
 	ID                 pgtype.UUID
 	AccountID          pgtype.UUID

@@ -1056,3 +1056,30 @@ Verify, on a session nobody else uses:
 Off: set `faas_sandbox_keep_awake: false` and converge. New commands are refused
 once the tokens already handed out expire. Running ones go on to their limits;
 pause or delete the session to stop one.
+
+## 16. MCP servers in sandboxes
+
+`faas_sandbox_mcp` in `group_vars/control_plane/sandbox_sessions.yml` renders
+`FAAS_SANDBOX_MCP` for apid and outboundd (ADR-20261231093237). A session created with `mcp`
+calls the listed tools of the account's own MCP servers at
+`http://127.0.0.1:2774/mcp`; the credentials stay in outboundd.
+
+Before turning it on: outboundd and every compute node's vmmd run a release
+that carries it, and the outbound relay is configured on those nodes. Then set
+`vmmd_sandbox_mcp: true` for the compute nodes and converge them: it opens the
+relay's host port to sessions started after vmmd restarts. Without it, or with
+an older vmmd, a session's connections are closed. The guest image needs no
+change.
+
+Verify, on an account with an outbound integration for a test MCP server:
+
+1. Create a session with `"mcp": {"servers": [{"name": "test", "integration":
+   ID, "path": "/mcp", "tools": ["one-tool"]}]}`. The answer shows `mcp.url`.
+2. In it, POST `tools/list` to that address: it lists `test__one-tool` alone.
+3. A session created without `mcp` gets 403 there, and any other path of the
+   address answers 404 in both.
+4. `outbound_capability_calls_total{source="connection"}` counts the calls.
+
+Off: set `faas_sandbox_mcp: false` and converge, then `vmmd_sandbox_mcp: false`. New sessions cannot name
+servers, and running ones get 404 at once. To cut off one session, revoke the
+API key that created it or delete it.
