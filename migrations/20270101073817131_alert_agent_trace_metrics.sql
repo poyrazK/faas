@@ -4,13 +4,22 @@
 -- Their names are the customer's own, so agent_name takes any text for them.
 --
 -- Each CHECK is replaced online: a widened copy is added NOT VALID and
--- validated, the old one is replaced by the same text NOT VALID and validated,
--- and the copy is dropped. Every step commits on its own and is guarded, so a
+-- validated, the old one is dropped, the same text is added under its name NOT
+-- VALID and validated, and the copy is dropped. Every step commits on its own and is guarded, so a
 -- rerun after a partial failure converges.
 -- +goose NO TRANSACTION
 
 -- +goose Up
 SET lock_timeout = '5s';
+-- +goose StatementBegin
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_trace_chk') THEN RETURN; END IF;
+ ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_agent_trace_chk CHECK (metric NOT IN ('agent_trace_failures', 'agent_trace_loops', 'agent_trace_cost_usd', 'agent_trace_score_avg')
+     OR (action = 'webhook' AND app_id IS NOT NULL AND environment_id IS NULL
+         AND CASE WHEN metric = 'agent_trace_score_avg' THEN comparison IN ('lt', 'lte') AND threshold BETWEEN 0 AND 1 ELSE comparison IN ('gt', 'gte') END)) NOT VALID;
+END $$;
+-- +goose StatementEnd
+ALTER TABLE alert_rules VALIDATE CONSTRAINT alert_rules_agent_trace_chk;
 -- +goose StatementBegin
 DO $$ DECLARE base text;
 BEGIN
@@ -28,12 +37,19 @@ DO $$ BEGIN
 END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_metric_new_chk' AND convalidated)
+    AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_metric_chk'
+     AND position('agent_trace_score_avg' in pg_get_constraintdef(oid)) = 0) THEN
+  ALTER TABLE alert_rules DROP CONSTRAINT alert_rules_metric_chk;
+ END IF;
+END $$;
+-- +goose StatementEnd
+-- +goose StatementBegin
 DO $$ DECLARE wide text;
 BEGIN
  SELECT pg_get_constraintdef(oid) INTO wide FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_metric_new_chk';
- IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_metric_chk'
-     AND position('agent_trace_score_avg' in pg_get_constraintdef(oid)) > 0) THEN RETURN; END IF;
- ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_metric_chk;
+ IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_metric_chk') THEN RETURN; END IF;
  EXECUTE format('ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_metric_chk %s NOT VALID', wide);
 END $$;
 -- +goose StatementEnd
@@ -56,12 +72,19 @@ DO $$ BEGIN
 END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_name_new_chk' AND convalidated)
+    AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_name_chk'
+     AND position('agent_trace_score_avg' in pg_get_constraintdef(oid)) = 0) THEN
+  ALTER TABLE alert_rules DROP CONSTRAINT alert_rules_agent_name_chk;
+ END IF;
+END $$;
+-- +goose StatementEnd
+-- +goose StatementBegin
 DO $$ DECLARE wide text;
 BEGIN
  SELECT pg_get_constraintdef(oid) INTO wide FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_name_new_chk';
- IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_name_chk'
-     AND position('agent_trace_score_avg' in pg_get_constraintdef(oid)) > 0) THEN RETURN; END IF;
- ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_name_chk;
+ IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_name_chk') THEN RETURN; END IF;
  EXECUTE format('ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_agent_name_chk %s NOT VALID', wide);
 END $$;
 -- +goose StatementEnd
@@ -84,26 +107,24 @@ DO $$ BEGIN
 END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_score_new_chk' AND convalidated)
+    AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_score_chk'
+     AND position('agent_trace_score_avg' in pg_get_constraintdef(oid)) = 0) THEN
+  ALTER TABLE alert_rules DROP CONSTRAINT alert_rules_agent_score_chk;
+ END IF;
+END $$;
+-- +goose StatementEnd
+-- +goose StatementBegin
 DO $$ DECLARE wide text;
 BEGIN
  SELECT pg_get_constraintdef(oid) INTO wide FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_score_new_chk';
- IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_score_chk'
-     AND position('agent_trace_score_avg' in pg_get_constraintdef(oid)) > 0) THEN RETURN; END IF;
- ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_score_chk;
+ IF wide IS NULL OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_score_chk') THEN RETURN; END IF;
  EXECUTE format('ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_agent_score_chk %s NOT VALID', wide);
 END $$;
 -- +goose StatementEnd
 ALTER TABLE alert_rules VALIDATE CONSTRAINT alert_rules_agent_score_chk;
 ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_agent_score_new_chk;
--- +goose StatementBegin
-DO $$ BEGIN
- IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass AND conname = 'alert_rules_agent_trace_chk') THEN RETURN; END IF;
- ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_agent_trace_chk CHECK (metric NOT IN ('agent_trace_failures', 'agent_trace_loops', 'agent_trace_cost_usd', 'agent_trace_score_avg')
-     OR (action = 'webhook' AND app_id IS NOT NULL AND environment_id IS NULL
-         AND CASE WHEN metric = 'agent_trace_score_avg' THEN comparison IN ('lt', 'lte') AND threshold BETWEEN 0 AND 1 ELSE comparison IN ('gt', 'gte') END)) NOT VALID;
-END $$;
--- +goose StatementEnd
-ALTER TABLE alert_rules VALIDATE CONSTRAINT alert_rules_agent_trace_chk;
 RESET lock_timeout;
 
 -- +goose Down

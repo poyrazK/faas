@@ -24,10 +24,6 @@ COMMENT ON COLUMN agent_traces.cost_micros IS
 COMMENT ON COLUMN agent_traces.unsettled_since IS
     'ADR-20261228150000 amendment 1: when the last steps arrived; null once the trace was looked at for loops and queued for grading.';
 COMMENT ON COLUMN agent_trace_spans.cost_micros IS 'Null: not a model call, or its model or tokens are unknown.';
-CREATE INDEX IF NOT EXISTS agent_traces_unsettled_idx ON agent_traces (unsettled_since) WHERE unsettled_since IS NOT NULL;
-CREATE INDEX IF NOT EXISTS agent_traces_updated_idx ON agent_traces (account_id, updated_at);
-CREATE INDEX IF NOT EXISTS agent_traces_failed_idx ON agent_traces (account_id, failed_at) WHERE failed_at IS NOT NULL;
-CREATE INDEX IF NOT EXISTS agent_traces_loop_idx ON agent_traces (account_id, loop_at) WHERE loop_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS agent_trace_scores (
     account_id uuid NOT NULL,
