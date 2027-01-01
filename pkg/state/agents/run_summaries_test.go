@@ -66,7 +66,7 @@ func TestRunSummaries(t *testing.T) {
 	jobBox := session("closed", "closed", true)
 	job := uuid.NewString()
 	exec(`INSERT INTO sandbox_jobs (id, account_id, sandbox_id, idempotency_key, request, progress, state, expires_at, updated_at)
-		VALUES ($1,$2,$3,'k','{}','{"failure":{"code":"command_exit","phase":"running"},"exit_code":2}','failed',now()+interval '1 day',now()-interval '7 minutes')`, job, account, jobBox)
+		VALUES ($1,$2,$3,'k','{}','{"failure":{"code":"sandbox_job_command_exit_nonzero","phase":"command"},"exit_code":2}','failed',now()+interval '1 day',now()-interval '7 minutes')`, job, account, jobBox)
 	if _, err := s.AddExternalSpans(ctx, account, nil, ampleTraceLimits); err != nil {
 		t.Fatal(err)
 	}
