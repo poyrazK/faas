@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ..models.hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
     from ..models.hosted_agent_run_github import HostedAgentRunGithub
     from ..models.hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
+    from ..models.hosted_agent_run_script import HostedAgentRunScript
     from ..models.hosted_agent_run_usage import HostedAgentRunUsage
     from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
 
@@ -86,6 +87,9 @@ class HostedAgentRun:
     checkpoints: HostedAgentRunCheckpoints | Unset = UNSET
     """The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its
     agent version sets `checkpoints`."""
+    script: HostedAgentRunScript | Unset = UNSET
+    """The script the run follows in place of its agent's harness, as it was when the run was created. Only reading
+    one run returns it."""
     input_untrusted: bool | Unset = UNSET
     """True when the run started with text an outsider may have written. Only reading one run sets it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -175,6 +179,7 @@ class HostedAgentRun:
             for outcome_checks_item_data in self.outcome_checks:
                 outcome_checks_item = outcome_checks_item_data.to_dict()
                 outcome_checks.append(outcome_checks_item)
+
         fanout: dict[str, Any] | Unset = UNSET
         if not isinstance(self.fanout, Unset):
             fanout = self.fanout.to_dict()
@@ -190,6 +195,10 @@ class HostedAgentRun:
         checkpoints: dict[str, Any] | Unset = UNSET
         if not isinstance(self.checkpoints, Unset):
             checkpoints = self.checkpoints.to_dict()
+
+        script: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.script, Unset):
+            script = self.script.to_dict()
 
         input_untrusted = self.input_untrusted
 
@@ -254,6 +263,8 @@ class HostedAgentRun:
             field_dict["tool_calls_after_step"] = tool_calls_after_step
         if checkpoints is not UNSET:
             field_dict["checkpoints"] = checkpoints
+        if script is not UNSET:
+            field_dict["script"] = script
         if input_untrusted is not UNSET:
             field_dict["input_untrusted"] = input_untrusted
 
@@ -269,6 +280,7 @@ class HostedAgentRun:
         from ..models.hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
         from ..models.hosted_agent_run_github import HostedAgentRunGithub
         from ..models.hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
+        from ..models.hosted_agent_run_script import HostedAgentRunScript
         from ..models.hosted_agent_run_usage import HostedAgentRunUsage
         from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
 
@@ -398,6 +410,7 @@ class HostedAgentRun:
                 outcome_checks_item = HostedAgentRunOutcomeCheck.from_dict(outcome_checks_item_data)
 
                 outcome_checks.append(outcome_checks_item)
+
         _fanout = d.pop("fanout", UNSET)
         fanout: HostedAgentRunFanout | Unset
         if isinstance(_fanout, Unset):
@@ -422,6 +435,13 @@ class HostedAgentRun:
             checkpoints = UNSET
         else:
             checkpoints = HostedAgentRunCheckpoints.from_dict(_checkpoints)
+
+        _script = d.pop("script", UNSET)
+        script: HostedAgentRunScript | Unset
+        if isinstance(_script, Unset):
+            script = UNSET
+        else:
+            script = HostedAgentRunScript.from_dict(_script)
 
         input_untrusted = d.pop("input_untrusted", UNSET)
 
@@ -458,6 +478,7 @@ class HostedAgentRun:
             continued_from_step=continued_from_step,
             tool_calls_after_step=tool_calls_after_step,
             checkpoints=checkpoints,
+            script=script,
             input_untrusted=input_untrusted,
         )
 
