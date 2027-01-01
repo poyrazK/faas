@@ -117571,6 +117571,17 @@ components:
         reasons: { type: array, items: { type: string } }
         projected_millicents: { type: integer, format: int64, minimum: 0, description: 'Month-end amount at the current run rate: an estimate, not an invoice. Absent, with projection_reason, when a selected meter has no forecast or the evidence is incomplete or stale.' }
         projection_reason: { type: string, description: 'Why no projection is available, for example compute:insufficient_history (less than a day of evidence) or incomplete_evidence.' }
+        meters:
+          type: array
+          description: known_millicents split by meter, when the budget selects more than one.
+          items: { $ref: '#/components/schemas/FinancialBudgetMeterAmount' }
+    FinancialBudgetMeterAmount:
+      type: object
+      description: One meter's part of a budget's known spending.
+      required: [meter, known_millicents]
+      properties:
+        meter: { type: string, enum: [compute, egress, managed_postgres, models, object_storage, provider_models] }
+        known_millicents: { type: integer, format: int64, minimum: 0 }
     FinancialBudgetAlert:
       type: object
       description: One threshold event per policy revision and UTC month. Edits re-evaluate monthly spending. Delivery is at least once with a stable transport idempotency key; delivered means accepted by the configured transport, not confirmed inbox receipt.
@@ -117733,7 +117744,7 @@ components:
         name: { type: string, minLength: 1, maxLength: 128, description: Nonblank name bounded to 128 UTF-8 bytes. }
         scope: { $ref: '#/components/schemas/FinancialBudgetScope' }
         currency: { type: string, enum: [USD, EUR], description: New writes require USD; EUR is retained only for historical policy responses. }
-        meters: { type: array, minItems: 1, maxItems: 3, uniqueItems: true, description: Sorted meter names; strict account net_usage may combine compute and egress under one paid limit; app/job strict covers compute only. object_storage is priced from the live object-storage estimate and only monitored account budgets may select it., items: { type: string, enum: [compute, egress, object_storage] } }
+        meters: { type: array, minItems: 1, maxItems: 6, uniqueItems: true, description: 'Sorted meter names; strict account net_usage may combine compute and egress under one paid limit; app/job strict covers compute only. object_storage is priced from the live object-storage estimate and only monitored account budgets may select it. managed_postgres, models and provider_models need a monitored budget that is not on a job; the two model meters cannot be counted for one environment. managed_postgres counts a database in full for every app bound to it. models is AI gateway spend on models Gregale supplies; provider_models is spend on your own provider key, which your provider bills.', items: { type: string, enum: [compute, egress, managed_postgres, models, object_storage, provider_models] } }
         basis: { type: string, enum: [net_usage, gross_usage], description: Net usage after the shared account allowance or gross usage before it; strict resource scopes require gross usage. }
         limit_millicents: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
         notify_millicents: { type: array, maxItems: 8, uniqueItems: true, description: Increasing nonnegative thresholds at or below the limit. Strict compute requires an empty array; configure a separate monitored policy for alerts., items: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 } }
