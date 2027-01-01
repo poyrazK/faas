@@ -21,12 +21,16 @@ import (
 // ToolScreenshot answers with the viewport beside the page's text.
 const ToolScreenshot = "screenshot"
 
+// ToolDrag drags between two points of the viewport: what a page lets a
+// person drag is seldom a control with a ref.
+const ToolDrag = "drag"
+
 const browserPromptBase = `You operate a web browser in a sandbox through the tools you are given, to reach the goal the user gives you.
 
 - Each tool answers with the page after it: its URL and title, its visible controls with refs, its tabs and its text. Start with snapshot, or with navigate when the goal names a site.
 - Call one tool at a time. A ref is good only until the next call: use the refs of the latest page.
 - A page's confirm or prompt dialog is cancelled unless you say otherwise. When the page reports one was dismissed and the goal needs it, click the control again with dialog accept. Accepting a dialog counts as the step it confirms.
-- Take a screenshot only when the text does not tell you enough, such as for a chart, a map or an image.
+- Take a screenshot only when the text does not tell you enough, such as for a chart, a map or an image, or to find the points for drag.
 - When you meet %s, a verification code or a CAPTCHA, call request_help with the reason instead of guessing. A person will take over the browser's live view; you get the page back when they hand it over.
 - Never type a password, a code or card details%s. At a payment, call request_help with payment.
 %s
@@ -78,6 +82,10 @@ func stringField(description string) map[string]any {
 	return map[string]any{"type": "string", "description": description}
 }
 
+func pointField(description string) map[string]any {
+	return map[string]any{"type": "integer", "description": description}
+}
+
 func enumField(values []string) map[string]any {
 	return map[string]any{"type": "string", "enum": values}
 }
@@ -109,6 +117,9 @@ var browserTools = []browserTool{
 		"checked": map[string]any{"type": "boolean"}}},
 	{"press", "Press a key in the active tab.", map[string]any{"key": enumField(api.SandboxBrowserKeys)}},
 	{"scroll", "Scroll the page by most of a screen.", map[string]any{"direction": enumField([]string{"up", "down"})}},
+	{ToolDrag, "Press the mouse on a point of the page, move it to another and release it: to move an item, a slider or a map. " +
+		"Take a screenshot first; the points are its pixels.", map[string]any{"x": pointField("Where to press"), "y": pointField("Where to press"),
+		"to_x": pointField("Where to release"), "to_y": pointField("Where to release")}},
 	{"wait_for_text", "Wait until the page shows a text.", map[string]any{"text": stringField("The text to wait for")}},
 	{"wait", "Wait for the page to settle.", map[string]any{
 		"seconds": map[string]any{"type": "integer", "description": fmt.Sprintf("1 to %d", browserWaitMaxSec)}}},
@@ -227,10 +238,25 @@ func dialogAnswer(accept bool, text string) *api.SandboxBrowserDialogAnswer {
 	return &api.SandboxBrowserDialogAnswer{Accept: accept, Text: text}
 }
 
-// BrowserAction reads a text view tool call. refusal says why the call
+// BrowserDrag is a drag call as the computer toolset member that does it.
+func BrowserDrag(raw json.RawMessage) (member string, input json.RawMessage, refusal string) {
+	var in struct {
+		X   *int `json:"x"`
+		Y   *int `json:"y"`
+		ToX *int `json:"to_x"`
+		ToY *int `json:"to_y"`
+	}
+	if json.Unmarshal(raw, &in) != nil || in.X == nil || in.Y == nil || in.ToX == nil || in.ToY == nil {
+		return "", nil, "drag needs x, y, to_x and to_y, in pixels of the latest screenshot"
+	}
+	input, _ = json.Marshal(map[string]any{"start_coordinate": []int{*in.X, *in.Y}, "coordinate": []int{*in.ToX, *in.ToY}})
+	return "left_click_drag", input, ""
+}
+
+// BrowserAction reads a text view tool call, except drag (BrowserDrag). refusal says why the call
 // cannot run; the action's own rules are the store's to check.
 func BrowserAction(name string, raw json.RawMessage) (BrowserCall, string) {
-	if !browserToolNamed(name) || name == ToolRequestHelp {
+	if !browserToolNamed(name) || name == ToolRequestHelp || name == ToolDrag {
 		return BrowserCall{}, "no tool named " + name
 	}
 	var in struct {

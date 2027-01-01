@@ -23754,6 +23754,17 @@ type SandboxJobWaiter struct {
 	Deadline  pgtype.Timestamptz
 }
 
+type SandboxMcpGrant struct {
+	SandboxID              pgtype.UUID
+	Servers                []byte
+	CallsPerDay            int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+	CallsDay               pgtype.Date
+	CallsCount             int32
+	RefusedCalls           int64
+}
+
 // ADR-20261209094558 §2: an account's sandbox volume apart from any session; one writer, many read-only versions.
 type SandboxNamedVolume struct {
 	ID                 pgtype.UUID

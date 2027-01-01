@@ -14,6 +14,7 @@ type AgentFanoutConfig struct {
 	Checks   []AgentTestExpectConfig `yaml:"checks,omitempty"`
 	Test     string                  `yaml:"test,omitempty"`
 	Pick     string                  `yaml:"pick,omitempty"`
+	Retry    string                  `yaml:"retry,omitempty"`
 	// BudgetUSD caps the model spend of all the runs together. It keeps the
 	// text of the YAML value, as the agent's own budget does.
 	BudgetUSD string                  `yaml:"budget_usd,omitempty"`
@@ -40,7 +41,7 @@ func (a *AgentConfig) AgentFanout() (*api.AgentFanout, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &api.AgentFanout{Count: f.Count, Variants: f.Variants, Checks: checks, Test: f.Test, Pick: f.Pick, AIBudgetMillicents: budget}
+	out := &api.AgentFanout{Count: f.Count, Variants: f.Variants, Checks: checks, Test: f.Test, Pick: f.Pick, Retry: f.Retry, AIBudgetMillicents: budget}
 	if f.Judge != nil {
 		out.Judge = &api.AgentFanoutJudge{Preset: f.Judge.Preset, Instructions: f.Judge.Instructions}
 	}

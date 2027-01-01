@@ -1893,7 +1893,8 @@ type AgentConnectionIntegrationRow struct {
 }
 
 // An integration that can serve a version's connection to the seller's own
-// MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+// MCP server (ADR-20261027090017 amendment 1), or a sandbox session's
+// (ADR-20261231093237): enabled, the account's own,
 // not an AI one, and with a sealed credential.
 func (q *Queries) AgentConnectionIntegration(ctx context.Context, db DBTX, arg AgentConnectionIntegrationParams) (AgentConnectionIntegrationRow, error) {
 	row := db.QueryRow(ctx, agentConnectionIntegration, arg.ID, arg.AccountID)
@@ -12373,6 +12374,15 @@ func (q *Queries) CountRecentAgentConversationMessages(ctx context.Context, db D
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countRefusedSandboxMCPCall = `-- name: CountRefusedSandboxMCPCall :exec
+UPDATE sandbox_mcp_grants SET refused_calls=refused_calls+1 WHERE sandbox_id=$1::text::uuid
+`
+
+func (q *Queries) CountRefusedSandboxMCPCall(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, countRefusedSandboxMCPCall, sessionID)
+	return err
 }
 
 const countRunNotice = `-- name: CountRunNotice :execrows
@@ -26109,6 +26119,32 @@ func (q *Queries) InsertSandboxJob(ctx context.Context, db DBTX, arg InsertSandb
 	return i, err
 }
 
+const insertSandboxMCPGrant = `-- name: InsertSandboxMCPGrant :exec
+INSERT INTO sandbox_mcp_grants (sandbox_id, servers, calls_per_day, issuer_key_id, issued_by_account_session, calls_day)
+VALUES ($1::text::uuid, $2::jsonb, $3::integer,
+        nullif($4::text, '')::uuid, $5::boolean,
+        (now() AT TIME ZONE 'UTC')::date)
+`
+
+type InsertSandboxMCPGrantParams struct {
+	SessionID              string
+	Servers                []byte
+	CallsPerDay            int32
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+}
+
+func (q *Queries) InsertSandboxMCPGrant(ctx context.Context, db DBTX, arg InsertSandboxMCPGrantParams) error {
+	_, err := db.Exec(ctx, insertSandboxMCPGrant,
+		arg.SessionID,
+		arg.Servers,
+		arg.CallsPerDay,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+	)
+	return err
+}
+
 const insertSandboxNamedVolume = `-- name: InsertSandboxNamedVolume :one
 INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels, copy_from_version_id)
 VALUES ($1::text::uuid, $2::text, $3::integer, $4::jsonb,
@@ -28638,7 +28674,8 @@ func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgent
 
 const listAgentRunFanoutMembers = `-- name: ListAgentRunFanoutMembers :many
 SELECT m.run_id::text AS run_id, m.role, m.ordinal, coalesce(m.verdict, '')::text AS verdict, coalesce(m.reason, '')::text AS reason,
-  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at,
+  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, coalesce(r.outcome_message, '')::text AS outcome_message,
+  r.exit_code, r.running_at, r.finished_at,
   (CASE WHEN $1::boolean AND m.role <> 'test' AND m.verdict IS NULL THEN o.result END)::jsonb AS result,
   coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents,
   -- Lapsed ones too: the call of a gateway that died settles later.
@@ -28666,6 +28703,7 @@ type ListAgentRunFanoutMembersRow struct {
 	HarnessPreset    string
 	State            string
 	OutcomeCode      pgtype.Text
+	OutcomeMessage   string
 	ExitCode         pgtype.Int4
 	RunningAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
@@ -28697,6 +28735,7 @@ func (q *Queries) ListAgentRunFanoutMembers(ctx context.Context, db DBTX, arg Li
 			&i.HarnessPreset,
 			&i.State,
 			&i.OutcomeCode,
+			&i.OutcomeMessage,
 			&i.ExitCode,
 			&i.RunningAt,
 			&i.FinishedAt,
@@ -35197,6 +35236,59 @@ func (q *Queries) LiveObjectImportReservation(ctx context.Context, db DBTX, arg 
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const liveSandboxMCPGrant = `-- name: LiveSandboxMCPGrant :one
+SELECT g.servers, g.calls_per_day, owner.plan, coalesce(sb.tenant_id::text, '')::text AS tenant_id
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_mcp_grants g ON g.sandbox_id=sb.id
+ WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.requires_app_read
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'deploy:write']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.instance_id=$3::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_instance_id=$3::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
+`
+
+type LiveSandboxMCPGrantParams struct {
+	SessionID  string
+	AccountID  string
+	InstanceID string
+}
+
+type LiveSandboxMCPGrantRow struct {
+	Servers     []byte
+	CallsPerDay int32
+	Plan        string
+	TenantID    string
+}
+
+// What the session on this instance may call now. No row means nothing. The
+// key that allowed it must still be able to: its scopes are those of creating
+// an agent that uses the same servers. Keep the placement, owner and issuer
+// predicates in sync with AuthorizeSandboxConnectorDial.
+func (q *Queries) LiveSandboxMCPGrant(ctx context.Context, db DBTX, arg LiveSandboxMCPGrantParams) (LiveSandboxMCPGrantRow, error) {
+	row := db.QueryRow(ctx, liveSandboxMCPGrant, arg.SessionID, arg.AccountID, arg.InstanceID)
+	var i LiveSandboxMCPGrantRow
+	err := row.Scan(
+		&i.Servers,
+		&i.CallsPerDay,
+		&i.Plan,
+		&i.TenantID,
+	)
+	return i, err
 }
 
 const lockAccountAgentMission = `-- name: LockAccountAgentMission :one
@@ -43339,6 +43431,28 @@ func (q *Queries) ReserveAgentRunWorkspace(ctx context.Context, db DBTX, arg Res
 	return result.RowsAffected(), nil
 }
 
+const reserveSandboxMCPCall = `-- name: ReserveSandboxMCPCall :execrows
+UPDATE sandbox_mcp_grants
+   SET calls_count=CASE WHEN calls_day=(now() AT TIME ZONE 'UTC')::date THEN calls_count+1 ELSE 1 END,
+       calls_day=(now() AT TIME ZONE 'UTC')::date
+ WHERE sandbox_id=$1::text::uuid
+   AND (calls_day<>(now() AT TIME ZONE 'UTC')::date OR calls_count<$2::integer)
+`
+
+type ReserveSandboxMCPCallParams struct {
+	SessionID string
+	Budget    int32
+}
+
+// Counts one call in the UTC day; no row means the day's calls are used.
+func (q *Queries) ReserveSandboxMCPCall(ctx context.Context, db DBTX, arg ReserveSandboxMCPCallParams) (int64, error) {
+	result, err := db.Exec(ctx, reserveSandboxMCPCall, arg.SessionID, arg.Budget)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const resolveAgentDeliveryBucket = `-- name: ResolveAgentDeliveryBucket :one
 SELECT app_id::text AS app_id FROM object_buckets
  WHERE account_id=$1::text::uuid AND id=$2::text::uuid AND state<>'deleted'
@@ -45610,6 +45724,22 @@ func (q *Queries) SandboxJobWaitPositions(ctx context.Context, db DBTX, accountI
 		return nil, err
 	}
 	return items, nil
+}
+
+const sandboxMCPGrant = `-- name: SandboxMCPGrant :one
+SELECT servers, calls_per_day FROM sandbox_mcp_grants WHERE sandbox_id=$1::text::uuid
+`
+
+type SandboxMCPGrantRow struct {
+	Servers     []byte
+	CallsPerDay int32
+}
+
+func (q *Queries) SandboxMCPGrant(ctx context.Context, db DBTX, sessionID string) (SandboxMCPGrantRow, error) {
+	row := db.QueryRow(ctx, sandboxMCPGrant, sessionID)
+	var i SandboxMCPGrantRow
+	err := row.Scan(&i.Servers, &i.CallsPerDay)
+	return i, err
 }
 
 const sandboxNamedVolumeUploading = `-- name: SandboxNamedVolumeUploading :one

@@ -33,6 +33,9 @@ type RegistrationRequest struct {
 	// node-placed gateway (ADR-20261230090000). A gateway from before it
 	// ignores the field and sends them from its shared address.
 	Edge *EdgeRoute `json:"edge,omitempty"`
+	// OpenWeb is Registration.OpenWeb. A gateway from before it ignores the
+	// field and does not fall back.
+	OpenWeb bool `json:"open_web,omitempty"`
 }
 
 // registrationBodyMax is api.AgentEgressRegistrationMaxBytes.
@@ -119,7 +122,7 @@ func Handler(reg *Registry, traffic *Traffic) http.Handler {
 		}
 		var stored Registration
 		if err := settled(r.Context(), func() (err error) {
-			stored, err = reg.RegisterEdge(peer, addr, body.AccountID, body.SandboxID, upstream, broker, egress, edge)
+			stored, err = reg.RegisterEdge(peer, addr, body.AccountID, body.SandboxID, upstream, broker, egress, edge, body.OpenWeb)
 			return err
 		}); err != nil {
 			registrationError(w, err)

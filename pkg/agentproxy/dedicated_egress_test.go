@@ -80,20 +80,20 @@ func TestClientRefusesAGatewayThatIgnoresTheDedicatedAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm := netip.MustParseAddr("10.78.8.2")
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, held); !errors.Is(err, ErrEgressIgnored) {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, held, false); !errors.Is(err, ErrEgressIgnored) {
 		t.Fatalf("register = %v", err)
 	}
 	if _, ok := reg.Lookup(vm); ok || deletes != 1 {
 		t.Fatalf("registration kept: deletes=%d", deletes)
 	}
 	older = false
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, held); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, held, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := reg.Lookup(vm); got.Egress != held {
 		t.Fatalf("stored egress = %s", got.Egress)
 	}
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.MustParseAddr("203.0.113.41")); err == nil ||
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.MustParseAddr("203.0.113.41"), false); err == nil ||
 		!strings.Contains(err.Error(), "400") {
 		t.Fatalf("an address the gateway lacks: %v", err)
 	}

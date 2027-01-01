@@ -325,7 +325,8 @@ func (s *Sandboxes) runDesktopRunTool(ctx context.Context, work *desktopRunWork,
 		return desktopRunError(u, "not run: the page was read again since this ref; use a ref of the latest page"), ""
 	case u.Toolset == desktoprun.ToolsetName && u.Name == "wait":
 		return desktopRunWait(ctx, u), ""
-	case work.screens && (u.Toolset == desktoprun.ToolsetName || u.Name == desktoprun.ToolClickDialog):
+	case work.screens && (u.Toolset == desktoprun.ToolsetName || u.Name == desktoprun.ToolClickDialog),
+		work.browser && !work.screens && u.Name == desktoprun.ToolDrag:
 		return s.runBrowserRunMember(ctx, work, key, u), ""
 	case work.browser && u.Name != desktoprun.ToolRequestHelp:
 		return s.runBrowserRunTool(ctx, work, key, u), ""

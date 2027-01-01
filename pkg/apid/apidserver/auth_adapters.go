@@ -39,6 +39,19 @@ type storeAuthAdapter struct{ state.Store }
 // assertion fails and every deploy token is rejected with a bare 401.
 var _ middleware.DeployTokenAuthenticator = storeAuthAdapter{}
 
+// QuotaSuspended lives on the concrete stores too. Without this forward the
+// middleware cannot tell a month's quota stop from a payment suspension, and
+// a Free account at its allowance is told to resolve billing.
+var _ middleware.QuotaSuspensionReader = storeAuthAdapter{}
+
+func (a storeAuthAdapter) QuotaSuspended(ctx context.Context, id string) (bool, error) {
+	reader, ok := a.Store.(middleware.QuotaSuspensionReader)
+	if !ok {
+		return false, nil
+	}
+	return reader.QuotaSuspended(ctx, id)
+}
+
 // ProjectByOrgSlug lives on the optional ProjectOwnershipStore, so it is
 // forwarded for the middleware's organization project limit
 // (ADR-20261104085712).
