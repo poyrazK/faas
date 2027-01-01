@@ -1,4 +1,4 @@
--- filename: 20270101213900200_analytics_imports_events.sql
+-- filename: 20270101232701200_analytics_imports_events.sql
 -- ADR-20270101182500: analytics_events may hold imported events, with or
 -- without a customer. Each CHECK is replaced by a wider one under a new
 -- name: added NOT VALID, validated under a lock that never blocks writes,

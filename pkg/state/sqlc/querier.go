@@ -4705,6 +4705,7 @@ type Querier interface {
 	IssueApplySplitRule(ctx context.Context, db DBTX, arg IssueApplySplitRuleParams) (int64, error)
 	IssueAssigneeAllowed(ctx context.Context, db DBTX, arg IssueAssigneeAllowedParams) (bool, error)
 	IssueAttribution(ctx context.Context, db DBTX, arg IssueAttributionParams) ([]IssueAttributionRow, error)
+	IssueBrowserMapUsage(ctx context.Context, db DBTX, arg IssueBrowserMapUsageParams) (IssueBrowserMapUsageRow, error)
 	IssueCanonicalID(ctx context.Context, db DBTX, arg IssueCanonicalIDParams) (pgtype.UUID, error)
 	IssueCompoundCount(ctx context.Context, db DBTX, arg IssueCompoundCountParams) (IssueCompoundCountRow, error)
 	IssueCompoundLastAlert(ctx context.Context, db DBTX, arg IssueCompoundLastAlertParams) (pgtype.Timestamptz, error)
@@ -4754,12 +4755,14 @@ type Querier interface {
 	IssueCustomerLinkList(ctx context.Context, db DBTX, arg IssueCustomerLinkListParams) ([]IssueCustomerLinkListRow, error)
 	// Both correlation hints must agree with any retained request evidence.
 	IssueDebugRequest(ctx context.Context, db DBTX, arg IssueDebugRequestParams) ([]pgtype.UUID, error)
+	IssueDeleteBrowserMaps(ctx context.Context, db DBTX, arg IssueDeleteBrowserMapsParams) (int64, error)
 	IssueDeleteImpactAlertPolicy(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	IssueDeleteOwnershipRules(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	IssueDeleteSavedView(ctx context.Context, db DBTX, arg IssueDeleteSavedViewParams) (int64, error)
 	IssueDeleteTeam(ctx context.Context, db DBTX, arg IssueDeleteTeamParams) (int64, error)
 	IssueDeleteTeamMembers(ctx context.Context, db DBTX, teamID pgtype.UUID) error
 	IssueDeleteTrackerLink(ctx context.Context, db DBTX, id pgtype.UUID) error
+	IssueDeleteUnusedBrowserMapFiles(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	IssueDeploymentScope(ctx context.Context, db DBTX, arg IssueDeploymentScopeParams) (IssueDeploymentScopeRow, error)
 	IssueEmailVerificationToken(ctx context.Context, db DBTX, arg IssueEmailVerificationTokenParams) error
 	IssueEnrichAttribution(ctx context.Context, db DBTX, arg IssueEnrichAttributionParams) (int64, error)
@@ -4780,6 +4783,9 @@ type Querier interface {
 	// resolve to a newer one.
 	IssueFindBrowserEvent(ctx context.Context, db DBTX, arg IssueFindBrowserEventParams) (IssueFindBrowserEventRow, error)
 	IssueFindBrowserKey(ctx context.Context, db DBTX, publicKey string) (IssueBrowserKey, error)
+	// A page open since before a release runs older scripts. Another deployment's
+	// map is used only when every deployment with the path served the same script.
+	IssueFindBrowserMaps(ctx context.Context, db DBTX, arg IssueFindBrowserMapsParams) ([]IssueFindBrowserMapsRow, error)
 	IssueFindEvent(ctx context.Context, db DBTX, arg IssueFindEventParams) (IssueFindEventRow, error)
 	IssueFindGroup(ctx context.Context, db DBTX, arg IssueFindGroupParams) (AppIssue, error)
 	IssueFindSplitTarget(ctx context.Context, db DBTX, arg IssueFindSplitTargetParams) (pgtype.UUID, error)
@@ -4819,6 +4825,7 @@ type Querier interface {
 	IssueList(ctx context.Context, db DBTX, arg IssueListParams) ([]IssueGroupRollup, error)
 	IssueListActivity(ctx context.Context, db DBTX, arg IssueListActivityParams) ([]IssueActivity, error)
 	IssueListBrowserKeys(ctx context.Context, db DBTX, appID pgtype.UUID) ([]IssueBrowserKey, error)
+	IssueListBrowserMaps(ctx context.Context, db DBTX, arg IssueListBrowserMapsParams) ([]IssueListBrowserMapsRow, error)
 	IssueListByImpact(ctx context.Context, db DBTX, arg IssueListByImpactParams) ([]IssueListByImpactRow, error)
 	IssueListEvents(ctx context.Context, db DBTX, arg IssueListEventsParams) ([]IssueListEventsRow, error)
 	IssueListGroupSplitRules(ctx context.Context, db DBTX, issueID pgtype.UUID) ([]IssueSplitRule, error)
@@ -4837,6 +4844,7 @@ type Querier interface {
 	IssueMarkAttributionReviewed(ctx context.Context, db DBTX, id pgtype.UUID) error
 	IssueObserve(ctx context.Context, db DBTX, arg IssueObserveParams) (AppIssue, error)
 	IssueObserveRelease(ctx context.Context, db DBTX, arg IssueObserveReleaseParams) error
+	IssueOldestBrowserMapDeployment(ctx context.Context, db DBTX, arg IssueOldestBrowserMapDeploymentParams) (pgtype.UUID, error)
 	IssuePolicyApp(ctx context.Context, db DBTX, appID pgtype.UUID) (IssuePolicyAppRow, error)
 	IssuePolicyLockAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) (IssuePolicyLockAccountRow, error)
 	IssuePolicyLockOrg(ctx context.Context, db DBTX, orgID pgtype.UUID) (IssuePolicyLockOrgRow, error)
@@ -4853,6 +4861,7 @@ type Querier interface {
 	IssuePurgePlanEvents(ctx context.Context, db DBTX, arg IssuePurgePlanEventsParams) (int64, error)
 	IssuePutSavedView(ctx context.Context, db DBTX, arg IssuePutSavedViewParams) (AppIssueSavedView, error)
 	IssuePutTeam(ctx context.Context, db DBTX, arg IssuePutTeamParams) (AppIssueTeam, error)
+	IssueReadBrowserMapFile(ctx context.Context, db DBTX, arg IssueReadBrowserMapFileParams) ([]byte, error)
 	IssueReadSourceMapStatus(ctx context.Context, db DBTX, arg IssueReadSourceMapStatusParams) (IssueReadSourceMapStatusRow, error)
 	IssueReadSourceMaps(ctx context.Context, db DBTX, arg IssueReadSourceMapsParams) (IssueSourceMapArtifact, error)
 	// Independent aggregates avoid multiplying request weights by issue occurrences.
@@ -5029,6 +5038,8 @@ type Querier interface {
 	IssueUnlinkGroup(ctx context.Context, db DBTX, arg IssueUnlinkGroupParams) (int64, error)
 	IssueUpdateAction(ctx context.Context, db DBTX, arg IssueUpdateActionParams) (AppIssue, error)
 	IssueUpdateTrackerLink(ctx context.Context, db DBTX, arg IssueUpdateTrackerLinkParams) (IssueTrackerLink, error)
+	IssueUpsertBrowserMap(ctx context.Context, db DBTX, arg IssueUpsertBrowserMapParams) error
+	IssueUpsertBrowserMapFile(ctx context.Context, db DBTX, arg IssueUpsertBrowserMapFileParams) error
 	IssueUpsertImpactAlertPolicy(ctx context.Context, db DBTX, arg IssueUpsertImpactAlertPolicyParams) error
 	// ADR-20261117190000: a jobs/ key is live while its job is not deleted and
 	// either still materializing (a worker may be writing an unpublished
