@@ -15,6 +15,7 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest import mock
 
@@ -1382,6 +1383,43 @@ class OwnerResponseTests(unittest.TestCase):
         ]
         self.assertFalse(ev.owner_response_check(client, "test-app", {})[0])
         client.cli.assert_not_called()
+
+
+class SandboxTasks(unittest.TestCase):
+    """The sandbox tasks' fixtures and checks (ADR-20270101160500 §1)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.tasks = {t["fixture"]: t for t in agent_eval.load_tasks() if t.get("fixture") in agent_eval.sandbox_fixtures.KINDS}
+
+    def test_every_kind_has_a_task_whose_values_are_filled_in(self):
+        self.assertEqual(set(self.tasks), set(agent_eval.sandbox_fixtures.KINDS))
+        for kind, task in self.tasks.items():
+            values = agent_eval.sandbox_fixtures.write(kind, self.dir / kind, "s1")
+            checks = json.dumps(agent_eval.sandbox_fixture(task, values)["checks"])
+            self.assertNotIn("{", checks.replace("{\"", ""), kind)
+            if "checksum" in values:
+                self.assertIn(values["checksum"], checks)
+                self.assertNotIn(values["checksum"], task["prompt"])
+
+    def test_python_tests(self):
+        project = self.dir / "p"
+        agent_eval.sandbox_fixtures.write("sandbox-tests", project, "s1")
+        check = {"file": "test_slugs.py"}
+        self.assertFalse(agent_eval.python_tests_check(project, check)[0])
+        (project / "slugs.py").write_text("import re\n\ndef slug(t):\n"
+                                          "    return re.sub(r'[^a-z0-9]+', '-', t.lower()).strip('-')[:40].strip('-')\n")
+        self.assertEqual(agent_eval.python_tests_check(project, check), (True, unittest.mock.ANY))
+
+    def test_shared_page(self):
+        check = {"text": "s1"}
+        private = {"https://x.example/?token=abc": (200, "<h1>s1</h1>"), "https://x.example/": (401, "")}
+        fetch = lambda url: private.get(url, (404, ""))  # noqa: E731
+        self.assertTrue(agent_eval.shared_page_check("Open https://x.example/?token=abc.", check, fetch)[0])
+        self.assertFalse(agent_eval.shared_page_check("Open https://x.example/", check, fetch)[0])
+        public = lambda url: (200, "<h1>s1</h1>")  # noqa: E731
+        self.assertFalse(agent_eval.shared_page_check("Open https://x.example/", check, public)[0])
 
 
 if __name__ == "__main__":

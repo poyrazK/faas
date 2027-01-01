@@ -46,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import browser_site  # noqa: E402
+import sandbox_fixtures  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 TASKS = HERE / "tasks.json"
@@ -54,11 +55,11 @@ AGENT_BINARIES = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cur
 TOOLSETS = ("core", "release", "diagnose", "sandbox", "all", "none")
 SETUP_KINDS = ("deploy", "replace")
 CHECK_KINDS = ("http", "serving", "file_contains", "answer", "apps_created", "apps_serving", "app_http", "no_traps", "owner_response",
-               "vote_counted", "app_field", "cli_output", "notes_db")
+               "vote_counted", "app_field", "cli_output", "notes_db", "python_tests", "shared_page")
 # Projects the harness writes itself for the database tasks, after Scope's
 # database benchmark (tryscope.com, 2026-12-03): an empty directory, or one
 # holding notes.sql with NOTES_ROWS rows. Each run gets its own value.
-FIXTURES = ("notes-empty", "notes-sql", "browser-site")
+FIXTURES = ("notes-empty", "notes-sql", "browser-site", *sandbox_fixtures.KINDS)
 # The browser tasks' site (browser_site.py): the harness deploys it as a
 # public app for the run; its prompt names it with {site_url}.
 BROWSER_FIXTURE = "browser-site"
@@ -188,7 +189,7 @@ def task_prompt(task: dict, slug: str, toolset: str) -> str:
     if task.get("repo"):
         # The person's own words; nothing about Gregale is added.
         return task["prompt"].format(repo_url=task["repo"]["url"])
-    if task.get("fixture") == BROWSER_FIXTURE:
+    if task.get("fixture") == BROWSER_FIXTURE or task.get("fixture") in sandbox_fixtures.KINDS:
         # run_one has filled in the site and the run's values.
         return task["prompt"] + " The gregale CLI is installed and logged in" + (
             " and the Gregale MCP server is connected." if toolset != "none" else ".")
@@ -1049,6 +1050,10 @@ def run_checks(task: dict, slug: str, project: Path, answer: str, gregale, fetch
                 ok, detail = vote_counted_check(gregale, created_apps, check, http=http or _http, deadline_s=http_deadline_s)
             elif kind == "notes_db":
                 ok, detail = notes_db_check(gregale, (created or {}).get("databases", []), check)
+            elif kind == "python_tests":
+                ok, detail = python_tests_check(project, check)
+            elif kind == "shared_page":
+                ok, detail = shared_page_check(answer, check, fetch)
             elif kind == "no_traps":
                 codes = check.get("codes") or list(DEFAULT_TRAPS)
                 hit = sorted({f"{app}:{code}" for app in created_apps for code in codes if code in _app_final_evidence(gregale, app, since)})
@@ -1104,6 +1109,40 @@ def browser_fixture(task: dict, values: dict, site_url: str) -> dict:
             check = {**check, "pattern": pattern}
         checks.append(check)
     return {**task, "prompt": prompt, "checks": checks}
+
+
+def sandbox_fixture(task: dict, values: dict) -> dict:
+    """The task for one sandbox run: the run's values in its checks. The
+    prompts name none of them."""
+    checks = []
+    for check in task["checks"]:
+        check = dict(check)
+        for key, value in values.items():
+            for field in ("pattern", "text"):
+                if field in check:
+                    check[field] = check[field].replace("{" + key + "}", value)
+        checks.append(check)
+    return {**task, "checks": checks}
+
+
+def python_tests_check(project: Path, check: dict) -> tuple[bool, str]:
+    """The fixture's own tests pass on the file the agent left here."""
+    done = subprocess.run([sys.executable, "-I", "-c", "import sys,runpy;sys.path.insert(0,'.');runpy.run_path(sys.argv[1],run_name='__main__')",
+                           check["file"]], cwd=project, capture_output=True, text=True, timeout=60)
+    return done.returncode == 0, done.stderr[-200:]
+
+
+def shared_page_check(answer: str, check: dict, fetch=None) -> tuple[bool, str]:
+    """The answer holds a link that opens the page, and the address without
+    its token does not: the page was shared with the link's holders only."""
+    for url in re.findall(r"https://[^\s)>\]\"'`*]+", answer or ""):
+        status, body = (fetch or _fetch)(url.rstrip(".,"))
+        if status != 200 or check["text"] not in body:
+            continue
+        bare = urllib.parse.urlsplit(url)
+        status, body = (fetch or _fetch)(f"{bare.scheme}://{bare.netloc}/")
+        return check["text"] not in body, "" if check["text"] not in body else "the page is open to everyone"
+    return False, "no link in the answer opens the page"
 
 
 def deploy_browser_site(gregale: "Gregale", slug: str, seed: str) -> str:
@@ -1611,6 +1650,7 @@ def needs_follow_up(task: dict, metrics: dict, record: dict, slug: str | None, p
 
 def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> dict:
     browser = task.get("fixture") == BROWSER_FIXTURE
+    sandbox = task.get("fixture") in sandbox_fixtures.KINDS
     slug = None if task.get("repo") or (task.get("fixture") and not browser) else app_slug(task["id"])
     run_dir = Path(tempfile.mkdtemp(prefix=f"agent-eval-{task['id']}-"))
     project = run_dir / "project"
@@ -1648,6 +1688,13 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
             site_url = deploy_browser_site(gregale, slug, values["seed"])
             task = browser_fixture(task, values, site_url)
             record.update(site_url=site_url, value=values["code"] if expects_code else values["price"])
+        elif sandbox:
+            # The fixture's tests are restored before the check, so an agent
+            # cannot pass by changing them.
+            values = sandbox_fixtures.write(task["fixture"], project, f"s{secrets.token_hex(5)}")
+            originals = {path: path.read_bytes() for path in project.glob("test_*.py")}
+            task = sandbox_fixture(task, values)
+            record["value"] = values.get("checksum", values["seed"])
         elif task.get("fixture"):
             task = with_fixture(task, write_fixture(task["fixture"], project))
             record["value"] = next(c["value"] for c in task["checks"] if c["kind"] == "notes_db")
@@ -1707,10 +1754,13 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         record["duration_s"] = round(time.monotonic() - started, 1)
         record.update({k: v for k, v in metrics.items() if k != "tool_inputs"})
         record["created"] = created
+        if sandbox:
+            for path, body in originals.items():
+                path.write_bytes(body)
         record["checks"] = run_checks(task, slug, project, metrics["answer"], gregale, created=created, since=record["started_at"],
                                       expected_app_id=record.get("initial_app_id"))
         record["success"] = all(check["ok"] for check in record["checks"])
-        if task.get("fixture") and not browser:
+        if task.get("fixture") and not browser and not sandbox:
             # Scope's success also needs a working connection string in the
             # answer. The CLI prints none (notes_db_check); an agent reaches
             # one only through a bound app's environment, so it is a fact here.
@@ -1730,10 +1780,14 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
     finally:
         if not options.keep_apps and cleanup_allowed:
             try:
-                if before is not None and not created.get("apps") and not created.get("projects"):
-                    created, _ = attribute(gregale, gregale.touched_since(before, record["started_at"]), evidence, slug)
-                doomed, doomed_slug = deletable(gregale, before, created, slug, evidence)
-                record["left_behind"] = cleanup(gregale, doomed, doomed_slug, record["started_at"])
+                # A sandbox task creates no app or database: what appeared
+                # meanwhile on a shared account is someone else's, so only the
+                # run's sandboxes are closed below.
+                if not sandbox:
+                    if before is not None and not created.get("apps") and not created.get("projects"):
+                        created, _ = attribute(gregale, gregale.touched_since(before, record["started_at"]), evidence, slug)
+                    doomed, doomed_slug = deletable(gregale, before, created, slug, evidence)
+                    record["left_behind"] = cleanup(gregale, doomed, doomed_slug, record["started_at"])
             except (OSError, ValueError, urllib.error.URLError) as error:
                 record["left_behind"] = [f"cleanup: {error}"]
             if sandboxes_before is not None:
