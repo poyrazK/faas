@@ -281,7 +281,7 @@ func TestAgentTriggerEvents(t *testing.T) {
 	// adr: 20261231160000 §3 — a platform event starts the agent too. One that
 	// nothing starts from is not stored.
 	for _, typ := range []string{"issue.resolved", "issue.created"} {
-		if _, err := f.owner.Exec(ctx, `SELECT publish_platform_event($1, $2, $3, '{"kind":"crash"}', NULL, 'app:test')`, f.app.AccountID, api.IssueEventSource, typ); err != nil {
+		if _, err := f.owner.Exec(ctx, `SELECT publish_platform_event($1, $2, $3, '{"kind":"crash"}', NULL, $4)`, f.app.AccountID, api.IssueEventSource, typ, "app:"+f.app.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
