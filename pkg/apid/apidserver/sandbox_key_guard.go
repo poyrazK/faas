@@ -37,6 +37,10 @@ const (
 // account reached its monthly spend cap (ADR-20261214155209 amendment 4).
 const sandboxSpendCapMessage = "the account reached its monthly spend cap; raise the cap to start sandboxes again, or wait for next month"
 
+// sandboxBudgetHeldMessage is the reason on a session stopped because a
+// pause_and_ask budget reached its limit (ADR-20270101150000 slice 2).
+const sandboxBudgetHeldMessage = "a budget of the account reached its limit; raise or change the budget to start sandboxes again"
+
 // sandboxBlockedMessages is the reason on a session stopped because its
 // account may run nothing (ADR-20261224160500).
 var sandboxBlockedMessages = map[string]string{
@@ -55,6 +59,8 @@ type sandboxKeyGuardStore interface {
 	BlockedAccountsWithRunningSandboxes(ctx context.Context, limit int) ([]agentstore.BlockedSandboxAccount, error)
 	StopAccountSandboxes(ctx context.Context, accountID, code, message string) ([]agentstore.SandboxRef, error)
 	SpendCapReachedAccountsWithRunningSandboxes(ctx context.Context, limit int) ([]agentstore.SpendCap, error)
+	BudgetHeldAccountsWithRunningWork(ctx context.Context, limit int) ([]string, error)
+	CancelAccountRuns(ctx context.Context, accountID string, limit int) ([]string, error)
 	AccountSpendCapReached(ctx context.Context, accountID string) (agentstore.SpendCap, bool, error)
 	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
 	MeterAgentRunUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
@@ -97,6 +103,7 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 	s.stopSandboxesPastAllowance(ctx, st)
 	s.stopSandboxesOfBlockedAccounts(ctx, st)
 	s.stopSandboxesAtSpendCap(ctx, st)
+	s.pauseWorkAtBudget(ctx, st)
 	s.mailSandboxRunningBillingNotices(ctx)
 	charges, err := st.ChargeSandboxBudgets(ctx, api.OverageMillicentsPerGBHour, api.ScopeAgent, api.MCPLoginKeyLabel)
 	if err != nil {
@@ -194,6 +201,33 @@ func (s *server) stopSandboxesAtSpendCap(ctx context.Context, st sandboxKeyGuard
 	}
 }
 
+// pauseWorkAtBudget pauses the sandboxes and cancels the agent runs of accounts
+// held by a pause_and_ask budget. A backlog of runs drains over later passes.
+func (s *server) pauseWorkAtBudget(ctx context.Context, st sandboxKeyGuardStore) {
+	accounts, err := st.BudgetHeldAccountsWithRunningWork(ctx, sandboxKeyGuardBatch)
+	if err != nil {
+		s.log.Warn("sandbox_key_guard.budget_held_accounts", "err", err)
+		return
+	}
+	for _, accountID := range accounts {
+		refs, err := st.StopAccountSandboxes(ctx, accountID, agentstore.SandboxOutcomeBudgetHeld, sandboxBudgetHeldMessage)
+		if err != nil {
+			s.log.Warn("sandbox_key_guard.budget_held_stop", "account_id", accountID, "err", err)
+		}
+		for _, ref := range refs {
+			s.audit.Emit(ctx, "sandbox.budget_held", &ref.AccountID, map[string]any{"sandbox_id": ref.ID, "reason": agentstore.SandboxOutcomeBudgetHeld})
+		}
+		runs, err := st.CancelAccountRuns(ctx, accountID, sandboxKeyGuardBatch)
+		if err != nil {
+			s.log.Warn("sandbox_key_guard.budget_held_runs", "account_id", accountID, "err", err)
+		}
+		for _, run := range runs {
+			s.audit.Emit(ctx, "agent.run.budget_held", &accountID, map[string]any{"run_id": run, "reason": agentstore.SandboxOutcomeBudgetHeld})
+		}
+		s.log.Info("sandbox_key_guard.budget_held", "account_id", accountID, "sessions", len(refs), "runs", len(runs))
+	}
+}
+
 // sandboxSpendCapReached refuses a new or resumed session for an account
 // whose month reached its spend cap (ADR-20261214155209 amendment 4).
 func (s *server) sandboxSpendCapReached(ctx context.Context, acct state.Account) *api.Problem {
@@ -208,6 +242,9 @@ func (s *server) sandboxSpendCapReached(ctx context.Context, acct state.Account)
 	}
 	if !ok {
 		return nil
+	}
+	if reached.Budget != "" {
+		return api.ErrBudgetHeld(reached.Budget, reached.ObservedCents, reached.CapCents)
 	}
 	return api.ErrSandboxSpendCapReached(reached.ObservedCents, reached.CapCents)
 }

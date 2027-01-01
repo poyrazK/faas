@@ -259,7 +259,7 @@ func (s *server) combinedBudgetProblem(r *http.Request, acct state.Account, spec
 		return nil
 	}
 	return api.NewProblem(http.StatusUnprocessableEntity, "financial_budget_activation_unavailable", "Combined budgets not released",
-		"Budgets that count managed PostgreSQL or AI model spend are not yet available to this account. Budgets on compute, egress and object storage are unaffected.")
+		"Budgets that count managed PostgreSQL or AI model spend, and the pause_and_ask action, are not yet available to this account. Budgets on compute, egress and object storage are unaffected.")
 }
 
 func validateFinancialBudgetActivation(w http.ResponseWriter, r *http.Request, store state.FinancialBudgetStore, account string, spec financial.BudgetSpec) bool {
@@ -276,10 +276,10 @@ func validateFinancialBudgetActivation(w http.ResponseWriter, r *http.Request, s
 		_, monitoring := store.(state.FinancialBudgetMonitorStore)
 		_, stopping := store.(state.FinancialBudgetStopStore)
 		_, commandOwnership := store.(state.FinancialPreviewCommandStore)
-		if monitoring && (financial.NotificationOnly(spec) || stopping && commandOwnership && financial.PreviewStopping(spec)) {
+		if monitoring && (financial.NotificationOnly(spec) || stopping && financial.PausesWork(spec) || stopping && commandOwnership && financial.PreviewStopping(spec)) {
 			return true
 		}
-		api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, "financial_budget_activation_unavailable", "Budget activation unavailable", "Activate monitored notify, monitored compute-only stop_previews, or strict suspend_workloads (app/job/project/environment gross compute or account net compute optionally combined with egress) with zero drain and no alert thresholds. Other policies must remain disabled drafts."))
+		api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, "financial_budget_activation_unavailable", "Budget activation unavailable", "Activate monitored notify, monitored pause_and_ask, monitored compute-only stop_previews, or strict suspend_workloads (app/job/project/environment gross compute or account net compute optionally combined with egress) with zero drain and no alert thresholds. Other policies must remain disabled drafts."))
 		return false
 	}
 	return true

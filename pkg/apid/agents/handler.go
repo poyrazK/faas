@@ -793,6 +793,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	}
 	switch {
 	case errors.As(err, &spendCap):
+		if spendCap.Budget != "" {
+			return api.ErrBudgetHeld(spendCap.Budget, spendCap.ObservedCents, spendCap.CapCents)
+		}
 		return api.ErrSandboxSpendCapReached(spendCap.ObservedCents, spendCap.CapCents)
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)

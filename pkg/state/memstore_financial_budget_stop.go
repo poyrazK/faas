@@ -32,6 +32,14 @@ func (m *MemStore) recordFinancialBudgetStopLocked(p FinancialBudget, e financia
 }
 
 func (m *MemStore) ActiveFinancialBudgetStops(_ context.Context, account string, now time.Time) ([]FinancialBudgetStop, error) {
+	return m.activeFinancialBudgetStops(account, now, financial.PreviewStopping)
+}
+
+func (m *MemStore) ActiveFinancialBudgetHolds(_ context.Context, account string, now time.Time) ([]FinancialBudgetStop, error) {
+	return m.activeFinancialBudgetStops(account, now, financial.PausesWork)
+}
+
+func (m *MemStore) activeFinancialBudgetStops(account string, now time.Time, wanted func(financial.BudgetSpec) bool) ([]FinancialBudgetStop, error) {
 	if uuid.Validate(account) != nil || now.IsZero() {
 		return nil, ErrInvalidArgument
 	}
@@ -39,7 +47,7 @@ func (m *MemStore) ActiveFinancialBudgetStops(_ context.Context, account string,
 	defer m.mu.Unlock()
 	out := []FinancialBudgetStop{}
 	for _, s := range m.financialBudgetStops {
-		if s.AccountID == account && financialBudgetStopActive(s, m.financialBudgets[s.PolicyID], now) {
+		if s.AccountID == account && wanted(s.Spec) && financialBudgetStopActive(s, m.financialBudgets[s.PolicyID], now) {
 			s.Targets = nil // Admission reads decisions without target-history fanout.
 			out = append(out, cloneFinancialBudgetStop(s))
 		}

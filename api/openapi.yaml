@@ -117749,7 +117749,7 @@ components:
         limit_millicents: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
         notify_millicents: { type: array, maxItems: 8, uniqueItems: true, description: Increasing nonnegative thresholds at or below the limit. Strict compute requires an empty array; configure a separate monitored policy for alerts., items: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 } }
         mode: { type: string, enum: [monitored, strict] }
-        action: { type: string, enum: [notify, reject_traffic, suspend_background, stop_previews, suspend_workloads] }
+        action: { type: string, enum: [notify, pause_and_ask, reject_traffic, suspend_background, stop_previews, suspend_workloads] }
         drain_seconds: { type: integer, minimum: 0, maximum: 300, description: Notify and strict app compute use zero; monitored stopping targets drain before the deadline. }
         resume_rule: { type: string, enum: [manual, next_period] }
         enabled: { type: boolean }

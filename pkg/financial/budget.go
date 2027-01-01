@@ -35,8 +35,11 @@ func CombinedMeter(meter string) bool {
 	return meter == MeterManagedPostgres || meter == MeterModels || meter == MeterProviderModels
 }
 
-// CombinedBudget reports whether p selects a meter that capability gates.
-func CombinedBudget(p BudgetSpec) bool { return slices.ContainsFunc(p.Meters, CombinedMeter) }
+// CombinedBudget reports whether p uses a meter or an action that capability
+// gates.
+func CombinedBudget(p BudgetSpec) bool {
+	return p.Action == ActionPauseAndAsk || slices.ContainsFunc(p.Meters, CombinedMeter)
+}
 
 type BudgetScope struct {
 	Kind string `json:"kind"`
@@ -65,7 +68,7 @@ var (
 	BudgetScopeKinds  = []string{"account", "project", "environment", "app", "job"}
 	BudgetBases       = []string{"net_usage", "gross_usage"}
 	BudgetModes       = []string{"monitored", "strict"}
-	BudgetActions     = []string{"notify", "reject_traffic", "suspend_background", "stop_previews", "suspend_workloads"}
+	BudgetActions     = []string{"notify", "pause_and_ask", "reject_traffic", "suspend_background", "stop_previews", "suspend_workloads"}
 	BudgetResumeRules = []string{"manual", "next_period"}
 )
 
@@ -121,8 +124,12 @@ func ValidateBudget(p BudgetSpec) error {
 	if p.Scope.Kind == "job" && (p.Action == "reject_traffic" || p.Action == "stop_previews") {
 		return fmt.Errorf("%w: action cannot target jobs", ErrInvalid)
 	}
-	if p.Action == "notify" && p.DrainSeconds != 0 {
-		return fmt.Errorf("%w: notify has no drain", ErrInvalid)
+	if (p.Action == "notify" || p.Action == ActionPauseAndAsk) && p.DrainSeconds != 0 {
+		return fmt.Errorf("%w: %s has no drain", ErrInvalid, p.Action)
+	}
+	// Model calls and hosted work carry no environment or job.
+	if p.Action == ActionPauseAndAsk && (p.Mode != "monitored" || p.Scope.Kind == "environment" || p.Scope.Kind == "job") {
+		return fmt.Errorf("%w: pause_and_ask needs a monitored account, project or app budget", ErrInvalid)
 	}
 	if !slices.Contains(BudgetResumeRules, p.ResumeRule) {
 		return fmt.Errorf("%w: budget resume rule must be one of %s", ErrInvalid, strings.Join(BudgetResumeRules, ", "))

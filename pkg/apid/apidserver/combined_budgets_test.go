@@ -44,16 +44,18 @@ func TestCombinedBudgetsNeedTheFlag(t *testing.T) {
 		server  *server
 		acct    state.Account
 		meters  []string
+		action  string
 		refused bool
 	}{
-		"released account":      {s, released, financial.BudgetMeters, false},
-		"another account":       {s, other, []string{financial.MeterModels}, true},
-		"off by default":        {off, released, []string{financial.MeterManagedPostgres}, true},
-		"compute needs no flag": {off, other, []string{"compute", "egress"}, false},
+		"released account":      {s, released, financial.BudgetMeters, "pause_and_ask", false},
+		"another account":       {s, other, []string{financial.MeterModels}, "notify", true},
+		"off by default":        {off, released, []string{financial.MeterManagedPostgres}, "notify", true},
+		"pause needs the flag":  {s, other, []string{"compute"}, "pause_and_ask", true},
+		"compute needs no flag": {off, other, []string{"compute", "egress"}, "notify", false},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/v1/billing/budgets", nil)
 		r = r.WithContext(middleware.WithPrincipal(r.Context(), tc.acct, &state.APIKey{ID: uuid.NewString()}, nil))
-		p := tc.server.combinedBudgetProblem(r, tc.acct, financial.BudgetSpec{Meters: tc.meters})
+		p := tc.server.combinedBudgetProblem(r, tc.acct, financial.BudgetSpec{Meters: tc.meters, Action: tc.action})
 		if (p != nil) != tc.refused {
 			t.Errorf("%s: %+v, want refused=%v", name, p, tc.refused)
 		}

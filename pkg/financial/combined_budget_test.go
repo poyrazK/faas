@@ -70,3 +70,30 @@ func TestBudgetAmountSharedResource(t *testing.T) {
 		t.Error("a user with an unknown environment leaves environment coverage unknown")
 	}
 }
+
+// adr: 20270101150000 slice 2 — pause_and_ask holds work with an app, a project
+// or the account, monitored and without a drain.
+func TestValidatePauseAndAsk(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*BudgetSpec)
+		ok     bool
+	}{
+		"account":     {func(*BudgetSpec) {}, true},
+		"project":     {func(p *BudgetSpec) { p.Scope = BudgetScope{Kind: "project", ID: "p"} }, true},
+		"app":         {func(p *BudgetSpec) { p.Scope = BudgetScope{Kind: "app", ID: "a"} }, true},
+		"environment": {func(p *BudgetSpec) { p.Scope = BudgetScope{Kind: "environment", ID: "e"} }, false},
+		"job":         {func(p *BudgetSpec) { p.Scope = BudgetScope{Kind: "job", ID: "j"} }, false},
+		"drain":       {func(p *BudgetSpec) { p.DrainSeconds = 30 }, false},
+		"strict":      {func(p *BudgetSpec) { p.Mode = "strict" }, false},
+	} {
+		p := combinedSpec(BudgetScope{Kind: "account"}, "gross_usage", "compute")
+		p.Action = ActionPauseAndAsk
+		tc.change(&p)
+		if err := ValidateBudget(p); (err == nil) != tc.ok {
+			t.Errorf("%s: %v, want ok=%v", name, err, tc.ok)
+		}
+		if tc.ok && (!Monitored(p) || !PausesWork(p) || PreviewStopping(p) || !CombinedBudget(p)) {
+			t.Errorf("%s: wrong class", name)
+		}
+	}
+}

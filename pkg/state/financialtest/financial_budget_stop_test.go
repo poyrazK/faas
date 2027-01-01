@@ -32,6 +32,7 @@ func TestFinancialBudgetStops(t *testing.T) {
 
 func financialBudgetStopSuite(t *testing.T, store budgetStopStore) {
 	t.Helper()
+	financialBudgetHoldSuite(t, store)
 	ctx := t.Context()
 	a, other := financialAccount(t, store), financialAccount(t, store)
 	preview, err := store.CreateApp(ctx, state.App{AccountID: a.ID, Slug: "arbitrary-preview", PreviewOfSlug: "production", RAMMB: 256, MaxConcurrency: 1})
@@ -141,5 +142,47 @@ func financialBudgetStopSuite(t *testing.T, store budgetStopStore) {
 	read(e.EvaluatedAt)
 	if stops, err := store.ActiveFinancialBudgetStops(ctx, a.ID, e.PeriodEnd); err != nil || len(stops) != 0 {
 		t.Fatalf("UTC next-period resume: %+v %v", stops, err)
+	}
+}
+
+// adr: 20270101150000 slice 2 — a pause_and_ask budget at its limit records one
+// hold, which no app admission reads and a change of the budget ends.
+func financialBudgetHoldSuite(t *testing.T, store budgetStopStore) {
+	t.Helper()
+	ctx := t.Context()
+	a := financialAccount(t, store)
+	preview, err := store.CreateApp(ctx, state.App{AccountID: a.ID, Slug: "held-preview", PreviewOfSlug: "production", RAMMB: 256, MaxConcurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := financialBudgetSpec()
+	spec.Action, spec.DrainSeconds = financial.ActionPauseAndAsk, 0
+	p, err := store.CreateFinancialBudget(ctx, a.ID, uuid.NewString(), "editor", spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	month := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	now, amount := month.Add(time.Hour), spec.LimitMillicents
+	e := financial.BudgetEvaluation{PeriodStart: month, PeriodEnd: month.AddDate(0, 1, 0), AsOf: now, EvaluatedAt: now, KnownMillicents: &amount, Fresh: true, Reasons: []string{}}
+	for range 2 {
+		if err := store.RecordFinancialBudgetEvaluation(ctx, a.ID, p.ID, p.Revision, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if holds, err := store.ActiveFinancialBudgetHolds(ctx, a.ID, now); err != nil || len(holds) != 1 || holds[0].PolicyID != p.ID {
+		t.Fatalf("holds: %+v %v", holds, err)
+	}
+	if stops, err := store.ActiveFinancialBudgetStops(ctx, a.ID, now); err != nil || len(stops) != 0 {
+		t.Fatalf("a hold stopped previews: %+v %v", stops, err)
+	}
+	if err := state.CheckFinancialBudgetAdmission(ctx, store, preview, "", now); err != nil {
+		t.Fatalf("a hold refused an app: %v", err)
+	}
+	spec.LimitMillicents *= 2
+	if _, err := store.UpdateFinancialBudget(ctx, a.ID, p.ID, p.Revision, "editor", spec); err != nil {
+		t.Fatal(err)
+	}
+	if holds, err := store.ActiveFinancialBudgetHolds(ctx, a.ID, now); err != nil || len(holds) != 0 {
+		t.Fatalf("raising the limit kept the hold: %+v %v", holds, err)
 	}
 }

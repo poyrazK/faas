@@ -13,7 +13,11 @@ import (
 // Meterd writes decisions atomically with evidence. Schedd alone tears down
 // instances and acknowledges targets. These rows never mutate app/account intent.
 type FinancialBudgetStopStore interface {
+	// ActiveFinancialBudgetStops are the decisions of stop_previews budgets.
 	ActiveFinancialBudgetStops(context.Context, string, time.Time) ([]FinancialBudgetStop, error)
+	// ActiveFinancialBudgetHolds are the decisions of pause_and_ask budgets
+	// (ADR-20270101150000 slice 2). They stop no app.
+	ActiveFinancialBudgetHolds(context.Context, string, time.Time) ([]FinancialBudgetStop, error)
 	FinancialBudgetStopTargets(context.Context, string, string) ([]financial.BudgetStopTarget, error)
 	RecordFinancialBudgetStopTarget(context.Context, string, string, financial.BudgetStopTarget) error
 }
@@ -25,7 +29,7 @@ type FinancialBudgetStop struct {
 }
 
 func financialBudgetStop(p FinancialBudget, e financial.BudgetEvaluation) (FinancialBudgetStop, bool) {
-	if !e.EvaluatedAt.Before(e.PeriodEnd) || !financial.PreviewStopping(p.Spec) || !e.Fresh || e.KnownMillicents == nil || *e.KnownMillicents < p.Spec.LimitMillicents {
+	if !e.EvaluatedAt.Before(e.PeriodEnd) || !financial.BudgetStops(p.Spec) || !e.Fresh || e.KnownMillicents == nil || *e.KnownMillicents < p.Spec.LimitMillicents {
 		return FinancialBudgetStop{}, false
 	}
 	key := fmt.Sprintf("financial-budget-stop\n%s\n%s\n%d\n%s", p.AccountID, p.ID, p.Revision, e.PeriodStart.UTC().Format("2006-01"))
@@ -39,7 +43,7 @@ func financialBudgetStop(p FinancialBudget, e financial.BudgetEvaluation) (Finan
 
 func financialBudgetStopActive(s FinancialBudgetStop, p FinancialBudget, now time.Time) bool {
 	return p.AccountID == s.AccountID && p.Revision == s.Revision && p.DeletedAt == nil &&
-		p.Spec.Enabled && financial.PreviewStopping(p.Spec) && !now.Before(s.RequestedAt) &&
+		p.Spec.Enabled && financial.BudgetStops(p.Spec) && !now.Before(s.RequestedAt) &&
 		(s.ResumeRule == "manual" || now.Before(s.PeriodEnd))
 }
 

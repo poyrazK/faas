@@ -18073,6 +18073,33 @@ func (q *Queries) FreeSandboxCallerAddress(ctx context.Context, db DBTX, arg Fre
 	return result.RowsAffected(), nil
 }
 
+const getAccountBudgetHold = `-- name: GetAccountBudgetHold :one
+SELECT (p.spec->>'name')::text AS name, (p.spec->>'limit_millicents')::bigint AS limit_millicents,
+  coalesce((s.payload->'evaluation'->>'known_millicents')::bigint, 0)::bigint AS known_millicents
+ FROM financial_budget_stops s
+ JOIN financial_budget_policies p ON p.account_id=s.account_id AND p.id=s.policy_id AND p.revision=s.revision
+  AND p.deleted_at IS NULL AND p.spec->>'enabled'='true' AND p.spec->>'mode'='monitored'
+  AND p.spec->>'action'='pause_and_ask' AND p.spec->'scope'->>'kind'='account'
+ WHERE s.account_id=$1::text::uuid AND (s.resume_rule='manual' OR s.period_end>now())
+ ORDER BY s.period_start, p.id LIMIT 1
+`
+
+type GetAccountBudgetHoldRow struct {
+	Name            string
+	LimitMillicents int64
+	KnownMillicents int64
+}
+
+// ADR-20270101150000 slice 2: a pause_and_ask budget of the whole account (or
+// organization) at its limit. Editing the budget makes a new revision, which
+// ends the hold.
+func (q *Queries) GetAccountBudgetHold(ctx context.Context, db DBTX, accountID string) (GetAccountBudgetHoldRow, error) {
+	row := db.QueryRow(ctx, getAccountBudgetHold, accountID)
+	var i GetAccountBudgetHoldRow
+	err := row.Scan(&i.Name, &i.LimitMillicents, &i.KnownMillicents)
+	return i, err
+}
+
 const getAccountSpendCapHold = `-- name: GetAccountSpendCapHold :one
 SELECT h.cap_cents, h.observed_cents,
   coalesce(a.overage_cap_cents, o.overage_cap_cents, -1)::bigint AS stored_cap_cents,
@@ -29827,6 +29854,79 @@ func (q *Queries) ListBrowserRunSchedules(ctx context.Context, db DBTX, arg List
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBudgetHeldAccountsWithRunningWork = `-- name: ListBudgetHeldAccountsWithRunningWork :many
+SELECT DISTINCT s.account_id::text AS account_id
+ FROM financial_budget_stops s
+ JOIN financial_budget_policies p ON p.account_id=s.account_id AND p.id=s.policy_id AND p.revision=s.revision
+  AND p.deleted_at IS NULL AND p.spec->>'enabled'='true' AND p.spec->>'mode'='monitored'
+  AND p.spec->>'action'='pause_and_ask' AND p.spec->'scope'->>'kind'='account'
+ WHERE (s.resume_rule='manual' OR s.period_end>now())
+ AND (EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.account_id=s.account_id
+   AND sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+   AND (sb.state='queued'
+     OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+     OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL)))
+  OR EXISTS (SELECT 1 FROM agent_runs r WHERE r.account_id=s.account_id
+   AND r.state IN ('queued','starting','running') AND r.cancel_requested_at IS NULL))
+ LIMIT $1::integer
+`
+
+// Accounts GetAccountBudgetHold answers for that still have a session
+// StopAccountSandboxes would act on, or a run HeldAccountRuns would return.
+func (q *Queries) ListBudgetHeldAccountsWithRunningWork(ctx context.Context, db DBTX, maxRows int32) ([]string, error) {
+	rows, err := db.Query(ctx, listBudgetHeldAccountsWithRunningWork, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCancellableAccountRuns = `-- name: ListCancellableAccountRuns :many
+SELECT id::text AS id FROM agent_runs
+ WHERE account_id=$1::text::uuid AND state IN ('queued','starting','running')
+ AND cancel_requested_at IS NULL
+ ORDER BY queued_at LIMIT $2::integer
+`
+
+type ListCancellableAccountRunsParams struct {
+	AccountID string
+	MaxRows   int32
+}
+
+// The account's runs still using a VM or waiting for one. A run that is
+// checking or delivering its result has done its paid work and may finish.
+func (q *Queries) ListCancellableAccountRuns(ctx context.Context, db DBTX, arg ListCancellableAccountRunsParams) ([]string, error) {
+	rows, err := db.Query(ctx, listCancellableAccountRuns, arg.AccountID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

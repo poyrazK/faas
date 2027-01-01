@@ -5,7 +5,7 @@
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 -- ADR-20270101150000: budgets may select managed_postgres, models and
--- provider_models. The wider check replaces
+-- provider_models, and the pause_and_ask action. The wider check replaces
 -- financial_budget_policies_spec_v2_check in three steps: added NOT VALID
 -- here, validated by 20270101114432500, and the old check dropped by
 -- 20270101114433641. apid refuses the meters until combined-budgets is on.
@@ -23,7 +23,7 @@ ALTER TABLE financial_budget_policies ADD CONSTRAINT financial_budget_policies_s
     AND jsonb_typeof(spec->'limit_millicents') = 'number' AND (spec->>'limit_millicents')::bigint BETWEEN 0 AND 9007199254740991
     AND jsonb_typeof(spec->'notify_millicents') = 'array' AND jsonb_array_length(spec->'notify_millicents') <= 8
     AND spec->>'mode' IN ('monitored','strict')
-    AND spec->>'action' IN ('notify','reject_traffic','suspend_background','stop_previews','suspend_workloads')
+    AND spec->>'action' IN ('notify','pause_and_ask','reject_traffic','suspend_background','stop_previews','suspend_workloads')
     AND jsonb_typeof(spec->'drain_seconds') = 'number' AND (spec->>'drain_seconds')::integer BETWEEN 0 AND 300
     AND spec->>'resume_rule' IN ('manual','next_period')
     AND jsonb_typeof(spec->'enabled') = 'boolean'

@@ -23,7 +23,7 @@ WITH candidate AS (
   JOIN financial_budget_channels b ON b.account_id = d.account_id AND b.policy_id = d.policy_id AND b.channel_id = d.channel_id
   WHERE d.state IN ('pending', 'sending', 'retrying') AND d.next_attempt_at <= $3::timestamptz
     AND p.deleted_at IS NULL AND p.spec->>'enabled' = 'true'
-    AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' IN ('notify', 'stop_previews')
+    AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' IN ('notify', 'pause_and_ask', 'stop_previews')
   ORDER BY d.next_attempt_at, d.alert_id, d.channel_id FOR UPDATE OF d SKIP LOCKED LIMIT 1
 )
 UPDATE financial_budget_alert_channel_deliveries d SET state = 'sending',
@@ -151,7 +151,7 @@ WITH candidate AS (
   JOIN financial_budget_policies p ON p.account_id = a.account_id AND p.id = a.policy_id AND p.revision = a.revision
   WHERE a.state != 'delivered' AND a.next_attempt_at <= $3::timestamptz
     AND p.deleted_at IS NULL AND p.spec->>'enabled' = 'true'
-    AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' IN ('notify', 'stop_previews')
+    AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' IN ('notify', 'pause_and_ask', 'stop_previews')
   ORDER BY a.next_attempt_at, a.id FOR UPDATE OF a SKIP LOCKED LIMIT 1
 )
 UPDATE financial_budget_alerts a SET state = 'sending', attempts = LEAST(a.attempts::bigint + 1, 2147483647)::integer,
@@ -538,7 +538,7 @@ WITH candidate AS (
   JOIN financial_budget_policies p ON p.account_id = a.account_id AND p.id = a.policy_id AND p.revision = a.revision
   WHERE a.state != 'delivered' AND a.next_attempt_at <= $3::timestamptz
     AND p.deleted_at IS NULL AND p.spec->>'enabled' = 'true'
-    AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' IN ('notify', 'stop_previews')
+    AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' IN ('notify', 'pause_and_ask', 'stop_previews')
   ORDER BY a.next_attempt_at, a.id FOR UPDATE OF a SKIP LOCKED LIMIT 1
 )
 UPDATE financial_budget_projection_alerts a SET state = 'sending', attempts = LEAST(a.attempts::bigint + 1, 2147483647)::integer,

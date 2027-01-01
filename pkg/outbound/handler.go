@@ -1625,6 +1625,8 @@ func admissionRefusalProblem(reason string) (code, title string) {
 	switch {
 	case strings.HasSuffix(reason, ReasonReservationSuffix):
 		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
+	case reason == ReasonBudgetHeld:
+		return CodeBudgetHeld, titleBudgetHeld
 	case reason == ReasonSuppliedCredit:
 		return codeSuppliedCredit, titleSuppliedCredit
 	case reason == ReasonSuppliedCredit+ReasonHeldSuffix:
@@ -1650,6 +1652,8 @@ const (
 	CodeAIReservationExceedsBudget  = "outbound_ai_reservation_exceeds_budget"
 	titleAIReservationExceedsBudget = "The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), " +
 		"since a call that names none reserves its model's longest response"
+	CodeBudgetHeld                   = "financial_budget_held"
+	titleBudgetHeld                  = "A budget that covers this call reached its limit; raise or change the budget to let paid model calls continue"
 	CodeOutboundRateLimited          = "outbound_rate_limited"
 	titleOutboundRateLimited         = "Outbound integration rate limit reached"
 	CodeOutboundProviderCooldown     = "outbound_provider_cooldown"
@@ -1677,7 +1681,7 @@ const sdkRetryWaitLimit = 60
 // within the SDK's wait (official SDK compatibility test, 2026-12-06).
 func refusalWorthRetrying(code, retryAfter string) bool {
 	switch code {
-	case CodeAIReservationExceedsBudget, codeSuppliedCredit, codeSupplierPaused:
+	case CodeAIReservationExceedsBudget, CodeBudgetHeld, codeSuppliedCredit, codeSupplierPaused:
 		return false
 	case CodeOutboundBudgetExhausted:
 		seconds, err := strconv.Atoi(retryAfter)
@@ -1693,6 +1697,8 @@ func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
 		w.Header().Set(ShouldRetryHeader, "false")
 	}
 	switch code {
+	case CodeBudgetHeld:
+		writeProblem(w, http.StatusPaymentRequired, CodeBudgetHeld, titleBudgetHeld, "")
 	case codeSuppliedCredit:
 		writeProblem(w, http.StatusPaymentRequired, codeSuppliedCredit, titleSuppliedCredit, "")
 	case codeSuppliedCreditHeld:

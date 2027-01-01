@@ -112,6 +112,10 @@ func validateStoredFinancialBudgetSpec(p financial.BudgetSpec) error {
 		}
 		p.Meters = []string{"compute"}
 	}
+	// So can a later action: its own release acts on it, this one does not.
+	if p.Mode == "monitored" && !slices.Contains(financial.BudgetActions, p.Action) {
+		p.Action, p.DrainSeconds = "notify", 0
+	}
 	return ValidateFinancialBudgetSpec(p)
 }
 

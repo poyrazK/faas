@@ -15,14 +15,15 @@ const financialBudgetStopActive = `-- name: FinancialBudgetStopActive :many
 SELECT s.id, s.account_id, s.policy_id, s.revision, s.period_start, s.period_end, s.requested_at, s.drain_deadline, s.resume_rule, s.payload, p.spec FROM financial_budget_stops s
 JOIN financial_budget_policies p ON p.account_id = s.account_id AND p.id = s.policy_id AND p.revision = s.revision
 WHERE s.account_id = $1::uuid AND p.deleted_at IS NULL
-  AND p.spec->>'enabled' = 'true' AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' = 'stop_previews'
-  AND s.requested_at <= $2::timestamptz
-  AND (s.resume_rule = 'manual' OR s.period_end > $2::timestamptz)
-ORDER BY s.policy_id, s.period_start LIMIT $3::integer
+  AND p.spec->>'enabled' = 'true' AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' = $2::text
+  AND s.requested_at <= $3::timestamptz
+  AND (s.resume_rule = 'manual' OR s.period_end > $3::timestamptz)
+ORDER BY s.policy_id, s.period_start LIMIT $4::integer
 `
 
 type FinancialBudgetStopActiveParams struct {
 	AccountID pgtype.UUID
+	Action    string
 	NowAt     pgtype.Timestamptz
 	PageSize  int32
 }
@@ -42,7 +43,12 @@ type FinancialBudgetStopActiveRow struct {
 }
 
 func (q *Queries) FinancialBudgetStopActive(ctx context.Context, db DBTX, arg FinancialBudgetStopActiveParams) ([]FinancialBudgetStopActiveRow, error) {
-	rows, err := db.Query(ctx, financialBudgetStopActive, arg.AccountID, arg.NowAt, arg.PageSize)
+	rows, err := db.Query(ctx, financialBudgetStopActive,
+		arg.AccountID,
+		arg.Action,
+		arg.NowAt,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -187,6 +187,9 @@ func financialBudgetAlertMail(a state.FinancialBudgetAlertDelivery, recipient st
 	if financial.PreviewStopping(a.Spec) {
 		effect = "This policy stops matching previews at its recorded compute limit. Production can continue. Metering, drain and teardown delays can exceed the budget. Check budget runtime for actual stopping status; this email is not a teardown acknowledgement."
 	}
+	if financial.PausesWork(a.Spec) {
+		effect = financial.BudgetEffect(a.Spec)
+	}
 	if a.Kind == financial.BudgetAlertProjection && a.Evaluation.ProjectedMillicents != nil {
 		body := fmt.Sprintf("At the current rate, your budget %q is projected to reach %s by the end of %s (UTC), above its %s limit.\n\nKnown recorded usage so far: %s\nScope: %s %s\nBasis: %s\nEvidence through: %s\n\nThe projection extends this month's usage rate to the end of the month; it is an estimate, not an invoice, and it covers the selected usage meters only. %s\n\nAlert ID: %s\nPolicy revision: %d\n", a.Spec.Name, amount(*a.Evaluation.ProjectedMillicents), a.Evaluation.PeriodStart.Format("2006-01"), amount(a.ThresholdMillicents), amount(*a.Evaluation.KnownMillicents), a.Spec.Scope.Kind, a.Spec.Scope.ID, a.Spec.Basis, a.Evaluation.AsOf.Format(time.RFC3339), effect, a.ID, a.PolicyRevision)
 		return mail.Message{To: []string{recipient}, Subject: "Gregale budget projected to exceed its limit", TextBody: body, MessageID: "financial-budget-" + a.ID}

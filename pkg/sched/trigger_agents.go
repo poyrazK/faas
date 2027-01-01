@@ -156,7 +156,7 @@ func agentTriggerOutcome(err error) (status, code, message string) {
 	case errors.As(err, &spendCap):
 		// The record retries, as for a plan limit: the customer can raise the
 		// cap, and the month ends.
-		return "retry", triggerCodeAgentLimit, "agent run refused: the account reached its monthly spend cap"
+		return "retry", triggerCodeAgentLimit, "agent run refused: the account reached its monthly spend cap or a budget"
 	case errors.As(err, &limit):
 		return "retry", triggerCodeAgentLimit, fmt.Sprintf("agent run refused by the plan limit %s (%d)", limit.Limit, limit.Max)
 	case errors.Is(err, agentstore.ErrNotFound):

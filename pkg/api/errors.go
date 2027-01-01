@@ -3509,6 +3509,18 @@ func ErrSandboxSpendCapReached(observedCents, capCents int64) *Problem {
 		WithDocs(docsBase + "/billing#spend-cap")
 }
 
+// ErrBudgetHeld refuses a sandbox or an agent run for an account whose
+// pause_and_ask budget reached its limit (ADR-20270101150000 slice 2).
+func ErrBudgetHeld(budget string, observedCents, limitCents int64) *Problem {
+	return NewProblem(http.StatusPaymentRequired, "financial_budget_held",
+		"Budget reached",
+		fmt.Sprintf("The budget %q reached its limit of %d cents (%d cents used), so new sandboxes, agent runs and paid model calls wait for a person. "+
+			"Raise the limit or change the budget (`gregale billing budgets`) to continue. Deployed apps keep serving.",
+			budget, limitCents, observedCents)).
+		WithLimit(limitCents, observedCents).
+		WithDocs(docsBase + "/billing")
+}
+
 // ErrAccountSuspended is the shared execution-boundary response for an
 // account whose lifecycle forbids new or existing workload capacity. Past-due
 // accounts remain active during their grace period; callers use Account.Active

@@ -112,6 +112,13 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	if policy.notAttached {
 		return Decision{Reason: ReasonAppNotAttached}, nil
 	}
+	if paidAICall(spec) {
+		if held, err := budgetHeld(ctx, tx, integrationID, bindingAppID); err != nil {
+			return Decision{}, err
+		} else if held {
+			return Decision{Reason: ReasonBudgetHeld}, nil
+		}
+	}
 	var bindingDailyRequestLimit *int64
 	if policy.bindingDailyRequestLimit > 0 {
 		maximum, ok := api.OutboundRequestsPerDayMaxForPlan(api.Plan(policy.plan))

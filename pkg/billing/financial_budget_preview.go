@@ -47,10 +47,15 @@ func PreviewFinancialBudget(ctx context.Context, store state.Store, account stri
 	if stopping && commands && financial.PreviewStopping(spec) {
 		out.EnforcementReady = true
 	}
+	if stopping && financial.PausesWork(spec) {
+		out.EnforcementReady = true
+	}
 	if financial.NotificationOnly(spec) {
 		out.Reasons = append(out.Reasons, "notification_only_workloads_continue")
 	} else if financial.PreviewStopping(spec) && out.EnforcementReady {
 		out.Reasons = append(out.Reasons, "monitored_preview_stopping", "production_can_continue", "overshoot_possible")
+	} else if out.EnforcementReady {
+		out.Reasons = append(out.Reasons, "monitored_pause_and_ask", "deployed_apps_continue", "overshoot_possible")
 	} else {
 		out.Reasons = append(out.Reasons, "enforcement_integration_pending")
 	}

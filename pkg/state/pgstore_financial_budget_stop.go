@@ -26,11 +26,19 @@ func insertFinancialBudgetStop(ctx context.Context, db sqlc.DBTX, s FinancialBud
 }
 
 func (s *PgStore) ActiveFinancialBudgetStops(ctx context.Context, account string, now time.Time) ([]FinancialBudgetStop, error) {
+	return s.activeFinancialBudgetStops(ctx, account, now, "stop_previews")
+}
+
+func (s *PgStore) ActiveFinancialBudgetHolds(ctx context.Context, account string, now time.Time) ([]FinancialBudgetStop, error) {
+	return s.activeFinancialBudgetStops(ctx, account, now, financial.ActionPauseAndAsk)
+}
+
+func (s *PgStore) activeFinancialBudgetStops(ctx context.Context, account string, now time.Time, action string) ([]FinancialBudgetStop, error) {
 	if uuid.Validate(account) != nil || now.IsZero() {
 		return nil, ErrInvalidArgument
 	}
 	q := sqlc.New()
-	rows, err := q.FinancialBudgetStopActive(ctx, s.pool, sqlc.FinancialBudgetStopActiveParams{AccountID: mustPgUUID(account), NowAt: financialTimestamp(now), PageSize: api.FinancialBudgetsPerAccount + 1})
+	rows, err := q.FinancialBudgetStopActive(ctx, s.pool, sqlc.FinancialBudgetStopActiveParams{AccountID: mustPgUUID(account), NowAt: financialTimestamp(now), Action: action, PageSize: api.FinancialBudgetsPerAccount + 1})
 	if err != nil {
 		return nil, err
 	}
