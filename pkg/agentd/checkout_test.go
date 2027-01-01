@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentd"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -153,5 +156,83 @@ func TestDevSourceNeedsNoFetch(t *testing.T) {
 	}
 	if key != agentrunproto.InputImageKey(claim.AccountID, claim.Source.SHA256) || checkout.SHA256 != claim.Source.SHA256 || checkout.Bytes != 7 || checkout.MaxExtractedBytes == 0 {
 		t.Fatalf("key %q checkout %+v", key, checkout)
+	}
+}
+
+// adr: 20261229103500 §4 — next to a checkout, a run's files travel in its
+// start frame, and files that can't be used end the run.
+func TestCheckoutWithFiles(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	filesArchive := func(name, content string) []byte {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	c, backend := checkouts(t, &fakeSource{archive: repoArchive(t)})
+	fake := &fakeSchedd{}
+	replica := newAgentd(t, store, fake).WithCheckouts(c)
+	for i, tc := range []struct {
+		name    string
+		archive []byte
+		lost    bool
+		want    string
+	}{
+		{"ok", filesArchive("mission/files/2/fix.patch", "+1"), false, agentstore.StateSucceeded},
+		{"lost", filesArchive("mission/files/2/fix.patch", "+2"), true, agentstore.StateFailed},
+		{"elsewhere", filesArchive("mission/repo/main.go", "x"), false, agentstore.StateFailed},
+		{"large", filesArchive("mission/files/2/big", strings.Repeat("x", api.AgentMissionCheckoutFilesMaxBytes+1)), false, agentstore.StateFailed},
+	} {
+		sum := sha256.Sum256(tc.archive)
+		source := agentstore.RunSource{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(tc.archive))}
+		if !tc.lost {
+			var image bytes.Buffer
+			if err := agentrunproto.WriteInputImage(&image, bytes.NewReader(tc.archive), source.Bytes, sum); err != nil {
+				t.Fatal(err)
+			}
+			if err := backend.Put(ctx, agentrunproto.InputImageKey(account, source.SHA256), &image); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i == 0 {
+			queueRunWith(t, store, "ok", nil)
+			if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed {
+				t.Fatalf("claim: %v %v", claimed, err)
+			}
+		}
+		fake.run = agentrunproto.Request{}
+		run, _, err := store.AdmitRun(ctx, agentstore.Admission{AccountID: account, Agent: "ok", Trigger: "api", Source: &source,
+			Checkout: &agentstore.Checkout{Repository: "acme/app", Commit: commit, InstallationID: 42},
+			Limits:   agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim: %v %v", claimed, err)
+		}
+		got := runState(t, store, run.ID)
+		if got.State != tc.want {
+			t.Fatalf("%s: run %+v", tc.name, got)
+		}
+		if tc.want != agentstore.StateSucceeded {
+			if got.OutcomeCode != "files_unavailable" || len(fake.run.Command) > 0 {
+				t.Errorf("%s: %s, started %v", tc.name, got.OutcomeCode, len(fake.run.Command) > 0)
+			}
+			continue
+		}
+		last := fake.run.Files[len(fake.run.Files)-1]
+		if fake.run.Checkout == nil || last.Path != "files/2/fix.patch" || string(last.Content) != "+1" {
+			t.Errorf("start frame: checkout %+v, files %+v", fake.run.Checkout, fake.run.Files)
+		}
 	}
 }

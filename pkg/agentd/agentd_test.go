@@ -81,11 +81,13 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_ref text, image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
-		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+		CREATE TABLE job_runs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), job_id uuid NOT NULL, account_id uuid NOT NULL,
+			tasks integer NOT NULL DEFAULT 1, aggregate_status text NOT NULL DEFAULT 'queued');
+		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active', deleted_at timestamptz, delete_grace_until timestamptz);
 		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+			error text, rootfs_key text NOT NULL DEFAULT '', serving_ended_at timestamptz, deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
 			scope text NOT NULL DEFAULT 'default', traffic_percent integer NOT NULL DEFAULT 0, rollout_state text NOT NULL DEFAULT 'pending');
 		CREATE TABLE agent_missions (id uuid PRIMARY KEY);
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);`); err != nil {
@@ -201,6 +203,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261228053000: rollback and file uploads.
 		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
 		"20261230105348100_sandbox_volume_file_edits.sql", "20261230105348200_sandbox_volume_file_edits_validate.sql",
+		// ADR-20261228093500: volumes of apps, deployments and jobs.
+		"20261231120532100_app_volumes.sql", "20261231120532200_deployment_volumes.sql",
+		"20261231120532300_job_volumes.sql", "20261231120532400_job_run_volumes.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -287,7 +292,13 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
 		// ADR-20261225110748: outcome checks.
-		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql", "20261231090000100_agent_outcome_check_kinds.sql",
+		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
+		// ADR-20261229103500 §4: a checkout and files on one run.
+		"20261230215024480_agent_run_checkout_with_files.sql",
+		"20261231090000100_agent_outcome_check_kinds.sql",
+		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql",
+		// ADR-20261222121500 amendment 8: automatic scores and score rules.
+		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

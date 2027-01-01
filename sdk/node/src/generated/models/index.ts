@@ -3421,6 +3421,7 @@ export type { PostgresBackupRefreshOperationID } from './PostgresBackupRefreshOp
 export type { PostgresBackupSchedulePlanID } from './PostgresBackupSchedulePlanID.js';
 export type { PostgresBackupVerificationRunID } from './PostgresBackupVerificationRunID.js';
 export type { PostgresChangeFeed } from './PostgresChangeFeed.js';
+export type { PostgresChangesDeliveryIssue } from './PostgresChangesDeliveryIssue.js';
 export type { PostgresChangesPendingInstall } from './PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './PostgresChangesResponse.js';
 export type { PostgresDatabaseTask } from './PostgresDatabaseTask.js';
@@ -4233,7 +4234,10 @@ export type { ReleaseGitHubWorkflowDelivery } from './ReleaseGitHubWorkflowDeliv
 export type { ReleaseNextAction } from './ReleaseNextAction.js';
 export type { ReleaseNotes } from './ReleaseNotes.js';
 export type { ReleaseNotesCommit } from './ReleaseNotesCommit.js';
+export type { ReleaseNotesDelivery } from './ReleaseNotesDelivery.js';
+export type { ReleaseNotesDeliveryLast } from './ReleaseNotesDeliveryLast.js';
 export type { ReleaseNotesPullRequest } from './ReleaseNotesPullRequest.js';
+export type { ReleaseNotesReadyWebhookPayload } from './ReleaseNotesReadyWebhookPayload.js';
 export type { ReleaseNotesSummary } from './ReleaseNotesSummary.js';
 export type { ReleaseOutcomeCheck } from './ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './ReleasePerformanceCaptureSource.js';
@@ -4809,6 +4813,7 @@ export type { SetProjectEnvironmentSharedSecretRequest } from './SetProjectEnvir
 export type { SetQueueBindingReleasePolicyRequest } from './SetQueueBindingReleasePolicyRequest.js';
 export type { SetReleaseApprovalPolicyRequest } from './SetReleaseApprovalPolicyRequest.js';
 export type { SetReleaseAutomationRequest } from './SetReleaseAutomationRequest.js';
+export type { SetReleaseNotesDeliveryRequest } from './SetReleaseNotesDeliveryRequest.js';
 export type { SetReleaseRecoveryFixRequest } from './SetReleaseRecoveryFixRequest.js';
 export type { SetRouteHealthGateRequest } from './SetRouteHealthGateRequest.js';
 export type { SetRouteMonitorRequest } from './SetRouteMonitorRequest.js';

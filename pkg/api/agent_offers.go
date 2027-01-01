@@ -79,10 +79,13 @@ const (
 	// AgentWarningOAuthClientMissing: customers cannot connect an account the
 	// offer names, because the seller registered no OAuth client for it.
 	AgentWarningOAuthClientMissing = "agent_oauth_client_missing"
+	// AgentWarningNoOutcomeChecks: the offer prices failed outcome checks and
+	// its version has none.
+	AgentWarningNoOutcomeChecks = "agent_no_outcome_checks"
 )
 
 // AgentOfferPricing is what a customer pays, in USD millicents: per_run takes
-// price_millicents, usage the other three.
+// price_millicents, usage the three after it.
 type AgentOfferPricing struct {
 	Model           string `json:"model"`
 	PriceMillicents *int64 `json:"price_millicents,omitempty"`
@@ -94,6 +97,11 @@ type AgentOfferPricing struct {
 	// ChargeFailedRuns charges what a run used although it failed, timed out
 	// or was cancelled. A failure Gregale caused is always free.
 	ChargeFailedRuns *bool `json:"charge_failed_runs,omitempty"`
+	// ChargeFailedChecks charges what a run used although its outcome checks
+	// failed (ADR-20261230092924). Absent follows ChargeFailedRuns under usage
+	// pricing, and is free under per_run. A per_run offer that sets it also
+	// takes the two usage prices, and charges such a run at most its price.
+	ChargeFailedChecks *bool `json:"charge_failed_checks,omitempty"`
 }
 
 // AgentOfferRequest is the body of PUT /v1/agent-offers/{agent}.
@@ -209,7 +217,8 @@ type PlanAgentList struct {
 // millicents. Reason is succeeded, included, trial (one of the customer's
 // free runs), conversation (an earlier message paid for the whole
 // conversation), not_succeeded, unsuccessful (it
-// did not succeed and the offer charges such runs) or platform_fault (Gregale
+// did not succeed, or its outcome checks failed, and the offer charges such
+// runs for what they used) or platform_fault (Gregale
 // ended it, which is free).
 type AgentRunCharge struct {
 	RunID            string    `json:"run_id"`
@@ -219,11 +228,12 @@ type AgentRunCharge struct {
 	AmountMillicents int64     `json:"amount_millicents"`
 	Reason           string    `json:"reason"`
 	FinishedAt       time.Time `json:"finished_at"`
-	// Usage is what a usage-priced run used.
+	// Usage is what a run charged for its usage used.
 	Usage *AgentRunChargeUsage `json:"usage,omitempty"`
 	// StatementID is the finalized statement that bills the run.
-	StatementID string                `json:"statement_id,omitempty"`
-	Waiver      *AgentRunChargeWaiver `json:"waiver,omitempty"`
+	StatementID string                 `json:"statement_id,omitempty"`
+	Waiver      *AgentRunChargeWaiver  `json:"waiver,omitempty"`
+	Dispute     *AgentRunChargeDispute `json:"dispute,omitempty"`
 }
 
 // AgentRunChargeUsage is what a usage-priced run used: what its model calls

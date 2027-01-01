@@ -213,12 +213,14 @@ func (e *CapEnforcer) noticeHistoryLimit(ctx context.Context, subjectID string, 
 }
 
 // observeHistoryScopes reads the restore window of each provider object the
-// subject's ready databases live in. A subject is skipped, not failed, when
-// its provider cannot change the window.
+// subject's ready databases live in. A database whose provider cannot change
+// the window is left out; the subject's others keep their limit. Only a
+// subject with no other database is unsupported.
 func (e *CapEnforcer) observeHistoryScopes(ctx context.Context, databases []Database, summary *CapSweepSummary) ([]historyScope, map[string]HistoryRetentionProvider, error) {
 	byScope := make(map[string]*historyScope)
 	providers := make(map[string]HistoryRetentionProvider)
 	var order []string
+	fixed := false
 	for _, database := range databases {
 		if database.State != StateReady || database.ProviderResourceID == "" || database.Spec.RestoreWindowSeconds <= 0 {
 			continue
@@ -229,8 +231,8 @@ func (e *CapEnforcer) observeHistoryScopes(ctx context.Context, databases []Data
 		}
 		provider, ok := backend.Provider.(HistoryRetentionProvider)
 		if !ok {
-			summary.HistoryUnsupported++
-			return nil, nil, nil
+			fixed = true
+			continue
 		}
 		observed, err := provider.ObserveHistoryRetention(ctx, database.ProviderResourceID)
 		if err != nil {
@@ -254,6 +256,9 @@ func (e *CapEnforcer) observeHistoryScopes(ctx context.Context, databases []Data
 	scopes := make([]historyScope, 0, len(order))
 	for _, key := range order {
 		scopes = append(scopes, *byScope[key])
+	}
+	if fixed && len(scopes) == 0 {
+		summary.HistoryUnsupported++
 	}
 	return scopes, providers, nil
 }

@@ -24,6 +24,9 @@ type TeamConfig struct {
 	// Result is the key of the task whose result is the team's. With one
 	// last task it is that one, or the task it reviews.
 	Result string `yaml:"result,omitempty"`
+	// Triggers start the released team. They are an agent's triggers, but
+	// each kind may set overlap, and comments start no team.
+	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 }
 
 // TeamMemberConfig is a hosted agent of the team. Shared is one this file
@@ -78,9 +81,17 @@ func (m *Manifest) validateTeams(plan api.Plan) error {
 	if limit := api.AgentTeamsPerManifest[plan.PlanIndex()]; len(m.Teams) > limit {
 		return fmt.Errorf("teams: %d teams exceed the %s plan's limit of %d", len(m.Teams), plan, limit)
 	}
-	seen := map[string]bool{}
+	seen, endpoints := map[string]bool{}, map[string]string{}
+	workflows := len(m.Workflows)
+	for _, a := range m.Agents {
+		workflows += len(a.Triggers)
+		for _, t := range a.Triggers {
+			endpoints[t.Webhook] = "agent " + a.Name
+		}
+	}
 	for i := range m.Teams {
 		t := &m.Teams[i]
+		workflows += len(t.Triggers)
 		if !teamName.MatchString(t.Name) {
 			return fmt.Errorf("teams[%d].name must be 1-%d characters of a-z, 0-9 and '-', starting with a letter", i, api.AgentTeamNameMaxLen)
 		}
@@ -91,8 +102,62 @@ func (m *Manifest) validateTeams(plan api.Plan) error {
 		if _, err := t.Definition(m.Agents); err != nil {
 			return fmt.Errorf("teams.%s: %w", t.Name, err)
 		}
+		for _, trigger := range t.Triggers {
+			if trigger.Webhook == "" {
+				continue
+			}
+			// An endpoint accepts each event for one workflow.
+			if other, taken := endpoints[trigger.Webhook]; taken {
+				return fmt.Errorf("teams.%s: webhook %q already starts %s; an endpoint starts one trigger", t.Name, trigger.Webhook, other)
+			}
+			endpoints[trigger.Webhook] = "team " + t.Name
+		}
+	}
+	if limit := plan.WorkflowMaxPerApp(); workflows > limit {
+		return fmt.Errorf("teams: %d workflows, counting each trigger as one, exceed the %s plan's limit of %d per app", workflows, plan, limit)
 	}
 	return nil
+}
+
+// triggers generates the workflow of each trigger. A webhook trigger still
+// names its endpoint; the deploy looks it up.
+func (t *TeamConfig) triggers() ([]api.AgentTrigger, error) {
+	if len(t.Triggers) > api.AgentTriggersPerTeam {
+		return nil, fmt.Errorf("triggers: %d exceed the limit of %d per team", len(t.Triggers), api.AgentTriggersPerTeam)
+	}
+	var out []api.AgentTrigger
+	kinds := map[string]int{}
+	for i, c := range t.Triggers {
+		overlap := c.Overlap
+		// Every kind of team trigger has the rule, which looks at open
+		// missions; for an agent only a schedule does.
+		if c.Schedule == "" {
+			c.Overlap = ""
+		}
+		kind, err := c.kind()
+		if err == nil && c.GitHub == "comment" {
+			err = errors.New("github must be pull_request; a comment starts an agent, not a team")
+		}
+		if err == nil && len(c.Inputs) > 0 {
+			raw, jsonErr := json.Marshal(c.Inputs)
+			if err = jsonErr; err == nil && len(raw) > api.AgentTeamInputsMaxBytes {
+				err = fmt.Errorf("inputs have %d bytes; at most %d are allowed", len(raw), api.AgentTeamInputsMaxBytes)
+			}
+		}
+		if err == nil {
+			kinds[kind]++
+			var trigger api.AgentTrigger
+			if trigger, err = c.generate(t.Name, kind, kinds[kind]); err == nil {
+				if trigger, err = api.NewAgentTeamTrigger(t.Name, kinds[kind], trigger, overlap); err == nil {
+					out = append(out, trigger)
+				}
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("triggers[%d]: %w", i, err)
+		}
+	}
+	return out, nil
 }
 
 // Definition checks the team against the file's agents and returns it as a
@@ -147,7 +212,10 @@ func (t *TeamConfig) Definition(agents []AgentConfig) (api.AgentTeamDefinition, 
 	if err := g.acyclic(); err != nil {
 		return out, err
 	}
-	out.Result, err = g.result()
+	if out.Result, err = g.result(); err != nil {
+		return out, err
+	}
+	out.Triggers, err = t.triggers()
 	return out, err
 }
 
@@ -460,16 +528,24 @@ func (m *Manifest) resolveTeams(read func(file string, limit int) ([]byte, error
 
 // AgentTeams are the file's teams by name, as a release stores them. The
 // file must have passed validation and have its files loaded.
-func (m *Manifest) AgentTeams() (map[string]json.RawMessage, error) {
-	out := make(map[string]json.RawMessage, len(m.Teams))
+func (m *Manifest) AgentTeams() (map[string]api.AgentTeamDefinition, error) {
+	out := make(map[string]api.AgentTeamDefinition, len(m.Teams))
 	for i := range m.Teams {
 		def, err := m.Teams[i].Definition(m.Agents)
-		if err == nil {
-			out[m.Teams[i].Name], err = json.Marshal(def)
-		}
 		if err != nil {
 			return nil, fmt.Errorf("teams.%s: %w", m.Teams[i].Name, err)
 		}
+		out[m.Teams[i].Name] = def
 	}
 	return out, nil
+}
+
+// WithoutTeamTriggers is a copy of the manifest whose teams have no triggers.
+func (m *Manifest) WithoutTeamTriggers() *Manifest {
+	out := *m
+	out.Teams = slices.Clone(m.Teams)
+	for i := range out.Teams {
+		out.Teams[i].Triggers = nil
+	}
+	return &out
 }

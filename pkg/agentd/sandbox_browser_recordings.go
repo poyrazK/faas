@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -58,6 +59,7 @@ func (s *Sandboxes) recordingStore() browserRecordingStore {
 type recordingSegment struct {
 	recordingID string
 	n           int
+	key         string
 	truncated   bool
 	// short is a reservation cut to what the recording's cap or the
 	// account's quota left: an archive that fails within it lost frames
@@ -99,7 +101,7 @@ func (s *Sandboxes) grantRecordingSegment(ctx context.Context, ss *session, req 
 		grant.Refusal = problemJSON(problem)
 	} else {
 		ss.mu.Lock()
-		ss.recordingSegs[req.GetRequestId()] = recordingSegment{recordingID: seg.RecordingID, n: seg.N, truncated: req.GetSegment().GetTruncated(),
+		ss.recordingSegs[req.GetRequestId()] = recordingSegment{recordingID: seg.RecordingID, n: seg.N, key: seg.StorageKey, truncated: req.GetSegment().GetTruncated(),
 			short: seg.ReservedBytes < req.GetSegment().GetBytes()+recordingSegmentOverhead, recipient: seg.Recipient}
 		ss.mu.Unlock()
 		grant.SnapshotId, grant.StorageKey, grant.MaxBytes = seg.RecordingID, seg.StorageKey, seg.ReservedBytes
@@ -157,7 +159,7 @@ func (s *Sandboxes) recordRecordingSegment(ctx context.Context, ss *session, don
 	switch {
 	case seg.recordingID != done.GetSnapshotId() || store == nil:
 	case done.GetFailed():
-		if err := store.DropBrowserRecordingSegment(ctx, seg.recordingID, seg.n); err != nil {
+		if err := s.dropFailedArchive(ctx, seg.key, func() error { return store.DropBrowserRecordingSegment(ctx, seg.recordingID, seg.n) }); err != nil {
 			s.log.Warn("agentd: drop recording segment failed", "sandbox_id", ss.claim.ID, "segment", seg.n, "err", err)
 		}
 		if seg.short {
@@ -240,6 +242,25 @@ func (s *Sandboxes) deleteRecording(ctx context.Context, store browserRecordingS
 		}
 	}
 	return store.DeleteSweptBrowserRecording(ctx, id)
+}
+
+// failedArchiveDeleteTimeout is well within vmmd's wait for the answer
+// (sandboxRecordTimeout), so a retry never writes a key still being deleted.
+const failedArchiveDeleteTimeout = 10 * time.Second
+
+// dropFailedArchive drops the reservation of an archive vmmd gave up on, and
+// first whatever it wrote: a node that defers its deletes cannot delete it,
+// and nothing names the object once the row is gone (ADR-20261117190000
+// amendment 4). If the delete fails the row stays, for the sweep.
+func (s *Sandboxes) dropFailedArchive(ctx context.Context, key string, drop func() error) error {
+	if s.scfg.Workspaces != nil && key != "" {
+		del, cancel := context.WithTimeout(ctx, failedArchiveDeleteTimeout)
+		defer cancel()
+		if err := deleteSegment(del, s.scfg.Workspaces, key); err != nil {
+			return fmt.Errorf("delete the failed archive: %w", err)
+		}
+	}
+	return drop()
 }
 
 // deleteSegment deletes a segment in either form: a reservation does not

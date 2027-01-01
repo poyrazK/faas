@@ -1,0 +1,132 @@
+# ADR-20261110183000 amendment 2: the counts faas-tetragon-events writes
+# through node_exporter drive the host security alerts without Alloy, and
+# silence from a node that has the reader is itself an alert.
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: the first jailed event pages through node_exporter
+    interval: 30s
+    input_series:
+      - series: faas_security_events_total{event="tetragon_jailed_setuid_root",host="bhs-3.faas",source="tetragon",start="1",instance="bhs-3:9100",job="node-compute",node="bhs-3.faas"}
+        values: _x40 1x80
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: FaasHostSecurityCritical
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: FaasHostSecurityCritical
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              family: host_security
+              host: bhs-3.faas
+              event: tetragon_jailed_setuid_root
+            exp_annotations:
+              summary: "Host security event tetragon_jailed_setuid_root on bhs-3.faas"
+              description: "bhs-3.faas logged tetragon_jailed_setuid_root, which host_hardening's settings forbid: a root or password SSH login, the kernel audit switched off, or a Firecracker jailer uid asking for root or opening a node secret. Treat the host as compromised until shown otherwise. The lines are in Loki under {job=\"faas-security\", host=\"bhs-3.faas\", event=\"tetragon_jailed_setuid_root\"}."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasHostSecurityEvent.md"
+
+  - name: a node whose events stop is blind, one that keeps reporting is not
+    interval: 30s
+    input_series:
+      - series: faas_tetragon_last_event_timestamp_seconds{instance="stopped:9100",job="node-compute"}
+        values: 0+30x20 600x120
+      - series: faas_tetragon_last_event_timestamp_seconds{instance="healthy:9100",job="node-compute"}
+        values: 0+30x140
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: FaasTetragonBlind
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: FaasTetragonBlind
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              family: host_security
+              instance: stopped:9100
+              job: node-compute
+            exp_annotations: &blind
+              summary: "Guest-escape detection is blind on stopped:9100"
+              description: "No Tetragon event reached the alerts from stopped:9100 for 15 minutes, or faas-tetragon-events.service is not running, so an escaped guest would not page. Check `systemctl status tetragon faas-tetragon-events` and whether /var/log/tetragon/tetragon.log still grows. If nobody stopped it on purpose, treat it as part of a possible compromise."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasHostSecurityEvent.md"
+
+  - name: a stopped reader is blind; a node without Tetragon is not
+    interval: 30s
+    input_series:
+      - series: node_systemd_unit_state{name="faas-tetragon-events.service",state="active",type="notify",instance="stopped:9100",job="node-compute"}
+        values: 1x10 0x60
+      - series: node_systemd_unit_state{name="tetragon.service",state="active",type="simple",instance="stopped:9100",job="node-compute"}
+        values: 1x70
+      - series: faas_tetragon_last_event_timestamp_seconds{instance="stopped:9100",job="node-compute"}
+        values: 0+30x70
+      - series: node_systemd_unit_state{name="tetragon.service",state="inactive",type="simple",instance="none:9100",job="node-compute"}
+        values: 1x70
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FaasTetragonBlind
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: FaasTetragonBlind
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              family: host_security
+              name: faas-tetragon-events.service
+              state: active
+              type: notify
+              instance: stopped:9100
+              job: node-compute
+            exp_annotations: *blind
+
+  - name: Tetragon without a reader, its unit and file gone, is blind
+    interval: 30s
+    input_series:
+      - series: node_systemd_unit_state{name="tetragon.service",state="active",type="simple",instance="stopped:9100",job="node-compute"}
+        values: 1x70
+      - series: node_systemd_unit_state{name="faas-tetragon-events.service",state="active",type="notify",instance="stopped:9100",job="node-compute"}
+        values: 1x10 _x60
+      - series: faas_tetragon_last_event_timestamp_seconds{instance="stopped:9100",job="node-compute"}
+        values: 0+30x10 _x60
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FaasTetragonBlind
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FaasTetragonBlind
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              family: host_security
+              name: tetragon.service
+              state: active
+              type: simple
+              instance: stopped:9100
+              job: node-compute
+            exp_annotations: *blind
+
+  - name: a second escape after a reader restart pages, though both counts are 1
+    interval: 30s
+    input_series:
+      - series: faas_security_events_total{event="tetragon_jailed_setuid_root",host="bhs-3.faas",source="tetragon",start="1",instance="bhs-3:9100",job="node-compute"}
+        values: 1x100
+      - series: faas_security_events_total{event="tetragon_jailed_setuid_root",host="bhs-3.faas",source="tetragon",start="2",instance="bhs-3:9100",job="node-compute"}
+        values: _x103 1x60
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: FaasHostSecurityCritical
+        exp_alerts: []
+      - eval_time: 54m
+        alertname: FaasHostSecurityCritical
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              family: host_security
+              host: bhs-3.faas
+              event: tetragon_jailed_setuid_root
+            exp_annotations:
+              summary: "Host security event tetragon_jailed_setuid_root on bhs-3.faas"
+              description: "bhs-3.faas logged tetragon_jailed_setuid_root, which host_hardening's settings forbid: a root or password SSH login, the kernel audit switched off, or a Firecracker jailer uid asking for root or opening a node secret. Treat the host as compromised until shown otherwise. The lines are in Loki under {job=\"faas-security\", host=\"bhs-3.faas\", event=\"tetragon_jailed_setuid_root\"}."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasHostSecurityEvent.md"
