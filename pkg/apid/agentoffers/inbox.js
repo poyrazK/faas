@@ -223,20 +223,23 @@
 
   async function start() {
     takeLink();
+    // Also in a browser that is signed in: the link may be another inbox's.
+    if (link) return gate("Open the inbox", "The link signs in this browser for 8 hours.", true);
     const res = await call("GET", "/session");
     if (res.ok) return signedIn(res.data);
-    if (link) return gate("Open the inbox", "The link signs in this browser for 8 hours.", true);
     if (res.status !== 401) say($("error"), res.error);
     gate("Sign in", "Enter the email address the seller added you with.", false);
   }
 
   $("open").onclick = async () => {
     $("open").disabled = true;
+    session = null;
     const res = await call("POST", "/session", { link: link });
+    const now = res.status === 401 ? await call("GET", "/session") : res; // an old link, but still signed in
     $("open").disabled = false;
-    if (res.ok) {
+    if (now.ok) {
       link = "";
-      signedIn(res.data);
+      signedIn(now.data);
     } else if (res.status === 401) gate("This link no longer works", res.error, false);
     else say($("error"), res.error);
   };
@@ -254,7 +257,7 @@
   $("all").onchange = list;
   addEventListener("hashchange", () => {
     takeLink();
-    if (link && !session) gate("Open the inbox", "The link signs in this browser for 8 hours.", true);
+    if (link) gate("Open the inbox", "The link signs in this browser for 8 hours.", true);
     else route();
   });
   start();

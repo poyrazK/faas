@@ -1113,6 +1113,7 @@
       if (may("approve")) await drawApprovals(chat.run_id);
       if (view === shown && (working || now !== seen)) timer = setTimeout(refresh, pollMs / 2);
       else if (view === shown && open) timer = setTimeout(refresh, pollMs);
+      else if (view === shown && chat.can_ask_person) timer = setTimeout(refresh, pollMs * 5); // a person may join unasked
     }
 
     async function loadMessages() {

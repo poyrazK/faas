@@ -26867,6 +26867,7 @@
       "charge_failed_runs",
       "chat",
       "chat_messages_max",
+      "chat_person",
       "chat_pricing",
       "compute_millicents_per_gb_hour",
       "connections",
@@ -27106,6 +27107,51 @@
       "widget_key"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "agent_inbox_people",
+    "columns": [
+      "account_id",
+      "created_at",
+      "email",
+      "name"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_inbox_sessions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "email",
+      "expires_at",
+      "id",
+      "link_sha256",
+      "session_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_chat_takeovers",
+    "columns": [
+      "account_id",
+      "answer_due_at",
+      "answered_at",
+      "asked_at",
+      "asked_by",
+      "conversation_id",
+      "ended_at",
+      "ended_by",
+      "id",
+      "joined_at",
+      "joined_email",
+      "joined_name",
+      "notice_attempts",
+      "notice_due_at",
+      "reason",
+      "state"
+    ],
+    "kind": "operational"
   },
   {
     "table": "agent_run_charge_queue",
@@ -28530,6 +28576,7 @@
   {
     "table": "agent_conversation_messages",
     "columns": [
+      "author",
       "content",
       "conversation_id",
       "created_at",
