@@ -63,6 +63,17 @@ func (s *Server) sandboxFinishNow() bool {
 	return s.sandboxFreezeReclaim && s.tenantMemoryAtLeast(percent)
 }
 
+// sandboxReadBackRoom is how much compressed memory a thaw may read back: what
+// keeps the node below its stop for new sessions. The read-back leaves the
+// whole session resident; without the room the guest faults in what it uses.
+func (s *Server) sandboxReadBackRoom() int64 {
+	charged, ok := tenantChargedBytes()
+	if !ok || !s.sandboxFreezeReclaim || s.sandboxReclaimCeilingBytes <= 0 {
+		return 0
+	}
+	return max(s.sandboxReclaimCeilingBytes/100*(100-api.SandboxThawHeadroomPercent)-charged, 0)
+}
+
 // tenantMemoryAtLeast reports whether the tenant slice's charged memory is at
 // least percent of the admission ceiling, or either is unknown.
 func (s *Server) tenantMemoryAtLeast(percent int) bool {

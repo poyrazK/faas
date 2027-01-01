@@ -505,6 +505,10 @@ type ThawOptions struct {
 	// restore, but an app that declared after_restore reconnects its clients
 	// after the time it spent frozen. A failed callback fails the thaw.
 	RunResumeHook bool
+	// ReadBackRoom lets the thaw read up to this many bytes of the guest's
+	// compressed memory back in parallel (thaw_readback.go). 0 leaves all of
+	// it to the guest's own page faults.
+	ReadBackRoom int64
 }
 
 // Thaw resumes a frozen instance in place. Qualified automatic resources
@@ -538,6 +542,9 @@ func (m *Manager) ThawWith(ctx context.Context, instance string, opts ThawOption
 		opts.RunResumeHook = true
 	}
 	m.setFrozenSwap(inst.Lease, false)
+	if opts.ReadBackRoom > 0 {
+		m.startReadBack(inst, opts.ReadBackRoom)
+	}
 	if err := m.resumeAndProbe(operationCtx, "thaw", inst, opts.RunResumeHook); err != nil {
 		return err
 	}

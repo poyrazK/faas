@@ -1016,6 +1016,7 @@ func ClassifyDiskPressure(used, capacity int64) DiskPressure {
 // Manager tracks live instances and serialises nothing on the hot path beyond a
 // short-held map lock. Safe for concurrent Wake/Destroy.
 type Manager struct {
+	readingBack                     atomic.Bool // one parallel read-back at a time (thaw_readback.go)
 	executionTemplateCaptureActive  atomic.Int32
 	runDisks                        runDiskReservations
 	financialEgressRead             func(string) (uint64, error)
