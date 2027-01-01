@@ -272,9 +272,9 @@ const (
 )
 
 type catalogKey struct {
-	integration, grant, path, tenant, agent string
-	revision                                int64
-	version                                 int
+	integration, grant, path, tenant, agent, sandbox string
+	revision                                         int64
+	version                                          int
 }
 
 type catalog struct {
@@ -347,7 +347,7 @@ func (a *AgentConnections) catalog(ctx context.Context, run AgentRunIdentity, c 
 	if err != nil {
 		return catalog{err: err}
 	}
-	key := catalogKey{integration: target.integration.ID, path: c.Path, tenant: run.TenantID, agent: run.AgentID,
+	key := catalogKey{integration: target.integration.ID, path: c.Path, tenant: run.TenantID, agent: run.AgentID, sandbox: run.SandboxID,
 		version: run.AgentVersion, revision: target.integration.PolicyRevision}
 	if target.grant != nil {
 		key.grant = target.grant.ConnectionID

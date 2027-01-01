@@ -1779,6 +1779,17 @@ CREATE TABLE sandbox_private_services (
  PRIMARY KEY (sandbox_id, connector_id, service)
 );
 
+CREATE TABLE sandbox_mcp_grants (
+ sandbox_id uuid PRIMARY KEY,
+ servers jsonb NOT NULL,
+ calls_per_day integer NOT NULL DEFAULT 0,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ calls_day date NOT NULL DEFAULT CURRENT_DATE,
+ calls_count integer NOT NULL DEFAULT 0,
+ refused_calls bigint NOT NULL DEFAULT 0
+);
+
 CREATE TABLE sandbox_connector_dials (
  ticket_sha256 bytea PRIMARY KEY,
  connector_id uuid NOT NULL,

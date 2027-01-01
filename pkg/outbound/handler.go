@@ -87,7 +87,10 @@ type Handler struct {
 	MissionStopEnabled func(accountID string, plan api.Plan) bool
 	// Capabilities serves CapabilityMCPPath to agent runs (ADR-20261027090016);
 	// without it the path is not found.
-	Capabilities       http.Handler
+	Capabilities http.Handler
+	// SandboxMCP serves CapabilityMCPPath to sandbox sessions
+	// (ADR-20261231093237); without it a session reaches nothing here.
+	SandboxMCP         http.Handler
 	WorkflowAuthorizer WorkflowAuthorizer
 	workflowClient     *http.Client
 	CredentialResolver ManagedCredentialResolver
@@ -244,6 +247,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.SimulationHandler.ServeHTTP(w, r)
+		return
+	}
+	if _, ok := relaySandboxFromContext(r.Context()); ok {
+		h.serveSandbox(w, r)
 		return
 	}
 	if r.URL.Path == "/readyz" {
