@@ -367,6 +367,10 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 				// and aborts it at the approval timeout.
 				stats.SkippedAwaitingApproval++
 				continue
+			case api.CodeVisualCheckRequired:
+				// ADR-20261229210000: apid recorded why the release waits.
+				stats.SkippedAwaitingApproval++
+				continue
 			case api.CodeEventLossBudgetExceeded, api.CodeEventLossScanEmpty, api.CodeEventLossScanTruncated,
 				api.CodeEventLossMinimumSamples, api.CodeEventLossObservationStale:
 				stats.SkippedEventLoss++
