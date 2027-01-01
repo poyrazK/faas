@@ -112,6 +112,19 @@ release; `vmmd_sandbox_live_move`; `faas_sandbox_resumable_calls`;
 ## Evidence
 
 Unit tests move a session's bytes between two vmmds and keep a TCP tunnel open,
-byte for byte, through two rounds and a change of node. A move between two real
-nodes, its pause length and the leak check are still to be measured before the
-switches go on.
+byte for byte, through its rounds and a change of node.
+
+`TestMetalSandboxLiveMove` passed on 2027-01-01 with Firecracker 1.17.0 and the
+6.18.69 guest kernel, with no leaks: a cold-booted 1 GB session with a command
+stream open through two rounds, a pause, a copy to an empty node cache and a
+restore. The host was a small, busy, nested-virtualization VM with a slow disk,
+so the times are upper bounds:
+
+| Step | Guest stopped | Sent |
+| --- | --- | --- |
+| First round, whole memory | 7.6-9.8 s | 83-85 MB |
+| Second round, changes only | 0.4-0.7 s | 5-8 MB |
+| Pause, copy and resume | 1.3 s | |
+
+Both ends ran on one host. A move between two real hosts, over their network
+and through schedd and agentd, is still to be tested before the switches go on.
