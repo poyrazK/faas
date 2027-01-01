@@ -2556,6 +2556,7 @@ var cliCommands = []cliCommand{
 			{Name: "pre-auth-burst", Group: "Access and security", Short: "pre-auth burst per source", Value: "N"},
 			{Name: "release-policy", Group: "Releases", Short: "default rollout for production releases", Value: "safe|fast|immediate", ClosedSet: []string{"safe", "fast", "immediate"}},
 			{Name: "sandbox-callers", Group: "Access and security", Short: "environments whose deployments accept private calls from sandbox sessions, or none", Value: "ENV,ENV|none"},
+			{Name: "agent-callers", Group: "Access and security", Short: "environments whose deployments accept private calls from hosted agents that name the app, or none", Value: "ENV,ENV|none"},
 			{Name: "tenant-sandbox-callers", Group: "Access and security", Short: "environments whose deployments accept private calls from platform tenants' sandbox sessions, or none", Value: "ENV,ENV|none"},
 			{Name: "sandbox-targets", Group: "Access and security", Short: "environments whose code may connect to sandbox sessions that name the app with --private-caller, or none", Value: "ENV,ENV|none"},
 			{Name: "release-probe-paths", Group: "Releases", Short: "GET paths (at most 3) the default rollout probe checks instead of /; empty restores /", Value: "PATH,PATH"},

@@ -588,6 +588,9 @@ type CreateAppRequest struct {
 	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
 	// sessions of platform tenants (ADR-20261225075804 §2).
 	TenantSandboxCallerEnvironments *[]string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// AgentCallerEnvironments is SandboxCallerEnvironments for the account's
+	// hosted agent runs (ADR-20261230130000 §1).
+	AgentCallerEnvironments *[]string `json:"agent_caller_environments,omitempty"`
 	// SandboxTargetEnvironments are the environments whose code may connect
 	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
 	// Omitted or empty allows none.
@@ -1145,6 +1148,9 @@ type UpdateAppRequest struct {
 	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
 	// sessions of platform tenants (ADR-20261225075804 §2).
 	TenantSandboxCallerEnvironments *[]string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// AgentCallerEnvironments is SandboxCallerEnvironments for the account's
+	// hosted agent runs (ADR-20261230130000 §1).
+	AgentCallerEnvironments *[]string `json:"agent_caller_environments,omitempty"`
 	// SandboxTargetEnvironments are the environments whose code may connect
 	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
 	// Nil leaves them unchanged; [] allows none.
@@ -2376,6 +2382,9 @@ type AppResponse struct {
 	// TenantSandboxCallerEnvironments is SandboxCallerEnvironments for the
 	// sessions of platform tenants (ADR-20261225075804 §2).
 	TenantSandboxCallerEnvironments []string `json:"tenant_sandbox_caller_environments,omitempty"`
+	// AgentCallerEnvironments is SandboxCallerEnvironments for the account's
+	// hosted agent runs (ADR-20261230130000 §1).
+	AgentCallerEnvironments []string `json:"agent_caller_environments,omitempty"`
 	// SandboxTargetEnvironments are the environments whose code may connect
 	// to sandbox sessions that let this app in (ADR-20261225075804 §1).
 	// Absent allows none.

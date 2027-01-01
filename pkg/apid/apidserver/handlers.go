@@ -731,7 +731,7 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	if callersProblem != nil {
 		return state.App{}, callersProblem
 	}
-	setSandboxEnvironments, sandboxProblem := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments}.normalized("")
+	setSandboxEnvironments, sandboxProblem := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments, req.AgentCallerEnvironments}.normalized("")
 	if sandboxProblem != nil {
 		return state.App{}, sandboxProblem
 	}
@@ -1336,6 +1336,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 
 		TenantSandboxCallerEnvironments: sandboxCallersView(a.Manifest.TenantSandboxCallerEnvironments),
 		SandboxTargetEnvironments:       sandboxCallersView(a.Manifest.SandboxTargetEnvironments),
+		AgentCallerEnvironments:         sandboxCallersView(a.Manifest.AgentCallerEnvironments),
 
 		EgressAllowlist: ea,
 		EgressPorts:     append([]int{}, a.EgressPorts...),

@@ -215,6 +215,9 @@ class UpdateAppRequest:
     sandbox_caller_environments: list[str] | None | Unset = UNSET
     """Replace the environments whose deployments accept private calls from sandbox sessions that name this app.
     Omit or null to keep unchanged; [] accepts none."""
+    agent_caller_environments: list[str] | None | Unset = UNSET
+    """Replace the environments whose deployments accept private calls from the account's hosted agents that name
+    this app. Omit or null to keep unchanged; [] accepts none."""
     tenant_sandbox_caller_environments: list[str] | None | Unset = UNSET
     """Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that
     name this app. Omit or null to keep unchanged; [] accepts none."""
@@ -548,6 +551,15 @@ class UpdateAppRequest:
 
         else:
             sandbox_caller_environments = self.sandbox_caller_environments
+
+        agent_caller_environments: list[str] | None | Unset
+        if isinstance(self.agent_caller_environments, Unset):
+            agent_caller_environments = UNSET
+        elif isinstance(self.agent_caller_environments, list):
+            agent_caller_environments = self.agent_caller_environments
+
+        else:
+            agent_caller_environments = self.agent_caller_environments
 
         tenant_sandbox_caller_environments: list[str] | None | Unset
         if isinstance(self.tenant_sandbox_caller_environments, Unset):
@@ -1101,6 +1113,8 @@ class UpdateAppRequest:
             field_dict["allowed_service_callers"] = allowed_service_callers
         if sandbox_caller_environments is not UNSET:
             field_dict["sandbox_caller_environments"] = sandbox_caller_environments
+        if agent_caller_environments is not UNSET:
+            field_dict["agent_caller_environments"] = agent_caller_environments
         if tenant_sandbox_caller_environments is not UNSET:
             field_dict["tenant_sandbox_caller_environments"] = tenant_sandbox_caller_environments
         if sandbox_target_environments is not UNSET:
@@ -1383,6 +1397,23 @@ class UpdateAppRequest:
             return cast(list[str] | None | Unset, data)
 
         sandbox_caller_environments = _parse_sandbox_caller_environments(d.pop("sandbox_caller_environments", UNSET))
+
+        def _parse_agent_caller_environments(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                agent_caller_environments_type_0 = cast(list[str], data)
+
+                return agent_caller_environments_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        agent_caller_environments = _parse_agent_caller_environments(d.pop("agent_caller_environments", UNSET))
 
         def _parse_tenant_sandbox_caller_environments(data: object) -> list[str] | None | Unset:
             if data is None:
@@ -2596,6 +2627,7 @@ class UpdateAppRequest:
             visibility=visibility,
             allowed_service_callers=allowed_service_callers,
             sandbox_caller_environments=sandbox_caller_environments,
+            agent_caller_environments=agent_caller_environments,
             tenant_sandbox_caller_environments=tenant_sandbox_caller_environments,
             sandbox_target_environments=sandbox_target_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,

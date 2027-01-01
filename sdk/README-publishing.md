@@ -39,6 +39,7 @@ python3 scripts/sdk_mirror.py build --repo gregale-go --out /tmp/gregale-go
 | Data API | `@gregale/data` | `@gregale/data` | published (0.1.1); release job enabled (see [Data API SDK](#data-api-sdk)) |
 | Application Auth | `@gregale/auth` | `@gregale/auth` | source package in `sdk/auth`; not published |
 | Analytics for web pages | `@gregale/analytics-browser` | `@gregale/analytics-browser` | source package in `sdk/analytics-browser`; not published; release job off until `PUBLISH_ANALYTICS_BROWSER=true` |
+| Issues for web pages | `@gregale/issues-browser` | `@gregale/issues-browser` | source package in `sdk/issues-browser`; not published; release job off until `PUBLISH_ISSUES_BROWSER=true` |
 | Python | `gregale-sdk` | `gregale` (deprecated alias `faas_sdk`) | PyPI project unregistered; release job off until `PUBLISH_SDK_PYTHON=true` |
 
 ## What was broken
@@ -64,7 +65,7 @@ Every documented install path failed:
 
 Decided 2026-10-29: the client SDKs are licensed under the **Apache License
 2.0**, while the platform stays proprietary (the root `LICENSE` names the
-exception). `sdk/node`, `sdk/python`, `sdk/go`, `sdk/data` and `sdk/auth` each
+exception). `sdk/node`, `sdk/python`, `sdk/go`, `sdk/data`, `sdk/auth` and `sdk/issues-browser` each
 carry the license text in `LICENSE`; the npm packages declare `Apache-2.0` with
 `publishConfig.access: "public"`, and the Python project declares `Apache-2.0`.
 The Kotlin and Swift sources are not packaged and keep the root license.
@@ -172,6 +173,13 @@ builds, tests and checks the package, and publishes the version in
 published; then point it at the package. Publish only once production runs a
 release that accepts `sent_at` on `POST /v1/events`: an older API refuses the
 SDK's batches.
+
+## Browser errors SDK
+
+`release.yml` has a `publish-issues-browser` job for `@gregale/issues-browser`,
+off until the repository variable `PUBLISH_ISSUES_BROWSER` is `true`. It works
+like the Auth job below. The package also holds `dist/script.js`, the file
+behind the script tag.
 
 ## Application Auth SDK
 

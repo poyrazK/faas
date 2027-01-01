@@ -124,6 +124,10 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if note := deliveryNotes(claim.Deliveries); presetCommand && note != "" {
 		notes = append(notes, note)
 	}
+	private := privateAccess(claim)
+	if presetCommand && private != nil { // a resumed conversation may have a newer version's
+		notes = append(notes, agentharness.PrivateNote(private))
+	}
 	args := withPrompt(command, agentharness.PromptArgument(prompt, notes...))
 	if !presetCommand && triesNote != "" {
 		// Such a command may hold the prompt inside a longer argument, or more
@@ -140,7 +144,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 			{Path: "event.json", Content: event},
 		},
 		TimeoutSec: claim.TimeoutSec, MaxLogBytes: api.AgentRunLogMaxBytes, MaxResultBytes: api.AgentResultMaxBytes[idx],
-		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes,
+		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes, PrivateHosts: private.Hosts(),
 	}
 	if _, built := agentimage.Digest(claim.Harness.Image); built && isPreset && claim.Override.TestCommand == "" {
 		req.PresetBase = preset.Name // a test command starts no harness
@@ -155,6 +159,15 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		return Machine{}, agentrunproto.Request{}, err
 	}
 	return machine, req, nil
+}
+
+// privateAccess is what the run may reach privately. A platform tenant's run
+// has none: the account's internal apps are not for its customers.
+func privateAccess(claim agentstore.Claim) *api.AgentPrivateAccess {
+	if claim.TenantID != "" || claim.CapabilityPolicy == nil {
+		return nil
+	}
+	return claim.CapabilityPolicy.Private
 }
 
 // withPrompt is the command with the prompt in its placeholders.

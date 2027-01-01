@@ -39,6 +39,10 @@ export type UpdateAppRequest = {
    */
   sandbox_caller_environments?: any[] | null;
   /**
+   * Replace the environments whose deployments accept private calls from the account's hosted agents that name this app. Omit or null to keep unchanged; [] accepts none.
+   */
+  agent_caller_environments?: any[] | null;
+  /**
    * Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none.
    */
   tenant_sandbox_caller_environments?: any[] | null;
