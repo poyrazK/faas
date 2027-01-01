@@ -52,7 +52,7 @@ func TestSplitGoal(t *testing.T) {
 func TestRequestsAskForTheGoalLine(t *testing.T) {
 	for name, build := range map[string]func(Input) ([]byte, error){"anthropic": Request, "openai": OpenAIRequest} {
 		for _, schema := range []json.RawMessage{nil, json.RawMessage(`{"type":"object"}`)} {
-			in := Input{Goal: "Export", Model: "m", Schema: schema, MaxSteps: 5}
+			in := Input{Goal: "Export", Model: "m", Schema: schema}
 			body, err := build(in)
 			if err != nil || strings.Count(string(body), "GOAL: not reached - ") != 1 {
 				t.Errorf("%s, schema %s: %v %s", name, schema, err, body)
