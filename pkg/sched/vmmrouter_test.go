@@ -417,8 +417,8 @@ func TestVMMRouter_RefreshDropsCacheAndReloadsTargets(t *testing.T) {
 }
 
 // A node row also changes when the node reports CPU pressure, every 15 s. The
-// dialed client must survive that: closing it ends the agent runs and sandbox
-// sessions streaming on it.
+// dialed client must survive that: closing it ends the agent runs streaming
+// on it.
 func TestVMMRouter_RefreshOfUnchangedTargetKeepsClient(t *testing.T) {
 	targets := map[string]*fakeRouterVMM{}
 	var dials atomic.Int32

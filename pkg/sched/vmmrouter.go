@@ -441,9 +441,8 @@ func (r *VMMRouter) Client(nodeID string) VMM {
 //
 // Most of those payloads change neither: a node under CPU pressure writes
 // cpu_pressure_until every 15 s. Its client stays. Dropping it closed the
-// connection routerCloseGrace later and ended every agent run and sandbox
-// session still streaming on it, so none outlived about five minutes on a
-// busy node. gRPC reconnects a broken connection by itself.
+// connection routerCloseGrace later and cut every stream still open on it,
+// so no agent run outlived about five minutes on a busy node. gRPC reconnects a broken connection by itself.
 //
 // targetURL is the canonical compute_nodes.target_url at notify
 // time. Pass an empty string when the row is no longer in the
