@@ -98493,7 +98493,7 @@ paths:
       tags: [flags]
       operationId: putFunnelReleaseMonitor
       summary: Configure the production funnel release monitor.
-      description: Configure one saved funnel and one notification channel. New release activations are checked after one full entry day and conversion window.
+      description: Configure one saved funnel and one notification channel. New releases or deploys are checked after one full entry day and conversion window.
       parameters:
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
         - { $ref: '#/components/parameters/FlagsEnvironment' }
@@ -100161,7 +100161,7 @@ paths:
       tags: [flags]
       operationId: orgPutFunnelReleaseMonitor
       summary: "Configure the production funnel release monitor in a company project."
-      description: "Configure one saved funnel and one notification channel. New release activations are checked after one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company project)."
+      description: "Configure one saved funnel and one notification channel. New releases or deploys are checked after one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company project)."
       parameters:
         - $ref: '#/components/parameters/OrgProjectOrganization'
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
