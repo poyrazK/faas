@@ -110,8 +110,10 @@ func newMoveNode(t *testing.T, mem []byte, source func() string) *moveNode {
 	dial := func(context.Context, string, string) (*grpc.ClientConn, error) {
 		return grpc.NewClient("unix://"+source(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}
+	moves := fcvm.NewSandboxMoves(n.root, nil)
+	moves.SetFree(func(string) (int64, error) { return 1 << 40, nil }) // not the test machine's disk
 	s := vmmdgrpc.New(n.vmm, wire.NewOpsMetrics("vmmd_sandbox_move_test"), "1.0.0", nil).WithAgentRuns(true).
-		WithSandboxMoves(fcvm.NewSandboxMoves(n.root, nil), dial)
+		WithSandboxMoves(moves, dial)
 	n.remote = sandboxRunClientFor(t, s)
 	srv := grpc.NewServer()
 	s.Register(srv)

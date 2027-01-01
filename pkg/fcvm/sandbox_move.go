@@ -132,6 +132,9 @@ func (s *SandboxMoves) Drop(accountID, sandboxID, memKey string) error {
 	return nil
 }
 
+// SetFree replaces how the moves' free disk is read, for tests.
+func (s *SandboxMoves) SetFree(free func(dir string) (int64, error)) { s.free = free }
+
 // Room checks that want more bytes leave floor free on the moves' disk.
 func (s *SandboxMoves) Room(want, floor int64) error {
 	free, err := s.free(s.Root)
