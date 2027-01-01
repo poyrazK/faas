@@ -59,10 +59,14 @@
 # No builderd, imaged or vmmd warnings; the zstd-built app served. Before
 # rolling imaged back past ADR step 1 on a node, turn this off there.
 #
+# builderd_compiler_cache (ADR-20270102110000): an app's next build starts from
+# its last compiler output. Off until a canary has compared builds.
+#
 # false renders 0, so turning one off takes effect at the next daemon start.
 schedd_async_wake_finalize: true
 imaged_app_layer_reuse: true
 builderd_shared_platform_blobs: true
 builderd_buildkit_seed: true
 builderd_defer_cache_export: true
+builderd_compiler_cache: false
 builderd_layer_zstd: true

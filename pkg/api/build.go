@@ -190,6 +190,10 @@ type BuildManifest struct {
 	// to imaged, builderd boots a CacheExportOnly VM on the same drive. An
 	// older guest ignores the field and exports the cache inline.
 	DeferCacheExport bool `json:"defer_cache_export,omitempty"`
+	// CompilerCache keeps what the app's compiler caches hold between its
+	// builds, in an archive beside the dependency cache (builderd's
+	// FAAS_BUILD_COMPILER_CACHE, ADR-20270102110000). An older guest ignores it.
+	CompilerCache bool `json:"compiler_cache,omitempty"`
 	// CacheExportOnly re-runs a deferred build on its retained drive to export
 	// only the dependency cache. It skips the source unpack and the image
 	// output, and it reuses the deferred run's plan and BuildKit state.
@@ -354,3 +358,7 @@ func ValidBuildDependencyDigest(value string) bool {
 	}
 	return true
 }
+
+// BuildCompilerCachePrefix starts the name of the compiler output archive in
+// an app's dependency cache (ADR-20270102110000).
+const BuildCompilerCachePrefix = "gregale-compiler-"

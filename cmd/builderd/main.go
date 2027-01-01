@@ -294,6 +294,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err != nil {
 		return fmt.Errorf("builderd: %w", err)
 	}
+	// ADR-20270102110000: keep compiler output between an app's builds, off
+	// by default.
+	compilerCache, err := builderdpkg.ParseCompilerCache(os.Getenv(builderdpkg.CompilerCacheEnv))
+	if err != nil {
+		return fmt.Errorf("builderd: %w", err)
+	}
 	if c, ok := driver.(*builderdpkg.VMMDriver); ok {
 		defer func() { _ = c.Close() }()
 	}
@@ -360,6 +366,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		LayerCompression:    layerCompression,
 		BuildKitSnapshotter: buildkitSnapshotter,
 		DeferCacheExport:    deferCacheExport,
+		CompilerCache:       compilerCache,
 		BuildKitSeed:        buildkitSeed,
 		// ADR-038: BuilderNodeID is stamped onto every
 		// build_provenance row builderd writes. Defaulted to

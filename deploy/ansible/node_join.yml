@@ -1563,6 +1563,7 @@
           [Service]
           Environment=FAAS_BUILD_SHARED_PLATFORM_BLOBS={{ '1' if (builderd_shared_platform_blobs | default(false) | bool) else '0' }}
           Environment=FAAS_BUILD_BUILDKIT_SEED={{ '1' if (builderd_buildkit_seed | default(false) | bool) else '0' }}
+          Environment=FAAS_BUILD_COMPILER_CACHE={{ '1' if (builderd_compiler_cache | default(false) | bool) else '0' }}
           Environment=FAAS_BUILD_DEFER_CACHE_EXPORT={{ '1' if (builderd_defer_cache_export | default(false) | bool) else '0' }}
           Environment=FAAS_BUILD_LAYER_ZSTD={{ '1' if (builderd_layer_zstd | default(false) | bool) else '0' }}
 

@@ -167,6 +167,9 @@ type Config struct {
 	// from KernelOverlayEnv. It changes how layers are produced, not what they
 	// hold, so it stays out of the cache key.
 	BuildKitSnapshotter string `toml:"-"`
+	// CompilerCache, from CompilerCacheEnv, keeps an app's compiler output
+	// between its builds (ADR-20270102110000).
+	CompilerCache bool `toml:"-"`
 	// DeferCacheExport, from DeferCacheExportEnv, exports a build's
 	// dependency cache after the image handoff (ADR-20261029171525).
 	DeferCacheExport bool `toml:"-"`
@@ -1366,6 +1369,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		LayerCompression:       b.cfg.LayerCompression,
 		BuildKitSnapshotter:    b.cfg.BuildKitSnapshotter,
 		DeferCacheExport:       b.cfg.DeferCacheExport,
+		CompilerCache:          b.cfg.CompilerCache,
 		LogPath:                dep.LogPath,
 		RAMMB:                  api.BuildVMRAMMB,
 		TimeoutSec:             b.cfg.BuildTimeoutSeconds,

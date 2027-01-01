@@ -156,6 +156,9 @@ type VMRequest struct {
 	LayerCompression string
 	// BuildKitSnapshotter is the build manifest's BuildKitSnapshotter.
 	BuildKitSnapshotter string
+	// CompilerCache asks the guest to keep the app's compiler output beside
+	// its dependency cache (ADR-20270102110000).
+	CompilerCache bool
 	// DeferCacheExport asks the guest to export the dependency cache after the
 	// image handoff, from a second VM (DeferredCacheVM).
 	DeferCacheExport bool

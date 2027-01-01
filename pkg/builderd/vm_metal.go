@@ -270,6 +270,7 @@ func buildManifestForRequest(req VMRequest, timeoutSec int) (api.BuildManifest, 
 		LayerCompression:      req.LayerCompression,
 		BuildKitSnapshotter:   req.BuildKitSnapshotter,
 		DeferCacheExport:      req.DeferCacheExport && req.DependencyCacheKey != "" && !req.KeepWarm,
+		CompilerCache:         req.CompilerCache && req.DependencyCacheKey != "",
 		KeepWarm:              req.KeepWarm,
 		TimeoutSec:            timeoutSec,
 		LogTailBytes:          64 * 1024,
@@ -388,7 +389,10 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 			func(src, dst string, maxBytes int64) error {
 				d.dependencyCacheMu.Lock()
 				defer d.dependencyCacheMu.Unlock()
-				return stageDependencyCacheForDrive(src, dst, maxBytes, os.Link)
+				if err := stageDependencyCacheForDrive(src, dst, maxBytes, os.Link); err != nil || src == cachePath {
+					return err
+				}
+				return dropCompilerCache(dst)
 			}, req.ServiceContextArchives)
 	}
 	if driveErr != nil {

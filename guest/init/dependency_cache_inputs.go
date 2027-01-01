@@ -130,7 +130,7 @@ func runDependencyCacheInputs(identity string, args []string, stdout io.Writer) 
 		_, _ = fmt.Fprintln(stdout, "export")
 		return 0
 	}
-	if previous, err := os.ReadFile(filepath.Join(importedDir, dependencyInputsFile)); err == nil && strings.TrimSpace(string(previous)) == digest {
+	if previous, err := os.ReadFile(filepath.Join(importedDir, dependencyInputsFile)); err == nil && strings.TrimSpace(string(previous)) == digest && !compilerCacheMissing(planPath, importedDir) {
 		if err := os.WriteFile(filepath.Join(outDir, dependencyCacheUnchangedMarker), []byte(digest+"\n"), 0o600); err == nil {
 			fmt.Fprintln(os.Stderr, "guest-init: dependency inputs unchanged; keeping the imported dependency cache")
 			_, _ = fmt.Fprintln(stdout, "keep")

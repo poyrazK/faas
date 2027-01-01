@@ -100,6 +100,9 @@ func main() {
 	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
 		os.Exit(runNodeTrace(os.Args[1:]))
 	}
+	if os.Getenv(dependencyInputsHelperEnv) == compilerCacheHelperValue && os.Getpid() != 1 {
+		os.Exit(runCompilerCache(os.Args[1:]))
+	}
 	if os.Getenv(dependencyInputsHelperEnv) == miseRuntimeHelperValue && os.Getpid() != 1 {
 		os.Exit(runMiseRuntime(os.Args[1:]))
 	}
@@ -1674,6 +1677,15 @@ func runBuildOnce(m api.BuildManifest) error {
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) && platformPullFailure(buf.Bytes(), m.RuntimeBaseRef) {
 		err = builderNetworkError{fmt.Errorf("pull platform image: %w", err)}
 	}
+	if err == nil && compilerCacheBuild(m) && !deferCacheExport(m) {
+		saveCompilerCache(m, func(args []string) ([]byte, error) {
+			saveCtx, saveCancel := context.WithTimeout(ctx, api.BuildCompilerCacheSaveTimeout)
+			defer saveCancel()
+			save := exec.CommandContext(saveCtx, buildctlPath, args...)
+			save.Env = cmd.Env
+			return save.CombinedOutput()
+		})
+	}
 	// A deferred stop runs after writeAndPoweroff, which never returns on a
 	// successful halt. Quiesce the daemon before reading its log and syncing
 	// the writable drive so export cannot observe partially written metadata.
@@ -2254,6 +2266,11 @@ func buildArgv(m api.BuildManifest) []string {
 	}, " ")
 	goCommand, goCommandEnv := railpackGoCommand(m)
 	prepare += goCommand
+	if compilerCacheBuild(m) {
+		// First, while the plan is Railpack's own. Never fails the build.
+		prepare += " && { " + dependencyInputsHelperEnv + "=" + compilerCacheHelperValue + " /proc/1/exe " +
+			shellQuote(planPath) + " /build/cache || true; }"
+	}
 	if nextStandaloneBuild(m) {
 		// Never fails the build; see runNextStandalone.
 		prepare += " && { " + dependencyInputsHelperEnv + "=" + nextStandaloneHelperValue + " /proc/1/exe " +
