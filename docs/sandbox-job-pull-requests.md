@@ -257,15 +257,20 @@ belongs to an app that has a live deployment.
    }
    ```
 
-   The second one starts with the files of that directory, and nothing else:
+   The second one starts in a directory with the files of `dist`, and nothing else. So the
+   build must also put the test there, with everything it needs, such as its
+   dependencies. This one runs `dist/smoke.test.js`:
 
    ```json
    {
      "version": 1,
      "workflow": {"app_id": "APP_ID", "artifact": "dist"},
-     "command": ["node", "--test"]
+     "command": ["node", "--test", "smoke.test.js"]
    }
    ```
+
+   Name the test file. `node --test` alone passes when it finds no tests, and then the
+   Check is green although nothing was tested.
 
 3. Write the workflow as `ci.json`:
 
