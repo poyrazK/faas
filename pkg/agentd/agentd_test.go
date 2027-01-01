@@ -316,6 +316,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	if _, err := pool.Exec(ctx, `ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_check`); err != nil {
 		t.Fatal(err)
 	}
+	// The fixture has no event bus: its triggers publish nothing.
+	if _, err := pool.Exec(ctx, `CREATE OR REPLACE FUNCTION publish_sandbox_event(p_account uuid, p_type text, p_data jsonb) RETURNS void
+		LANGUAGE sql AS $$ SELECT $$`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id) VALUES ($1)`, account); err != nil {
 		t.Fatal(err)
 	}

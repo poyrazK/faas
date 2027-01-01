@@ -34,7 +34,7 @@ func TestPgSandboxRefusals(t *testing.T) {
 	session := func(accountID, sessionState string, updated time.Time) uuid.UUID {
 		t.Helper()
 		id := uuid.New()
-		if _, err := pool.Exec(ctx, `INSERT INTO sandbox_sessions (id, account_id, kind, preset, ram_mb, network_mode, state, idle_timeout_s, expires_at, updated_at)
+		if _, err := pool.Exec(ctx, `INSERT INTO sandbox_sessions (id, account_id, kind, preset, ram_mb, network_mode, state, idle_timeout_sec, expires_at, updated_at)
 			VALUES ($1, $2, 'ephemeral', 'codex', 1024, 'web', $3, 600, now() + interval '1 hour', $4)`, id, accountID, sessionState, updated); err != nil {
 			t.Fatal(err)
 		}

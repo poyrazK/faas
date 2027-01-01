@@ -345,6 +345,11 @@ func open(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply %s: %v", name, err)
 		}
 	}
+	// The fixture has no event bus: its triggers publish nothing.
+	if _, err := pool.Exec(ctx, `CREATE OR REPLACE FUNCTION publish_sandbox_event(p_account uuid, p_type text, p_data jsonb) RETURNS void
+		LANGUAGE sql AS $$ SELECT $$`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts VALUES ($1), ($2)`, account, other); err != nil {
 		t.Fatal(err)
 	}
