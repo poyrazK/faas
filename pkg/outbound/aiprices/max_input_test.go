@@ -28,7 +28,7 @@ func TestMaxInputTokens(t *testing.T) {
 			}
 		}
 	}
-	for _, model := range []string{"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
+	for _, model := range []string{"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6"} {
 		if _, ok := c.Lookup(api.OutboundAIProviderAnthropic, model); !ok {
 			t.Errorf("%s has no price", model)
 		}

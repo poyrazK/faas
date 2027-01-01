@@ -75,6 +75,10 @@ const (
 	// model call and runs go back to one (ADR-20261224211500). Off until every
 	// agentd, schedd, vmmd and agent guest runs a release that takes them.
 	AgentRunCheckpoints = "agent_run_checkpoints"
+	// AgentEnvironments lets a harness preset run in the agent's own image
+	// (ADR-20261231150500). Off until every agentd, schedd, vmmd and agent
+	// guest runs a release that supports it.
+	AgentEnvironments = "agent_environments"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
@@ -431,6 +435,15 @@ var catalog = []Spec{
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224211500",
 		Parent:    AgentRunWorkspaces,
+	},
+	{
+		Key:   AgentEnvironments,
+		Label: "Agent environments",
+		Description: "Let an agent use a harness preset in an image built from its own Dockerfile. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with agent environments: otherwise these runs fail.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261231150500",
+		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
 		Key:   AgentConversationTurns,

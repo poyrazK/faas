@@ -187,11 +187,14 @@ func TestAgentBuild(t *testing.T) {
 		return "agents:\n  - name: triage\n    harness: " + harness + "\n    prompt: agents/triage.md\n"
 	}
 	for name, tc := range map[string]struct{ yaml, want string }{
-		"build":              {agent("{ build: ./agents/triage, run: [node, agent.mjs] }"), ""},
-		"build and preset":   {agent("{ build: agents/triage, preset: codex, run: [node] }"), "not both"},
-		"build without run":  {agent("{ build: agents/triage }"), "harness.run is required"},
-		"outside the source": {agent("{ build: ../triage, run: [node] }"), "inside the project"},
-		"neither":            {agent("{ run: [node] }"), "harness.preset or harness.build"},
+		"build": {agent("{ build: ./agents/triage, run: [node, agent.mjs] }"), ""},
+		// ADR-20261231150500 §2: the preset runs in the image.
+		"build and preset":         {agent("{ build: agents/triage, preset: codex }"), ""},
+		"outside, with a preset":   {agent("{ build: ../triage, preset: codex }"), "inside the project"},
+		"build and unknown preset": {agent("{ build: agents/triage, preset: aider }"), "is not one of"},
+		"build without run":        {agent("{ build: agents/triage }"), "harness.run is required"},
+		"outside the source":       {agent("{ build: ../triage, run: [node] }"), "inside the project"},
+		"neither":                  {agent("{ run: [node] }"), "harness.preset or harness.build"},
 	} {
 		m, err := gregalemanifest.ParseBytes([]byte(tc.yaml))
 		if err == nil {
