@@ -545,7 +545,7 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 			deferErr := e.deferFinancialJobClaim(ctx, runID, taskIndex, instanceID, nodeID, tok)
 			return JobWakeResult{}, errors.Join(reason, deferErr)
 		}
-		e.rollbackJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, effectiveJobRetryMax(job, run), "job_vmm_cold_boot_failed", "job VM failed to boot before execution; verify the image artifact exists and is readable")
+		e.rollbackJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, jobBootRetryMax(err, volumes, effectiveJobRetryMax(job, run)), "job_vmm_cold_boot_failed", "job VM failed to boot before execution; verify the image artifact exists and is readable")
 		return JobWakeResult{}, fmt.Errorf("sched: WakeJob vmmd cold boot: %w", err)
 	}
 	if out.InstanceID != instanceID {

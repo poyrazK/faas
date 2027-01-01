@@ -14,7 +14,7 @@ import (
 // ErrSandboxVolumeDiskFull refuses a session whose volumes the node has no
 // disk to promise (ADR-20261230101742); vmmd answers it as a capacity refusal,
 // so the session waits and is tried again.
-var ErrSandboxVolumeDiskFull = errors.New("fcvm: the node has no disk left for the session's volumes")
+var ErrSandboxVolumeDiskFull = errors.New("fcvm: the node has no disk left for the volumes")
 
 // SandboxVolumeClaim is one volume a session is about to use at SizeGB.
 type SandboxVolumeClaim struct {
@@ -25,12 +25,16 @@ type SandboxVolumeClaim struct {
 	SizeGB int
 }
 
-// volumeBudget counts the disk promised to live sessions' volumes. A volume's
-// file is sparse, so neither its blocks nor the filesystem's free space show
-// what its session may still write.
+// volumeBudget counts the disk promised to live sessions' volumes and to the
+// copies jobs write. A volume's file is sparse, so neither its blocks nor the
+// filesystem's free space show what its user may still write.
 type volumeBudget struct {
-	// claiming holds one claim's check and its count together.
+	// claiming holds one claim's check and its count together. It is taken
+	// before the read cache's own lock.
 	claiming sync.Mutex
+	// reads are the copies apps and jobs read, which take part of the budget
+	// (ShareBudget); nil where the node keeps none.
+	reads *VolumeReadCache
 
 	mu    sync.Mutex
 	held  map[string]*heldVolume
@@ -79,6 +83,13 @@ func (v *SandboxVolumes) KeepFreeDisk(floor func() int64) {
 	v.budget.free, v.budget.floor = freeDiskBytes, floor
 }
 
+// ShareBudget makes the copies apps and jobs read, and the ones jobs write,
+// part of this node's volume budget and free-disk floor (ADR-20270101200000).
+// Call it before any of them is used.
+func (v *SandboxVolumes) ShareBudget(reads *VolumeReadCache, jobs *SandboxVolumes) {
+	v.budget.reads, reads.shared, jobs.budget = reads, v, v.budget
+}
+
 // Claim promises a session its volumes at full size, all or none, before any
 // of them is restored or created. A volume another live session has claimed
 // (a version two sessions read) counts once. release gives them back once no
@@ -94,10 +105,8 @@ func (v *SandboxVolumes) Claim(claims []SandboxVolumeClaim) (release func(), err
 	b := &v.budget
 	b.claiming.Lock()
 	defer b.claiming.Unlock()
-	if err := v.roomFor(want); err != nil {
-		b.mu.Lock()
-		b.refused++
-		b.mu.Unlock()
+	if err := v.roomFor(want, true); err != nil {
+		b.refuse()
 		return nil, err
 	}
 	return b.hold(want), nil
@@ -110,7 +119,13 @@ func (v *SandboxVolumes) Fits(claims []SandboxVolumeClaim) error {
 	if err != nil || len(want) == 0 {
 		return err
 	}
-	return v.roomFor(want)
+	return v.roomFor(want, false)
+}
+
+func (b *volumeBudget) refuse() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.refused++
 }
 
 // claimedPaths is the volume files claims name, and their sizes in bytes.
@@ -176,9 +191,10 @@ func (b *volumeBudget) holds(path string) bool {
 	return b.held[path] != nil
 }
 
-// roomFor checks want against the node's budget and its free disk.
-func (v *SandboxVolumes) roomFor(want map[string]int64) error {
-	b := &v.budget
+// roomFor checks want against the node's budget and its free disk. Copies
+// apps read that no VM has open count as room, and with evict they go.
+func (v *SandboxVolumes) roomFor(want map[string]int64, evict bool) error {
+	b := v.budget
 	var added, unwritten int64
 	b.mu.Lock()
 	for path, size := range want {
@@ -196,27 +212,49 @@ func (v *SandboxVolumes) roomFor(want map[string]int64) error {
 		unwritten += grows
 	}
 	b.mu.Unlock()
-	if limit, held := b.limitBytes(), v.ClaimedBytes(); limit > 0 && added > 0 && held+added > limit {
-		return fmt.Errorf("%w: %d bytes promised, %d more asked for, budget %d", ErrSandboxVolumeDiskFull, held, added, limit)
-	}
-	if b.floor == nil || unwritten == 0 {
-		return nil
-	}
-	floor := b.floor()
-	if floor <= 0 {
-		return nil
-	}
-	free, err := b.free(v.Root)
+	reads, err := b.reads.usage(b.readsKept())
 	if err != nil {
-		return fmt.Errorf("fcvm: free space for sandbox volumes: %w", err)
+		return err
 	}
-	if free-unwritten < floor {
-		return fmt.Errorf("%w: %d bytes free, %d may be written, floor %d", ErrSandboxVolumeDiskFull, free, unwritten, floor)
+	// drop is what the read copies have to give up.
+	var drop int64
+	if limit, held := b.limitBytes(), v.ClaimedBytes(); limit > 0 && added > 0 {
+		if held+added+reads.kept > limit {
+			return fmt.Errorf("%w: %d bytes promised, %d of copies apps read, %d more asked for, budget %d", ErrSandboxVolumeDiskFull, held, reads.kept, added, limit)
+		}
+		drop = held + added + reads.total - limit
 	}
-	return nil
+	if b.floor != nil && unwritten > 0 {
+		if floor := b.floor(); floor > 0 {
+			free, err := b.free(v.Root)
+			if err != nil {
+				return fmt.Errorf("fcvm: free space for sandbox volumes: %w", err)
+			}
+			if free+reads.total-reads.kept-unwritten < floor {
+				return fmt.Errorf("%w: %d bytes free, %d may be written, floor %d", ErrSandboxVolumeDiskFull, free, unwritten, floor)
+			}
+			drop = max(drop, floor+unwritten-free)
+		}
+	}
+	if !evict || drop <= 0 {
+		return nil
+	}
+	return b.reads.drop(drop)
 }
 
-// ClaimedBytes is the disk promised to live sessions' volumes, and
+// readsKept is how much of the copies apps read no claim drops, so an app
+// that scaled to zero still wakes on a busy node. The largest session always
+// fits beside it.
+func (b *volumeBudget) readsKept() int64 {
+	kept := int64(api.VolumeReadCacheKeptGB) << 30
+	if limit := b.limitBytes(); limit > 0 {
+		kept = min(kept, limit-int64(api.LargestSandboxVolumeSessionGB())<<30)
+	}
+	return kept
+}
+
+// ClaimedBytes is the disk promised to live sessions' volumes and the copies
+// jobs write, and
 // BudgetBytes the most this node promises (0: no budget).
 func (v *SandboxVolumes) ClaimedBytes() int64 {
 	v.budget.mu.Lock()
@@ -231,16 +269,20 @@ func (v *SandboxVolumes) ClaimedBytes() int64 {
 // BudgetBytes is sandbox_volume_node_budget_gb in bytes.
 func (v *SandboxVolumes) BudgetBytes() int64 { return v.budget.limitBytes() }
 
-// RefusedClaims counts the sessions refused for volume disk since start.
+// RefusedClaims counts what was refused for volume disk since start.
 func (v *SandboxVolumes) RefusedClaims() int64 {
 	v.budget.mu.Lock()
 	defer v.budget.mu.Unlock()
 	return v.budget.refused
 }
 
-// UnwrittenBytes is what live sessions may still write to their volumes
-// beyond the blocks the files take now.
+// UnwrittenBytes is what may still be written to the claimed volumes and the
+// copies being downloaded, beyond the blocks the files take now.
 func (v *SandboxVolumes) UnwrittenBytes() int64 {
+	return v.unwrittenClaims() + v.budget.reads.pending()
+}
+
+func (v *SandboxVolumes) unwrittenClaims() int64 {
 	v.budget.mu.Lock()
 	defer v.budget.mu.Unlock()
 	var sum int64

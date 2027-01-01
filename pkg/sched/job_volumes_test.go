@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -27,11 +28,14 @@ type jobVolumesFake struct {
 	prepareErr error
 	publishErr []error // one per try, then nil
 	held       bool    // whether the attempt still has the task
+	full       bool    // no volume disk for what the run writes
+	bootErr    error
 
 	mu         sync.Mutex
 	events     []string
 	boot       sched.JobVmmSpec
 	prepared   []agentstore.DeploymentVolume
+	roomGB     int
 	published  sched.JobVolumePublishSpec
 	output     json.RawMessage
 	publishing []agentstore.PublishingJobAttempt
@@ -80,6 +84,11 @@ func (f *jobVolumesFake) PrepareAppVolumes(_ context.Context, _, _ string, vols 
 	return f.prepareErr
 }
 
+func (f *jobVolumesFake) SandboxVolumeRoom(_ context.Context, _ string, req *vmmdpb.SandboxVolumeRoomRequest) (*vmmdpb.SandboxVolumeRoomResponse, error) {
+	f.roomGB = int(req.GetVolumeGb())
+	return &vmmdpb.SandboxVolumeRoomResponse{Fits: !f.full}, nil
+}
+
 func (f *jobVolumesFake) Destroy(ctx context.Context, node, instance string) error {
 	f.event("stop")
 	return f.FakeVMM.Destroy(ctx, node, instance)
@@ -87,6 +96,9 @@ func (f *jobVolumesFake) Destroy(ctx context.Context, node, instance string) err
 
 func (f *jobVolumesFake) JobColdBoot(_ context.Context, spec sched.JobVmmSpec) (sched.JobVmmResult, error) {
 	f.boot = spec
+	if f.bootErr != nil {
+		return sched.JobVmmResult{}, f.bootErr
+	}
 	return sched.JobVmmResult{InstanceID: spec.InstanceID, NodeID: spec.NodeID, Netns: "fc-job-vol", HostIP: "10.100.0.29", GuestUID: 20029}, nil
 }
 
@@ -133,6 +145,10 @@ func TestWakeJobAttachesItsVolumes(t *testing.T) {
 	if len(f.prepared) != 2 || f.prepared[1].VersionID != "newest" {
 		t.Fatalf("prepared %+v", f.prepared)
 	}
+	// The node has room for the written copy and the base it is made from.
+	if f.roomGB != 16 {
+		t.Fatalf("asked for %d GB, want 16", f.roomGB)
+	}
 }
 
 // A task whose volumes are not ready takes no instance and stays queued.
@@ -140,13 +156,14 @@ func TestJobWaitsForItsVolumes(t *testing.T) {
 	for _, tc := range []struct {
 		name                string
 		takeErr, prepareErr error
-		gone                bool
+		gone, full          bool
 		want                error
 		status, reason      string
 	}{
 		{name: "writer elsewhere", takeErr: agentstore.ErrNamedVolumeInUse, want: sched.ErrJobVolumeBusy, status: "queued"},
 		{name: "being copied", prepareErr: context.DeadlineExceeded, want: sched.ErrJobVolumesPreparing, status: "queued"},
 		{name: "no room", prepareErr: sched.ErrAppVolumesNoRoom, want: sched.ErrJobVolumesNotPlaced, status: "queued"},
+		{name: "no room to write", full: true, want: sched.ErrJobVolumesNotPlaced, status: "queued"},
 		{name: "old vmmd", prepareErr: sched.ErrAppVolumesUnsupported, want: sched.ErrJobVolumesNotPlaced, status: "queued"},
 		{name: "version deleted", gone: true, status: "failed", reason: "version this run reads was deleted"},
 		{name: "written volume deleted", takeErr: agentstore.ErrNamedVolumeNotFound, status: "failed", reason: "volume this run writes was deleted"},
@@ -155,7 +172,7 @@ func TestJobWaitsForItsVolumes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := state.NewMemStore()
 			acct, _, run := sched.SeedJobRun(t, store, json.RawMessage(`{}`), json.RawMessage(`{}`))
-			f := &jobVolumesFake{FakeVMM: &sched.FakeVMM{}, vols: slices.Clone(jobReadsAndWrites), takeErr: tc.takeErr, prepareErr: tc.prepareErr}
+			f := &jobVolumesFake{FakeVMM: &sched.FakeVMM{}, vols: slices.Clone(jobReadsAndWrites), takeErr: tc.takeErr, prepareErr: tc.prepareErr, full: tc.full}
 			f.vols[0].Stored = !tc.gone
 			e := jobVolumesEngine(t, store, f)
 			if _, err := e.WakeJob(t.Context(), acct.ID, run.ID, 0); err == nil || tc.want != nil && !errors.Is(err, tc.want) {
@@ -173,6 +190,37 @@ func TestJobWaitsForItsVolumes(t *testing.T) {
 			}
 			if tc.status == "queued" && (task.NextAttemptAt == nil || !task.NextAttemptAt.After(time.Now())) {
 				t.Fatalf("the task is tried again at %v", task.NextAttemptAt)
+			}
+		})
+	}
+}
+
+// A node that filled up after it was asked is no failure of the job, which is
+// tried again even without retries of its own.
+func TestJobIsTriedAgainWhenItsNodeFilledUp(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		bootErr error
+		status  string
+	}{
+		{"node full", api.NewProblem(503, api.CodeCapacity, "Node volume disk full", "full"), "queued"},
+		{"boot failed", errors.New("no kernel"), "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := state.NewMemStore()
+			acct, job, _ := sched.SeedJobRun(t, store, json.RawMessage(`{}`), json.RawMessage(`{}`))
+			zero := 0
+			run, _, err := store.JobRunCreate(t.Context(), job.ID, acct.ID, "manual", nil, &zero, nil, nil, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := &jobVolumesFake{FakeVMM: &sched.FakeVMM{}, vols: jobReadsAndWrites, bootErr: tc.bootErr}
+			if _, err := jobVolumesEngine(t, store, f).WakeJob(t.Context(), acct.ID, run.ID, 0); err == nil {
+				t.Fatal("the refused boot succeeded")
+			}
+			task, err := store.JobTaskGet(t.Context(), run.ID, 0)
+			if err != nil || task.Status != tc.status {
+				t.Fatalf("task %+v, %v; want %s", task, err, tc.status)
 			}
 		})
 	}

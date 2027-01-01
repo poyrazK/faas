@@ -2772,9 +2772,9 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(503, api.CodeCapacity,
 			"Node disk low", "this node's sandbox disk is below its free-space floor (sandbox_node_min_free_disk_gb)")
 	}
-	if errors.Is(err, fcvm.ErrSandboxVolumeDiskFull) {
+	if errors.Is(err, fcvm.ErrSandboxVolumeDiskFull) || errors.Is(err, fcvm.ErrVolumeReadCacheFull) {
 		return api.NewProblem(503, api.CodeCapacity,
-			"Node volume disk full", "this node has no disk left to promise the session's volumes (sandbox_volume_node_budget_gb)")
+			"Node volume disk full", "this node has no disk left for the volumes (sandbox_volume_node_budget_gb)")
 	}
 	if errors.Is(err, fcvm.ErrInstanceBusy) {
 		return api.NewProblem(409, api.CodeInstanceBusy,

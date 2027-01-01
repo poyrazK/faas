@@ -224,7 +224,9 @@ func (e *Engine) placeJob(ctx context.Context, req Request, runID, accountID str
 		}
 		// An empty list asks whether the node attaches volumes at all.
 		waitCtx, cancel := context.WithTimeout(ctx, jobVolumeReadyWait)
-		err = preparer.PrepareAppVolumes(waitCtx, e.nodeForRoute(placement.NodeID), accountID, versions)
+		if err = e.jobVolumeRoom(waitCtx, e.nodeForRoute(placement.NodeID), accountID, runID, vols); err == nil {
+			err = preparer.PrepareAppVolumes(waitCtx, e.nodeForRoute(placement.NodeID), accountID, versions)
+		}
 		cancel()
 		switch {
 		case err == nil:
@@ -241,6 +243,45 @@ func (e *Engine) placeJob(ctx context.Context, req Request, runID, accountID str
 			return Placement{}, fmt.Errorf("%w: node %s: %w", errJobVolumesPreparing, placement.NodeID, err)
 		}
 	}
+}
+
+// jobVolumeRoom asks the node whether the copy the job writes fits its volume
+// disk, with the base it is made from. It answers errAppVolumesNoRoom when
+// not; a node that cannot say counts as having room, as for a session
+// (ADR-20261231023000 §1), and its boot then refuses the job.
+func (e *Engine) jobVolumeRoom(ctx context.Context, nodeID, accountID, runID string, vols []JobVmmVolume) error {
+	router, ok := e.vmm.(sandboxVolumeRoomRouter)
+	if !ok {
+		return nil
+	}
+	gb := 0
+	for _, v := range vols {
+		if v.Write {
+			gb += v.SizeGB
+			if v.VersionID != "" {
+				gb += v.SizeGB
+			}
+		}
+	}
+	if gb == 0 {
+		return nil
+	}
+	room, err := router.SandboxVolumeRoom(ctx, nodeID, &vmmdpb.SandboxVolumeRoomRequest{
+		AccountId: accountID, SandboxId: runID, VolumeGb: int32(gb)}) //nolint:gosec // G115: bounded volume size.
+	if err == nil && !room.GetFits() {
+		return errAppVolumesNoRoom
+	}
+	return nil
+}
+
+// jobBootRetryMax is the retry budget of a boot that failed. One the node
+// refused for room is not the job's fault, so it is tried again even when the
+// job has no retries.
+func jobBootRetryMax(err error, vols []JobVmmVolume, retryMax int) int {
+	if len(vols) > 0 && isCapacityProblem(err) {
+		return api.JobMaxRetries[api.PlanScale.PlanIndex()]
+	}
+	return retryMax
 }
 
 // jobVolumeDefer is how long a task that could not start for its volumes
