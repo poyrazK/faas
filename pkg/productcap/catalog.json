@@ -207,6 +207,7 @@
         "/v1/agent-telemetry",
         "/v1/agent-tool-calls",
         "/v1/agent-tools",
+        "/v1/agent-trace-scoring",
         "/v1/agent-trace-settings",
         "/v1/agent-trace-stats",
         "/v1/agent-traces",

@@ -131,7 +131,7 @@ func TestExternalTraces(t *testing.T) {
 		}
 	}
 
-	stats, err := s.ExternalTraceStats(ctx, account, at.Add(-time.Hour))
+	stats, err := s.ExternalTraceStats(ctx, account, "", at.Add(-time.Hour))
 	if err != nil || len(stats) != 2 || stats[0].Agent != "shop" || stats[0].Failed != 1 || stats[1].Agent != "triage" || stats[1].InputTokens != 10 || stats[1].P50MS != 5000 {
 		t.Errorf("stats %+v, %v", stats, err)
 	}

@@ -27999,11 +27999,17 @@
       "account_id",
       "agent",
       "conversation",
+      "cost_micros",
       "created_at",
       "ended_at",
       "errors",
       "failed",
+      "failed_at",
       "input_tokens",
+      "loop_at",
+      "loop_calls",
+      "loop_repeats",
+      "loop_tool",
       "model_calls",
       "name",
       "output_tokens",
@@ -28011,7 +28017,10 @@
       "spans",
       "started_at",
       "tool_calls",
-      "trace_id"
+      "trace_id",
+      "unpriced_calls",
+      "unsettled_since",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -28021,6 +28030,7 @@
       "account_id",
       "agent",
       "cached_tokens",
+      "cost_micros",
       "ended_at",
       "error_type",
       "failed",
@@ -28050,6 +28060,61 @@
       "output_truncated",
       "span_id",
       "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_scores",
+    "columns": [
+      "account_id",
+      "comment",
+      "created_at",
+      "name",
+      "rater",
+      "source",
+      "trace_id",
+      "updated_at",
+      "value"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_scoring",
+    "columns": [
+      "account_id",
+      "agent",
+      "integration_id",
+      "rubric_at",
+      "scoring",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_gradings",
+    "columns": [
+      "account_id",
+      "agent",
+      "attempts",
+      "claimed_at",
+      "claimed_until",
+      "created_at",
+      "finished_at",
+      "next_attempt_at",
+      "reason",
+      "state",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_trace_scoring_days",
+    "columns": [
+      "account_id",
+      "agent",
+      "day",
+      "graded",
+      "spent_millicents"
     ],
     "kind": "operational"
   },
