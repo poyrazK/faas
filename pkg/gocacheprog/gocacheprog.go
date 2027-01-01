@@ -198,10 +198,10 @@ func (h *Helper) fetch(ctx context.Context, action string) (entry, bool) {
 func (h *Helper) put(ctx context.Context, req request, r *bufio.Reader) (response, error) {
 	var body io.Reader = eofReader{}
 	if req.BodySize > 0 {
-		q := &quoted{r: r}
-		if b, err := r.ReadByte(); err != nil || b != '"' {
-			return response{}, fmt.Errorf("a put's body does not start with a quote: %w", err)
+		if err := skipToQuote(r); err != nil {
+			return response{}, err
 		}
+		q := &quoted{r: r}
 		defer func() { _, _ = io.Copy(io.Discard, q) }()
 		body = base64.NewDecoder(base64.StdEncoding, q)
 	}
@@ -280,6 +280,21 @@ func readRequest(r *bufio.Reader) (request, error) {
 			return request{}, err
 		}
 		return req, nil
+	}
+}
+
+// skipToQuote reads up to the start of a body. The go command puts an empty
+// line before it.
+func skipToQuote(r *bufio.Reader) error {
+	for {
+		switch b, err := r.ReadByte(); {
+		case err != nil:
+			return fmt.Errorf("read a put's body: %w", err)
+		case b == '"':
+			return nil
+		case b != '\n':
+			return fmt.Errorf("a put's body starts with %q, not a quote", b)
+		}
 	}
 }
 

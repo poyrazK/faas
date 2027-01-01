@@ -17,7 +17,18 @@ which is deleted, and BuildKit's cache export leaves them out.
 The shared build cache (ADR-20270101141700) does not help here. It needs an API
 key inside the build, and its clients are tools the app would have to use.
 
-RESULTS_TABLE
+We measured a one-line edit in 2 vCPU and 2 GB, as a builder VM has, on a
+shared test host (two runs each; compile only):
+
+| App | Without | With the last output | Kept, unpacked |
+|---|---|---|---|
+| PocketBase example (Go) | 108 s, 97 s | 8.5 s, 3.3 s | 319 MB |
+| ripgrep (Rust) | 113 s, 120 s | 23 s, 26 s | 153 MB |
+| Next.js 16 with MUI and Recharts | 28 s, 30 s | 21 s, 19 s | 38 MB |
+
+The whole flow, with real Railpack and BuildKit and an import of the dependency
+cache, took a small axum app (Rust) from 77 s to 38 s: its compile step went
+from 43 s to 7 s and unpacking took 2 s. Packing took 4 s.
 
 ## Decision
 

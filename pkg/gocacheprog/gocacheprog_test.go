@@ -81,7 +81,7 @@ func run(t *testing.T, dir string, remote Remote, warn func(string), reqs ...req
 	for i, req := range append(reqs, request{Command: "close"}) {
 		req.ID = int64(i + 1)
 		line, _ := json.Marshal(req)
-		line = append(line, '\n')
+		line = append(line, "\n\n"...) // as the go command writes it
 		if req.BodySize > 0 {
 			line = append(line, '"')
 			line = base64.StdEncoding.AppendEncode(line, []byte(bodies[hex.EncodeToString(req.OutputID)]))
