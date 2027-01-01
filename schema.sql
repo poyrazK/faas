@@ -45107,6 +45107,29 @@ COMMENT ON TABLE public.agent_run_scores IS 'ADR-20261222121500 amendment 7: sco
 
 
 --
+-- Name: agent_run_scripts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_scripts (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    revision integer NOT NULL,
+    source text NOT NULL,
+    stopped_at_step text,
+    CONSTRAINT agent_run_scripts_revision_check CHECK ((revision > 0)),
+    CONSTRAINT agent_run_scripts_stopped_at_step_check CHECK ((char_length(stopped_at_step) <= 80))
+);
+
+
+--
+-- Name: TABLE agent_run_scripts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_scripts IS 'ADR-20270101112736: the script a run follows in place of its agent''s harness, copied at admission.';
+
+
+--
 -- Name: agent_run_timelines; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -45444,6 +45467,31 @@ CREATE TABLE public.agent_scoring_days (
 --
 
 COMMENT ON TABLE public.agent_scoring_days IS 'ADR-20261222121500 amendment 8: runs graded and model spend of an agent''s automatic scoring, per UTC day.';
+
+
+--
+-- Name: agent_scripts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_scripts (
+    agent_id uuid NOT NULL,
+    name text NOT NULL,
+    account_id uuid NOT NULL,
+    revision integer DEFAULT 1 NOT NULL,
+    source text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_scripts_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_scripts_revision_check CHECK ((revision > 0)),
+    CONSTRAINT agent_scripts_source_check CHECK (((octet_length(source) >= 1) AND (octet_length(source) <= 65536)))
+);
+
+
+--
+-- Name: TABLE agent_scripts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_scripts IS 'ADR-20270101112736: Python scripts that repeat an agent''s task without its model.';
 
 
 --
@@ -90912,6 +90960,14 @@ ALTER TABLE ONLY public.agent_run_scores
 
 
 --
+-- Name: agent_run_scripts agent_run_scripts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_scripts
+    ADD CONSTRAINT agent_run_scripts_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_timelines agent_run_timelines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90997,6 +91053,14 @@ ALTER TABLE ONLY public.agent_schedule_health
 
 ALTER TABLE ONLY public.agent_scoring_days
     ADD CONSTRAINT agent_scoring_days_pkey PRIMARY KEY (agent_id, day);
+
+
+--
+-- Name: agent_scripts agent_scripts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_scripts
+    ADD CONSTRAINT agent_scripts_pkey PRIMARY KEY (agent_id, name);
 
 
 --
@@ -112558,6 +112622,13 @@ CREATE INDEX agent_schedule_health_account_idx ON public.agent_schedule_health U
 --
 
 CREATE INDEX agent_scoring_days_account_idx ON public.agent_scoring_days USING btree (account_id, day);
+
+
+--
+-- Name: agent_scripts_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_scripts_account_idx ON public.agent_scripts USING btree (account_id);
 
 
 --
@@ -140322,6 +140393,14 @@ ALTER TABLE ONLY public.agent_run_scores
 
 
 --
+-- Name: agent_run_scripts agent_run_scripts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_scripts
+    ADD CONSTRAINT agent_run_scripts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_timelines agent_run_timelines_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -140447,6 +140526,14 @@ ALTER TABLE ONLY public.agent_schedule_health
 
 ALTER TABLE ONLY public.agent_scoring_days
     ADD CONSTRAINT agent_scoring_days_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_scripts agent_scripts_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_scripts
+    ADD CONSTRAINT agent_scripts_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
 
 
 --
