@@ -487,6 +487,25 @@ type AgentCard struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentChatTakeover struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	ConversationID pgtype.UUID
+	State          string
+	AskedBy        string
+	Reason         string
+	AskedAt        pgtype.Timestamptz
+	JoinedAt       pgtype.Timestamptz
+	JoinedName     string
+	JoinedEmail    string
+	AnsweredAt     pgtype.Timestamptz
+	AnswerDueAt    pgtype.Timestamptz
+	EndedAt        pgtype.Timestamptz
+	EndedBy        pgtype.Text
+	NoticeDueAt    pgtype.Timestamptz
+	NoticeAttempts int32
+}
+
 // ADR-20261213183141 §5: caps a person set for one agent connection; apid is the only writer.
 type AgentConnectionLimit struct {
 	KeyID           pgtype.UUID
@@ -1013,6 +1032,7 @@ type AgentConversationMessage struct {
 	Question       []byte
 	Replaces       pgtype.Int8
 	ReplacedBy     pgtype.Int8
+	Author         pgtype.Text
 }
 
 // ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.
@@ -1382,6 +1402,23 @@ type AgentInboxPendingCallback struct {
 	ThreadID   string
 	ToolCallID string
 	Operation  string
+}
+
+type AgentInboxPerson struct {
+	AccountID pgtype.UUID
+	Email     string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type AgentInboxSession struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Email         string
+	LinkSha256    pgtype.Text
+	SessionSha256 pgtype.Text
+	ExpiresAt     pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type AgentKeyBudget struct {
@@ -1865,6 +1902,7 @@ type AgentOfferRevision struct {
 	ChatPricing                string
 	ChatMessagesMax            pgtype.Int4
 	ChargeFailedChecks         pgtype.Bool
+	ChatPerson                 bool
 }
 
 type AgentPageSession struct {

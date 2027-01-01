@@ -40658,6 +40658,39 @@ CREATE TABLE public.agent_cards (
 
 
 --
+-- Name: agent_chat_takeovers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_chat_takeovers (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    state text DEFAULT 'waiting'::text NOT NULL,
+    asked_by text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    asked_at timestamp with time zone DEFAULT now() NOT NULL,
+    joined_at timestamp with time zone,
+    joined_name text DEFAULT ''::text NOT NULL,
+    joined_email text DEFAULT ''::text NOT NULL,
+    answered_at timestamp with time zone,
+    answer_due_at timestamp with time zone,
+    ended_at timestamp with time zone,
+    ended_by text,
+    notice_due_at timestamp with time zone,
+    notice_attempts integer DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_chat_takeovers_asked_by_check CHECK ((asked_by = ANY (ARRAY['customer'::text, 'agent'::text, 'seller'::text]))),
+    CONSTRAINT agent_chat_takeovers_ended_by_check CHECK ((ended_by = ANY (ARRAY['person'::text, 'customer'::text, 'timeout'::text]))),
+    CONSTRAINT agent_chat_takeovers_ended_check CHECK ((((state = 'ended'::text) = (ended_at IS NOT NULL)) AND ((ended_at IS NULL) = (ended_by IS NULL)))),
+    CONSTRAINT agent_chat_takeovers_joined_check CHECK (((state <> 'joined'::text) OR (joined_at IS NOT NULL))),
+    CONSTRAINT agent_chat_takeovers_joined_email_check CHECK ((octet_length(joined_email) <= 254)),
+    CONSTRAINT agent_chat_takeovers_joined_name_check CHECK ((char_length(joined_name) <= 60)),
+    CONSTRAINT agent_chat_takeovers_notice_attempts_check CHECK ((notice_attempts >= 0)),
+    CONSTRAINT agent_chat_takeovers_reason_check CHECK ((octet_length(reason) <= 2000)),
+    CONSTRAINT agent_chat_takeovers_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'joined'::text, 'ended'::text])))
+);
+
+
+--
 -- Name: agent_connection_limits; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41674,14 +41707,15 @@ CREATE TABLE public.agent_conversation_messages (
     question jsonb,
     replaces bigint,
     replaced_by bigint,
+    author text,
     CONSTRAINT agent_conversation_messages_content_check CHECK ((octet_length(content) <= 65536)),
     CONSTRAINT agent_conversation_messages_dedupe_key_check CHECK (((char_length(dedupe_key) >= 1) AND (char_length(dedupe_key) <= 200))),
     CONSTRAINT agent_conversation_messages_error_check CHECK (((error_code IS NULL) OR (run_id IS NULL))),
     CONSTRAINT agent_conversation_messages_error_code_check CHECK ((error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text)),
     CONSTRAINT agent_conversation_messages_question_check CHECK (((question IS NULL) OR ((role = 'assistant'::text) AND (jsonb_typeof(question) = 'object'::text) AND (octet_length((question)::text) <= 32768)))),
     CONSTRAINT agent_conversation_messages_replaces_check CHECK ((((replaces IS NULL) OR ((role = 'user'::text) AND (replaces < seq))) AND ((replaced_by IS NULL) OR (replaced_by > seq)))),
-    CONSTRAINT agent_conversation_messages_reply_check CHECK (((role = 'user'::text) OR ((run_id IS NOT NULL) AND (dedupe_key IS NULL) AND (error_code IS NULL)))),
-    CONSTRAINT agent_conversation_messages_role_check CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text]))),
+    CONSTRAINT agent_conversation_messages_reply_v2_check CHECK (((role = 'user'::text) OR ((role = 'assistant'::text) AND (run_id IS NOT NULL) AND (dedupe_key IS NULL) AND (error_code IS NULL)) OR ((role = 'person'::text) AND (run_id IS NULL) AND (error_code IS NULL)))),
+    CONSTRAINT agent_conversation_messages_role_v2_check CHECK (((role = ANY (ARRAY['user'::text, 'assistant'::text, 'person'::text])) AND ((role = 'person'::text) = (author IS NOT NULL)) AND ((author IS NULL) OR ((char_length(author) >= 1) AND (char_length(author) <= 60))))),
     CONSTRAINT agent_conversation_messages_seq_check CHECK ((seq >= 1))
 );
 
@@ -42916,6 +42950,38 @@ UNION ALL
 
 
 --
+-- Name: agent_inbox_people; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_inbox_people (
+    account_id uuid NOT NULL,
+    email text NOT NULL,
+    name text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_inbox_people_email_check CHECK ((((octet_length(email) >= 3) AND (octet_length(email) <= 254)) AND (email = lower(email)))),
+    CONSTRAINT agent_inbox_people_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 60)))
+);
+
+
+--
+-- Name: agent_inbox_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_inbox_sessions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    email text NOT NULL,
+    link_sha256 text,
+    session_sha256 text,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_inbox_sessions_link_or_session CHECK (((link_sha256 IS NULL) <> (session_sha256 IS NULL))),
+    CONSTRAINT agent_inbox_sessions_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_inbox_sessions_session_sha256_check CHECK ((session_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: agent_key_budgets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43742,6 +43808,7 @@ CREATE TABLE public.agent_offer_revisions (
     chat_pricing text DEFAULT 'message'::text NOT NULL,
     chat_messages_max integer,
     charge_failed_checks boolean,
+    chat_person boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_offer_revisions_ai_markup_basis_points_check CHECK (((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))),
     CONSTRAINT agent_offer_revisions_chat_pricing_check CHECK ((((chat_pricing = 'message'::text) AND (chat_messages_max IS NULL)) OR ((chat_pricing = 'conversation'::text) AND chat AND (pricing_model = 'per_run'::text) AND (chat_messages_max IS NOT NULL) AND ((chat_messages_max >= 1) AND (chat_messages_max <= 10000))))),
     CONSTRAINT agent_offer_revisions_compute_millicents_per_gb_hour_check CHECK (((compute_millicents_per_gb_hour >= 0) AND (compute_millicents_per_gb_hour <= 10000000))),
@@ -49894,7 +49961,7 @@ CREATE TABLE public.app_webhooks (
     customer_owned boolean DEFAULT false NOT NULL,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'release.notes.ready'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_conversation.replied'::text, 'agent_conversation.message_failed'::text, 'agent_run.tool_call_requested'::text, 'agent_schedule.paused'::text, 'agent_customer_limit.reached'::text, 'agent_charge.disputed'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 12) AND ((cardinality(event_filter) < 12) OR (event_filter[12] <> ALL (event_filter[1:11]))) AND ((cardinality(event_filter) < 9) OR (event_filter[9] <> ALL (event_filter[1:8]))) AND ((cardinality(event_filter) < 10) OR (event_filter[10] <> ALL (event_filter[1:9]))) AND ((cardinality(event_filter) < 11) OR (event_filter[11] <> ALL (event_filter[1:10])))) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.agent_run.finished'::text, 'platform_tenant.agent_schedule.paused'::text, 'platform_tenant.agent_limit.reached'::text, 'platform_tenant.agent_charge.dispute_decided'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'release.notes.ready'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_conversation.replied'::text, 'agent_conversation.message_failed'::text, 'agent_run.tool_call_requested'::text, 'agent_schedule.paused'::text, 'agent_customer_limit.reached'::text, 'agent_charge.disputed'::text, 'agent_chat.person_requested'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 12) AND ((cardinality(event_filter) < 12) OR (event_filter[12] <> ALL (event_filter[1:11]))) AND ((cardinality(event_filter) < 9) OR (event_filter[9] <> ALL (event_filter[1:8]))) AND ((cardinality(event_filter) < 10) OR (event_filter[10] <> ALL (event_filter[1:9]))) AND ((cardinality(event_filter) < 11) OR (event_filter[11] <> ALL (event_filter[1:10])))) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.agent_run.finished'::text, 'platform_tenant.agent_schedule.paused'::text, 'platform_tenant.agent_limit.reached'::text, 'platform_tenant.agent_charge.dispute_decided'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -89507,6 +89574,14 @@ ALTER TABLE ONLY public.agent_cards
 
 
 --
+-- Name: agent_chat_takeovers agent_chat_takeovers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_chat_takeovers
+    ADD CONSTRAINT agent_chat_takeovers_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_connection_limits agent_connection_limits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90080,6 +90155,38 @@ ALTER TABLE ONLY public.agent_inbox_calls
 
 ALTER TABLE ONLY public.agent_inbox_payloads
     ADD CONSTRAINT agent_inbox_payloads_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_inbox_people agent_inbox_people_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_people
+    ADD CONSTRAINT agent_inbox_people_pkey PRIMARY KEY (account_id, email);
+
+
+--
+-- Name: agent_inbox_sessions agent_inbox_sessions_link_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_sessions
+    ADD CONSTRAINT agent_inbox_sessions_link_sha256_key UNIQUE (link_sha256);
+
+
+--
+-- Name: agent_inbox_sessions agent_inbox_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_sessions
+    ADD CONSTRAINT agent_inbox_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_inbox_sessions agent_inbox_sessions_session_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_sessions
+    ADD CONSTRAINT agent_inbox_sessions_session_sha256_key UNIQUE (session_sha256);
 
 
 --
@@ -110676,6 +110783,41 @@ CREATE INDEX agent_cards_app_idx ON public.agent_cards USING btree (app_id);
 
 
 --
+-- Name: agent_chat_takeovers_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_chat_takeovers_account_idx ON public.agent_chat_takeovers USING btree (account_id, state, asked_at, id);
+
+
+--
+-- Name: agent_chat_takeovers_answer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_chat_takeovers_answer_idx ON public.agent_chat_takeovers USING btree (answer_due_at) WHERE (state = 'joined'::text);
+
+
+--
+-- Name: agent_chat_takeovers_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_chat_takeovers_conversation_idx ON public.agent_chat_takeovers USING btree (conversation_id, asked_at);
+
+
+--
+-- Name: agent_chat_takeovers_notice_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_chat_takeovers_notice_idx ON public.agent_chat_takeovers USING btree (notice_due_at) WHERE (notice_due_at IS NOT NULL);
+
+
+--
+-- Name: agent_chat_takeovers_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_chat_takeovers_open_idx ON public.agent_chat_takeovers USING btree (conversation_id) WHERE (state <> 'ended'::text);
+
+
+--
 -- Name: agent_context_agent_bindings_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -111394,6 +111536,20 @@ CREATE INDEX agent_inbox_payloads_cleanup_idx ON public.agent_inbox_payloads USI
 --
 
 CREATE INDEX agent_inbox_payloads_endpoint_idx ON public.agent_inbox_payloads USING btree (endpoint_id);
+
+
+--
+-- Name: agent_inbox_sessions_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_inbox_sessions_expires_idx ON public.agent_inbox_sessions USING btree (expires_at);
+
+
+--
+-- Name: agent_inbox_sessions_person_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_inbox_sessions_person_idx ON public.agent_inbox_sessions USING btree (account_id, email);
 
 
 --
@@ -138407,6 +138563,22 @@ ALTER TABLE ONLY public.agent_cards
 
 
 --
+-- Name: agent_chat_takeovers agent_chat_takeovers_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_chat_takeovers
+    ADD CONSTRAINT agent_chat_takeovers_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_chat_takeovers agent_chat_takeovers_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_chat_takeovers
+    ADD CONSTRAINT agent_chat_takeovers_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.agent_conversations(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_connection_limits agent_connection_limits_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -139124,6 +139296,22 @@ ALTER TABLE ONLY public.agent_inbox_payloads
 
 ALTER TABLE ONLY public.agent_inbox_payloads
     ADD CONSTRAINT agent_inbox_payloads_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_inbox_people agent_inbox_people_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_people
+    ADD CONSTRAINT agent_inbox_people_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_inbox_sessions agent_inbox_sessions_person_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_sessions
+    ADD CONSTRAINT agent_inbox_sessions_person_fkey FOREIGN KEY (account_id, email) REFERENCES public.agent_inbox_people(account_id, email) ON DELETE CASCADE;
 
 
 --
