@@ -80,6 +80,14 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 					TrialList: []api.AgentContextSuiteTrial{{N: 2, Arm: "candidate", State: "failed", Task: "dialog"}}}})
 		case "DELETE /v1/agent-context-packages/frontend/git/checks":
 			w.WriteHeader(http.StatusNoContent)
+		case "GET /v1/agent-context-packages/frontend/usage":
+			f.query = r.URL.RawQuery
+			rate := 0.75
+			_ = json.NewEncoder(w).Encode(api.AgentContextUsage{Package: "frontend", Version: 2, Runs: 40, RunsWithOutcome: 20, SuccessRate: &rate,
+				Files: []api.AgentContextFileUsage{
+					{Package: "frontend", Version: 2, Path: "instructions/ui.md", Tokens: 2500, Pinned: true, Runs: 40, RunsInjected: 40, CallsInjected: 100, TokensSent: 250000, SuccessRateUsed: &rate, Finding: "large"},
+					{Package: "base", Version: 1, Path: "knowledge/old.md", Tokens: 10, Runs: 40, Finding: "unused"}},
+				Unanswered: []api.AgentContextUsageNeed{{Topic: "refund policy", Count: 4, Runs: 3}}})
 		case "PUT /v1/agent-context-packages/frontend/semantic-search":
 			var req api.AgentContextSemanticSearchRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
@@ -298,6 +306,25 @@ func TestAgentContextReadListSearchPromote(t *testing.T) {
 		t.Fatalf("promote: %d %q", code, out)
 	}
 	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "package", "search", "frontend", "x", "--version", "zero"); code != 1 {
+		t.Fatalf("bad --version accepted: %d", code)
+	}
+}
+
+// adr: 20261218233807
+func TestAgentContextUsage(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	code, out := runAgentContextCLI(t, srv, "agent", "package", "usage", "frontend", "--version", "2", "--days", "7")
+	if code != 0 || f.query != "days=7&version=2" {
+		t.Fatalf("usage: %d, query %q", code, f.query)
+	}
+	for _, want := range []string{"frontend@2: 40 runs", "75% succeeded (20 reported an outcome)", "250000", "large, and sent with every call",
+		"base@1/knowledge/old.md", "no run used it", "/context drive", "refund policy: 4 times in 3 runs"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("usage lacks %q: %s", want, out)
+		}
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "package", "usage", "frontend", "--version", "zero"); code != 1 {
 		t.Fatalf("bad --version accepted: %d", code)
 	}
 }

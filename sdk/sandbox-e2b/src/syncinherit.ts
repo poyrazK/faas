@@ -48,7 +48,7 @@ export async function inheritBase(
       // Saved later, it may name versions the session never had, and a plan
       // on it would bring the older ones back here: take only what matches.
       const base: Index = new Map([...agreed.base].filter(([p, e]) => remote.has(p) && version(remote.get(p)) === version(e)));
-      return { agreed: { base, dirs: agreed.dirs.filter((d) => remoteDirs?.has(d)) }, from: source.id };
+      return { agreed: { base, dirs: agreed.dirs.filter((d) => remoteDirs?.has(d)), sending: agreed.sending }, from: source.id };
     }
     id = source.id;
   }

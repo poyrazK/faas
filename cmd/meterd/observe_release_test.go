@@ -289,6 +289,25 @@ func TestObserveReleaseDecidesAgentScheduleEmails(t *testing.T) {
 	}
 }
 
+// adr: 20261210122852 amendment 5 — Free runs saved insights only while
+// free_product_analytics is on; a paid account does not need it.
+func TestObserveReleaseSavedInsightsOnFree(t *testing.T) {
+	release := releaseFor(t, observeReleaseFake{accounts: releaseAccounts()}, nil)
+	runs := func(account string) bool {
+		return release.savedInsights(t.Context(), state.SavedInsight{AccountID: account})
+	}
+	if runs(freeAccount) || !runs(proAccount) {
+		t.Fatalf("flag off: free runs = %t, pro runs = %t; want false, true", runs(freeAccount), runs(proAccount))
+	}
+	on := platformflags.Definition{Enabled: true, Default: true}
+	if err := release.flags.Apply(platformflags.ConfigKey(platformflags.FreeProductAnalytics), on.Marshal(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if !runs(freeAccount) {
+		t.Fatal("flag on: a Free account's saved insights do not run")
+	}
+}
+
 // adr: 20261225220000 — the release monitor checks deploys only with both
 // switches on, and an organization rule decides by the project's organization.
 func TestObserveReleaseDecidesDeployMonitoring(t *testing.T) {

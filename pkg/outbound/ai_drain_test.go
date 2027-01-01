@@ -53,21 +53,21 @@ func TestDrainAICallsSettlesCallsStillRunning(t *testing.T) {
 		t.Fatalf("idle drain took %s", time.Since(started))
 	}
 
-	streamed := make(chan struct{})
+	streamed, answering := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(streamed)
 		resp, err := postAIBoundsCall(t, gateway, `{"model":"gpt-4o","stream":true,"max_tokens":100}`)
 		if err == nil {
+			_, _ = io.ReadFull(resp.Body, make([]byte, 1))
+			close(answering)
 			_, _ = io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
 		}
 	}()
-	deadline := time.Now().Add(3 * time.Second)
-	for handler.aiDrain.inflight.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the call never started")
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-answering: // The gateway has read the token it must settle.
+	case <-time.After(10 * time.Second):
+		t.Fatal("the answer never started")
 	}
 	// A grace of the settle window plus a little: the cut comes almost at
 	// once and the drain returns once the call has settled.

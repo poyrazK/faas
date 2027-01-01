@@ -74,6 +74,12 @@ type sandboxSyncBase struct {
 	// SyncedAt is when the record was saved, in Unix milliseconds: a session
 	// forked later holds what the record says.
 	SyncedAt int64 `json:"synced_at_ms,omitempty"`
+	// Sending is what was pushed since the last sync known to have ended well.
+	Sending *wsync.Sending `json:"sending,omitempty"`
+	// BasesFrom names the record whose kept contents (wsync.Bases) this one's
+	// entries still need: the session's source, or the directory before it was
+	// moved. A sync that ended well has kept its own.
+	BasesFrom string `json:"bases_from,omitempty"`
 }
 
 // sandboxSyncSide counts one side's changes.
@@ -387,12 +393,18 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		statePath, kept = loadSandboxSyncBase(session.ID, localDir, rel)
 	}
 	localID, sureID := wsync.DirID(root)
-	inherited, movedFrom := "", ""
+	inherited, movedFrom, basesFrom := "", "", kept.BasesFrom
 	if kept.SandboxID == "" && len(listed.entries) > 0 && o.Volume == nil {
 		kept, movedFrom = movedSandboxSyncBase(session.ID, localDir, localID, sureID, rel, scanned.Entries)
+		basesFrom = wsync.RecordName(movedFrom)
 	}
 	if kept.SandboxID == "" && len(listed.entries) > 0 && o.Volume == nil {
 		kept, inherited = inheritSandboxSyncBase(ctx, client, session, localDir, rel, listed)
+		if inherited != "" {
+			if from, err := sandboxSyncStatePath(inherited, localDir, rel); err == nil {
+				basesFrom = wsync.RecordName(from)
+			}
+		}
 	}
 	firstSync := kept.SandboxID == ""
 	saveBase := func(base sandboxSyncBase) error {
@@ -474,6 +486,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		}
 	}
 	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(listed.entries)
+	baseDirs = kept.Sending.Landed(base, baseDirs, remote, listed.dirs)
 	if o.Volume != nil && o.Volume.Delete {
 		// What the volume has counts as agreed on, so a file the folder
 		// lacks is one it deleted.
@@ -492,14 +505,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	local, remote, leftOut := o.Only.Narrow(base, local, remote)
 	agreed, before := base, local // as they are until the merges are written
 	bases := wsync.OpenBases(statePath)
-	if movedFrom != "" {
-		bases.Inherit(movedFrom)
-	}
-	if inherited != "" {
-		if from, err := sandboxSyncStatePath(inherited, localDir, rel); err == nil {
-			bases.Inherit(from)
-		}
-	}
+	bases.InheritRecord(statePath, basesFrom)
 	merged, err := planSandboxSyncMerges(ctx, client, session, root, bases, o, base, local, remote)
 	if err != nil {
 		return printErr("Could not merge the edits of both sides", err)
@@ -568,12 +574,13 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	// savePulled keeps a base that records what the pull changed, when the
 	// sync stops after it: the next one would otherwise see those paths as
 	// changed on both sides.
+	sending := kept.Sending
 	savePulled := func(base, local wsync.Index) {
 		if report.Pulled.Written+report.Pulled.Deleted == 0 {
 			return
 		}
 		pulledBase := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, local, remote)
-		if err := saveBase(sandboxSyncBase{Entries: sortedEntries(pulledBase), Dirs: baseDirs, GitHead: gitHead}); err != nil {
+		if err := saveBase(sandboxSyncBase{Entries: sortedEntries(pulledBase), Dirs: baseDirs, GitHead: gitHead, Sending: sending, BasesFrom: basesFrom}); err != nil {
 			_, _ = fmt.Fprintf(osStderr, "The pulled files were written, but the sync's record could not be saved (%v).\n", err)
 		}
 	}
@@ -615,6 +622,15 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return o.print(report)
 	}
 	if push := append(plan.Push, dirs.PushOps()...); len(push) > 0 {
+		// Saved before the push, so that one whose answer is lost is known for
+		// this sync's own.
+		sending = sending.With(plan, dirs)
+		sent := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, local, remote)
+		err := saveBase(sandboxSyncBase{Entries: sortedEntries(sent), Dirs: baseDirs, GitHead: gitHead, Sending: sending, BasesFrom: basesFrom})
+		if _, statErr := os.Stat(statePath); err != nil && (!firstSync || statErr == nil) {
+			// The record there would be older than the sandbox's files.
+			return printErr("Could not save the sync's record, so nothing was sent to the sandbox", err)
+		}
 		res, chunks, err := sendSandboxSync(ctx, client, session, rel, root, push, remote)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
@@ -639,9 +655,13 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		gitHead, gitReport = moved.Head, &moved
 	}
 	report.Git = gitReport
-	if err := saveBase(sandboxSyncBase{Entries: sortedEntries(plan.NextBase(base, local, remote)), Dirs: dirs.Base, GitHead: gitHead}); err != nil {
-		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync compares the trees afresh.\n", err)
-	} else if o.Merge && direction == wsync.DirectionBoth {
+	keeps := o.Merge && direction == wsync.DirectionBoth
+	if keeps {
+		basesFrom = ""
+	}
+	if err := saveBase(sandboxSyncBase{Entries: sortedEntries(plan.NextBase(base, local, remote)), Dirs: dirs.Base, GitHead: gitHead, BasesFrom: basesFrom}); err != nil {
+		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync checks again what both sides hold.\n", err)
+	} else if keeps {
 		bases.Keep(root, plan.NextBase(base, local, remote))
 	}
 	if o.Commits {
