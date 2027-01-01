@@ -3579,6 +3579,9 @@ from .issue_browser_event_tags import IssueBrowserEventTags
 from .issue_browser_events_dropped import IssueBrowserEventsDropped
 from .issue_browser_events_response import IssueBrowserEventsResponse
 from .issue_browser_key import IssueBrowserKey
+from .issue_browser_source_map_info import IssueBrowserSourceMapInfo
+from .issue_browser_source_map_upload import IssueBrowserSourceMapUpload
+from .issue_browser_source_map_upload_map import IssueBrowserSourceMapUploadMap
 from .issue_cause import IssueCause
 from .issue_cause_frame_order import IssueCauseFrameOrder
 from .issue_compound_alert_policy import IssueCompoundAlertPolicy
@@ -3787,6 +3790,7 @@ from .list_incidents_status import ListIncidentsStatus
 from .list_instances_response import ListInstancesResponse
 from .list_invocations_response import ListInvocationsResponse
 from .list_issue_browser_keys_response import ListIssueBrowserKeysResponse
+from .list_issue_browser_source_maps_response import ListIssueBrowserSourceMapsResponse
 from .list_issue_ingest_tokens_response import ListIssueIngestTokensResponse
 from .list_issue_saved_views_response import ListIssueSavedViewsResponse
 from .list_issue_teams_response import ListIssueTeamsResponse
@@ -7261,6 +7265,7 @@ from .publish_event_request_data_content_type import PublishEventRequestDataCont
 from .publish_event_request_datacontenttype import PublishEventRequestDatacontenttype
 from .publish_event_response import PublishEventResponse
 from .publish_execution_task_request import PublishExecutionTaskRequest
+from .publish_issue_browser_source_maps_request import PublishIssueBrowserSourceMapsRequest
 from .publish_issue_source_maps_request import PublishIssueSourceMapsRequest
 from .publish_managed_realtime_channel_delivery import PublishManagedRealtimeChannelDelivery
 from .publish_project_release_set_request import PublishProjectReleaseSetRequest
@@ -13137,6 +13142,9 @@ __all__ = (
     "IssueBrowserEventsResponse",
     "IssueBrowserEventTags",
     "IssueBrowserKey",
+    "IssueBrowserSourceMapInfo",
+    "IssueBrowserSourceMapUpload",
+    "IssueBrowserSourceMapUploadMap",
     "IssueCause",
     "IssueCauseFrameOrder",
     "IssueCompoundAlertPolicy",
@@ -13335,6 +13343,7 @@ __all__ = (
     "ListInstancesResponse",
     "ListInvocationsResponse",
     "ListIssueBrowserKeysResponse",
+    "ListIssueBrowserSourceMapsResponse",
     "ListIssueIngestTokensResponse",
     "ListIssueSavedViewsResponse",
     "ListIssuesResponse",
@@ -16557,6 +16566,7 @@ __all__ = (
     "PublishEventRequestDataContentType",
     "PublishEventResponse",
     "PublishExecutionTaskRequest",
+    "PublishIssueBrowserSourceMapsRequest",
     "PublishIssueSourceMapsRequest",
     "PublishManagedRealtimeChannelDelivery",
     "PublishProjectReleaseSetRequest",
