@@ -42931,6 +42931,103 @@ paths:
         '422': {$ref: '#/components/responses/ValidationFailed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/imports:
+    get:
+      tags: [flags]
+      operationId: listProjectInsightImports
+      summary: List the environment's event history imports.
+      description: "Newest first, with this month's import allowance and the earliest event time an import can hold. Requires product analytics on a plan that keeps analytics."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      responses:
+        '200':
+          description: The environment's imports.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightImportList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: startProjectInsightImport
+      summary: Start an event history import, or continue one.
+      description: "The fingerprint identifies the imported files. Starting the same fingerprint and settings again returns the import that exists, and its next_batch says where to go on; the same fingerprint with other settings is 409 analytics_import_exists. The range is fixed when the import starts: from is no earlier than the plan's retention, at most 90 days ago, and until no later than now. An environment lists at most 100 imports (409 analytics_import_limit)."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StartInsightImportRequest'}
+      responses:
+        '200':
+          description: The started or existing import.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightImport'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/imports/{id}:
+    delete:
+      tags: [flags]
+      operationId: deleteProjectInsightImport
+      summary: Undo an event history import.
+      description: "Deletes up to 10000 of the import's events. Repeat the request until done is true; the import then disappears and its events return to the allowance of the month it started in."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: id, in: path, required: true, description: Import ID., schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: How many events this request deleted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightImportDeletion'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/imports/{id}/batches:
+    post:
+      tags: [flags]
+      operationId: addProjectInsightImportBatch
+      summary: Add a batch of past events to an import.
+      description: "Batches are numbered from 0 and stored in order: a batch the import already holds adds nothing (replayed), and one past next_batch is 409 analytics_import_out_of_order. Events outside the import's range or that POST /v1/events would refuse are dropped as invalid. An event whose customer the account does not have is kept under its subject, and dropped as unknown_customer without one. A batch that does not fit this month's import allowance is refused whole with 402 analytics_import_quota_exceeded. Imported events count in reports only, never in experiments, cohorts or export destinations."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: id, in: path, required: true, description: Import ID., schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InsightImportBatchRequest'}
+      responses:
+        '200':
+          description: The import after the batch.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightImportBatchResult'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/projects/{slug}/environments/{environment}/insights/keys:
     get:
       tags: [flags]
@@ -59909,6 +60006,100 @@ components:
       properties:
         events: {type: array, items: {type: string}}
         properties: {type: array, items: {type: string}}
+    InsightImport:
+      description: One import of event history into an environment.
+      type: object
+      required: [id, name, status, from, until, next_batch, accepted, dropped, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        status: {type: string, enum: [running, complete, deleting]}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        next_batch: {type: integer, format: int64, description: The number of the batch the import expects next.}
+        accepted: {type: integer, format: int64}
+        dropped: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+    InsightImportAllowance:
+      description: The account's import allowance for the calendar month (UTC), separate from its monthly event quota.
+      type: object
+      required: [limit, used]
+      properties:
+        limit: {type: integer, format: int64}
+        used: {type: integer, format: int64}
+    InsightImportList:
+      description: An environment's event history imports, newest first.
+      type: object
+      required: [imports, allowance, earliest]
+      properties:
+        imports: {type: array, items: {$ref: '#/components/schemas/InsightImport'}}
+        allowance: {$ref: '#/components/schemas/InsightImportAllowance'}
+        earliest: {type: string, format: date-time, description: The earliest event time an import can hold now.}
+    StartInsightImportRequest:
+      description: Starts an event history import.
+      type: object
+      additionalProperties: false
+      required: [fingerprint, settings, name]
+      properties:
+        fingerprint: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of the imported files.}
+        settings: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of how the client reads the files.}
+        name: {type: string, minLength: 1, maxLength: 128}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+    InsightImportEvent:
+      description: One past event. customer_id or customer_ref names a customer, subject an end user.
+      type: object
+      additionalProperties: false
+      required: [name, at]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        at: {type: string, format: date-time}
+        subject: {type: string, maxLength: 128}
+        customer_id: {type: string}
+        customer_ref: {type: string, description: The platform tenant's external reference.}
+        value: {type: integer, format: int64, minimum: -1000000000000, maximum: 1000000000000}
+        properties:
+          type: object
+          maxProperties: 10
+          additionalProperties: {type: string, maxLength: 256}
+    InsightImportBatchRequest:
+      description: One numbered batch of an import's events.
+      type: object
+      additionalProperties: false
+      required: [batch, events]
+      properties:
+        batch: {type: integer, format: int64, minimum: 0}
+        events:
+          type: array
+          maxItems: 1000
+          description: Only the last batch may be empty.
+          items: {$ref: '#/components/schemas/InsightImportEvent'}
+        last: {type: boolean, description: Completes the import.}
+    InsightImportDropped:
+      description: A batch's events that were not stored.
+      type: object
+      required: [invalid, unknown_customer, name_limit]
+      properties:
+        invalid: {type: integer}
+        unknown_customer: {type: integer}
+        name_limit: {type: integer}
+    InsightImportBatchResult:
+      description: The import after a batch.
+      type: object
+      required: [import, accepted, dropped, replayed]
+      properties:
+        import: {$ref: '#/components/schemas/InsightImport'}
+        accepted: {type: integer}
+        dropped: {$ref: '#/components/schemas/InsightImportDropped'}
+        replayed: {type: boolean, description: The import already held the batch; nothing was added.}
+    InsightImportDeletion:
+      description: One step of an import's undo.
+      type: object
+      required: [deleted, done]
+      properties:
+        deleted: {type: integer, format: int64}
+        done: {type: boolean}
     CreateAnalyticsIngestKeyRequest:
       description: Creates an analytics ingest key.
       type: object
