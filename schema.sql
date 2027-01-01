@@ -44645,7 +44645,7 @@ CREATE TABLE public.agent_run_events (
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT agent_run_events_data_check CHECK (((jsonb_typeof(data) = 'object'::text) AND (octet_length((data)::text) <= 4096))),
     CONSTRAINT agent_run_events_seq_check CHECK ((seq >= 1)),
-    CONSTRAINT agent_run_events_type_loops_check CHECK ((type = ANY (ARRAY['state'::text, 'boot'::text, 'cancel_requested'::text, 'output'::text, 'tool_started'::text, 'tool_finished'::text, 'tool_refused'::text, 'approval_requested'::text, 'approval_closed'::text, 'tainted'::text, 'model_call'::text, 'loop_detected'::text])))
+    CONSTRAINT agent_run_events_type_setup_check CHECK ((type = ANY (ARRAY['state'::text, 'boot'::text, 'cancel_requested'::text, 'output'::text, 'tool_started'::text, 'tool_finished'::text, 'tool_refused'::text, 'approval_requested'::text, 'approval_closed'::text, 'tainted'::text, 'model_call'::text, 'loop_detected'::text, 'setup_started'::text, 'setup_finished'::text])))
 );
 
 
@@ -45107,6 +45107,27 @@ COMMENT ON TABLE public.agent_run_scores IS 'ADR-20261222121500 amendment 7: sco
 
 
 --
+-- Name: agent_run_setups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_setups (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    setup_id uuid,
+    waited boolean DEFAULT false NOT NULL,
+    told_end boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE agent_run_setups; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_setups IS 'ADR-20261231150500 §5: the setup a run waits for or has. setup_id is null once the setup was deleted.';
+
+
+--
 -- Name: agent_run_timelines; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -45469,6 +45490,46 @@ CREATE TABLE public.agent_seller_pages (
 
 
 --
+-- Name: agent_setups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_setups (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    key text NOT NULL,
+    scope text NOT NULL,
+    state text DEFAULT 'building'::text NOT NULL,
+    spec jsonb NOT NULL,
+    storage_key text,
+    bytes bigint,
+    changed_files jsonb DEFAULT '[]'::jsonb NOT NULL,
+    error_code text,
+    exit_code integer,
+    log_tail text DEFAULT ''::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    lease_owner text,
+    lease_expires_at timestamp with time zone,
+    requested_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_setups_failed_check CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL))),
+    CONSTRAINT agent_setups_finished_check CHECK (((state = 'building'::text) = (finished_at IS NULL))),
+    CONSTRAINT agent_setups_key_check CHECK ((key ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_setups_log_check CHECK ((octet_length(log_tail) <= 4096)),
+    CONSTRAINT agent_setups_ready_check CHECK (((state <> 'ready'::text) OR ((storage_key IS NOT NULL) AND (bytes > 0)))),
+    CONSTRAINT agent_setups_scope_check CHECK (((octet_length(scope) >= 1) AND (octet_length(scope) <= 256))),
+    CONSTRAINT agent_setups_state_check CHECK ((state = ANY (ARRAY['building'::text, 'ready'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE agent_setups; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_setups IS 'ADR-20261231150500 §4-§6: saved setups of hosted agents. agentd asks for one, builderd builds it, and scope says whose runs may use it.';
+
+
+--
 -- Name: agent_signup_links; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -45753,6 +45814,7 @@ CREATE TABLE public.agent_versions (
     loop_limit integer,
     outcome_checks jsonb,
     scoring jsonb,
+    setup jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
@@ -45801,6 +45863,13 @@ COMMENT ON COLUMN public.agent_versions.loop_limit IS 'ADR-20261222121500 amendm
 --
 
 COMMENT ON COLUMN public.agent_versions.scoring IS 'ADR-20261222121500 amendment 8: the model, criteria, sample and monthly budget that grade the version''s runs; null grades none.';
+
+
+--
+-- Name: COLUMN agent_versions.setup; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_versions.setup IS 'ADR-20261231150500: the command and lockfiles of the setup the version''s runs need; null: none.';
 
 
 --
@@ -90912,6 +90981,14 @@ ALTER TABLE ONLY public.agent_run_scores
 
 
 --
+-- Name: agent_run_setups agent_run_setups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_setups
+    ADD CONSTRAINT agent_run_setups_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_timelines agent_run_timelines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -91013,6 +91090,22 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 ALTER TABLE ONLY public.agent_seller_pages
     ADD CONSTRAINT agent_seller_pages_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_setups agent_setups_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_setups
+    ADD CONSTRAINT agent_setups_key_key UNIQUE (account_id, key);
+
+
+--
+-- Name: agent_setups agent_setups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_setups
+    ADD CONSTRAINT agent_setups_pkey PRIMARY KEY (id);
 
 
 --
@@ -112393,6 +112486,13 @@ CREATE INDEX agent_run_scores_customer_idx ON public.agent_run_scores USING btre
 
 
 --
+-- Name: agent_run_setups_setup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_setups_setup_idx ON public.agent_run_setups USING btree (setup_id);
+
+
+--
 -- Name: agent_run_timelines_account_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -112558,6 +112658,13 @@ CREATE INDEX agent_schedule_health_account_idx ON public.agent_schedule_health U
 --
 
 CREATE INDEX agent_scoring_days_account_idx ON public.agent_scoring_days USING btree (account_id, day);
+
+
+--
+-- Name: agent_setups_building_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_setups_building_idx ON public.agent_setups USING btree (requested_at) WHERE (state = 'building'::text);
 
 
 --
@@ -140322,6 +140429,30 @@ ALTER TABLE ONLY public.agent_run_scores
 
 
 --
+-- Name: agent_run_setups agent_run_setups_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_setups
+    ADD CONSTRAINT agent_run_setups_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_setups agent_run_setups_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_setups
+    ADD CONSTRAINT agent_run_setups_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_setups agent_run_setups_setup_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_setups
+    ADD CONSTRAINT agent_run_setups_setup_id_fkey FOREIGN KEY (setup_id) REFERENCES public.agent_setups(id) ON DELETE SET NULL;
+
+
+--
 -- Name: agent_run_timelines agent_run_timelines_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -140463,6 +140594,14 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 ALTER TABLE ONLY public.agent_seller_pages
     ADD CONSTRAINT agent_seller_pages_domain_fkey FOREIGN KEY (domain) REFERENCES public.custom_domains(domain) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_setups agent_setups_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_setups
+    ADD CONSTRAINT agent_setups_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
