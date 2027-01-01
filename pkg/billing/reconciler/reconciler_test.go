@@ -434,7 +434,7 @@ func TestReconciler_ComplimentaryAccountWithoutIdentitySkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	rec := New("polar", store, &stubProvider{}, slog.New(slog.NewTextHandler(&logs, nil)), nil)
+	rec := New("polar", store, &stubProvider{caps: billing.CapabilitySet(billing.CapUsageReconcile)}, slog.New(slog.NewTextHandler(&logs, nil)), nil)
 	if err := rec.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
