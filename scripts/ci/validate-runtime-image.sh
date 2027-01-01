@@ -182,9 +182,14 @@ if [[ "${runtime_image}" == sandbox-code-interpreter ]]; then
     --user 1000:1000 -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib \
     -v "${PWD}/images/sandbox-code-interpreter:/tmp/driver-src:ro" -w /tmp/driver-src \
     --entrypoint /usr/local/bin/python3 "${image_ref}" -m unittest -v driver_test
-  docker run --rm --platform "${expected_platform}" --network none --entrypoint /usr/local/bin/python3 "${image_ref}" -c '
+  # The driver's tests skip a language whose kernel is missing, so the tenant
+  # uid must find every one (ADR-20270101094500).
+  docker run --rm --platform "${expected_platform}" --network none --user 1000:1000 --entrypoint /usr/local/bin/python3 "${image_ref}" -c '
 import importlib.util
+from jupyter_client.kernelspec import KernelSpecManager
 assert importlib.util.find_spec("pip") is None, "pip is left in the image"
+missing = {"python3", "deno", "bash"} - set(KernelSpecManager().find_kernel_specs())
+assert not missing, f"code interpreter kernels are missing: {missing}"
 '
 fi
 if [[ "${runtime_image}" == sandbox-ubuntu ]]; then

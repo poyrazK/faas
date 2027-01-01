@@ -4385,6 +4385,10 @@ const (
 	OutboundAIClaudeAnswerSymbolBytesPer100Tokens int64 = 150
 	OutboundAIClaudeAnswerWideBytesPer100Tokens   int64 = 200
 	OutboundAIClaudeAnswerTokensPerToolCall       int64 = 100
+	// OutboundAIClaudeMaxTokensPerSecond caps what a cut Claude call can have
+	// generated out of sight, such as thinking (ADR-20261231150000 am. 2). It
+	// must stay above the fastest model: 373 measured, Haiku 5.5, 2027-01-01.
+	OutboundAIClaudeMaxTokensPerSecond int64 = 500
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
@@ -8317,16 +8321,20 @@ type Limits struct {
 	// (off), Hobby=3, Pro=7, Scale=14.
 	DebugTelemetryRetentionDays int
 	// FlagEventsPerMonth is the monthly quota of flag conversion events
-	// (ADR 20261115163113 §4): Free 0 (request telemetry is off), Hobby
-	// 100,000, Pro 1,000,000, Scale 5,000,000 (ADR 20261117084505 am. 1).
+	// (ADR 20261115163113 §4): Free 10,000 (only while the platform flag
+	// free_product_analytics is on, ADR-20261210122852 am. 5), Hobby 100,000, Pro 1,000,000, Scale 5,000,000 (ADR 20261117084505 am. 1).
 	// Events over quota are dropped and counted, never billed. Provisional
 	// until the financial model carries it.
 	FlagEventsPerMonth int64
 	// AnalyticsRetentionDays is how long raw product analytics events are
-	// kept (ADR 20261117084505 §2): Free 0 (off), Hobby 30, Pro 90, Scale
-	// 365. Analytics events share FlagEventsPerMonth. Provisional until the
+	// kept (ADR 20261117084505 §2): Free 7, Hobby 30, Pro 90, Scale 365. Analytics events share FlagEventsPerMonth. Provisional until the
 	// financial model carries analytics storage.
 	AnalyticsRetentionDays int
+	// AdvancedAnalyticsAllowed gates experiments, cohorts, user profiles,
+	// analytics exports and release reviews, monitors and recovery
+	// (ADR-20261210122852 am. 5): Free false. Experiments and reviews count
+	// who saw a flag from request telemetry, which Free does not have.
+	AdvancedAnalyticsAllowed bool
 	// AnalyticsCohortMaxMembers bounds one cohort's members (ADR
 	// 20261119102741 §3): Free 0, Hobby 1,000, Pro 10,000, Scale 100,000.
 	AnalyticsCohortMaxMembers int
@@ -8969,8 +8977,8 @@ var planLimits = map[Plan]Limits{
 		DebugTelemetryEnabled:           false,
 		Profiling:                       ProfilingLimits{},
 		DebugTelemetryRetentionDays:     0,
-		FlagEventsPerMonth:              0,
-		AnalyticsRetentionDays:          0,
+		FlagEventsPerMonth:              10_000,
+		AnalyticsRetentionDays:          7,
 		AnalyticsCohortMaxMembers:       0,
 		AnalyticsProfilesMax:            0,
 		DebugTelemetryRequestsPerMinute: 0,
@@ -9436,6 +9444,7 @@ var planLimits = map[Plan]Limits{
 		DebugTelemetryRetentionDays:     3,
 		FlagEventsPerMonth:              100_000,
 		AnalyticsRetentionDays:          30,
+		AdvancedAnalyticsAllowed:        true,
 		AnalyticsCohortMaxMembers:       1_000,
 		AnalyticsProfilesMax:            1_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 3, UploadsPerMinute: 60, CaptureStorageBytes: 256 << 20},
@@ -9870,6 +9879,7 @@ var planLimits = map[Plan]Limits{
 		DebugTelemetryRetentionDays:     7,
 		FlagEventsPerMonth:              1_000_000,
 		AnalyticsRetentionDays:          90,
+		AdvancedAnalyticsAllowed:        true,
 		AnalyticsCohortMaxMembers:       10_000,
 		AnalyticsProfilesMax:            50_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 7, UploadsPerMinute: 180, CaptureStorageBytes: 1 << 30},
@@ -10333,6 +10343,7 @@ var planLimits = map[Plan]Limits{
 		DebugTelemetryRetentionDays:     14,
 		FlagEventsPerMonth:              5_000_000,
 		AnalyticsRetentionDays:          365,
+		AdvancedAnalyticsAllowed:        true,
 		AnalyticsCohortMaxMembers:       100_000,
 		AnalyticsProfilesMax:            500_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 14, UploadsPerMinute: 600, CaptureStorageBytes: 4 << 30},
@@ -13441,8 +13452,10 @@ var (
 	ExecutionConcurrentPerAccount = [4]int{1, 1, 5, 20}
 	// ExecutionRunsPerDay caps the Runs an account admits in any
 	// ExecutionRunsWindow; 0 is no cap. Free's bounds the output its Runs leave
-	// in the control-plane database, up to 1 MiB each for a day
-	// (ADR-20261224120000 amendment 1).
+	// in the control-plane database, up to 1 MiB each for a day. A Run that
+	// timed out or failed before its code started leaves none and does not
+	// count, up to ExecutionUnstartedRunsPerDay of them (ADR-20261224120000
+	// amendments 1 and 2).
 	ExecutionRunsPerDay = [4]int{200, 0, 0, 0}
 	// Extended Runs share the total cap and have a separate smaller live cap.
 	ExecutionExtendedConcurrentPerAccount = [4]int{0, 1, 1, 2}
@@ -14146,7 +14159,9 @@ var (
 	SandboxDesktopRunWaitMaxSec      = 30
 	SandboxDesktopRunHelpPollSec     = 15
 	SandboxDesktopRunNoteMaxChars    = 2_000
-	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
+	// The reason a run gives for a goal it did not reach.
+	SandboxDesktopRunGoalProblemMaxChars = 500
+	SandboxDesktopRunAnswerMaxBytes      = 64 << 10
 	// ADR-20261215080439 amendment 8: a one-call run keeps at most
 	// SandboxDesktopRunFilesMax files of its output folder, with paths of at
 	// most SandboxDesktopRunFileNameMaxBytes, for
@@ -16055,6 +16070,16 @@ const (
 	AgentContextRunSweepBatch     = 500
 	AgentContextTurnBodyMaxBytes  = 8 << 20
 	AgentContextRunTurnsMax       = 10_000
+
+	// The usage report (amendment 14): the newest runs it covers, the open
+	// topics it names, and when it calls a file unused, worth pinning (the
+	// share of runs that read it) or large.
+	AgentContextUsageRunsMax           = 1000
+	AgentContextUsageNeedsMax          = 10
+	AgentContextUsageFindingRunsMin    = 20
+	AgentContextUsagePinReadPercent    = 80
+	AgentContextUsageLargePinnedTokens = 2000
+
 	// Opt-in injection (ADR-20261218233807 §3): the most pinned text a call
 	// may inject (about 32,000 tokens), and how long outboundd reuses a
 	// rendered resolution of name@live before resolving it again.
@@ -17662,13 +17687,21 @@ func (p Plan) DebugTelemetryRetentionDays() int {
 }
 
 // AnalyticsRetentionDays returns how long the plan keeps raw product
-// analytics events (ADR 20261117084505 §2); 0 on unknown plans and Free.
+// analytics events (ADR 20261117084505 §2); 0 on unknown plans.
 func (p Plan) AnalyticsRetentionDays() int {
 	l, ok := LimitsFor(p)
 	if !ok {
 		return 0
 	}
 	return l.AnalyticsRetentionDays
+}
+
+// AdvancedAnalyticsAllowed reports whether the plan has experiments,
+// cohorts, user profiles, analytics exports and release reviews; false on
+// unknown plans and Free.
+func (p Plan) AdvancedAnalyticsAllowed() bool {
+	l, ok := LimitsFor(p)
+	return ok && l.AdvancedAnalyticsAllowed
 }
 
 // AnalyticsProfilesMax returns the user profiles one environment keeps on
@@ -25752,6 +25785,14 @@ const ExecutionFreeLiveMax = 8
 // ExecutionRunsWindow is the rolling window ExecutionRunsPerDay counts in.
 const ExecutionRunsWindow = 24 * time.Hour
 
+// ExecutionUnstartedRunsPerDay is how many Runs that ended before their code
+// started ExecutionRunsPerDay leaves out of its count in one window. The caller
+// picks the timeout, down to ExecutionTimeoutMinMS, so without this bound short
+// Runs that never start could be submitted in a loop all day, each leaving rows
+// in the control-plane database. A Free account admits at most
+// ExecutionRunsPerDay plus this many.
+const ExecutionUnstartedRunsPerDay = 800
+
 // ExecutionFreeSourceMaxBytes caps a Free Run's source and, separately, its
 // input at Hobby's size. The invocation ladder the paid plans reuse is 0 on Free.
 const ExecutionFreeSourceMaxBytes = 64 << 10
@@ -26730,9 +26771,15 @@ var PreviewTesterEnabled = [4]bool{false, true, true, true}
 const AppVolumeRollbackDeploymentsKept = 5
 
 // VolumeReadCacheDefaultGB is how much of a node's disk the volume versions
-// its apps read may take (FAAS_VMMD_VOLUME_READ_CACHE_GB; 0 boots no app
-// with volumes there). It holds the largest volume a plan allows.
-const VolumeReadCacheDefaultGB = 200
+// its apps and jobs read may take, within sandbox_volume_node_budget_gb
+// (FAAS_VMMD_VOLUME_READ_CACHE_GB; 0 boots no app with volumes there). It
+// holds the volumes one app may attach on any plan, all full. Copies no VM
+// reads make room for sessions and jobs, down to VolumeReadCacheKeptGB, so an
+// app that scaled to zero still wakes on a busy node (ADR-20270101200000).
+const (
+	VolumeReadCacheDefaultGB = 40
+	VolumeReadCacheKeptGB    = 20
+)
 
 // AppVolumeCopyNodes is how many nodes a deployment's volume versions are
 // copied to before its first boot: a second one keeps a wake off a node that

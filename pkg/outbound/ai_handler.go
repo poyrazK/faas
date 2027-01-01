@@ -38,6 +38,8 @@ const (
 type observedBody struct {
 	io.ReadCloser
 	observer *aiUsageObserver
+	// call is the provider request's context; nil when there was none.
+	call context.Context // Read has no context, and must tell a cut call from a whole one.
 }
 
 func (b *observedBody) Read(p []byte) (int, error) {
@@ -53,7 +55,9 @@ func (b *observedBody) Read(p []byte) (int, error) {
 		b.observer.draft.Write(p[:n])
 	}
 	if errors.Is(err, io.EOF) {
-		b.observer.answer.ended = true
+		// A provider that sees a cut call's connection closing can still end its
+		// stream cleanly before the connection is gone.
+		b.observer.answer.ended = b.observer.answer.ended || b.call == nil || b.call.Err() == nil
 		b.observer.draft.end()
 	}
 	return n, err
@@ -122,7 +126,11 @@ func observeAIResponse(integration Integration, r *http.Request, resp *http.Resp
 			observer.capture.content.RequestPath = plan.path
 		}
 	}
-	resp.Body = &observedBody{ReadCloser: resp.Body, observer: observer}
+	observed := &observedBody{ReadCloser: resp.Body, observer: observer}
+	if resp.Request != nil {
+		observed.call = resp.Request.Context()
+	}
+	resp.Body = observed
 	if ai != nil && ai.usageInjected && streamingMediaType(resp.Header.Get("Content-Type")) {
 		// ADR-990: the caller never asked for the usage chunk; hide it after
 		// the observer has counted it.
@@ -159,6 +167,8 @@ type aiSettlement struct {
 	// outlivesCaller marks a call the provider runs to its end after the
 	// caller leaves, or whose body could not be read to tell.
 	outlivesCaller bool
+	// choices is how many answers the call asked for.
+	choices int64
 	// media and characters let a speech call settle its input characters,
 	// which the binary audio response does not report (ADR-997).
 	media      aiMediaKind

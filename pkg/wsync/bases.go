@@ -74,6 +74,23 @@ func OpenBases(statePath string) *Bases {
 // too, for a session started from the one that store belongs to.
 func (b *Bases) Inherit(statePath string) { b.from = OpenBases(statePath) }
 
+// RecordName names the base file at statePath, for another record to say that
+// its entries need the contents beside it; "" for none.
+func RecordName(statePath string) string {
+	if statePath == "" {
+		return ""
+	}
+	return strings.TrimSuffix(filepath.Base(statePath), ".json")
+}
+
+// InheritRecord is Inherit for the record of that name beside statePath. It
+// does nothing for "" or anything but a name.
+func (b *Bases) InheritRecord(statePath, name string) {
+	if statePath != "" && name != "" && name == filepath.Base(name) && filepath.IsLocal(name) {
+		b.Inherit(filepath.Join(filepath.Dir(statePath), name+".json"))
+	}
+}
+
 // Get answers the text whose SHA-256 is hash.
 func (b *Bases) Get(hash string) ([]byte, bool) {
 	if data, ok := b.get(hash); ok || b.from == nil {

@@ -98,6 +98,12 @@ class FakeGregale:
         self.code: List[Dict[str, Any]] = []
         # Stream the first result as an "output" event, as a current gateway does.
         self.stream_outputs = False
+        # The session is from before the files API reached outside /workspace.
+        self.inside_only = False
+        self.run_as: List[Optional[str]] = []
+        self.reads: List[Dict[str, str]] = []
+        # Whether a command read may wait for output: yes, no or busy.
+        self.waits = "yes"
         self.watches: List[Dict[str, str]] = []
         self.browser_running = False
         self.actions: List[Dict[str, Any]] = []
@@ -270,7 +276,12 @@ class FakeGregale:
                 return js(200, {})
             c["polls"] += 1
             offset = int(query.get("stdout_offset", "0"))
+            self.reads.append(query)
+            if self.waits == "busy" and "wait_for" in query:
+                return js(429, {"code": "sandbox_busy", "status": 429})
+            waited = {"waited_for": query["wait_for"]} if self.waits == "yes" and "wait_for" in query else {}
             return js(200, {
+                **waited,
                 "handle": handle,
                 "running": c["polls"] < c["finish_after"] and not c.get("killed"),
                 "exit_code": c["exit"],
@@ -280,6 +291,15 @@ class FakeGregale:
                 "stderr_offset": 0,
             })
         key = f"{method} {sub}"
+        if sub.startswith("/files"):
+            named = json.loads(text) if text else {}
+            self.run_as.append(query.get("run_as") or named.get("run_as"))
+            paths = [p for p in (rel, named.get("path"), named.get("from"), named.get("to")) if p]
+            if self.inside_only and any(p.startswith("/") for p in paths):
+                return js(422, {"code": "sandbox_unsupported", "status": 422, "detail": "files outside /workspace: this session was started before they worked. Start a new session, or use a command"})
+            if sub == "/files:rename" and named["to"].startswith("/tmp/") != named["from"].startswith("/tmp/"):
+                return js(422, {"code": "sandbox_unsupported", "status": 422, "detail": f"{named['from']} and {named['to']} are on different filesystems; move it with a command"})
+        owned = {"owner": "root", "group": "app"} if rel.startswith("/") else {}
         if key == "POST /code":
             req = json.loads(text)
             self.code.append(req)
@@ -313,9 +333,13 @@ class FakeGregale:
             self.files[rel] = body or b""
             return js(200, {"bytes": len(body or b"")})
         if key == "GET /files:stat":
+            if rel == "/root/.config":
+                return js(403, {"code": "sandbox_permission_denied", "status": 403, "detail": "permission denied"})
+            if rel == "/etc/passwd/x":
+                return js(400, {"code": "sandbox_not_a_directory", "status": 400, "detail": "not a directory"})
             if rel not in self.files:
                 return js(404, {"code": "sandbox_entry_not_found", "status": 404})
-            return js(200, {"path": rel, "type": "file", "size": len(self.files[rel]), "mode": 0o644, "mtime_unix_ms": 0})
+            return js(200, {"path": rel, "type": "file", "size": len(self.files[rel]), "mode": 0o644, "mtime_unix_ms": 0, **owned})
         if key == "GET /files:watch":
             self.watches.append(query)
             if rel == "gone":
@@ -328,8 +352,10 @@ class FakeGregale:
             )
             return FakeResponse(200, frames.encode(), "text/event-stream")
         if key == "GET /files:list":
-            return js(200, {"entries": [{"path": p, "type": "file", "size": 1, "mode": 0o644, "mtime_unix_ms": 0} for p in self.files]})
+            return js(200, {"entries": [{"path": p, "type": "file", "size": 1, "mode": 0o644, "mtime_unix_ms": 0, **owned} for p in self.files if not rel.startswith("/") or p.startswith(rel + "/")]})
         if key == "POST /files:mkdir":
+            if json.loads(text)["path"] in self.files:
+                return js(400, {"code": "sandbox_not_a_directory", "status": 400, "detail": "not a directory"})
             return js(200, {})
         if key == "POST /files:rename":
             req = json.loads(text)
@@ -696,7 +722,7 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(killed.exception.exit_code, 137)
         self.assertFalse(sbx.commands.kill(99))
 
-    def test_files_inside_use_the_api_and_outside_go_through_commands(self) -> None:
+    def test_files_anywhere_use_the_api_and_an_old_session_uses_commands(self) -> None:
         sbx = Sandbox.create(**self.opts)
         info = sbx.files.write("notes/a.txt", "hello")
         self.assertEqual((info.name, info.path, info.type), ("a.txt", "/workspace/notes/a.txt", "file"))
@@ -715,6 +741,31 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.files, {"x/1": b"1", "x/2": b"2"})
         with self.assertRaises(NotFoundException):
             sbx.files.read("/workspace/missing")
+
+        big = bytes(300 << 10)
+        info = sbx.files.write("/tmp/big", big, user="root")
+        self.assertEqual((info.name, info.path, self.fake.run_as[-1]), ("big", "/tmp/big", "root"))
+        self.assertEqual(sbx.files.read("/tmp/big", format="bytes"), big)
+        self.assertIsNone(self.fake.run_as[-1])
+        self.assertEqual([(e.path, e.name, e.owner, e.group) for e in sbx.files.list("/tmp")], [("/tmp/big", "big", "root", "user")])
+        self.assertTrue(sbx.files.exists("/workspace/../tmp/big"))
+        self.assertFalse(sbx.files.exists("/root/.config"))
+        self.assertFalse(sbx.files.exists("/etc/passwd/x"))
+        self.assertTrue(sbx.files.make_dir("/tmp/new"))
+        with self.assertRaisesRegex(SandboxException, "not a directory"):
+            sbx.files.make_dir("/tmp/big")
+        self.assertEqual(sbx.files.rename("/tmp/big", "/tmp/big2").path, "/tmp/big2")
+        sbx.files.remove("/tmp/big2")
+        self.assertEqual(self.fake.execs, [])
+        # Another filesystem: the rename is a move.
+        sbx.files.write("/tmp/there", "x")
+        sbx.files.write("a", "x")
+        sbx.files.rename("a", "/tmp/there")
+        self.assertEqual(self.fake.execs[-1]["cmd"][-1], "mv -T -- '/workspace/a' '/tmp/there'")
+        with self.assertRaises(UnsupportedException):
+            sbx.files.list("/etc", user="nobody")
+
+        self.fake.inside_only = True
         self.assertEqual(sbx.files.read("/home/user/outside.txt"), "outside")
         sbx.files.write("/home/user/x.txt", "abc")
         self.assertRegex(self.fake.execs[-1]["cmd"][-1], r"base64 -d > '/home/user/x.txt'")
@@ -722,6 +773,24 @@ class ShimTest(unittest.TestCase):
             sbx.files.write("/tmp/big", bytes(300 << 10))
         with self.assertRaises(UnsupportedException):
             sbx.files.list("/etc")
+        before = len(self.fake.execs)
+        with self.assertRaises(UnsupportedException):
+            sbx.files.rename("/tmp/a", "/tmp/b")
+        self.assertEqual(len(self.fake.execs), before)
+
+    # adr: 20270101094500 — a read is held open until there is output, and a
+    # session that cannot hold one is polled.
+    def test_command_output_is_waited_for(self) -> None:
+        for waits, want in (("yes", ["output", "output"]), ("no", ["output", None]), ("busy", ["output", None])):
+            with self.subTest(waits):
+                self.fake.waits, self.fake.reads = waits, []
+                sbx = Sandbox.create(**self.opts)
+                self.assertEqual(sbx.commands.run("echo hi", background=True).wait().stdout, "serving\n")
+                self.assertEqual([r.get("wait_for") for r in self.fake.reads][: len(want)], want)
+        self.fake.waits, self.fake.reads = "yes", []
+        sbx = Sandbox.create(**{**self.opts, "request_timeout": 4})
+        sbx.commands.run("echo hi", background=True).wait()
+        self.assertEqual(self.fake.reads[0]["wait_ms"], "2000")
 
     def test_watch_dir_collects_changes(self) -> None:
         sbx = Sandbox.create(**self.opts)
@@ -1054,8 +1123,10 @@ class ShimTest(unittest.TestCase):
         sbx.restart_code_context(ctx)
         sbx.remove_code_context("abc123")
         self.assertEqual(self.fake.code[-2:], [{"POST": "/code/contexts/abc123/restart"}, {"DELETE": "/code/contexts/abc123"}])
-        with self.assertRaises(UnsupportedException):
-            sbx.run_code("1", envs={"A": "1"})
+        sbx.run_code("echo $A", language="bash", envs={"A": "1"})
+        self.assertEqual(self.fake.code[-1], {"code": "echo $A", "language": "bash", "envs": {"A": "1"}})
+        with self.assertRaises(InvalidArgumentException):
+            sbx.run_code("1", language="bash", context="abc123")
 
     # adr: 20261027090013 step 14 — a result streamed as an "output" event
     # reaches on_result as it comes; the rest come once the run ends.

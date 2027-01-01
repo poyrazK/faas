@@ -391,30 +391,6 @@ END $$;
 SET default_table_access_method = heap;
 
 --
--- Name: app_preview_testers; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.app_preview_testers (
-    app_id uuid NOT NULL,
-    account_id uuid NOT NULL,
-    integration_id uuid NOT NULL,
-    model text NOT NULL,
-    tasks text[] NOT NULL,
-    automatic text NOT NULL,
-    max_steps integer NOT NULL,
-    logins jsonb DEFAULT '[]'::jsonb NOT NULL,
-    updated_by text NOT NULL,
-    enabled_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL,
-    CONSTRAINT app_preview_testers_automatic_check CHECK ((automatic = ANY (ARRAY['off'::text, 'pull_request'::text, 'push'::text]))),
-    CONSTRAINT app_preview_testers_logins_check CHECK ((jsonb_typeof(logins) = 'array'::text)),
-    CONSTRAINT app_preview_testers_max_steps_check CHECK (((max_steps >= 1) AND (max_steps <= 100))),
-    CONSTRAINT app_preview_testers_tasks_check CHECK (((cardinality(tasks) >= 0) AND (cardinality(tasks) <= 10))),
-    CONSTRAINT app_preview_testers_text_check CHECK ((((length(model) >= 1) AND (length(model) <= 200)) AND ((length(updated_by) >= 1) AND (length(updated_by) <= 320))))
-);
-
-
---
 -- Name: instances; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5566,39 +5542,6 @@ CREATE TABLE public.application_standard_snapshot_captures (
     CONSTRAINT application_standard_snapshot_captures_expected_state_check CHECK ((expected_state = ANY (ARRAY['running'::text, 'snapshotting'::text, 'migrating'::text]))),
     CONSTRAINT application_standard_snapshot_captures_grant_data_check CHECK ((jsonb_typeof(grant_data) = 'object'::text)),
     CONSTRAINT application_standard_snapshot_captures_input_snapshot_check CHECK ((jsonb_typeof(input_snapshot) = 'object'::text))
-);
-
-
---
--- Name: preview_tests; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.preview_tests (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    app_id uuid NOT NULL,
-    account_id uuid NOT NULL,
-    pr_number integer NOT NULL,
-    deployment_id uuid,
-    commit_sha text DEFAULT ''::text NOT NULL,
-    tasks text[] NOT NULL,
-    requested_by text DEFAULT ''::text NOT NULL,
-    state text DEFAULT 'queued'::text NOT NULL,
-    detail text DEFAULT ''::text NOT NULL,
-    sandbox_id text DEFAULT ''::text NOT NULL,
-    run_id text DEFAULT ''::text NOT NULL,
-    report jsonb DEFAULT '{}'::jsonb NOT NULL,
-    attempts bigint DEFAULT 0 NOT NULL,
-    next_attempt_at timestamp with time zone NOT NULL,
-    comment_due boolean DEFAULT false NOT NULL,
-    comment_url text DEFAULT ''::text NOT NULL,
-    created_at timestamp with time zone NOT NULL,
-    started_at timestamp with time zone,
-    finished_at timestamp with time zone,
-    CONSTRAINT preview_tests_finished_check CHECK (((state = ANY (ARRAY['queued'::text, 'running'::text])) = (finished_at IS NULL))),
-    CONSTRAINT preview_tests_pr_number_check CHECK ((pr_number > 0)),
-    CONSTRAINT preview_tests_report_check CHECK ((jsonb_typeof(report) = 'object'::text)),
-    CONSTRAINT preview_tests_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'problems'::text, 'failed'::text, 'cancelled'::text]))),
-    CONSTRAINT preview_tests_text_check CHECK (((length(detail) <= 2000) AND (length(requested_by) <= 320) AND (length(comment_url) <= 1000)))
 );
 
 
@@ -32433,6 +32376,7 @@ BEGIN
         'run_id', NEW.id,
         'state', NEW.state,
         'error_code', NEW.error_code,
+        'goal_reached', NEW.goal_reached,
         'steps', NEW.steps,
         'result_url', '/v1/sandboxes/' || NEW.session_id::text || '/runs/' || NEW.id::text,
         'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.session_id)));
@@ -49092,6 +49036,30 @@ CREATE TABLE public.app_park_transitions (
     completed_at timestamp with time zone,
     superseded_at timestamp with time zone,
     CONSTRAINT app_park_transitions_terminal_chk CHECK (((completed_at IS NULL) OR (superseded_at IS NULL)))
+);
+
+
+--
+-- Name: app_preview_testers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_preview_testers (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    tasks text[] NOT NULL,
+    automatic text NOT NULL,
+    max_steps integer NOT NULL,
+    logins jsonb DEFAULT '[]'::jsonb NOT NULL,
+    updated_by text NOT NULL,
+    enabled_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT app_preview_testers_automatic_check CHECK ((automatic = ANY (ARRAY['off'::text, 'pull_request'::text, 'push'::text]))),
+    CONSTRAINT app_preview_testers_logins_check CHECK ((jsonb_typeof(logins) = 'array'::text)),
+    CONSTRAINT app_preview_testers_max_steps_check CHECK (((max_steps >= 1) AND (max_steps <= 100))),
+    CONSTRAINT app_preview_testers_tasks_check CHECK (((cardinality(tasks) >= 0) AND (cardinality(tasks) <= 10))),
+    CONSTRAINT app_preview_testers_text_check CHECK ((((length(model) >= 1) AND (length(model) <= 200)) AND ((length(updated_by) >= 1) AND (length(updated_by) <= 320))))
 );
 
 
@@ -74306,6 +74274,39 @@ CREATE TABLE public.preview_browser_retries (
 
 
 --
+-- Name: preview_tests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.preview_tests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    pr_number integer NOT NULL,
+    deployment_id uuid,
+    commit_sha text DEFAULT ''::text NOT NULL,
+    tasks text[] NOT NULL,
+    requested_by text DEFAULT ''::text NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
+    sandbox_id text DEFAULT ''::text NOT NULL,
+    run_id text DEFAULT ''::text NOT NULL,
+    report jsonb DEFAULT '{}'::jsonb NOT NULL,
+    attempts bigint DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    comment_due boolean DEFAULT false NOT NULL,
+    comment_url text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    CONSTRAINT preview_tests_finished_check CHECK (((state = ANY (ARRAY['queued'::text, 'running'::text])) = (finished_at IS NULL))),
+    CONSTRAINT preview_tests_pr_number_check CHECK ((pr_number > 0)),
+    CONSTRAINT preview_tests_report_check CHECK ((jsonb_typeof(report) = 'object'::text)),
+    CONSTRAINT preview_tests_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'problems'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT preview_tests_text_check CHECK (((length(detail) <= 2000) AND (length(requested_by) <= 320) AND (length(comment_url) <= 1000)))
+);
+
+
+--
 -- Name: prewarm_intents; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83134,6 +83135,8 @@ CREATE TABLE public.sandbox_desktop_runs (
     files_error text,
     files_deleted_at timestamp with time zone,
     input_files jsonb,
+    goal_reached boolean,
+    goal_problem text,
     CONSTRAINT sandbox_desktop_runs_answer_check CHECK (((answer IS NULL) OR (octet_length(answer) <= 65536))),
     CONSTRAINT sandbox_desktop_runs_browser_check CHECK ((((view IS NULL) = (confirm IS NULL)) AND ((view IS NULL) OR (view = ANY (ARRAY['text'::text, 'screenshots'::text]))) AND ((confirm IS NULL) OR (confirm = ANY (ARRAY['ask'::text, 'never'::text]))))),
     CONSTRAINT sandbox_desktop_runs_cache_read_tokens_check CHECK ((cache_read_tokens >= 0)),
@@ -83146,6 +83149,7 @@ CREATE TABLE public.sandbox_desktop_runs (
     CONSTRAINT sandbox_desktop_runs_files_check CHECK ((((files_mode IS NULL) OR (files_mode = ANY (ARRAY['folder'::text, 'downloads'::text]))) AND ((ending IS NULL) OR ((files_mode IS NOT NULL) AND (jsonb_typeof(ending) = 'object'::text) AND ((ending ->> 'state'::text) = ANY (ARRAY['succeeded'::text, 'failed'::text])))) AND ((files IS NULL) OR ((jsonb_typeof(files) = 'array'::text) AND (octet_length((files)::text) <= 131072))) AND (files_left_out >= 0) AND ((files_error IS NULL) OR ((char_length(files_error) >= 1) AND (char_length(files_error) <= 1000))))),
     CONSTRAINT sandbox_desktop_runs_finished_check CHECK (((state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT sandbox_desktop_runs_goal_check CHECK (((char_length(goal) >= 1) AND (char_length(goal) <= 8000))),
+    CONSTRAINT sandbox_desktop_runs_goal_problem_check CHECK (((goal_problem IS NULL) OR ((goal_reached IS FALSE) AND ((octet_length(goal_problem) >= 1) AND (octet_length(goal_problem) <= 4000))))),
     CONSTRAINT sandbox_desktop_runs_help_check CHECK (((state = 'waiting_for_person'::text) <= ((help_reason IS NOT NULL) AND (help_asked_at IS NOT NULL)))),
     CONSTRAINT sandbox_desktop_runs_help_reason_v2_check CHECK (((help_reason IS NULL) OR (help_reason = ANY (ARRAY['sign_in'::text, 'verification_code'::text, 'captcha'::text, 'confirmation'::text, 'other'::text, 'payment'::text])))),
     CONSTRAINT sandbox_desktop_runs_idempotency_key_check CHECK (((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))),
@@ -94401,14 +94405,6 @@ ALTER TABLE ONLY public.clone_checkpoint_admission_guard
 
 
 --
--- Name: preview_tests preview_tests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.preview_tests
-    ADD CONSTRAINT preview_tests_pkey PRIMARY KEY (id);
-
-
---
 -- Name: project_environment_clone_checkpoint_capture_retirements clone_checkpoint_capture_retirement_proof_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -104222,6 +104218,14 @@ ALTER TABLE ONLY public.preview_browser_retries
 
 ALTER TABLE ONLY public.preview_browser_retries
     ADD CONSTRAINT preview_browser_retries_root_app_id_run_id_attempt_key UNIQUE (root_app_id, run_id, attempt);
+
+
+--
+-- Name: preview_tests preview_tests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_tests
+    ADD CONSTRAINT preview_tests_pkey PRIMARY KEY (id);
 
 
 --
@@ -144718,30 +144722,6 @@ ALTER TABLE ONLY public.cli_auth_codes
 
 
 --
--- Name: preview_tests preview_tests_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.preview_tests
-    ADD CONSTRAINT preview_tests_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
-
-
---
--- Name: preview_tests preview_tests_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.preview_tests
-    ADD CONSTRAINT preview_tests_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
-
-
---
--- Name: preview_tests preview_tests_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.preview_tests
-    ADD CONSTRAINT preview_tests_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
-
-
---
 -- Name: project_environment_clone_postgres_copy_readers clone_checkpoint_pg_copy_readers_proof_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -155667,6 +155647,30 @@ ALTER TABLE ONLY public.preview_browser_retries
 
 ALTER TABLE ONLY public.preview_browser_retries
     ADD CONSTRAINT preview_browser_retries_root_app_id_fkey FOREIGN KEY (root_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_tests preview_tests_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_tests
+    ADD CONSTRAINT preview_tests_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_tests preview_tests_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_tests
+    ADD CONSTRAINT preview_tests_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_tests preview_tests_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_tests
+    ADD CONSTRAINT preview_tests_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
 
 
 --
