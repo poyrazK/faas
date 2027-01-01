@@ -238,6 +238,12 @@ func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxpr
 	if req.RestartPolicy != nil && unsupportedGuestOperation(prob) {
 		return nil, api.ErrSandboxUnsupported("service restart policy", "start a session with an updated image to use automatic service restarts")
 	}
+	if req.Filesystem && unsupportedGuestOperation(prob) {
+		return nil, api.ErrSandboxUnsupported("files outside /workspace", "this session was started before they worked. Start a new session, or use a command")
+	}
+	if len(req.CodeEnv) > 0 && unsupportedGuestOperation(prob) {
+		return nil, api.ErrSandboxUnsupported("envs", "this session was started before code runs took envs. Start a new session, or set the session's environment")
+	}
 	if req.Limits != nil && unsupportedGuestOperation(prob) {
 		return nil, api.ErrSandboxUnsupported("command limits", "start a session with an updated image to use command limits")
 	}

@@ -113,7 +113,7 @@ def sync_detailed(
 ) -> Response[FunnelReleaseMonitorResponse | Problem]:
     """Configure the production funnel release monitor in a company project.
 
-     Configure one saved funnel and one notification channel. New release activations are checked after
+     Configure one saved funnel and one notification channel. New releases or deploys are checked after
     one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company
     project).
 
@@ -155,7 +155,7 @@ def sync(
 ) -> FunnelReleaseMonitorResponse | Problem | None:
     """Configure the production funnel release monitor in a company project.
 
-     Configure one saved funnel and one notification channel. New release activations are checked after
+     Configure one saved funnel and one notification channel. New releases or deploys are checked after
     one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company
     project).
 
@@ -192,7 +192,7 @@ async def asyncio_detailed(
 ) -> Response[FunnelReleaseMonitorResponse | Problem]:
     """Configure the production funnel release monitor in a company project.
 
-     Configure one saved funnel and one notification channel. New release activations are checked after
+     Configure one saved funnel and one notification channel. New releases or deploys are checked after
     one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company
     project).
 
@@ -232,7 +232,7 @@ async def asyncio(
 ) -> FunnelReleaseMonitorResponse | Problem | None:
     """Configure the production funnel release monitor in a company project.
 
-     Configure one saved funnel and one notification channel. New release activations are checked after
+     Configure one saved funnel and one notification channel. New releases or deploys are checked after
     one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company
     project).
 

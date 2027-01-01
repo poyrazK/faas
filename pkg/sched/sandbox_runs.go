@@ -896,6 +896,11 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 				return errCaptureNodeUnavailable(a.Resume.NodeID)
 			}
 		}
+		if a.Resume.RequireNode {
+			// As a mere preference that node would lose to an idler one, and
+			// the session be refused with room to spare.
+			req.captureNodeID = a.Resume.NodeID
+		}
 	}
 	r.placeWarmSnapshot(a, baseKey, &req)
 	r.placeVolume(ctx, &a, &req)
@@ -904,6 +909,12 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return err
 	}
 	placement, release, err := r.admitWithVolumes(ctx, a, req)
+	if err != nil && req.captureNodeID != "" && isCapacityProblem(err) {
+		// The node is full, unhealthy or out of CPU: take it only if no
+		// other node is a better place, as for any session.
+		req.captureNodeID = ""
+		placement, release, err = r.admitWithVolumes(ctx, a, req)
+	}
 	if err != nil {
 		return err
 	}

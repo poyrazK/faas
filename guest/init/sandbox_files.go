@@ -114,6 +114,9 @@ func (s *sandboxServer) ensureArea(dir string) error {
 
 // fileOp runs a files operation.
 func (s *sandboxServer) fileOp(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	if req.Filesystem {
+		return s.fileOpAnywhere(req, call)
+	}
 	root, rel, err := s.openWorkspace("path", req.Path)
 	if err != nil {
 		return nil, err
@@ -192,29 +195,7 @@ func (s *sandboxServer) fileRead(root *os.Root, rel string, req sandboxproto.Req
 		return nil, fileError(rel, err)
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, fileError(rel, err)
-	}
-	if info.IsDir() {
-		return nil, sandboxError(sandboxproto.CodeIsADirectory, "%s is a directory", rel)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, sandboxError(sandboxproto.CodeUnsupported, "%s is not a regular file", rel)
-	}
-	if req.Op == sandboxproto.OpFileRange {
-		return readFileRange(f, info.Size(), req)
-	}
-	maxBytes := req.MaxBytes
-	var r io.Reader = f
-	if maxBytes > 0 {
-		r = io.LimitReader(f, maxBytes)
-	}
-	n, err := io.Copy(call.Data(), r)
-	if err != nil {
-		return nil, err
-	}
-	return sandboxproto.TransferResult{Bytes: n, Truncated: maxBytes > 0 && info.Size() > n}, nil
+	return sendFile(f, rel, req, call)
 }
 
 // readFileRange reads only the selected bytes. Appends after Stat are left
@@ -320,6 +301,15 @@ func (s *sandboxServer) fileList(root *os.Root, rel string, depth int) (any, err
 }
 
 func (s *sandboxServer) fileInfo(root *os.Root, name string, info fs.FileInfo) sandboxproto.FileInfo {
+	out := entryInfo(name, info)
+	if out.Type == sandboxproto.TypeSymlink {
+		out.LinkTarget, _ = root.Readlink(name)
+	}
+	return out
+}
+
+// entryInfo describes an entry, without a link's target.
+func entryInfo(name string, info fs.FileInfo) sandboxproto.FileInfo {
 	out := sandboxproto.FileInfo{Path: name, Size: info.Size(), Mode: uint32(info.Mode().Perm()), ModUnixMs: info.ModTime().UnixMilli()}
 	switch mode := info.Mode(); {
 	case mode.IsRegular():
@@ -328,7 +318,6 @@ func (s *sandboxServer) fileInfo(root *os.Root, name string, info fs.FileInfo) s
 		out.Type = sandboxproto.TypeDir
 	case mode&fs.ModeSymlink != 0:
 		out.Type = sandboxproto.TypeSymlink
-		out.LinkTarget, _ = root.Readlink(name)
 	default:
 		out.Type = sandboxproto.TypeOther
 	}

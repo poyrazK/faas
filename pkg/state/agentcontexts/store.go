@@ -403,7 +403,8 @@ func (s *Store) Rollback(ctx context.Context, accountID, name string) (api.Agent
 	})
 }
 
-func (s *Store) move(ctx context.Context, accountID, name string, next func(sqlc.AgentContextPackage) (live, prev *int, err error)) (api.AgentContextPackage, error) {
+func (s *Store) move(ctx context.Context, accountID, name string, next func(sqlc.AgentContextPackage) (live, prev *int, err error),
+	then ...func(pgx.Tx) error) (api.AgentContextPackage, error) {
 	var out api.AgentContextPackage
 	err := s.write(ctx, accountID, func(tx pgx.Tx, acct pgtype.UUID) error {
 		p, err := s.q.PackageByName(ctx, tx, sqlc.PackageByNameParams{AccountID: acct, Name: name})
@@ -430,6 +431,11 @@ func (s *Store) move(ctx context.Context, accountID, name string, next func(sqlc
 			latest = int(rows[0].Version)
 		}
 		out = packageView(p, len(rows), latest)
+		for _, f := range then {
+			if err := f(tx); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	return out, err

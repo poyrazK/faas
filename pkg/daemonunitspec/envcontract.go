@@ -1575,7 +1575,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_VMMD_TARGET_URL", Owners: []string{"vmmd"}, Source: EnvSourceDropin},
 	{Name: "FAAS_VMMD_TCP_BRIDGE_PATH", Owners: []string{"shared"}, Source: EnvSourceDefault},
 	{Name: "FAAS_VMMD_UDP_BRIDGE_PATH", Owners: []string{"shared"}, Source: EnvSourceDefault},
-	{Name: "FAAS_VMMD_VOLUME_READ_CACHE_GB", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Default: "200", Note: "ADR-20261228093500 §3: disk the named volume versions this node's apps read may take, in GB; a tenth of the disk always stays free; 0 boots no app with volumes; ansible vmmd_volume_read_cache_gb"},
+	{Name: "FAAS_VMMD_VOLUME_READ_CACHE_GB", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Default: "40", Note: "ADR-20261228093500 §3: disk the named volume versions this node's apps and jobs read may take, in GB, within sandbox_volume_node_budget_gb (ADR-20270101200000); a tenth of the disk always stays free; 0 boots no app with volumes; ansible vmmd_volume_read_cache_gb"},
 	{Name: "FAAS_VMM_SOCK", Owners: []string{"imaged"}, Source: EnvSourceDropin},
 	{Name: "FAAS_VMM_TLS_CA_PATH", Owners: []string{"imaged"}, Source: EnvSourceDropin},
 	{Name: "FAAS_VMM_TLS_CERT_PATH", Owners: []string{"imaged"}, Source: EnvSourceDropin},

@@ -7,6 +7,7 @@ package sched_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const sessionCapture = "snap/sandbox-session-acct/captures/c1/v2/mem"
@@ -197,6 +199,96 @@ func TestSandboxRunnerPinnedForkStaysOnItsCapturesNode(t *testing.T) {
 	}
 	if router.nodeID != "" {
 		t.Fatalf("a refused pinned fork reached node %q", router.nodeID)
+	}
+}
+
+// adr: 20261122132055 §2, §3 — a session only one node can restore starts
+// there while it has room, however idle the other nodes are. A burst of forks
+// books most of its node's CPU; placement would prefer an idle node by then.
+func TestSandboxRunnerPinnedSessionIgnoresIdlerNodes(t *testing.T) {
+	for name, fork := range map[string]bool{"fork": true, "resume": false} {
+		t.Run(name, func(t *testing.T) {
+			runner, router, ledger, busy := sandboxRunnerPoolFixture(t, "base/sandbox-layer-v1-amd64.ext4", "agents-1", "agents-2")
+			// More than half of the node's 160 cores of CPU budget.
+			if err := ledger.Admit(sched.Request{Instance: "forks", NodeID: busy, NodeCeilingMB: 47600, Plan: api.PlanScale, RAMMB: 1024,
+				CPUMillicores: 100_000, CPUBudgetMillicores: 160_000}); err != nil {
+				t.Fatal(err)
+			}
+			a := sandboxAdmission()
+			a.Persistent = !fork
+			a.Resume = &sched.SandboxResume{NodeID: busy, RequireNode: true, Fork: fork,
+				Snapshot: sched.AgentRunSnapshot{StorageKey: sessionCapture, FCVersion: "1.10.0", MemBytes: 1}}
+			run := func() error {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				router.nodeID = ""
+				booted := func(context.Context, sched.SandboxBooted) error { cancel(); return nil }
+				return runner.RunSandbox(ctx, a, nil, sched.SandboxHooks{Booted: booted}, nil)
+			}
+			if err := run(); router.nodeID != busy {
+				t.Fatalf("pinned session placed on %q (%v), want %q", router.nodeID, err, busy)
+			}
+			// One any node can restore goes to the idle node.
+			a.Resume.RequireNode = false
+			if err := run(); router.nodeID == busy || router.nodeID == "" {
+				t.Fatalf("free session placed on %q (%v), want the idle node", router.nodeID, err)
+			}
+		})
+	}
+}
+
+// adr: 20261122132055 §2, §3 — a node placement keeps new work off, or one
+// out of CPU, is not taken just because it holds the capture: the session
+// waits for the upload while another node is better, and starts there when
+// there is no other.
+func TestSandboxRunnerPinnedSessionAvoidsATroubledNode(t *testing.T) {
+	pressured := time.Now().Add(time.Hour)
+	for name, tc := range map[string]struct {
+		bookedCPU int
+		trouble   func(*state.ComputeNode)
+	}{
+		"degraded":     {trouble: func(n *state.ComputeNode) { n.Readiness = state.NodeReadinessDegraded }},
+		"cpu pressure": {trouble: func(n *state.ComputeNode) { n.CPUPressureUntil = &pressured }},
+		"cpu budget":   {bookedCPU: 159_500},
+	} {
+		for _, pool := range [][]string{{"agents-1", "agents-2"}, {"agents-2"}} {
+			t.Run(fmt.Sprintf("%s/%d nodes", name, len(pool)), func(t *testing.T) {
+				runner, router, ledger, troubled, store := sandboxRunnerPoolStoreFixture(t, "base/sandbox-layer-v1-amd64.ext4", pool...)
+				if tc.trouble != nil {
+					n, err := store.ComputeNodeByID(context.Background(), troubled)
+					if err != nil {
+						t.Fatal(err)
+					}
+					tc.trouble(&n)
+					if _, err := store.UpsertComputeNode(context.Background(), n); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if tc.bookedCPU > 0 {
+					if err := ledger.Admit(sched.Request{Instance: "forks", NodeID: troubled, NodeCeilingMB: 47600, Plan: api.PlanScale, RAMMB: 1024,
+						CPUMillicores: tc.bookedCPU, CPUBudgetMillicores: 160_000}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				a := sandboxAdmission()
+				a.Resume = &sched.SandboxResume{NodeID: troubled, RequireNode: true, Fork: true,
+					Snapshot: sched.AgentRunSnapshot{StorageKey: sessionCapture, FCVersion: "1.10.0", MemBytes: 1}}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				booted := func(context.Context, sched.SandboxBooted) error { cancel(); return nil }
+				err := runner.RunSandbox(ctx, a, nil, sched.SandboxHooks{Booted: booted}, nil)
+				if len(pool) == 1 {
+					if router.nodeID != troubled {
+						t.Fatalf("with no other node, placed on %q (%v), want %q", router.nodeID, err, troubled)
+					}
+					return
+				}
+				var problem *api.Problem
+				if !errors.As(err, &problem) || problem.Code != api.CodeCapacity || router.nodeID != "" {
+					t.Fatalf("placed on %q with %v, want a capacity refusal", router.nodeID, err)
+				}
+			})
+		}
 	}
 }
 

@@ -214,3 +214,57 @@ func TestTeamTriggerRefusals(t *testing.T) {
 		})
 	}
 }
+
+// withDeliver is the sample team, started by pull requests if pr is set, with
+// the given deliveries.
+func withDeliver(pr bool, deliveries ...string) string {
+	deliver := "    deliver: [" + strings.Join(deliveries, ", ") + "]\n"
+	if pr {
+		deliver += "    triggers: [{github: pull_request, repository: acme/app, actions: [opened]}]\n"
+	}
+	return strings.Replace(teamYAML, "    deadline: 6h\n", deliver, 1)
+}
+
+func TestTeamDeliver(t *testing.T) {
+	m, err := parseTeams(t, withDeliver(true, "{type: github_comment, field: text}", "{type: github_pull_request}", "{type: bucket, bucket: reports, prefix: notes/}", "{type: email}"), api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := func(m *Manifest) string {
+		t.Helper()
+		def, err := m.Teams[0].Definition(m.Agents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, d := range def.Deliver {
+			out = append(out, d.Type+":"+d.Field+d.Bucket+d.Prefix)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := types(m); got != "github_comment:text github_pull_request: bucket:reportsnotes/ email:" {
+		t.Fatal(got)
+	}
+	// A preview has no pull request, but still writes files and mail.
+	if got := types(m.WithoutTeamTriggers()); got != "bucket:reportsnotes/ email:" || len(m.Teams[0].Deliver) != 4 {
+		t.Fatalf("preview: %s; the manifest has %d", got, len(m.Teams[0].Deliver))
+	}
+}
+
+func TestTeamDeliverRefusals(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"comment without a pull request": {withDeliver(false, "{type: github_comment}"), "add a github: pull_request trigger"},
+		"pull request without one":       {withDeliver(false, "{type: github_pull_request}"), "add a github: pull_request trigger"},
+		"twice":                          {withDeliver(false, "{type: email}", "{type: email, field: b}"), "declare each delivery type once"},
+		"bucket without a name":          {withDeliver(false, "{type: bucket}"), "must name one of the app's buckets"},
+		"field of a bucket":              {withDeliver(false, "{type: bucket, bucket: reports, field: a}"), "deliver[0]"},
+		"unknown type":                   {withDeliver(false, "{type: slack}"), "must be one of"},
+		"too many":                       {withDeliver(true, "{type: email}", "{type: bucket, bucket: a}", "{type: github_comment}", "{type: github_review}", "{type: github_check}"), "exceed the limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseTeams(t, tc.yaml, api.PlanPro); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

@@ -211,6 +211,9 @@ const (
 	// experiments and no raw event is stored.
 	ProductAnalytics = "product_analytics"
 
+	// FreeProductAnalytics gives Free its event quota and analytics retention
+	// (ADR-20261210122852 am. 5).
+	FreeProductAnalytics = "free_product_analytics"
 	// AnalyticsAnonymousVisitors accepts browser events that name no customer
 	// (ADR-20261220100138 §3). Turn it on only once every apid and meterd
 	// runs a release that reads events without one.
@@ -239,6 +242,9 @@ const (
 	// FunnelDeploymentComparison releases before-and-after funnels around an
 	// ordinary deploy (ADR-20261225220000). It needs SavedInsights as well.
 	FunnelDeploymentComparison = "funnel_deployment_comparison"
+	// FunnelDeploymentMonitor lets the funnel release monitor check ordinary
+	// deploys (ADR-20261225220000 amendment 1).
+	FunnelDeploymentMonitor = "funnel_deployment_monitor"
 
 	// RouteResourcePeaks keeps each app instance's per-minute memory and CPU
 	// and its route activity, and serves which routes the app's peaks come
@@ -1036,6 +1042,18 @@ var catalog = []Spec{
 		Default: Definition{Enabled: true, Default: true},
 	},
 	{
+		Key:   FreeProductAnalytics,
+		Label: "Product analytics on Free",
+		Description: "Give Free accounts their event quota and analytics retention: events, trends, funnels, retention, dashboards and saved insights. " +
+			"Experiments, cohorts, profiles, exports and release reviews stay on paid plans. " +
+			"Off, Free has no event quota, its analytics routes refuse and its saved insights stop running; events it already sent age out.",
+		ADR:        "ADR-20261210122852",
+		Consumers:  []string{"apid", "meterd"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     ProductAnalytics,
+	},
+	{
 		Key:   AnalyticsAnonymousVisitors,
 		Label: "Analytics anonymous visitors",
 		Description: "Accept analytics events sent with a browser key that carry a subject but name no customer: visitors who have not signed up. " +
@@ -1089,10 +1107,22 @@ var catalog = []Spec{
 		Description: "List a project environment's recent deploys and compare a saved funnel before and after one of them, without a project release set. " +
 			"Off, those routes refuse; comparisons that were already saved stay readable.",
 		ADR:        "ADR-20261225220000",
-		Consumers:  []string{"apid"},
+		Consumers:  []string{"apid", "meterd"},
 		Attributes: []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:   "2027-06-30",
 		Parent:     "saved_insights",
+	},
+	{
+		Key:   FunnelDeploymentMonitor,
+		Label: "Funnel monitor checks deploys",
+		Description: "Let the production funnel release monitor check ordinary deploys as well as project releases, and alert on a drop. " +
+			"Turn it on only once meterd will not roll back past the release that added it: an older meterd crashes on a queued deploy alert. " +
+			"Off, the monitor checks only project releases.",
+		ADR:        "ADR-20261225220000",
+		Consumers:  []string{"meterd"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     FunnelDeploymentComparison,
 	},
 	{
 		Key:        SavedInsights,
