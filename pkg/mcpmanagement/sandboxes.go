@@ -1135,6 +1135,10 @@ func sandboxCommandView(c sandboxproto.Command) map[string]any {
 		if c.TimedOut {
 			v["timed_out"] = true
 		}
+		if hint := api.SandboxCommandHint(api.SandboxCommandEnd{SandboxCommandTermination: c.SandboxCommandTermination,
+			ExitCode: code, TimedOut: c.TimedOut}); hint != "" {
+			v["hint"] = hint
+		}
 		if c.Signal != 0 {
 			v["signal"] = c.Signal
 		}
