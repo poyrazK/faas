@@ -35,6 +35,9 @@ var cliTreeVerbs = []string{
 	// `agent package proposals open-pr` opens a pull request (ADR-20261218233807);
 	// `sandbox session folder` saves and mounts folders (ADR-20261225190000).
 	"open-pr", "save", "mount",
+	// `agent package proposals redraft` drafts a model's proposal again on the
+	// live version (ADR-20261218233807 amendment 15).
+	"redraft",
 	// `mcp server credentials declare` declares a credential consumers supply.
 	"declare",
 	// `ai dev` issues expiring AI credentials for development (ADR-20261217191000).
