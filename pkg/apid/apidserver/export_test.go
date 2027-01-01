@@ -3248,6 +3248,15 @@ func CapabilitiesWithUbuntu(image string, base bool) *httptest.ResponseRecorder 
 	return recorder
 }
 
+// CapabilitiesWithPrivateNetworking answers GET /v1/capabilities for a Pro
+// account with apid's FAAS_SANDBOX_PRIVATE_APPS, _CALLERS and _GROUPS as given.
+func CapabilitiesWithPrivateNetworking(apps, callers, groups bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{PrivateApps: apps, PrivateCallers: callers, PrivateGroups: groups}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
 // CapabilitiesWithDesktopRuns answers GET /v1/capabilities for a Pro
 // account with apid's FAAS_SANDBOX_DESKTOP_RUNS switch as given.
 func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {

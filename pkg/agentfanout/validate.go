@@ -19,6 +19,8 @@ import (
 
 var picks = []string{api.AgentFanoutPickCheapest, api.AgentFanoutPickFirst, api.AgentFanoutPickEscalate, api.AgentFanoutPickJudge}
 
+var retries = []string{api.AgentFanoutRetryFeedback, api.AgentFanoutRetryFresh}
+
 // LimitError is a fan-out with more candidates than the plan allows.
 type LimitError struct{ Max, Observed int }
 
@@ -46,6 +48,9 @@ func Extend(f api.AgentFanout, own *api.AgentFanout) api.AgentFanout {
 	f.Test = cmp.Or(f.Test, own.Test)
 	f.Pick = cmp.Or(f.Pick, own.Pick)
 	f.AIBudgetMillicents = cmp.Or(f.AIBudgetMillicents, own.AIBudgetMillicents)
+	if f.Pick == api.AgentFanoutPickEscalate {
+		f.Retry = cmp.Or(f.Retry, own.Retry)
+	}
 	if own.Judge == nil || f.Pick != api.AgentFanoutPickJudge {
 		return f
 	}
@@ -78,7 +83,7 @@ func Normalize(f api.AgentFanout, limit int) (api.AgentFanout, error) {
 	}
 	if f.Count == 1 && len(f.Variants) < 2 {
 		if !reflect.DeepEqual(f, api.AgentFanout{Count: 1}) {
-			return f, errors.New("fanout: one run is not a fan-out and takes no variants, checks, test, pick, budget or judge; raise count, or set count: 1 alone to run once")
+			return f, errors.New("fanout: one run is not a fan-out and takes no variants, checks, test, pick, retry, budget or judge; raise count, or set count: 1 alone to run once")
 		}
 		return f, nil
 	}
@@ -92,6 +97,10 @@ func Normalize(f api.AgentFanout, limit int) (api.AgentFanout, error) {
 		return f, fmt.Errorf("fanout.count %d is less than the %d variants", f.Count, len(f.Variants))
 	case !slices.Contains(picks, f.Pick):
 		return f, fmt.Errorf("fanout.pick must be one of %s", strings.Join(picks, ", "))
+	case f.Retry != "" && !slices.Contains(retries, f.Retry):
+		return f, fmt.Errorf("fanout.retry must be one of %s", strings.Join(retries, ", "))
+	case f.Retry != "" && f.Pick != api.AgentFanoutPickEscalate:
+		return f, fmt.Errorf("fanout.retry needs pick: %s", api.AgentFanoutPickEscalate)
 	case f.Judge != nil && f.Pick != api.AgentFanoutPickJudge:
 		return f, fmt.Errorf("fanout.judge needs pick: %s", api.AgentFanoutPickJudge)
 	case f.AIBudgetMillicents < 0 || f.AIBudgetMillicents > api.MaxOutboundAICostMillicents:

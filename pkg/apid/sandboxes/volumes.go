@@ -85,6 +85,8 @@ const (
 	namedVolumesCapability    = "sandbox-named-volumes"
 	codeInterpreterCapability = "sandbox-code-interpreter"
 	ubuntuCapability          = "sandbox-ubuntu"
+
+	privateNetworkingCapability = "sandbox-private-networking"
 )
 
 func namedVolumesUnsupported() *api.Problem {

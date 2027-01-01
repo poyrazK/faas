@@ -243,6 +243,23 @@ func TestUbuntuSandboxFollowsItsSwitches(t *testing.T) {
 	}
 }
 
+// ADR-20261225075804 amendment 2: private networking is hidden until one of
+// its switches is on.
+func TestSandboxPrivateNetworkingFollowsItsSwitches(t *testing.T) {
+	for _, tc := range []struct{ apps, callers, groups, hidden bool }{
+		{hidden: true}, {apps: true}, {callers: true}, {groups: true},
+	} {
+		var response api.CapabilitiesResponse
+		recorder := apidserver.CapabilitiesWithPrivateNetworking(tc.apps, tc.callers, tc.groups)
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("status %d: %v", recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-private-networking"); got != tc.hidden {
+			t.Errorf("%+v: sandbox-private-networking hidden = %t", tc, got)
+		}
+	}
+}
+
 // Desktop runs (ADR-20261215080439 amendment 4) are hidden while apid's
 // FAAS_SANDBOX_DESKTOP_RUNS switch is off, so the CLI drops `sandbox-desktop
 // run` and the MCP server its start tool, and are listed as unavailable.

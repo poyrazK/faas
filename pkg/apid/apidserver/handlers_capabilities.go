@@ -168,6 +168,8 @@ const (
 	desktopRunsCapability            = "desktop-runs"
 	browserRunsCapability            = "browser-runs"
 	sandboxToolsCapability           = "sandbox-tools"
+
+	sandboxPrivateNetworkingCapability = "sandbox-private-networking"
 )
 
 func (s *server) sandboxSwitchesHidden() []string {
@@ -189,6 +191,11 @@ func (s *server) sandboxSwitchesHidden() []string {
 	// ADR-20261128180407 amendment 8: so does Ubuntu, unless it is a platform base.
 	if h == nil || !h.UbuntuBase && h.UbuntuImage == "" {
 		hidden = append(hidden, sandboxUbuntuCapability)
+	}
+	// ADR-20261225075804 amendment 2: one flag for the three kinds of access,
+	// each with its own switch.
+	if h == nil || !h.PrivateApps && !h.PrivateCallers && !h.PrivateGroups {
+		hidden = append(hidden, sandboxPrivateNetworkingCapability)
 	}
 	if h == nil || !h.DesktopRuns && !h.BrowserRuns {
 		hidden = append(hidden, desktopRunsCapability)
