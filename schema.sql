@@ -88411,6 +88411,7 @@ CREATE TABLE public.web_agents (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     tests jsonb DEFAULT '[]'::jsonb NOT NULL,
+    services jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT web_agents_pages_revision_check CHECK ((pages_revision >= 0)),
     CONSTRAINT web_agents_reads_check CHECK ((reads >= 0)),
     CONSTRAINT web_agents_revision_check CHECK ((revision >= 1)),
