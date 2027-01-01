@@ -145,7 +145,14 @@ func serve(t *testing.T) *fixture {
 	return f
 }
 
-func (f *fixture) do(t *testing.T, method, path, account string, body io.Reader, headers map[string]string) (*http.Response, string) {
+// answer is a response whose body was read.
+type answer struct {
+	StatusCode    int
+	Header        http.Header
+	ContentLength int64
+}
+
+func (f *fixture) do(t *testing.T, method, path, account string, body io.Reader, headers map[string]string) (answer, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, f.url+path, body)
 	if err != nil {
@@ -164,7 +171,7 @@ func (f *fixture) do(t *testing.T, method, path, account string, body io.Reader,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp, string(raw)
+	return answer{resp.StatusCode, resp.Header, resp.ContentLength}, string(raw)
 }
 
 func TestArtifactRoundTrip(t *testing.T) {
