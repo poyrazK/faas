@@ -13436,8 +13436,9 @@ var (
 	ExecutionConcurrentPerAccount = [4]int{1, 1, 5, 20}
 	// ExecutionRunsPerDay caps the Runs an account admits in any
 	// ExecutionRunsWindow; 0 is no cap. Free's bounds the output its Runs leave
-	// in the control-plane database, up to 1 MiB each for a day
-	// (ADR-20261224120000 amendment 1).
+	// in the control-plane database, up to 1 MiB each for a day. A Run that
+	// timed out or failed before its code started leaves none and does not
+	// count (ADR-20261224120000 amendments 1 and 2).
 	ExecutionRunsPerDay = [4]int{200, 0, 0, 0}
 	// Extended Runs share the total cap and have a separate smaller live cap.
 	ExecutionExtendedConcurrentPerAccount = [4]int{0, 1, 1, 2}

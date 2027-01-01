@@ -22026,6 +22026,7 @@ const executionCountSince = `-- name: ExecutionCountSince :one
 SELECT count(*) FROM executions
 WHERE account_id = $1
   AND created_at > $2::timestamptz
+  AND NOT (started_at IS NULL AND status IN ('timed_out', 'failed'))
 `
 
 type ExecutionCountSinceParams struct {
@@ -22033,7 +22034,8 @@ type ExecutionCountSinceParams struct {
 	Since     pgtype.Timestamptz
 }
 
-// ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+// ADR-20261224120000 amendments 1 and 2: the Runs an account admitted after
+// since, without those the platform ended before their code started.
 func (q *Queries) ExecutionCountSince(ctx context.Context, db DBTX, arg ExecutionCountSinceParams) (int64, error) {
 	row := db.QueryRow(ctx, executionCountSince, arg.AccountID, arg.Since)
 	var count int64

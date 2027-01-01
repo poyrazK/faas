@@ -158,7 +158,7 @@ func (m *MemStore) createExecutionLocked(params CreateExecutionParams) (Executio
 	}
 	active, extended, recent := 0, 0, 0
 	for _, row := range m.executions {
-		if row.AccountID == params.AccountID && row.CreatedAt.After(params.AdmittedAt.Add(-api.ExecutionRunsWindow)) {
+		if row.AccountID == params.AccountID && row.CreatedAt.After(params.AdmittedAt.Add(-api.ExecutionRunsWindow)) && !executionEndedUnstarted(row) {
 			recent++
 		}
 		if row.AccountID == params.AccountID && !row.Status.Terminal() {
@@ -443,6 +443,12 @@ func (m *MemStore) ExecutionQueueStats(_ context.Context, at time.Time) (Executi
 func executionClaimable(row Execution, at time.Time) bool {
 	return row.Status == api.ExecutionStatusQueued && row.CancelRequested == nil &&
 		!row.CreatedAt.After(at) && row.DeadlineAt.After(at)
+}
+
+// executionEndedUnstarted mirrors ExecutionCountSince: the platform ended the
+// Run before its code started, so it does not count toward the daily limit.
+func executionEndedUnstarted(row Execution) bool {
+	return row.StartedAt == nil && (row.Status == api.ExecutionStatusTimedOut || row.Status == api.ExecutionStatusFailed)
 }
 
 // offerFreeExecutionsLocked mirrors ExecutionQueueAccounts: Free waits behind

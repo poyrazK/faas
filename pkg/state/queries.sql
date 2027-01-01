@@ -7626,10 +7626,12 @@ WHERE account_id = sqlc.arg(account_id)
   AND status IN ('queued', 'restoring', 'running');
 
 -- name: ExecutionCountSince :one
--- ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+-- ADR-20261224120000 amendments 1 and 2: the Runs an account admitted after
+-- since, without those the platform ended before their code started.
 SELECT count(*) FROM executions
 WHERE account_id = sqlc.arg(account_id)
-  AND created_at > sqlc.arg(since)::timestamptz;
+  AND created_at > sqlc.arg(since)::timestamptz
+  AND NOT (started_at IS NULL AND status IN ('timed_out', 'failed'));
 
 -- name: ExecutionCountExtendedActive :one
 SELECT count(*) FROM executions WHERE account_id = sqlc.arg(account_id)

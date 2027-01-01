@@ -79,3 +79,102 @@ func TestFreeExecutionsHaveADailyCap(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261224120000 — amendment 2: a Run that timed out or failed before its
+// code started gives its place in the daily number back. One that started, or
+// that the customer cancelled, does not.
+func TestRunsThatNeverStartedDoNotCountTowardTheDailyCap(t *testing.T) {
+	for _, driver := range []string{"mem", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			var store state.Store = state.NewMemStore()
+			if driver == "postgres" {
+				pg, _, _ := pgStoreWithPool(t)
+				store = pg
+			}
+			ctx := context.Background()
+			start := time.Now().UTC().Truncate(time.Millisecond)
+			account, err := store.CreateAccount(ctx, uuid.NewString()+"@example.test", api.PlanFree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := api.CreateExecutionRequest{Runtime: api.ExecutionRuntimeNode22, Source: "return 1"}
+			resolved, problem := req.Resolve(api.PlanFree)
+			if problem != nil {
+				t.Fatal(problem)
+			}
+			timeout := time.Duration(resolved.Limits.TimeoutMS) * time.Millisecond
+			admit := func(at time.Time) (state.Execution, error) {
+				return store.CreateExecution(ctx, state.CreateExecutionParams{AccountID: account.ID, Request: resolved, SourceBytes: len(req.Source),
+					AdmittedAt: at, DeadlineAt: at.Add(timeout), SealedPayload: []byte("sealed"), PayloadKID: "test"})
+			}
+			mustAdmit := func(at time.Time) state.Execution {
+				t.Helper()
+				row, err := admit(at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}
+			end := func(row state.Execution, want api.ExecutionStatus, started bool) {
+				t.Helper()
+				got, err := store.ExecutionByID(ctx, account.ID, row.ID)
+				if err != nil || got.Status != want || (got.StartedAt != nil) != started {
+					t.Fatalf("run = %s started=%v, %v; want %s started=%v", got.Status, got.StartedAt != nil, err, want, started)
+				}
+			}
+			claim := func(at time.Time) string {
+				t.Helper()
+				claimed, err := store.ClaimExecution(ctx, "test", at, timeout)
+				if err != nil || claimed.LeaseToken == nil {
+					t.Fatalf("claim: %v", err)
+				}
+				return *claimed.LeaseToken
+			}
+			fail := func(row state.Execution, token string, at time.Time) {
+				t.Helper()
+				code, message := "execution_transport_failed", "test"
+				if _, err := store.CompleteExecution(ctx, state.CompleteExecutionParams{ID: row.ID, LeaseToken: token, Status: api.ExecutionStatusFailed,
+					FailureCode: &code, FailureMessage: &message, FinishedAt: at}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// One place short of the limit, all by cancelled Runs.
+			limit := api.ExecutionRunsPerDay[api.PlanFree.PlanIndex()]
+			at := start
+			for range limit - 1 {
+				row := mustAdmit(at)
+				if _, err := store.RequestExecutionCancellation(ctx, account.ID, row.ID, at); err != nil {
+					t.Fatal(err)
+				}
+				at = at.Add(time.Second)
+			}
+
+			// The last place survives a Run that times out in the queue and one
+			// that fails while its VM starts.
+			expired := mustAdmit(at)
+			at = at.Add(timeout + time.Second)
+			if _, err := store.SweepExecutions(ctx, at, 10); err != nil {
+				t.Fatal(err)
+			}
+			end(expired, api.ExecutionStatusTimedOut, false)
+			unstarted := mustAdmit(at)
+			fail(unstarted, claim(at), at.Add(time.Millisecond))
+			end(unstarted, api.ExecutionStatusFailed, false)
+
+			// A Run whose code started takes it.
+			at = at.Add(time.Second)
+			started := mustAdmit(at)
+			token := claim(at)
+			if _, err := store.MarkExecutionRunning(ctx, started.ID, token, at.Add(time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			fail(started, token, at.Add(2*time.Millisecond))
+			end(started, api.ExecutionStatusFailed, true)
+			var quota *state.ExecutionDailyQuotaError
+			if _, err := admit(at.Add(time.Second)); !errors.As(err, &quota) || quota.Observed != limit+1 {
+				t.Fatalf("run %d = %v, want the daily limit", limit+1, err)
+			}
+		})
+	}
+}
