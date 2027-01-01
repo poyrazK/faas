@@ -34,7 +34,8 @@ func (h *Handler) GetScoring(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, api.AgentScoringStatus{Agent: status.Agent, Version: status.Version, Settings: status.Settings,
-		SpentMillicents: status.SpentMillicents, GradedToday: status.GradedToday, DailyLimit: api.AgentScoringRunsPerDay[acct.Plan.PlanIndex()], Runs: status.Runs})
+		SpentMillicents: status.SpentMillicents, GradedToday: status.GradedToday, DailyLimit: api.AgentScoringRunsPerDay[acct.Plan.PlanIndex()], Runs: status.Runs,
+		AgentGradeCheck: status.Check})
 }
 
 // validScoring checks a version's scoring, and fills in its provider and

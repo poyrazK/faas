@@ -118,6 +118,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricOOMKills,
 	AlertMetricBootFailures, AlertMetricJobFailures, AlertMetricCronMissedRuns,
 	AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend, AlertMetricAgentRunScore,
+	AlertMetricAgentTraceFailures, AlertMetricAgentTraceLoops, AlertMetricAgentTraceCost, AlertMetricAgentTraceScore,
 	AlertMetricCacheMemoryUsedPct, AlertMetricCacheEvictedKeys, AlertMetricCacheResets,
 	"event_recovery_notification_admission_overdue_jobs",
 	"event_recovery_notification_admission_dead_jobs",
@@ -281,6 +282,10 @@ var alertMetricCapabilities = map[string]string{
 	AlertMetricAgentRunLoops:                    "agents",
 	AlertMetricAgentRunSpend:                    "agents",
 	AlertMetricAgentRunScore:                    "agents",
+	AlertMetricAgentTraceFailures:               "agents",
+	AlertMetricAgentTraceLoops:                  "agents",
+	AlertMetricAgentTraceCost:                   "agents",
+	AlertMetricAgentTraceScore:                  "agents",
 }
 
 // AlertMetricCapability returns the capability an alert metric needs beyond
@@ -953,7 +958,8 @@ func AlertMetricActionRestriction(metric string) string {
 		return "job failure alerts support webhook action only"
 	case AlertMetricCronMissedRuns:
 		return "missed cron run alerts support webhook action only"
-	case AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend, AlertMetricAgentRunScore:
+	case AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend, AlertMetricAgentRunScore,
+		AlertMetricAgentTraceFailures, AlertMetricAgentTraceLoops, AlertMetricAgentTraceCost, AlertMetricAgentTraceScore:
 		return "agent alerts support webhook action only"
 	}
 	return "pre-auth target metrics support webhook action only"

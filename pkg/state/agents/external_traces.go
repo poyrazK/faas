@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agenttrace/estimate"
 	"github.com/onebox-faas/faas/pkg/agenttrace/intake"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
@@ -44,20 +46,35 @@ type ExternalTrace struct {
 	StartedAt, EndedAt                   time.Time
 	Spans, ModelCalls, ToolCalls, Errors int
 	InputTokens, OutputTokens            int64
+	// CostMicros is the model calls' list price (estimate.MicrosPerMillicent),
+	// without the UnpricedCalls whose model or tokens are not known.
+	CostMicros    int64
+	UnpricedCalls int
+	// Loop is the longest loop in the trace; its Repeats are 0 without one.
+	Loop ExternalLoop
+}
+
+// ExternalLoop is Calls tool calls, the last one to Tool, that an outside
+// agent made Repeats times in a row with the same results.
+type ExternalLoop struct {
+	Tool           string
+	Repeats, Calls int
 }
 
 // ExternalSpan is one step of a stored trace.
 type ExternalSpan struct {
 	intake.Span
 	HasContent bool
+	CostMicros *int64 // nil when the call has no known price
 }
 
 // ExternalTraceFilter picks a page of traces, latest first.
 type ExternalTraceFilter struct {
 	Agent, Conversation string
 	Failed              *bool
-	Before              string // a trace ID
-	Limit               int
+	api.AgentSearch
+	Before string // a trace ID
+	Limit  int
 }
 
 // ExternalTraceAccount reads an account's setting and use of the month.
@@ -176,6 +193,19 @@ type spanRow struct {
 	InputTokens  int64     `json:"input_tokens"`
 	OutputTokens int64     `json:"output_tokens"`
 	CachedTokens int64     `json:"cached_tokens"`
+	CostMicros   *int64    `json:"cost_micros"`
+}
+
+// spanCost prices a model call; nil when its price is not known.
+func spanCost(v intake.Span) *int64 {
+	if v.Kind != intake.KindModel {
+		return nil
+	}
+	cost, ok := estimate.Cost(v.Provider, v.Model, v.InputTokens, v.OutputTokens, v.CachedTokens)
+	if !ok {
+		return nil
+	}
+	return &cost
 }
 
 // insertSpans returns the spans that were not there yet.
@@ -193,7 +223,7 @@ func (s *Store) insertSpans(ctx context.Context, tx pgx.Tx, accountID string, sp
 		byID[id] = v
 		rows = append(rows, spanRow{TraceID: id[0], SpanID: v.ID, ParentID: v.ParentID, Name: v.Name, Kind: v.Kind, Agent: v.Agent, Provider: v.Provider,
 			Model: v.Model, Tool: v.Tool, Failed: v.Failed, ErrorType: v.ErrorType, StartedAt: v.Start, EndedAt: v.End,
-			InputTokens: v.InputTokens, OutputTokens: v.OutputTokens, CachedTokens: v.CachedTokens})
+			InputTokens: v.InputTokens, OutputTokens: v.OutputTokens, CachedTokens: v.CachedTokens, CostMicros: spanCost(v)})
 	}
 	raw, err := json.Marshal(rows)
 	if err != nil {
@@ -283,6 +313,11 @@ func addSpan(t *sqlc.AddToAgentTraceParams, v intake.Span) {
 	switch v.Kind {
 	case intake.KindModel:
 		t.ModelCalls++
+		if cost := spanCost(v); cost != nil {
+			t.CostMicros += *cost
+		} else {
+			t.UnpricedCalls++
+		}
 	case intake.KindTool:
 		t.ToolCalls++
 	}
@@ -292,16 +327,61 @@ func addSpan(t *sqlc.AddToAgentTraceParams, v intake.Span) {
 	}
 }
 
+// ErrSearchTooSlow: the filters leave too much to read in
+// api.AgentTraceSearchTimeout.
+var ErrSearchTooSlow = errors.New("agents: the search took too long")
+
+// searching runs a list query that may read much text within a time limit.
+func (s *Store) searching(ctx context.Context, fn func(pgx.Tx) error) error {
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := s.q.SetSearchTimeout(ctx, tx, fmt.Sprintf("%dms", api.AgentTraceSearchTimeout.Milliseconds())); err != nil {
+			return fmt.Errorf("bound the search: %w", err)
+		}
+		return fn(tx)
+	})
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "57014" { // query_canceled
+		return ErrSearchTooSlow
+	}
+	return err
+}
+
+// textPattern is a LIKE pattern for a text that contains q.
+func textPattern(q string) string {
+	if q == "" {
+		return ""
+	}
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+}
+
+func optionalBool(v *bool) pgtype.Bool {
+	if v == nil {
+		return pgtype.Bool{}
+	}
+	return pgtype.Bool{Bool: *v, Valid: true}
+}
+
+func optionalTime(at time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: at, Valid: !at.IsZero()}
+}
+
 // ExternalTraces lists a page of traces.
 func (s *Store) ExternalTraces(ctx context.Context, accountID string, f ExternalTraceFilter) ([]ExternalTrace, error) {
-	params := sqlc.ListAgentTracesParams{AccountID: accountID, Agent: f.Agent, Conversation: f.Conversation, MaxRows: int32(f.Limit)}
+	params := sqlc.ListAgentTracesParams{AccountID: accountID, Agent: f.Agent, Conversation: f.Conversation, Tool: f.Tool, Model: f.Model,
+		MinCostMicros: f.MinCostMillicents * estimate.MicrosPerMillicent, MinDurationMs: f.MinDuration.Milliseconds(), ScoreName: f.Score,
+		TextPattern: textPattern(f.Text), RetentionDays: api.AgentRunContentRetentionDays, MaxRows: int32(f.Limit),
+		Failed: optionalBool(f.Failed), Looped: optionalBool(f.Looped), Since: optionalTime(f.Since), Until: optionalTime(f.Until)}
 	if f.Before != "" {
 		params.Before = intake.UUID(f.Before)
 	}
-	if f.Failed != nil {
-		params.Failed = pgtype.Bool{Bool: *f.Failed, Valid: true}
+	if f.ScoreBelow != nil {
+		params.ScoreBelow = pgtype.Float8{Float64: *f.ScoreBelow, Valid: true}
 	}
-	rows, err := s.q.ListAgentTraces(ctx, s.pool, params)
+	var rows []sqlc.ListAgentTracesRow
+	err := s.searching(ctx, func(tx pgx.Tx) (err error) {
+		rows, err = s.q.ListAgentTraces(ctx, tx, params)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list traces: %w", err)
 	}
@@ -315,7 +395,8 @@ func (s *Store) ExternalTraces(ctx context.Context, accountID string, f External
 func externalTrace(row sqlc.ListAgentTracesRow) ExternalTrace {
 	return ExternalTrace{ID: strings.ReplaceAll(row.TraceID, "-", ""), Agent: row.Agent, Name: row.Name, Conversation: row.Conversation, Failed: row.Failed,
 		StartedAt: row.StartedAt.Time, EndedAt: row.EndedAt.Time, Spans: int(row.Spans), ModelCalls: int(row.ModelCalls), ToolCalls: int(row.ToolCalls),
-		Errors: int(row.Errors), InputTokens: row.InputTokens, OutputTokens: row.OutputTokens}
+		Errors: int(row.Errors), InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CostMicros: row.CostMicros, UnpricedCalls: int(row.UnpricedCalls),
+		Loop: ExternalLoop{Tool: row.LoopTool, Repeats: int(row.LoopRepeats), Calls: int(row.LoopCalls)}}
 }
 
 // ExternalTrace reads one trace and its spans, by start.
@@ -334,7 +415,11 @@ func (s *Store) ExternalTrace(ctx context.Context, accountID, traceID string) (E
 	}
 	spans := make([]ExternalSpan, 0, len(rows))
 	for _, r := range rows {
-		spans = append(spans, ExternalSpan{HasContent: r.HasContent, Span: intake.Span{TraceID: traceID, ID: r.SpanID, ParentID: r.ParentID, Name: r.Name, Kind: r.Kind,
+		var cost *int64
+		if r.CostMicros.Valid {
+			cost = &r.CostMicros.Int64
+		}
+		spans = append(spans, ExternalSpan{HasContent: r.HasContent, CostMicros: cost, Span: intake.Span{TraceID: traceID, ID: r.SpanID, ParentID: r.ParentID, Name: r.Name, Kind: r.Kind,
 			Agent: r.Agent, Provider: r.Provider, Model: r.Model, Tool: r.Tool, Failed: r.Failed, ErrorType: r.ErrorType, Start: r.StartedAt.Time, End: r.EndedAt.Time,
 			InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CachedTokens: r.CachedTokens}})
 	}
@@ -376,17 +461,27 @@ func (s *Store) DeleteExternalTrace(ctx context.Context, accountID, traceID stri
 }
 
 // ExternalTraceStats sums an account's latest api.AgentStatsRunsMax traces
-// since a time, by agent.
-func (s *Store) ExternalTraceStats(ctx context.Context, accountID string, since time.Time) ([]api.AgentTraceStats, error) {
-	rows, err := s.q.AgentTraceStats(ctx, s.pool, sqlc.AgentTraceStatsParams{AccountID: accountID, Since: pgTime(since),
+// since a time, by agent; an agent that is given is the only one.
+func (s *Store) ExternalTraceStats(ctx context.Context, accountID, agent string, since time.Time) ([]api.AgentTraceStats, error) {
+	rows, err := s.q.AgentTraceStats(ctx, s.pool, sqlc.AgentTraceStatsParams{AccountID: accountID, Agent: agent, Since: pgTime(since),
 		MaxTraces: int32(api.AgentStatsRunsMax), MaxRows: api.AgentListPageMax})
 	if err != nil {
 		return nil, fmt.Errorf("sum traces: %w", err)
 	}
+	scores, err := s.q.AgentTraceScoreStats(ctx, s.pool, sqlc.AgentTraceScoreStatsParams{AccountID: accountID, Agent: agent, Since: pgTime(since),
+		MaxTraces: int32(api.AgentStatsRunsMax), MaxRows: api.AgentStatsScoresMax})
+	if err != nil {
+		return nil, fmt.Errorf("average trace scores: %w", err)
+	}
+	byAgent := map[string][]api.AgentTraceScoreStats{}
+	for _, r := range scores {
+		byAgent[r.Agent] = append(byAgent[r.Agent], api.AgentTraceScoreStats{Name: r.Name, Traces: int(r.Traces), Average: r.Average})
+	}
 	out := make([]api.AgentTraceStats, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, api.AgentTraceStats{Agent: r.Agent, Traces: int(r.Traces), Failed: int(r.Failed), ModelCalls: r.ModelCalls, ToolCalls: r.ToolCalls,
-			Errors: r.Errors, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, P50MS: r.P50Ms, P95MS: r.P95Ms})
+			Errors: r.Errors, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, P50MS: r.P50Ms, P95MS: r.P95Ms,
+			EstimatedCostMillicents: estimate.Millicents(r.CostMicros), UnpricedModelCalls: r.UnpricedCalls, Loops: int(r.Loops), Scores: byAgent[r.Agent]})
 	}
 	return out, nil
 }

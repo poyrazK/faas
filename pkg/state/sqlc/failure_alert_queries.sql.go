@@ -157,6 +157,261 @@ func (q *Queries) AgentRunSpend(ctx context.Context, db DBTX, arg AgentRunSpendP
 	return items, nil
 }
 
+const agentTraceAlertAllowed = `-- name: AgentTraceAlertAllowed :one
+SELECT NOT EXISTS (SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $1::uuid AND NOT o.personal_org) AS allowed
+`
+
+// Traces of outside agents belong to the account alone. Like the account's
+// agents that no app declares, an app shared through an organization does not
+// show them (ADR-20261228150000 amendment 1).
+func (q *Queries) AgentTraceAlertAllowed(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, agentTraceAlertAllowed, appID)
+	var allowed bool
+	err := row.Scan(&allowed)
+	return allowed, err
+}
+
+const agentTraceCosts = `-- name: AgentTraceCosts :many
+SELECT t.trace_id, (CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END)::text AS agent_name, t.cost_micros, (sum(t.cost_micros) OVER ())::bigint AS total_micros
+  FROM agent_traces t
+ WHERE t.account_id = $1::uuid AND t.cost_micros > 0
+   AND t.updated_at >= $2::timestamptz AND t.updated_at <= $3::timestamptz
+   AND ($4::text IS NULL OR CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END = $4::text)
+ ORDER BY t.cost_micros DESC, t.trace_id LIMIT $5::integer
+`
+
+type AgentTraceCostsParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	AgentName pgtype.Text
+	RowLimit  int32
+}
+
+type AgentTraceCostsRow struct {
+	TraceID     pgtype.UUID
+	AgentName   string
+	CostMicros  int64
+	TotalMicros int64
+}
+
+// The agent_trace_cost_usd alert metric: the estimated cost of the traces that
+// got steps in a window, the dearest first, with their sum on each row.
+func (q *Queries) AgentTraceCosts(ctx context.Context, db DBTX, arg AgentTraceCostsParams) ([]AgentTraceCostsRow, error) {
+	rows, err := db.Query(ctx, agentTraceCosts,
+		arg.AccountID,
+		arg.Since,
+		arg.Until,
+		arg.AgentName,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTraceCostsRow{}
+	for rows.Next() {
+		var i AgentTraceCostsRow
+		if err := rows.Scan(
+			&i.TraceID,
+			&i.AgentName,
+			&i.CostMicros,
+			&i.TotalMicros,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentTraceFailures = `-- name: AgentTraceFailures :many
+SELECT t.trace_id, (CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END)::text AS agent_name, t.errors, t.failed_at, (count(*) OVER ())::bigint AS total
+  FROM agent_traces t
+ WHERE t.account_id = $1::uuid AND t.failed_at >= $2::timestamptz AND t.failed_at <= $3::timestamptz
+   AND ($4::text IS NULL OR CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END = $4::text)
+ ORDER BY t.failed_at DESC, t.trace_id LIMIT $5::integer
+`
+
+type AgentTraceFailuresParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	AgentName pgtype.Text
+	RowLimit  int32
+}
+
+type AgentTraceFailuresRow struct {
+	TraceID   pgtype.UUID
+	AgentName string
+	Errors    int32
+	FailedAt  pgtype.Timestamptz
+	Total     int64
+}
+
+// The agent_trace_failures alert metric: traces first seen failed in a window,
+// the newest first, with how many there are on each row.
+func (q *Queries) AgentTraceFailures(ctx context.Context, db DBTX, arg AgentTraceFailuresParams) ([]AgentTraceFailuresRow, error) {
+	rows, err := db.Query(ctx, agentTraceFailures,
+		arg.AccountID,
+		arg.Since,
+		arg.Until,
+		arg.AgentName,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTraceFailuresRow{}
+	for rows.Next() {
+		var i AgentTraceFailuresRow
+		if err := rows.Scan(
+			&i.TraceID,
+			&i.AgentName,
+			&i.Errors,
+			&i.FailedAt,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentTraceLoops = `-- name: AgentTraceLoops :many
+SELECT t.trace_id, (CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END)::text AS agent_name, coalesce(t.loop_tool, '')::text AS tool,
+       coalesce(t.loop_repeats, 0)::integer AS repeats, coalesce(t.loop_calls, 0)::integer AS calls, t.loop_at, (count(*) OVER ())::bigint AS total
+  FROM agent_traces t
+ WHERE t.account_id = $1::uuid AND t.loop_at >= $2::timestamptz AND t.loop_at <= $3::timestamptz
+   AND ($4::text IS NULL OR CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END = $4::text)
+ ORDER BY t.loop_at DESC, t.trace_id LIMIT $5::integer
+`
+
+type AgentTraceLoopsParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	AgentName pgtype.Text
+	RowLimit  int32
+}
+
+type AgentTraceLoopsRow struct {
+	TraceID   pgtype.UUID
+	AgentName string
+	Tool      string
+	Repeats   int32
+	Calls     int32
+	LoopAt    pgtype.Timestamptz
+	Total     int64
+}
+
+// The agent_trace_loops alert metric: traces whose loop was first seen in a
+// window.
+func (q *Queries) AgentTraceLoops(ctx context.Context, db DBTX, arg AgentTraceLoopsParams) ([]AgentTraceLoopsRow, error) {
+	rows, err := db.Query(ctx, agentTraceLoops,
+		arg.AccountID,
+		arg.Since,
+		arg.Until,
+		arg.AgentName,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTraceLoopsRow{}
+	for rows.Next() {
+		var i AgentTraceLoopsRow
+		if err := rows.Scan(
+			&i.TraceID,
+			&i.AgentName,
+			&i.Tool,
+			&i.Repeats,
+			&i.Calls,
+			&i.LoopAt,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentTraceScoreAverage = `-- name: AgentTraceScoreAverage :many
+WITH scored AS (
+  SELECT t.trace_id, (CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END)::text AS agent_name, avg(s.value)::double precision AS value
+    FROM agent_trace_scores s JOIN agent_traces t ON t.account_id = s.account_id AND t.trace_id = s.trace_id
+   WHERE s.account_id = $2::uuid AND s.updated_at >= $3::timestamptz AND s.updated_at <= $4::timestamptz
+     AND ($5::text IS NULL OR s.name = $5::text)
+     AND ($6::text IS NULL OR CASE WHEN t.agent <> '' THEN t.agent ELSE t.service END = $6::text)
+   GROUP BY t.account_id, t.trace_id)
+SELECT trace_id, agent_name, value, (count(*) OVER ())::bigint AS traces, (avg(value) OVER ())::double precision AS average
+  FROM scored ORDER BY value, trace_id LIMIT $1::integer
+`
+
+type AgentTraceScoreAverageParams struct {
+	RowLimit  int32
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	ScoreName pgtype.Text
+	AgentName pgtype.Text
+}
+
+type AgentTraceScoreAverageRow struct {
+	TraceID   pgtype.UUID
+	AgentName string
+	Value     float64
+	Traces    int64
+	Average   float64
+}
+
+// The agent_trace_score_avg alert metric, as AgentRunScoreAverage.
+func (q *Queries) AgentTraceScoreAverage(ctx context.Context, db DBTX, arg AgentTraceScoreAverageParams) ([]AgentTraceScoreAverageRow, error) {
+	rows, err := db.Query(ctx, agentTraceScoreAverage,
+		arg.RowLimit,
+		arg.AccountID,
+		arg.Since,
+		arg.Until,
+		arg.ScoreName,
+		arg.AgentName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTraceScoreAverageRow{}
+	for rows.Next() {
+		var i AgentTraceScoreAverageRow
+		if err := rows.Scan(
+			&i.TraceID,
+			&i.AgentName,
+			&i.Value,
+			&i.Traces,
+			&i.Average,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const alertAgentTarget = `-- name: AlertAgentTarget :one
 SELECT (g.app_id IS NOT NULL)::boolean AS declared
   FROM agents g

@@ -14,7 +14,11 @@ import (
 // (ADR-20261228150000).
 func (s *server) configureAgentTraces() {
 	h := &agenttraces.Handler{
-		Enabled: func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentExternalTraces, acct) },
+		Enabled:       func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentExternalTraces, acct) },
+		ScoresEnabled: func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunScores, acct) },
+		ScoringEnabled: func(acct state.Account) bool {
+			return s.platformFlagEnabled(platformflags.AgentAutoScoring, acct) && s.platformFlagEnabled(platformflags.AgentRunScores, acct)
+		},
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},

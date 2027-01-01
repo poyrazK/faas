@@ -19,7 +19,7 @@ func seedFailureRule(t *testing.T, store *state.MemStore, metric state.AlertMetr
 	t.Helper()
 	ctx := context.Background()
 	comparison := state.AlertGt
-	if metric == state.AlertMetricAgentRunScore {
+	if metric == state.AlertMetricAgentRunScore || metric == state.AlertMetricAgentTraceScore {
 		comparison = state.AlertLt // the only direction a score rule takes
 	}
 	base, ident, _ := seedRule(t, store, metric, comparison, 0)

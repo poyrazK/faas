@@ -13719,6 +13719,10 @@ var (
 	AgentStatsToolRunsMax      = 100
 	AgentStatsToolRunEventsMax = 2_000
 	AgentStatsToolsMax         = 50
+	// Statistics by day (amendment 9) cover the latest AgentStatsDailyRunsMax
+	// runs, and list AgentStatsDailyScoresMax score names a day.
+	AgentStatsDailyRunsMax   = 50_000
+	AgentStatsDailyScoresMax = 20
 
 	// OpenTelemetry export of agent runs (ADR-20261222121500 amendment 4). A
 	// run waits AgentTelemetryRetentionSec for its destination before it is
@@ -15252,6 +15256,20 @@ const (
 	AgentTraceExportWait        = 5 * time.Second
 	AgentTraceFinishPercent     = 10
 	AgentTracePruneBatch        = 50
+	// AgentTraceNameMaxBytes bounds a kept name; the tables' CHECKs hold it too.
+	AgentTraceNameMaxBytes = 256
+	// A trace has no end event. After AgentTraceQuietSec without a new step it
+	// is looked at for loops and may be queued for grading, AgentTraceSettleBatch
+	// traces in a transaction. A search of recorded text may read for
+	// AgentTraceSearchTimeout, and looks for AgentTraceSearchMinLen to
+	// AgentTraceSearchMaxLen characters. AgentTraceScoringAgentsMax outside agents of an account may have
+	// their traces graded.
+	AgentTraceQuietSec         = 120
+	AgentTraceSettleBatch      = 50
+	AgentTraceSearchTimeout    = 5 * time.Second
+	AgentTraceSearchMinLen     = 3
+	AgentTraceSearchMaxLen     = 200
+	AgentTraceScoringAgentsMax = 50
 	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
 	AccountTraceAgentRunsMax = 100
 	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the
@@ -15298,6 +15316,23 @@ const (
 	AgentScoringSettleSec     = 3600
 	// AgentScoringStatusDays is how far back the status counts runs.
 	AgentScoringStatusDays = 7
+	// The status compares the model's grades with what people gave the same
+	// runs in the last AgentGradeAgreementDays, over at most
+	// AgentGradeAgreementRunsMax graded runs. Two grades at most
+	// AgentGradeNear apart agree. AgentGradeFurthestMax pairs of each
+	// criterion are listed, and AgentGradesUncheckedMax runs nobody scored.
+	AgentGradeAgreementDays    = 30
+	AgentGradeAgreementRunsMax = 1_000
+	AgentGradeNear             = 0.2
+	AgentGradeFurthestMax      = 3
+	AgentGradesUncheckedMax    = 5
+	// AgentTestSuggestionsMax bounds the runs suggested as test cases, whose
+	// inputs are shown up to AgentTestSuggestionPreviewChars.
+	// AgentTestSuggestionScoreBelow is the score under which a run went badly
+	// when a request names none.
+	AgentTestSuggestionsMax         = 20
+	AgentTestSuggestionPreviewChars = 300
+	AgentTestSuggestionScoreBelow   = 0.5
 	// AgentRunScoreAlertRunsMin is how many scored runs a window needs before
 	// an agent_run_score_avg rule can fire.
 	AgentRunScoreAlertRunsMin = 5

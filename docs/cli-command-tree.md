@@ -354,11 +354,15 @@ touch them. The tables below map each earlier name.
 | `gregale agents telemetry delete` | `gregale agent telemetry delete` |
 | `gregale agents telemetry list` | `gregale agent telemetry list` |
 | `gregale agents telemetry update` | `gregale agent telemetry update` |
+| `gregale agents test-suggestions` | `gregale agent test-suggestions` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
 | `gregale agents trace delete` | `gregale agent trace delete` |
 | `gregale agents trace get` | `gregale agent trace get` |
 | `gregale agents trace list` | `gregale agent trace list` |
+| `gregale agents trace scoring delete` | `gregale agent trace scoring delete` |
+| `gregale agents trace scoring get` | `gregale agent trace scoring get` |
+| `gregale agents trace scoring set` | `gregale agent trace scoring set` |
 | `gregale agents trace settings` | `gregale agent trace settings` |
 | `gregale agents trace stats` | `gregale agent trace stats` |
 | `gregale agents validate` | `gregale agent validate` |

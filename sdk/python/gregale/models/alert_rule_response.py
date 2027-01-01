@@ -115,9 +115,11 @@ class AlertRuleResponse:
     when it watches every cron of the app."""
     agent_name: str | Unset = UNSET
     """The agent an agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd or
-    agent_run_score_avg rule watches; absent when it watches every agent the rule may see."""
+    agent_run_score_avg rule watches, or the outside agent of an agent_trace_* rule; absent when it watches every
+    agent the rule may see."""
     agent_score_name: str | Unset = UNSET
-    """The score an agent_run_score_avg rule averages; absent when it averages every score."""
+    """The score an agent_run_score_avg or agent_trace_score_avg rule averages; absent when it averages every
+    score."""
     slo_id: UUID | Unset = UNSET
     """The customer SLO an slo_budget_burn or slo_budget_remaining_pct rule watches; absent for other metrics."""
     synthetic_check_id: UUID | Unset = UNSET

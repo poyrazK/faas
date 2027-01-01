@@ -64,11 +64,11 @@ class UpdateAlertRuleRequest:
     """Change the cron filter of a cron_missed_runs rule or a failed_invocations rule with failure_source cron (a
     cron id). Omission preserves it and an empty string clears it."""
     agent_name: str | Unset = UNSET
-    """Change the agent filter of an agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd or
-    agent_run_score_avg rule. Omission preserves it and an empty string clears it."""
+    """Change the agent filter of an agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd,
+    agent_run_score_avg or agent_trace_* rule. Omission preserves it and an empty string clears it."""
     agent_score_name: str | Unset = UNSET
-    """Change which score an agent_run_score_avg rule averages. Omission preserves it and an empty string clears
-    it."""
+    """Change which score an agent_run_score_avg or agent_trace_score_avg rule averages. Omission preserves it and
+    an empty string clears it."""
     name: str | Unset = UNSET
     enabled: bool | Unset = UNSET
     metric: UpdateAlertRuleRequestMetric | Unset = UNSET

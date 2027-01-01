@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -61,7 +60,7 @@ func (h *Handler) PutScore(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentRequestMaxBytes) {
 		return
 	}
-	in, prob := scoreRequest(r.PathValue("name"), body)
+	in, prob := ScoreRequest(r.PathValue("name"), body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -72,12 +71,12 @@ func (h *Handler) PutScore(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, h.problem(acct, "agent_run.score", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, scoreJSON(score))
+	httpkit.WriteJSON(w, http.StatusOK, ScoreJSON(score))
 }
 
-// scoreRequest checks a score. Its comment may be a visitor's own words, so it
+// ScoreRequest checks a score. Its comment may be a visitor's own words, so it
 // is redacted like recorded content.
-func scoreRequest(name string, in api.PutAgentRunScoreRequest) (agentstore.Score, *api.Problem) {
+func ScoreRequest(name string, in api.PutAgentRunScoreRequest) (agentstore.Score, *api.Problem) {
 	out := agentstore.Score{Name: name, Rater: in.Rater}
 	switch {
 	case !api.ValidAgentRunScoreName(name):
@@ -113,12 +112,13 @@ func (h *Handler) ListScores(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	out := api.AgentRunScoreList{Items: make([]api.AgentRunScore, 0, len(scores))}
 	for _, s := range scores {
-		out.Items = append(out.Items, scoreJSON(s))
+		out.Items = append(out.Items, ScoreJSON(s))
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
-func scoreJSON(s agentstore.Score) api.AgentRunScore {
+// ScoreJSON writes a stored score.
+func ScoreJSON(s agentstore.Score) api.AgentRunScore {
 	return api.AgentRunScore{Name: s.Name, Value: s.Value, Comment: s.Comment, Source: s.Source, Rater: s.Rater, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }
 
@@ -185,7 +185,7 @@ func scoreTokenRequest(in api.CreateAgentRunScoreTokenRequest) (agentstore.NewSc
 		return n, api.ErrValidation(fmt.Sprintf("ttl_seconds must be between 60 and %d", api.AgentRunScoreTokenMaxTTLSec))
 	}
 	zero := 0.0
-	if _, prob := scoreRequest(in.Name, api.PutAgentRunScoreRequest{Value: &zero, Rater: in.Rater}); prob != nil {
+	if _, prob := ScoreRequest(in.Name, api.PutAgentRunScoreRequest{Value: &zero, Rater: in.Rater}); prob != nil {
 		return n, prob
 	}
 	var prob *api.Problem
@@ -252,7 +252,7 @@ func (h *Handler) PutVisitorScore(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, api.ErrValidation("the token already says who scores; leave out rater"))
 		return
 	}
-	in, prob := scoreRequest(token.Name, body)
+	in, prob := ScoreRequest(token.Name, body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -327,20 +327,4 @@ func (h *Handler) visitorProblem(r *http.Request, err error) *api.Problem {
 		h.Log.Warn("agents: visitor score", "err", err)
 	}
 	return api.ErrCapacity("the score could not be stored; try again")
-}
-
-// scoreFilter reads a run list's score and score_below.
-func scoreFilter(name, below string, f *agentstore.RunFilter) *api.Problem {
-	if below == "" {
-		if name != "" {
-			return api.ErrValidation("score names the score that score_below applies to; give both")
-		}
-		return nil
-	}
-	value, err := strconv.ParseFloat(below, 64)
-	if err != nil || !(value >= 0 && value <= 1) || name != "" && !api.ValidAgentRunScoreName(name) {
-		return api.ErrValidation("score_below must be a number from 0 to 1, and score the name of a score")
-	}
-	f.ScoreBelow, f.ScoreName = &value, name
-	return nil
 }

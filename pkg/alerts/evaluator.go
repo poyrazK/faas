@@ -1256,6 +1256,8 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		return e.observeCronMissedRuns(ctx, rule)
 	case state.AlertMetricAgentRunFailures, state.AlertMetricAgentMissedRuns, state.AlertMetricAgentRunLoops, state.AlertMetricAgentRunSpend, state.AlertMetricAgentRunScore:
 		return e.observeAgentAlert(ctx, rule)
+	case state.AlertMetricAgentTraceFailures, state.AlertMetricAgentTraceLoops, state.AlertMetricAgentTraceCost, state.AlertMetricAgentTraceScore:
+		return e.observeAgentTraceAlert(ctx, rule)
 	case state.AlertMetricCacheMemoryUsedPct, state.AlertMetricCacheEvictedKeys, state.AlertMetricCacheResets:
 		return e.observeCache(ctx, rule)
 	case state.AlertMetricFailedDeployments:

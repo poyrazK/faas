@@ -30,6 +30,31 @@ type AgentStats struct {
 	// Presets compares the harness presets that runs trying their task several
 	// times ran (ADR-20261224162000 amendment 2).
 	Presets []AgentPresetStats `json:"presets,omitempty"`
+	// Daily is the same by day, oldest first, when the request asks for it.
+	Daily []AgentDayStats `json:"daily,omitempty"`
+}
+
+// AgentDayStats sums the runs that finished on a UTC day, or the traces of an
+// outside agent first seen on it, whose cost is an estimate. Days without any
+// are left out.
+type AgentDayStats struct {
+	Day            string          `json:"day"`
+	Runs           int             `json:"runs"`
+	Succeeded      int             `json:"succeeded"`
+	Failed         int             `json:"failed"`
+	Looped         int             `json:"looped"`
+	CostMillicents int64           `json:"cost_millicents"`
+	ModelCalls     int64           `json:"model_calls"`
+	P50MS          int64           `json:"p50_ms"`
+	P95MS          int64           `json:"p95_ms"`
+	Scores         []AgentDayScore `json:"scores,omitempty"`
+}
+
+// AgentDayScore is the average score of a name on a day.
+type AgentDayScore struct {
+	Name    string  `json:"name"`
+	Runs    int     `json:"runs"`
+	Average float64 `json:"average"`
 }
 
 // AgentPresetStats is how the tries of one harness preset went. Passed and
@@ -110,6 +135,16 @@ type AgentToolStats struct {
 	Where  string `json:"where"`
 	Calls  int    `json:"calls"`
 	Failed int    `json:"failed"`
+}
+
+// GetAgentDailyStats is GetAgentStats with Daily.
+func (c *Client) GetAgentDailyStats(ctx context.Context, agent string, days int) (AgentStats, error) {
+	q := url.Values{"daily": {"true"}}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	var out AgentStats
+	return out, c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(agent)+"/stats?"+q.Encode(), nil, &out)
 }
 
 // GetAgentStats reads how an agent's runs of the last days went; 0 days is

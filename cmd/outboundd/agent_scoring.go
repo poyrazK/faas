@@ -19,7 +19,11 @@ func startAgentScoringWorker(ctx context.Context, ops *wire.OpsMetrics, backend 
 	if err != nil {
 		return fmt.Errorf("outboundd: %w", err)
 	}
-	worker := &outbound.AgentScoringWorker{Store: backend, Handler: handler, Log: log, Runs: runs}
-	go worker.Run(ctx)
+	// Traces of agents that run elsewhere (ADR-20261228150000 amendment 1)
+	// have workers of their own, so neither kind waits for the other.
+	for _, store := range []outbound.AgentScoringStore{backend, outbound.PostgresTraceScoring{Backend: backend}} {
+		worker := &outbound.AgentScoringWorker{Store: store, Handler: handler, Log: log, Runs: runs}
+		go worker.Run(ctx)
+	}
 	return nil
 }

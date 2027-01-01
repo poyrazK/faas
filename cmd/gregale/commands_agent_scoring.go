@@ -57,13 +57,20 @@ func printAgentScoring(s api.AgentScoringStatus) {
 		_, _ = fmt.Fprintf(osStdout, "Spent this month: %s of %s\n", financialMoney(s.SpentMillicents), financialMoney(s.Settings.MonthlyBudgetMillicents))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Graded today, all agents: %d of %d\n", s.GradedToday, s.DailyLimit)
-	if len(s.Runs) == 0 {
+	printAgentGradingCounts("RUNS", s.Runs)
+	printAgentGradeCheck(s.AgentGradeCheck)
+}
+
+// printAgentGradingCounts shows what became of the runs, or traces, queued for
+// grading.
+func printAgentGradingCounts(what string, counts []api.AgentGradingCount) {
+	if len(counts) == 0 {
 		return
 	}
 	_, _ = fmt.Fprintf(osStdout, "\nLast %d days\n", api.AgentScoringStatusDays)
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "RUNS\tOUTCOME")
-	for _, c := range s.Runs {
+	_, _ = fmt.Fprintln(tw, what+"\tOUTCOME")
+	for _, c := range counts {
 		outcome := c.State
 		if c.Reason != "" {
 			outcome += ": " + strings.ReplaceAll(c.Reason, "_", " ")
@@ -71,4 +78,30 @@ func printAgentScoring(s api.AgentScoringStatus) {
 		_, _ = fmt.Fprintf(tw, "%d\t%s\n", c.Runs, terminalSafe(outcome))
 	}
 	_ = tw.Flush()
+}
+
+// printAgentGradeCheck shows how near the model's grades are to people's
+// (amendment 10).
+func printAgentGradeCheck(c api.AgentGradeCheck) {
+	if len(c.Agreement) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "\nThe model beside people, last %d days\n", api.AgentGradeAgreementDays)
+		tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "SCORE\tBOTH GRADED\tAGREE\tMODEL\tPEOPLE\tAPART\tFURTHEST APART")
+		for _, a := range c.Agreement {
+			furthest := "-"
+			if len(a.Furthest) > 0 {
+				f := a.Furthest[0]
+				furthest = fmt.Sprintf("%s (model %s, people %s)", terminalSafe(f.ID), scoreText(f.Model), scoreText(f.People))
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\t%s\n", terminalSafe(a.Name), a.Runs, a.Near, scoreText(a.ModelAverage), scoreText(a.PeopleAverage), scoreText(a.Difference), furthest)
+		}
+		_ = tw.Flush()
+		_, _ = fmt.Fprintf(osStdout, "AGREE counts grades at most %.1f apart. If they are often further apart, make the rubric clearer.\n", api.AgentGradeNear)
+	}
+	if len(c.Unchecked) > 0 {
+		_, _ = fmt.Fprintln(osStdout, "\nTo check the model, score some that it graded, under the same score name:")
+		for _, id := range c.Unchecked {
+			_, _ = fmt.Fprintf(osStdout, "  gregale agent score set %s --name NAME --value 0..1\n", terminalSafe(id))
+		}
+	}
 }

@@ -115,6 +115,8 @@ var cliTreeReadNouns = []string{
 	// `agent tests` shows a deployment's agent test cases; `agent test` runs
 	// them (ADR-20261223120000).
 	"tests",
+	// `agent test-suggestions` lists runs that could be test cases.
+	"test-suggestions",
 	// `agent mission participants` and `feed` (ADR-20261225073835).
 	"participants", "feed",
 	// `agent questions` lists what a site's agent was asked (ADR-20261223163000).
@@ -143,6 +145,7 @@ var cliTreeCompoundWords = []string{
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map", "browser-key", "browser-map",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
+	"test-suggestions",
 	"visual-check",
 	"notes-delivery",
 }

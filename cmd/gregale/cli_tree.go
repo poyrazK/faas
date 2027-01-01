@@ -696,6 +696,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent dev", "agents dev"},
 	{"agent test", "agents test"},
 	{"agent tests", "agents tests"},
+	{"agent test-suggestions", "agents test-suggestions"}, // ADR-20261223120000
 	{"agent replay", "agents replay"},
 	{"agent capture", "agents capture"},
 	{"agent stats", "agents stats"},
@@ -710,6 +711,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent trace get", "agents trace get"},
 	{"agent trace delete", "agents trace delete"},
 	{"agent trace stats", "agents trace stats"},
+	{"agent trace scoring get", "agents trace scoring get"}, // ADR-20261228150000 amendment 1
+	{"agent trace scoring set", "agents trace scoring set"},
+	{"agent trace scoring delete", "agents trace scoring delete"},
 	{"agent trace settings", "agents trace settings"},
 	{"agent export", "agents export"},
 	{"agent scoring get", "agents scoring get"}, // ADR-20261222121500 amendment 8

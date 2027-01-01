@@ -45673,6 +45673,111 @@ CREATE TABLE public.agent_trace_exports (
 
 
 --
+-- Name: agent_trace_gradings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_gradings (
+    account_id uuid NOT NULL,
+    trace_id uuid NOT NULL,
+    agent text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    reason text,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    claimed_at timestamp with time zone,
+    next_attempt_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_trace_gradings_agent_check CHECK (((octet_length(agent) >= 1) AND (octet_length(agent) <= 256))),
+    CONSTRAINT agent_trace_gradings_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_trace_gradings_finished_check CHECK (((finished_at IS NULL) = (state = 'pending'::text))),
+    CONSTRAINT agent_trace_gradings_reason_check CHECK (((reason IS NULL) OR ((char_length(reason) >= 1) AND (char_length(reason) <= 64)))),
+    CONSTRAINT agent_trace_gradings_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'done'::text, 'skipped'::text, 'failed'::text]))),
+    CONSTRAINT agent_trace_gradings_why_check CHECK (((reason IS NOT NULL) = (state = ANY (ARRAY['skipped'::text, 'failed'::text]))))
+);
+
+
+--
+-- Name: TABLE agent_trace_gradings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_trace_gradings IS 'ADR-20261228150000 amendment 1: outside traces a model grades. The grades are agent_trace_scores rows with source auto.';
+
+
+--
+-- Name: agent_trace_scores; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_scores (
+    account_id uuid NOT NULL,
+    trace_id uuid NOT NULL,
+    name text NOT NULL,
+    source text NOT NULL,
+    rater text DEFAULT ''::text NOT NULL,
+    value double precision NOT NULL,
+    comment text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_trace_scores_comment_check CHECK ((octet_length(comment) <= 4096)),
+    CONSTRAINT agent_trace_scores_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)),
+    CONSTRAINT agent_trace_scores_rater_check CHECK ((char_length(rater) <= 128)),
+    CONSTRAINT agent_trace_scores_source_check CHECK ((source = ANY (ARRAY['api'::text, 'auto'::text]))),
+    CONSTRAINT agent_trace_scores_value_check CHECK (((value >= (0)::double precision) AND (value <= (1)::double precision)))
+);
+
+
+--
+-- Name: TABLE agent_trace_scores; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_trace_scores IS 'ADR-20261228150000 amendment 1: scores of an outside trace from 0 to 1. They go with their trace.';
+
+
+--
+-- Name: agent_trace_scoring; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_scoring (
+    account_id uuid NOT NULL,
+    agent text NOT NULL,
+    integration_id uuid NOT NULL,
+    scoring jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    rubric_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_trace_scoring_agent_check CHECK (((octet_length(agent) >= 1) AND (octet_length(agent) <= 256)))
+);
+
+
+--
+-- Name: TABLE agent_trace_scoring; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_trace_scoring IS 'ADR-20261228150000 amendment 1: the integration, model, criteria, sample and monthly budget that grade an outside agent''s traces.';
+
+
+--
+-- Name: agent_trace_scoring_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_scoring_days (
+    account_id uuid NOT NULL,
+    agent text NOT NULL,
+    day date NOT NULL,
+    graded integer DEFAULT 0 NOT NULL,
+    spent_millicents bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_trace_scoring_days_graded_check CHECK ((graded >= 0)),
+    CONSTRAINT agent_trace_scoring_days_spent_millicents_check CHECK ((spent_millicents >= 0))
+);
+
+
+--
+-- Name: TABLE agent_trace_scoring_days; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_trace_scoring_days IS 'ADR-20261228150000 amendment 1: outside traces graded and the model spend of it, per agent and UTC day.';
+
+
+--
 -- Name: agent_trace_span_contents; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -45721,6 +45826,7 @@ CREATE TABLE public.agent_trace_spans (
     input_tokens bigint DEFAULT 0 NOT NULL,
     output_tokens bigint DEFAULT 0 NOT NULL,
     cached_tokens bigint DEFAULT 0 NOT NULL,
+    cost_micros bigint,
     CONSTRAINT agent_trace_spans_agent_check CHECK ((octet_length(agent) <= 256)),
     CONSTRAINT agent_trace_spans_error_type_check CHECK ((octet_length(error_type) <= 256)),
     CONSTRAINT agent_trace_spans_kind_check CHECK ((kind = ANY (ARRAY['agent'::text, 'model'::text, 'tool'::text, 'step'::text]))),
@@ -45731,6 +45837,13 @@ CREATE TABLE public.agent_trace_spans (
     CONSTRAINT agent_trace_spans_span_id_check CHECK ((span_id ~ '^[0-9a-f]{16}$'::text)),
     CONSTRAINT agent_trace_spans_tool_check CHECK ((octet_length(tool) <= 256))
 );
+
+
+--
+-- Name: COLUMN agent_trace_spans.cost_micros; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_trace_spans.cost_micros IS 'Null: not a model call, or its model or tokens are unknown.';
 
 
 --
@@ -45754,6 +45867,15 @@ CREATE TABLE public.agent_traces (
     input_tokens bigint DEFAULT 0 NOT NULL,
     output_tokens bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    cost_micros bigint DEFAULT 0 NOT NULL,
+    unpriced_calls integer DEFAULT 0 NOT NULL,
+    unsettled_since timestamp with time zone,
+    loop_tool text,
+    loop_repeats integer,
+    loop_calls integer,
+    updated_at timestamp with time zone,
+    failed_at timestamp with time zone,
+    loop_at timestamp with time zone,
     CONSTRAINT agent_traces_agent_check CHECK ((octet_length(agent) <= 256)),
     CONSTRAINT agent_traces_conversation_check CHECK ((octet_length(conversation) <= 256)),
     CONSTRAINT agent_traces_name_check CHECK ((octet_length(name) <= 256)),
@@ -45766,6 +45888,20 @@ CREATE TABLE public.agent_traces (
 --
 
 COMMENT ON TABLE public.agent_traces IS 'ADR-20261228150000: one trace of an agent that runs outside Gregale, with the sums of its spans. Kept for the plan''s output retention.';
+
+
+--
+-- Name: COLUMN agent_traces.cost_micros; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_traces.cost_micros IS 'ADR-20261228150000 amendment 1: list-price estimate of the model calls, in millionths of a millicent. Never billed.';
+
+
+--
+-- Name: COLUMN agent_traces.unsettled_since; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_traces.unsettled_since IS 'ADR-20261228150000 amendment 1: when the last steps arrived; null once the trace was looked at for loops and queued for grading.';
 
 
 --
@@ -46468,12 +46604,17 @@ CREATE TABLE public.alert_rules (
     agent_score_name text,
     CONSTRAINT alert_rules_action_chk CHECK ((action = ANY (ARRAY['webhook'::text, 'rollback'::text, 'demote'::text, 'promote'::text]))),
     CONSTRAINT alert_rules_agent_metrics_chk CHECK (((metric <> ALL (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text])) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text]))))),
-    CONSTRAINT alert_rules_agent_name_chk CHECK (((agent_name IS NULL) OR ((metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text, 'agent_run_score_avg'::text])) AND (agent_name ~ '^[a-z][a-z0-9-]{0,62}$'::text)))),
-    CONSTRAINT alert_rules_agent_score_chk CHECK (
+    CONSTRAINT alert_rules_agent_name_chk CHECK (((agent_name IS NULL) OR ((metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text, 'agent_run_score_avg'::text])) AND (agent_name ~ '^[a-z][a-z0-9-]{0,62}$'::text)) OR ((metric = ANY (ARRAY['agent_trace_failures'::text, 'agent_trace_loops'::text, 'agent_trace_cost_usd'::text, 'agent_trace_score_avg'::text])) AND ((octet_length(agent_name) >= 1) AND (octet_length(agent_name) <= 256))))),
+    CONSTRAINT alert_rules_agent_score_chk CHECK ((
 CASE
     WHEN (metric = 'agent_run_score_avg'::text) THEN ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND (comparison = ANY (ARRAY['lt'::text, 'lte'::text])) AND ((threshold >= (0)::double precision) AND (threshold <= (1)::double precision)) AND ((agent_score_name IS NULL) OR (agent_score_name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)))
     ELSE (agent_score_name IS NULL)
-END),
+END OR ((metric = 'agent_trace_score_avg'::text) AND (agent_score_name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)))),
+    CONSTRAINT alert_rules_agent_trace_chk CHECK (((metric <> ALL (ARRAY['agent_trace_failures'::text, 'agent_trace_loops'::text, 'agent_trace_cost_usd'::text, 'agent_trace_score_avg'::text])) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND
+CASE
+    WHEN (metric = 'agent_trace_score_avg'::text) THEN ((comparison = ANY (ARRAY['lt'::text, 'lte'::text])) AND ((threshold >= (0)::double precision) AND (threshold <= (1)::double precision)))
+    ELSE (comparison = ANY (ARRAY['gt'::text, 'gte'::text]))
+END))),
     CONSTRAINT alert_rules_ai_budget_alerts_chk CHECK (((metric <> 'ai_budget_alerts'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_cache_metric_action_chk CHECK (((metric <> ALL (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (action = 'webhook'::text))),
     CONSTRAINT alert_rules_cache_refresh_wakes_chk CHECK (((metric <> 'cache_refresh_wakes'::text) OR ((edge_rule_id IS NOT NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (1)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold)))),
@@ -46505,7 +46646,7 @@ END)::double precision)) OR ((metric <> ALL (ARRAY['mcp_protocol_error_rate_pct'
     CONSTRAINT alert_rules_mcp_readiness_action_chk CHECK (((metric <> 'mcp_readiness_unhealthy'::text) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL)))),
     CONSTRAINT alert_rules_mcp_readiness_scope_chk CHECK (((mcp_readiness_scope = ''::text) OR ((metric = 'mcp_readiness_unhealthy'::text) AND (app_id IS NOT NULL) AND (mcp_readiness_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)))),
     CONSTRAINT alert_rules_mcp_tasks_notification_chk CHECK (((metric <> ALL (ARRAY['mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text])) OR (action = 'webhook'::text))),
-    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text) OR (metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])) OR (metric = ANY (ARRAY['agent_run_loops'::text, 'agent_run_spend_usd'::text])) OR (metric = 'agent_run_score_avg'::text))),
+    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text) OR (metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])) OR (metric = ANY (ARRAY['agent_run_loops'::text, 'agent_run_spend_usd'::text])) OR (metric = 'agent_run_score_avg'::text) OR (metric = ANY (ARRAY['agent_trace_failures'::text, 'agent_trace_loops'::text, 'agent_trace_cost_usd'::text, 'agent_trace_score_avg'::text])))),
     CONSTRAINT alert_rules_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
     CONSTRAINT alert_rules_negative_margin_customers_chk CHECK (((metric <> 'negative_margin_customers'::text) OR ((event_subscription_id IS NULL) AND (edge_rule_id IS NULL) AND (action = 'webhook'::text) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (0)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold) AND (window_spec = ANY (ARRAY['1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_observe_only_chk CHECK ((((NOT observe_only) AND (NOT observation_enabled)) OR (observe_only AND (NOT enabled) AND (app_id IS NOT NULL) AND (comparison = ANY (ARRAY['above_baseline'::text, 'below_baseline'::text]))))),
@@ -91219,6 +91360,38 @@ ALTER TABLE ONLY public.agent_trace_exports
 
 
 --
+-- Name: agent_trace_gradings agent_trace_gradings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_gradings
+    ADD CONSTRAINT agent_trace_gradings_pkey PRIMARY KEY (account_id, trace_id);
+
+
+--
+-- Name: agent_trace_scores agent_trace_scores_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_scores
+    ADD CONSTRAINT agent_trace_scores_pkey PRIMARY KEY (account_id, trace_id, name, source, rater);
+
+
+--
+-- Name: agent_trace_scoring_days agent_trace_scoring_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_scoring_days
+    ADD CONSTRAINT agent_trace_scoring_days_pkey PRIMARY KEY (account_id, agent, day);
+
+
+--
+-- Name: agent_trace_scoring agent_trace_scoring_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_scoring
+    ADD CONSTRAINT agent_trace_scoring_pkey PRIMARY KEY (account_id, agent);
+
+
+--
 -- Name: agent_trace_span_contents agent_trace_span_contents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112821,6 +112994,34 @@ CREATE INDEX agent_trace_exports_run_idx ON public.agent_trace_exports USING btr
 
 
 --
+-- Name: agent_trace_gradings_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_gradings_agent_idx ON public.agent_trace_gradings USING btree (account_id, agent, created_at DESC);
+
+
+--
+-- Name: agent_trace_gradings_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_gradings_pending_idx ON public.agent_trace_gradings USING btree (created_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_trace_gradings_turn_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_gradings_turn_idx ON public.agent_trace_gradings USING btree (account_id, claimed_at DESC) WHERE (claimed_at IS NOT NULL);
+
+
+--
+-- Name: agent_trace_scores_updated_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_scores_updated_idx ON public.agent_trace_scores USING btree (account_id, updated_at);
+
+
+--
 -- Name: agent_trace_span_contents_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -112835,10 +113036,38 @@ CREATE INDEX agent_traces_created_idx ON public.agent_traces USING btree (create
 
 
 --
+-- Name: agent_traces_failed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_traces_failed_idx ON public.agent_traces USING btree (account_id, failed_at) WHERE (failed_at IS NOT NULL);
+
+
+--
 -- Name: agent_traces_list_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX agent_traces_list_idx ON public.agent_traces USING btree (account_id, created_at DESC, trace_id DESC);
+
+
+--
+-- Name: agent_traces_loop_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_traces_loop_idx ON public.agent_traces USING btree (account_id, loop_at) WHERE (loop_at IS NOT NULL);
+
+
+--
+-- Name: agent_traces_unsettled_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_traces_unsettled_idx ON public.agent_traces USING btree (unsettled_since) WHERE (unsettled_since IS NOT NULL);
+
+
+--
+-- Name: agent_traces_updated_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_traces_updated_idx ON public.agent_traces USING btree (account_id, updated_at);
 
 
 --
@@ -140800,6 +141029,38 @@ ALTER TABLE ONLY public.agent_trace_exports
 
 ALTER TABLE ONLY public.agent_trace_exports
     ADD CONSTRAINT agent_trace_exports_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_gradings agent_trace_gradings_account_id_trace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_gradings
+    ADD CONSTRAINT agent_trace_gradings_account_id_trace_id_fkey FOREIGN KEY (account_id, trace_id) REFERENCES public.agent_traces(account_id, trace_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_scores agent_trace_scores_account_id_trace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_scores
+    ADD CONSTRAINT agent_trace_scores_account_id_trace_id_fkey FOREIGN KEY (account_id, trace_id) REFERENCES public.agent_traces(account_id, trace_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_scoring agent_trace_scoring_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_scoring
+    ADD CONSTRAINT agent_trace_scoring_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_scoring_days agent_trace_scoring_days_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_scoring_days
+    ADD CONSTRAINT agent_trace_scoring_days_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

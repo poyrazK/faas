@@ -4257,6 +4257,12 @@ const (
 	// AlertMetricAgentRunScore is the average score of agents' runs
 	// (ADR-20261222121500 amendment 8).
 	AlertMetricAgentRunScore AlertMetric = "agent_run_score_avg"
+	// The same about agents that run outside Gregale (ADR-20261228150000
+	// amendment 1).
+	AlertMetricAgentTraceFailures AlertMetric = "agent_trace_failures"
+	AlertMetricAgentTraceLoops    AlertMetric = "agent_trace_loops"
+	AlertMetricAgentTraceCost     AlertMetric = "agent_trace_cost_usd"
+	AlertMetricAgentTraceScore    AlertMetric = "agent_trace_score_avg"
 	// Managed cache usage alerts, read from managed_valkey_cache_samples
 	// (ADR-20261116192126 amendment 2).
 	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"

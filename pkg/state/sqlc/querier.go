@@ -244,6 +244,21 @@ type Querier interface {
 	// includes per UTC month, and how many of that month's runs used them.
 	AgentRunsIncludedAt(ctx context.Context, db DBTX, arg AgentRunsIncludedAtParams) (AgentRunsIncludedAtRow, error)
 	AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg AgentSharedWorkOutputsParams) ([]AgentSharedWorkOutputsRow, error)
+	// Traces of outside agents belong to the account alone. Like the account's
+	// agents that no app declares, an app shared through an organization does not
+	// show them (ADR-20261228150000 amendment 1).
+	AgentTraceAlertAllowed(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
+	// The agent_trace_cost_usd alert metric: the estimated cost of the traces that
+	// got steps in a window, the dearest first, with their sum on each row.
+	AgentTraceCosts(ctx context.Context, db DBTX, arg AgentTraceCostsParams) ([]AgentTraceCostsRow, error)
+	// The agent_trace_failures alert metric: traces first seen failed in a window,
+	// the newest first, with how many there are on each row.
+	AgentTraceFailures(ctx context.Context, db DBTX, arg AgentTraceFailuresParams) ([]AgentTraceFailuresRow, error)
+	// The agent_trace_loops alert metric: traces whose loop was first seen in a
+	// window.
+	AgentTraceLoops(ctx context.Context, db DBTX, arg AgentTraceLoopsParams) ([]AgentTraceLoopsRow, error)
+	// The agent_trace_score_avg alert metric, as AgentRunScoreAverage.
+	AgentTraceScoreAverage(ctx context.Context, db DBTX, arg AgentTraceScoreAverageParams) ([]AgentTraceScoreAverageRow, error)
 	AgentTriggerForSource(ctx context.Context, db DBTX, arg AgentTriggerForSourceParams) ([]byte, error)
 	// Check all receipts before dispatch, even when the new tool isn't a queue
 	// tool. Batch enqueue and pool writes have normalized operation names.

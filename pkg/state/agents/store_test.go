@@ -339,6 +339,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 		"20270101090500100_agent_widgets.sql", "20270101090500200_agent_widgets_validate.sql", "20270101090500300_agent_conversation_visitors.sql",
+		// ADR-20261228150000 amendment 1: outside traces.
+		"20270101232328262_agent_trace_insight.sql", "20270101232328536_agent_trace_insight_idx.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

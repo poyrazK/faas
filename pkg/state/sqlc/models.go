@@ -2842,6 +2842,17 @@ type AgentTrace struct {
 	InputTokens  int64
 	OutputTokens int64
 	CreatedAt    pgtype.Timestamptz
+	// ADR-20261228150000 amendment 1: list-price estimate of the model calls, in millionths of a millicent. Never billed.
+	CostMicros    int64
+	UnpricedCalls int32
+	// ADR-20261228150000 amendment 1: when the last steps arrived; null once the trace was looked at for loops and queued for grading.
+	UnsettledSince pgtype.Timestamptz
+	LoopTool       pgtype.Text
+	LoopRepeats    pgtype.Int4
+	LoopCalls      pgtype.Int4
+	UpdatedAt      pgtype.Timestamptz
+	FailedAt       pgtype.Timestamptz
+	LoopAt         pgtype.Timestamptz
 }
 
 type AgentTraceAccount struct {
@@ -2884,6 +2895,53 @@ type AgentTraceExport struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261228150000 amendment 1: outside traces a model grades. The grades are agent_trace_scores rows with source auto.
+type AgentTraceGrading struct {
+	AccountID     pgtype.UUID
+	TraceID       pgtype.UUID
+	Agent         string
+	State         string
+	Reason        pgtype.Text
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+// ADR-20261228150000 amendment 1: scores of an outside trace from 0 to 1. They go with their trace.
+type AgentTraceScore struct {
+	AccountID pgtype.UUID
+	TraceID   pgtype.UUID
+	Name      string
+	Source    string
+	Rater     string
+	Value     float64
+	Comment   string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+// ADR-20261228150000 amendment 1: the integration, model, criteria, sample and monthly budget that grade an outside agent's traces.
+type AgentTraceScoring struct {
+	AccountID     pgtype.UUID
+	Agent         string
+	IntegrationID pgtype.UUID
+	Scoring       []byte
+	UpdatedAt     pgtype.Timestamptz
+	RubricAt      pgtype.Timestamptz
+}
+
+// ADR-20261228150000 amendment 1: outside traces graded and the model spend of it, per agent and UTC day.
+type AgentTraceScoringDay struct {
+	AccountID       pgtype.UUID
+	Agent           string
+	Day             pgtype.Date
+	Graded          int32
+	SpentMillicents int64
+}
+
 type AgentTraceSpan struct {
 	AccountID    pgtype.UUID
 	TraceID      pgtype.UUID
@@ -2902,6 +2960,8 @@ type AgentTraceSpan struct {
 	InputTokens  int64
 	OutputTokens int64
 	CachedTokens int64
+	// Null: not a model call, or its model or tokens are unknown.
+	CostMicros pgtype.Int8
 }
 
 // ADR-20261228150000: what a span read and wrote, redacted, only while the account records content. Kept 7 days.

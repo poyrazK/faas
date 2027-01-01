@@ -24,6 +24,11 @@ func TestValidateAgentAlert(t *testing.T) {
 		{"low score", AlertMetricAgentRunScore, "lt", 0.7, "app", "", true},
 		{"high score", AlertMetricAgentRunScore, "gt", 0.7, "app", "", false},
 		{"score over one", AlertMetricAgentRunScore, "lte", 70, "app", "", false},
+		{"outside failures", AlertMetricAgentTraceFailures, "gte", 1, "app", "", true},
+		{"outside cost on a stage", AlertMetricAgentTraceCost, "gt", 1, "app", "env-1", false},
+		{"outside loops, lt", AlertMetricAgentTraceLoops, "lt", 1, "app", "", false},
+		{"low outside score", AlertMetricAgentTraceScore, "lte", 0.7, "app", "", true},
+		{"high outside score", AlertMetricAgentTraceScore, "gte", 0.7, "app", "", false},
 		{"another metric", AlertMetricJobFailures, "lt", 2.5, "", "env-1", true},
 	} {
 		if p := ValidateAgentAlert(tc.metric, tc.comparison, tc.threshold, tc.appID, tc.environmentID); (p == nil) != tc.ok {
@@ -33,7 +38,7 @@ func TestValidateAgentAlert(t *testing.T) {
 }
 
 func TestAgentAlertMetrics(t *testing.T) {
-	for _, metric := range []string{AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns} {
+	for _, metric := range []string{AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentTraceFailures, AlertMetricAgentTraceLoops, AlertMetricAgentTraceCost, AlertMetricAgentTraceScore} {
 		if capability, ok := AlertMetricCapability(metric); !ok || capability != "agents" {
 			t.Errorf("%s capability %q %v", metric, capability, ok)
 		}
@@ -52,6 +57,21 @@ func TestAgentAlertMetrics(t *testing.T) {
 	for name, want := range map[string]bool{"triage": true, "pr-triage-2": true, "": false, "Triage": false, "2nd": false, "a.b": false} {
 		if got := ValidAgentName(name); got != want {
 			t.Errorf("ValidAgentName(%q) = %v", name, got)
+		}
+	}
+}
+
+func TestValidAlertAgentName(t *testing.T) {
+	for _, tc := range []struct {
+		metric, name string
+		want         bool
+	}{
+		{AlertMetricAgentRunFailures, "triage", true}, {AlertMetricAgentRunFailures, "Support Bot", false},
+		{AlertMetricAgentTraceFailures, "Support Bot", true}, {AlertMetricAgentTraceFailures, "", false},
+		{AlertMetricAgentTraceFailures, "two\nlines", false}, {AlertMetricAgentTraceFailures, "\xff", false},
+	} {
+		if got := ValidAlertAgentName(tc.metric, tc.name); got != tc.want {
+			t.Errorf("%s %q = %v", tc.metric, tc.name, got)
 		}
 	}
 }

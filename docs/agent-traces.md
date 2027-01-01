@@ -43,9 +43,26 @@ A trace has failed when its first step or an agent in it failed. A tool call
 that failed and that the agent recovered from is counted under `ERRORS`. Tokens
 are the sum of the model calls.
 
+`EST. COST` is what the model calls cost at the public list price. What you pay
+may differ, and Gregale does not bill it. A `+` means that some calls are not in
+it, because their model has no known price or they reported no tokens.
+
 A trace is named after the agent of its first step (`gen_ai.agent.name`), or
 else after your `service.name`. Over the API, use `GET /v1/agent-traces`. Over
 MCP, use `gregale_list_agent_traces` and `gregale_get_agent_trace`.
+
+To find a trace by what happened in it, add `--tool`, `--model`, `--min-cost`,
+`--min-duration`, `--since`, `--until`, `--looped`, `--score-below` or `--text`:
+
+```bash
+gregale agent trace list --tool web_search --since 7d
+gregale agent trace list --agent support-bot --text "permission denied"
+```
+
+`--text` looks in recorded text, so it finds only what you
+[chose to keep](#choose-what-is-kept). If a search takes too long, narrow it with
+`--agent` or `--since`. `gregale agent trace stats --agent support-bot` also shows
+each day.
 
 When the agent calls an app on Gregale with the same trace,
 `gregale debug trace <trace-id>` shows the app's requests, logs and queries.
@@ -72,6 +89,50 @@ Names are kept as you send them, apart from what redaction finds. Do not put
 personal data in an agent, tool, step or conversation name.
 
 `gregale agent trace delete <trace-id>` deletes a trace at once.
+
+## Find agents that loop
+
+When an agent makes the same tool calls 5 times in a row and gets the same
+results, its trace is marked with the tool and the number of repeats. `--looped`
+lists such traces. Gregale looks about two minutes after a trace's last step, and
+only at recorded text. It cannot stop an agent that runs elsewhere.
+
+## Score traces
+
+> Scores are off until Gregale turns them on for your account.
+
+Give a trace a score from 0 to 1, as you do for
+[hosted runs](agent-run-tools.md#score-runs):
+
+```bash
+gregale agent score set 4bf92f3577b34da6a3ce929d0e0e4736 --name solved --value 0.4
+```
+
+Over the API, use `PUT /v1/agent-traces/{trace}/scores/{name}`.
+
+### Let a model grade traces
+
+> Automatic scoring is off until Gregale turns it on for your account.
+
+A model of yours can grade a sample of an agent's traces that did not fail:
+
+```bash
+gregale agent trace scoring set support-bot --integration openai --model gpt-5-mini \
+  --criterion "solved=Did it solve what the customer asked?" --monthly-budget 5
+gregale agent trace scoring get support-bot
+```
+
+The model reads the recorded text of the trace's steps, through your own AI
+integration, which is billed for it. So this works only while
+[text is recorded](#choose-what-is-kept), and nothing is sent unless you turn on
+both. The daily limit, and how to
+[check the model against your own scores](agent-run-tools.md#check-the-model),
+are the same as for hosted runs. To stop, use `gregale agent trace scoring delete`.
+
+## Get alerts
+
+Four [alert metrics](alerts.md#outside-agents) watch traces: failures, loops,
+estimated cost and average score.
 
 ## Limits
 

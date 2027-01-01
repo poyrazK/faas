@@ -22770,7 +22770,7 @@ Add an alert rule
 | `--app <slug>` | app slug (defaults to the linked app) |  |
 | `--env <ENV>` | project environment the rule watches; a stage watches its own requests, errors, latency, cold starts or failed invocations; omitted is production (also --environment) |  |
 | `--name <NAME>` | rule name (3..120 chars) | required |
-| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `agent_run_failures` · `agent_missed_runs` · `agent_run_loops` · `agent_run_spend_usd` · `agent_run_score_avg` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `agent_run_failures` · `agent_missed_runs` · `agent_run_loops` · `agent_run_spend_usd` · `agent_run_score_avg` · `agent_trace_failures` · `agent_trace_loops` · `agent_trace_cost_usd` · `agent_trace_score_avg` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -22781,7 +22781,7 @@ Add an alert rule
 | `--job <NAME>` | with --metric job_failures: count only this job&#39;s runs |  |
 | `--cron <CRON_ID>` | with --metric cron_missed_runs or --failure-source cron: watch only this cron (see gregale cron list) |  |
 | `--agent <NAME>` | with an agent_* --metric: watch only this agent |  |
-| `--score <NAME>` | with --metric agent_run_score_avg: average only this score |  |
+| `--score <NAME>` | with --metric agent_run_score_avg or agent_trace_score_avg: average only this score |  |
 | `--channel <CHANNEL_ID>` | notification channel id (repeatable); with one, the webhook is optional |  |
 | `--custom-metric <NAME>` | Pushed custom metric to watch; required with --metric custom_metric |  |
 | `--metric-label <KEY=VALUE>` | with --custom-metric: watch the series with this label (repeatable) |  |
@@ -22845,7 +22845,7 @@ Update one alert rule
 | `--app <slug>` | app slug (linked app or picker in interactive mode) |  |
 | `--name <NAME>` | rule name (3..120 chars) |  |
 | `--enabled` | turn the rule on or off (--enabled=false pauses it) |  |
-| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `agent_run_failures` · `agent_missed_runs` · `agent_run_loops` · `agent_run_spend_usd` · `agent_run_score_avg` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `agent_run_failures` · `agent_missed_runs` · `agent_run_loops` · `agent_run_spend_usd` · `agent_run_score_avg` · `agent_trace_failures` · `agent_trace_loops` · `agent_trace_cost_usd` · `agent_trace_score_avg` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -22858,7 +22858,7 @@ Update one alert rule
 | `--job <NAME>` | job_failures rule: count only this job&#39;s runs (--job= clears) |  |
 | `--cron <CRON_ID>` | cron_missed_runs or cron failure rule: watch only this cron (--cron= clears) |  |
 | `--agent <NAME>` | agent_* rule: watch only this agent (--agent= clears) |  |
-| `--score <NAME>` | agent_run_score_avg rule: average only this score (--score= clears) |  |
+| `--score <NAME>` | agent_run_score_avg or agent_trace_score_avg rule: average only this score (--score= clears) |  |
 
 Examples:
 
@@ -25611,14 +25611,23 @@ Every try costs what a run costs. --fanout-budget caps the model spend of all of
 
 List agent runs, newest first
 
-`gregale agent run list [--agent <NAME>] [--state <STATE>] [--tenant <TENANT_ID>] [--score-below <N>] [--score <NAME>] [--limit <N>] [--before <RUN_ID>] [--json]`
+`gregale agent run list [--agent <NAME>] [--state <STATE>] [--tenant <TENANT_ID>] [--agent-version <N>] [--tool <NAME>] [--model <NAME>] [--min-cost <USD>] [--min-duration <DURATION>] [--since <TIME>] [--until <TIME>] [--looped] [--text <TEXT>] [--score-below <N>] [--score <NAME>] [--limit <N>] [--before <RUN_ID>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--agent <NAME>` | only this agent&#39;s runs |  |
 | `--state <STATE>` | only runs in this state, such as failed or awaiting_approval |  |
 | `--tenant <TENANT_ID>` | only runs for this platform tenant |  |
-| `--score-below <N>` | only runs with a score under this, from 0 to 1 |  |
+| `--agent-version <N>` | only runs of this version of the agent |  |
+| `--tool <NAME>` | only those that called this tool |  |
+| `--model <NAME>` | only those that called this model |  |
+| `--min-cost <USD>` | only those whose model calls cost at least this |  |
+| `--min-duration <DURATION>` | only those that took at least this long, such as 5m |  |
+| `--since <TIME>` | only from this time on, such as 2h, 7d or 2026-12-31 |  |
+| `--until <TIME>` | only before this time |  |
+| `--looped` | only those that kept repeating the same tool calls |  |
+| `--text <TEXT>` | only those with this text in what was recorded |  |
+| `--score-below <N>` | only those with a score under this, from 0 to 1 |  |
 | `--score <NAME>` | the name of the score --score-below looks at (default any) |  |
 | `--limit <N>` | how many runs to list |  |
 | `--before <RUN_ID>` | continue a list after this run |  |
@@ -25630,6 +25639,8 @@ Examples:
 gregale agent run list
 gregale agent run list --agent pr-triage --state failed
 gregale agent run list --score-below 0.5
+gregale agent run list --tool web_fetch --min-cost 0.50 --since 7d
+gregale agent run list --agent pr-triage --text 'permission denied'
 ```
 
 #### agent run get
@@ -26936,22 +26947,46 @@ Examples:
 gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page
 ```
 
-### agent stats
+### agent test-suggestions
 
-Compare an agent&#39;s versions: success, cost per success, time and tools
+Find runs that went badly and should become test cases
 
-`gregale agent stats [--days <N>] [--json] <name>`
+`gregale agent test-suggestions [--days <N>] [--score-below <N>] [--json] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--days <N>` | how many days to look back (default 7, at most 90) |  |
+| `--score-below <N>` | the score under which a run went badly (default 0.5) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent test-suggestions pr-triage
+gregale agent test-suggestions pr-triage --days 30 --score-below 0.7
+```
+
+It lists runs that failed by their own doing, kept repeating the same tool calls or got a low score, once for each set of inputs. Save one with gregale agent capture.
+
+Inputs that a test case already ran with are left out.
+
+### agent stats
+
+Compare an agent&#39;s versions: success, cost per success, time and tools
+
+`gregale agent stats [--days <N>] [--daily] [--json] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--days <N>` | how many days to look back (default 7, at most 90) |  |
+| `--daily` | also show each day |  |
 | `--json` | Print JSON |  |
 
 Examples:
 
 ```sh
 gregale agent stats pr-triage
-gregale agent stats pr-triage --days 30
+gregale agent stats pr-triage --days 30 --daily
 ```
 
 SUCCESS leaves out runs that a person cancelled or that Gregale ended. SPEND PER SUCCESS includes what the other runs spent.
@@ -26966,9 +27001,9 @@ list · set · delete
 
 #### agent score list
 
-List a run&#39;s scores
+List the scores of a run or trace
 
-`gregale agent score list [--json] <run-id>`
+`gregale agent score list [--json] <run-or-trace-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -26976,9 +27011,9 @@ List a run&#39;s scores
 
 #### agent score set
 
-Score a run from 0 to 1
+Score a run or trace from 0 to 1
 
-`gregale agent score set --value <N> [--name <NAME>] [--comment <TEXT>] [--rater <ID>] [--json] <run-id>`
+`gregale agent score set --value <N> [--name <NAME>] [--comment <TEXT>] [--rater <ID>] [--json] <run-or-trace-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -26999,9 +27034,9 @@ Each rater has one score of a name; setting it again replaces it. Compare versio
 
 #### agent score delete
 
-Delete a run&#39;s score
+Delete a score
 
-`gregale agent score delete --name <NAME> [--rater <ID>] <run-id>`
+`gregale agent score delete --name <NAME> [--rater <ID>] <run-or-trace-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -27077,19 +27112,29 @@ Delete a destination and what waits for it
 
 ### agent trace
 
-list · get · delete · stats · settings
+list · get · delete · stats · scoring · settings
 
 #### agent trace list
 
 List traces, latest first
 
-`gregale agent trace list [--agent <NAME>] [--conversation <ID>] [--failed] [--limit <N>] [--before <TRACE_ID>] [--json]`
+`gregale agent trace list [--agent <NAME>] [--conversation <ID>] [--failed] [--tool <NAME>] [--model <NAME>] [--min-cost <USD>] [--min-duration <DURATION>] [--since <TIME>] [--until <TIME>] [--looped] [--text <TEXT>] [--score-below <N>] [--score <NAME>] [--limit <N>] [--before <TRACE_ID>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--agent <NAME>` | only traces of this agent |  |
 | `--conversation <ID>` | only traces of this conversation |  |
 | `--failed` | only traces that failed |  |
+| `--tool <NAME>` | only those that called this tool |  |
+| `--model <NAME>` | only those that called this model |  |
+| `--min-cost <USD>` | only those whose model calls cost at least this |  |
+| `--min-duration <DURATION>` | only those that took at least this long, such as 5m |  |
+| `--since <TIME>` | only from this time on, such as 2h, 7d or 2026-12-31 |  |
+| `--until <TIME>` | only before this time |  |
+| `--looped` | only those that kept repeating the same tool calls |  |
+| `--text <TEXT>` | only those with this text in what was recorded |  |
+| `--score-below <N>` | only those with a score under this, from 0 to 1 |  |
+| `--score <NAME>` | the name of the score --score-below looks at (default any) |  |
 | `--limit <N>` | how many traces to list (default 20, at most 100) |  |
 | `--before <TRACE_ID>` | list traces older than this one |  |
 | `--json` | Print JSON |  |
@@ -27098,6 +27143,7 @@ Examples:
 
 ```sh
 gregale agent trace list --agent support-bot --failed
+gregale agent trace list --looped --since 7d
 ```
 
 Agents send traces with any OpenTelemetry SDK; gregale agent trace settings shows where to. For a run that Gregale hosts, use gregale agent run trace.
@@ -27127,12 +27173,13 @@ Delete a trace with its steps and text
 
 #### agent trace stats
 
-Compare agents: failures, calls, tokens and time
+Compare agents: failures, loops, calls, estimated cost, time and scores
 
-`gregale agent trace stats [--days <N>] [--json]`
+`gregale agent trace stats [--agent <NAME>] [--days <N>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--agent <NAME>` | only this agent, also by day |  |
 | `--days <N>` | how many days to look back (default 7, at most 90) |  |
 | `--json` | Print JSON |  |
 
@@ -27140,7 +27187,55 @@ Examples:
 
 ```sh
 gregale agent trace stats --days 30
+gregale agent trace stats --agent support-bot
 ```
+
+EST. COST is the public list price of the model calls; what you pay may differ. A plus means that some calls have no known price.
+
+#### agent trace scoring
+
+get · set · delete
+
+`gregale agent trace scoring <get|set|delete>`
+
+##### agent trace scoring get
+
+Show the settings, this month&#39;s spend and how near the model is to people
+
+`gregale agent trace scoring get [--json] [agent]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+##### agent trace scoring set
+
+Grade a sample of an agent&#39;s traces
+
+`gregale agent trace scoring set --integration <NAME> --model <MODEL> --criterion <NAME=RUBRIC>... --monthly-budget <USD> [--sample <PERCENT>] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--integration <NAME>` | ID or name of the AI integration that runs the model | required |
+| `--model <MODEL>` | the model that grades | required |
+| `--criterion <NAME=RUBRIC>` | what to grade, as NAME=RUBRIC | required |
+| `--monthly-budget <USD>` | US dollars a month that grading this agent may spend | required |
+| `--sample <PERCENT>` | percent of the traces to grade (default 10) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent trace scoring set support-bot --integration openai --model gpt-5-mini --criterion 'solved=Did it solve what the customer asked?' --monthly-budget 5
+```
+
+The recorded text of graded traces is sent to the model through your own AI integration, which is billed for it. Recording must be on.
+
+##### agent trace scoring delete
+
+Stop grading an agent&#39;s traces; their scores stay
+
+`gregale agent trace scoring delete <agent>`
 
 #### agent trace settings
 

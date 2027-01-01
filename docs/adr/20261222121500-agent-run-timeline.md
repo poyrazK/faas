@@ -385,3 +385,38 @@ is off, queued runs end as `expired` once it is on again.
 Rejected: grading failed runs, whose failure is already counted; and a fixed
 Gregale model at our cost, which reads customer content the customer did not send
 there.
+
+## Amendment 9 (2027-01-01): runs are found by what happened in them, and shown by day
+
+Owner request 2027-01-01.
+
+1. `GET /v1/agent-runs` and `GET /v1/agent-traces` take `tool`, `model`,
+   `min_cost_millicents`, `min_duration_ms`, `since`, `until`, `looped`, and `q`
+   for text, beside `score_below`; runs also `version`. All that are given must
+   match. A run with several tries matches by what any of them did.
+2. **Text search reads what is stored**: a run's prompt, inputs, result and recorded
+   content, for as long as each is kept. It is not an index. An index over
+   customer text would hold words after the text itself expired, and would cost
+   every run a write for a search that few make. Instead a search runs read-only
+   under `AgentTraceSearchTimeout` and answers 422 with what to narrow when it
+   does not finish.
+3. `GET /v1/agents/{agent}/stats?daily=true` and `GET /v1/agent-trace-stats?agent=`
+   add totals by UTC day, over the latest `AgentStatsDailyRunsMax`. When that bound
+   cuts a day, the day is left out instead of shown too low.
+
+## Amendment 10 (2027-01-01): the grader is checked against people
+
+Owner request 2027-01-01. A grade is only useful when it says what a person would.
+
+1. `GET /v1/agents/{agent}/scoring` and `GET /v1/agent-trace-scoring` compare, per
+   criterion, the model's grades with the scores that people gave the same runs
+   under the same name in the last `AgentGradeAgreementDays`: how many agree
+   within `AgentGradeNear`, both averages, the mean difference and the runs
+   furthest apart.
+2. Only grades of the model and criteria in use count. After a new rubric the
+   comparison starts again; another budget, sample or provider keeps it.
+3. The answer lists some graded runs that nobody scored. Gregale makes no
+   judgment of its own: it does not correct grades or turn grading off.
+
+Rejected: a correlation coefficient. With the few runs that people score it jumps
+with each one, and it calls a model good that is always 0.3 too kind.

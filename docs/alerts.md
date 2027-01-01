@@ -673,6 +673,28 @@ lowest scores, up to 5. When the agent a rule names no longer exists, the rule s
 You also get an email without any rule when a scheduled agent stops working:
 see [agents as code](agents-as-code.md#when-a-scheduled-agent-stops-working).
 
+### Outside agents
+
+For agents that run elsewhere and [send traces](agent-traces.md) to Gregale, use:
+
+| Metric | Value in the window |
+|---|---|
+| `agent_trace_failures` | traces that failed |
+| `agent_trace_loops` | traces found repeating the same tool calls; needs recorded text |
+| `agent_trace_cost_usd` | estimated cost, in dollars, of the traces that grew |
+| `agent_trace_score_avg` | average score, from 0 to 1, of at least 5 scored traces |
+
+```bash
+gregale alert create --app shop --name "Support bot costs too much" \
+  --metric agent_trace_cost_usd --agent support-bot \
+  --comparison gt --threshold 25 --window-spec 24h --channel OPS_SLACK_ID
+```
+
+`--agent` is the name in the traces. Without it the rule watches all outside agents
+of the account, whichever app you make it on. An app that belongs to an
+organization cannot have these rules. The score uses `lt` or `lte`, the others
+`gt` or `gte`.
+
 ## Managed cache alerts
 
 `cache_memory_used_pct`, `cache_evicted_keys` and `cache_resets` watch a

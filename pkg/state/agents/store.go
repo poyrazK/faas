@@ -412,11 +412,10 @@ type RunFilter struct {
 	Agent            string
 	State            string
 	TenantID         string
-	// ScoreBelow keeps runs with a score under it, of ScoreName when set.
-	ScoreBelow *float64
-	ScoreName  string
-	Before     *Run
-	Limit      int
+	Version          int
+	api.AgentSearch
+	Before *Run
+	Limit  int
 }
 
 // Store reads and writes agents, agent_versions and agent_runs.
@@ -1186,13 +1185,29 @@ func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run,
 		return []Run{}, nil
 	}
 	if f.ScoreBelow != nil {
-		params.ScoreBelow, params.ScoreName = pgtype.Float8{Float64: *f.ScoreBelow, Valid: true}, optText(f.ScoreName)
+		params.ScoreBelow, params.ScoreName = pgtype.Float8{Float64: *f.ScoreBelow, Valid: true}, optText(f.Score)
 	}
+	if f.Version > 0 {
+		params.Version = pgtype.Int4{Int32: int32(f.Version), Valid: true}
+	}
+	params.Tool, params.Model, params.TextPattern = f.Tool, f.Model, textPattern(f.Text)
+	params.MinCostMillicents, params.MinDurationMs = f.MinCostMillicents, f.MinDuration.Milliseconds()
+	params.Since, params.Until, params.Looped = optionalTime(f.Since), optionalTime(f.Until), optionalBool(f.Looped)
 	if f.Before != nil {
 		params.BeforeQueuedAt = pgtype.Timestamptz{Time: f.Before.QueuedAt, Valid: true}
 		params.BeforeID = optText(f.Before.ID)
 	}
-	rows, err := s.q.ListAgentRuns(ctx, s.pool, params)
+	var rows []sqlc.ListAgentRunsRow
+	list := func(db sqlc.DBTX) (err error) {
+		rows, err = s.q.ListAgentRuns(ctx, db, params)
+		return err
+	}
+	var err error
+	if f.IsZero() {
+		err = list(s.pool)
+	} else {
+		err = s.searching(ctx, func(tx pgx.Tx) error { return list(tx) })
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list agent runs: %w", err)
 	}
