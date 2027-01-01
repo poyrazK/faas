@@ -38,8 +38,8 @@ type SandboxNetworkChange struct {
 	EgressReportDeny  []string
 	// NetworkPolicy and OwnEgress replace the session's named policy and its
 	// own rules (ADR-20261230143000).
-	NetworkPolicy      *NetworkPolicy
-	OwnEgress          SandboxOwnEgress
+	NetworkPolicy *NetworkPolicy
+	OwnEgress     SandboxOwnEgress
 	// UploadLimitMB is the upload limit in force; 0 is none
 	// (ADR-20270101090000).
 	UploadLimitMB      int
@@ -72,6 +72,9 @@ type SandboxNetworkBoot struct {
 	Credentials bool
 	// IPv6: the VM has IPv6 egress.
 	IPv6 bool
+	// UploadLimit: the VM's node limits what it sends to the internet
+	// (ADR-20270101090000 §3). Only the agentd that holds the session uses it.
+	UploadLimit bool
 }
 
 // SandboxNetworkPolicy is the policy agentd sends a session's VM.

@@ -133,7 +133,10 @@ type sandboxActivity struct {
 	webLog bool
 	// traffic is set when the caller asked for the traffic log
 	// (sandbox_traffic.go).
-	traffic  *sandboxTraffic
+	traffic *sandboxTraffic
+	// upload reports what the session sends to the internet
+	// (ADR-20270101090000 §3).
+	upload   sandboxUpload
 	done     chan struct{}
 	persists sandboxPersists
 	// usage measures the VM, or is nil when the VMM cannot.
@@ -687,6 +690,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
 		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0, NetworkUpdate: s.networkUpdates(),
 		CredentialsUpdate: s.credentialUpdates(wake.Instance), Ipv6: s.sandboxIPv6(wake.Instance),
+		UploadLimit: wake.Upload != nil && s.uploadLimits(),
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -695,6 +699,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if first.GetStart().GetTrafficLog() {
 		act.traffic = newSandboxTraffic()
 	}
+	act.upload.wanted.Store(wake.Upload != nil)
 	if task != nil {
 		go runSandboxTask(ctx, runner, wake, *task, act)
 	}
@@ -813,6 +818,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		if err := s.flushSandboxTraffic(ctx, stream, instance, act); err != nil {
 			return err
 		}
+		if err := s.sendSandboxUpload(ctx, stream, instance, act); err != nil {
+			return err
+		}
 		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 			return err
 		}
@@ -849,6 +857,8 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		return err
 	}
 	defer stopTraffic()
+	uploadTick := time.NewTicker(time.Duration(api.SandboxUploadReportSec) * time.Second)
+	defer uploadTick.Stop()
 	for {
 		var ev *vmmdpb.RunSandboxEvent
 		select {
@@ -895,6 +905,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			case msg.GetPause() != nil:
 				// The capture ends the VM and its gateway registration.
 				if err := s.flushSandboxTraffic(ctx, stream, instance, act); err != nil {
+					return err
+				}
+				if err := s.sendSandboxUpload(ctx, stream, instance, act); err != nil {
 					return err
 				}
 				paused, refused, err := s.pauseSandbox(ctx, instance, act, msg.GetPause())
@@ -964,6 +977,10 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			}
 			if report, changed := act.report(); changed {
 				ev = &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Activity{Activity: report}}
+			}
+		case <-uploadTick.C:
+			if err := s.uploadTick(ctx, stream, instance, act); err != nil {
+				return err
 			}
 		case <-trafficTick:
 			s.collectSandboxTraffic(ctx, instance, act)
@@ -1369,6 +1386,7 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		MemSizeMiB: int(start.GetMemSizeMib()), CPUMillicores: int(start.GetCpuMillicores()), Network: start.GetNetworkMode(),
 		ImageKey: start.GetImageKey(), StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(),
 		ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond, Browser: start.GetBrowser(), TrafficLog: start.GetTrafficLog(),
+		Upload: sandboxUploadStart(start),
 	}
 	// A schedd from before network modes sends none.
 	if wake.Network == "" {

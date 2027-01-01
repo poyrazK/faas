@@ -28,6 +28,10 @@ type SandboxClaim struct {
 	// applied (ADR-20261210094342 §3): what a reattached VM still runs. A
 	// booted VM runs SandboxLease.NetworkRevision as of the claim.
 	NetworkAppliedRevision int64
+	// UploadLimitMB is the most the session may send to the internet (0: no
+	// limit), and UploadSentBytes what it has (ADR-20270101090000).
+	UploadLimitMB   int
+	UploadSentBytes int64
 	// EgressProxyID and EgressProxySealed are a web session's customer
 	// egress proxy, its URL sealed to the fleet recipient
 	// (ADR-20261202083459 §1). An id without a sealed URL is a proxy
@@ -351,6 +355,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		RequestRules:           claimRequestRules(row.BrowserRequestRules),
 		RequestRulesRevision:   row.BrowserRequestRulesRevision,
 		NetworkAppliedRevision: row.NetworkAppliedRevision,
+		UploadLimitMB:          int(row.UploadLimitMb), UploadSentBytes: row.UploadSentBytes,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC(), NetworkRevision: row.NetworkRevision}}, nil
 }

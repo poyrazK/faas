@@ -102,6 +102,11 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 	}
 	act := d.act
 	act.detached.Store(false)
+	if start.GetUploadReport() {
+		act.upload.wanted.Store(true)
+	}
+	// The new owner hears the count again.
+	act.upload.sent, act.upload.skip = false, 0
 	ctx := stream.Context()
 	detached := false
 	defer func() {
@@ -119,6 +124,7 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 		Method: d.method, Actions: act.runAction != nil, EgressPolicy: true, Reattached: true,
 		EgressProxy: d.wake.EgressProxyID != "", CredentialBroker: act.credentialBroker(len(d.wake.CredentialsSealed) > 0),
 		NetworkUpdate: s.networkUpdates(), CredentialsUpdate: s.credentialUpdates(instance), Ipv6: s.sandboxIPv6(instance),
+		UploadLimit: s.uploadLimits(),
 	}}}); err != nil {
 		detached = s.detachSandbox(d.wake, act, d.vmm, d.method)
 		return err

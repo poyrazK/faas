@@ -69,6 +69,8 @@ type SandboxStore interface {
 	RecordSandboxDomains(ctx context.Context, id, token string, plan api.Plan, entries []agentstore.SandboxDomain) (int, error)
 	// The traffic log (ADR-20261228185458 §4).
 	RecordSandboxTraffic(ctx context.Context, id, token string, plan api.Plan, r agentstore.SandboxTrafficReport, now time.Time) error
+	// RecordSandboxUpload: ADR-20270101090000 §3.
+	RecordSandboxUpload(ctx context.Context, id, token string, sentBytes int64, reached bool, now time.Time) error
 	PruneSandboxTraffic(ctx context.Context, limit int) (int64, error)
 	// WarnSandboxExpiring publishes sandbox.expiring once per end
 	// (ADR-20261224200000 §2).
@@ -222,6 +224,9 @@ type SandboxConfig struct {
 	// refusals (ADR-20261228185458; FAAS_SANDBOX_TRAFFIC_LOG). A node whose vmmd
 	// does not know the log reports none.
 	TrafficLog bool
+	// UploadLimit counts what every web-mode session sends to the internet
+	// (ADR-20270101090000 §3). A session with a limit is counted without it.
+	UploadLimit bool
 	// VolumeBackupEvery is how often a running persistent session's volume
 	// is backed up; api.SandboxVolumeBackupSec unless set, a minute at least
 	// (ADR-20261227150000 §2; FAAS_SANDBOX_VOLUME_BACKUP_SEC).
@@ -663,7 +668,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		ImageKey: claim.ImageKey, PinnedTemplateBuild: claim.TemplateBuildID != "", StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
-		TrafficLog: s.scfg.TrafficLog && claim.Network == api.SandboxNetworkWeb,
+		TrafficLog:   s.scfg.TrafficLog && claim.Network == api.SandboxNetworkWeb,
+		UploadReport: s.reportsUpload(claim.Network, claim.UploadLimitMB), UploadLimitBytes: uploadLimitBytes(claim.UploadLimitMB), UploadSentBytes: claim.UploadSentBytes,
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
 		CredentialsSealed: claim.CredentialsSealed, CredentialsSet: claim.CredentialsSet,
@@ -1001,6 +1007,15 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				}
 				continue
 			}
+			// A session with an upload limit never runs without it: an older
+			// schedd or vmmd that dropped it boots without saying so (fails
+			// closed, ADR-20270101090000 §3).
+			if ss.claim.UploadLimitMB > 0 && !ev.GetBooted().GetUploadLimit() {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeUploadLimit, "the node could not limit what the session sends to the internet") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
+			}
 			// A disk-only start never runs with its source's memory: an older
 			// schedd or vmmd that dropped disk_only restored it (fails closed,
 			// ADR-20261218142233 §5).
@@ -1014,7 +1029,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			// so a change made as soon as it does is not refused as
 			// unsupported. A new start writes both at once (markReady).
 			b := ev.GetBooted()
-			network := agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()}
+			network := agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6(), UploadLimit: b.GetUploadLimit()}
 			if ss.claim.Reattach != nil || ss.claim.Resuming {
 				s.networkBooted(ctx, ss, network)
 			}
@@ -1121,6 +1136,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			s.recordDomains(ctx, ss, ev.GetWebDomains())
 		case ev.GetTraffic() != nil:
 			s.recordTraffic(ctx, ss, ev.GetTraffic())
+		case ev.GetUpload() != nil:
+			s.recordUpload(ctx, ss, ev.GetUpload())
 		case ev.GetPaused() != nil:
 			if err := s.markPaused(ctx, ss, ev.GetPaused()); err != nil {
 				return err

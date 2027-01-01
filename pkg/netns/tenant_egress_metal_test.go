@@ -39,17 +39,16 @@ def udp(ip, port, tag):
 def sink(ip, port):
     s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.bind((ip, port)); s.listen(16)
+    def drain(c):
+        # A connection the firewall cut never ends here, so each has a thread.
+        n = 0
+        while True:
+            d = c.recv(65536)
+            if not d: break
+            n += len(d)
+        c.sendall(str(n).encode()); c.close()
     while True:
-        c, _ = s.accept(); n = 0
-        try:
-            while True:
-                d = c.recv(65536)
-                if not d: break
-                n += len(d)
-            c.sendall(str(n).encode())
-        except OSError:
-            pass
-        c.close()
+        threading.Thread(target=drain, args=(s.accept()[0],), daemon=True).start()
 for args in [(sink, ("198.51.100.10", 9443)), (tcp, ("198.51.100.10", 443)), (tcp, ("198.51.100.10", 8080)),
              (tcp, ("10.100.0.1", 53)), (udp, ("198.51.100.10", 9999, b"udp:")),
              (udp, ("10.100.0.1", 53, b"dns:")), (udp, ("10.100.0.1", 5357, b"dns:"))]:

@@ -126,6 +126,9 @@ func (s *Server) endForHandoff(ctx context.Context, stream vmmdpb.Vmmd_RunSandbo
 	if err := s.flushSandboxTraffic(ctx, stream, instance, act); err != nil {
 		return err
 	}
+	if err := s.sendSandboxUpload(ctx, stream, instance, act); err != nil {
+		return err
+	}
 	if u := act.handoffUsage; u != nil {
 		if err := stream.Send(sandboxUsageEvent(u)); err != nil {
 			return err
@@ -264,6 +267,7 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 	if st.Traffic {
 		act.traffic = newSandboxTraffic()
 	}
+	act.upload.wanted.Store(wake.Upload != nil)
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		if m := meter.MeterSandbox(wake.Instance); m != nil {
 			act.usage = continuedUsage(m, st.Usage)

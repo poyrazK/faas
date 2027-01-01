@@ -126,7 +126,8 @@ func (s *Server) sandboxNetworkEnd(ctx context.Context, instance string, act *sa
 	defer cancelUpdate()
 	err := updater.UpdateSandboxNetwork(updateCtx, instance, fcvm.SandboxNetworkUpdate{Revision: rev,
 		EgressAllow: n.GetEgressAllow(), EgressDeny: n.GetEgressDeny(),
-		CredentialsSealed: n.GetCredentialsSealed(), CredentialsSet: n.GetCredentialsSet()})
+		CredentialsSealed: n.GetCredentialsSealed(), CredentialsSet: n.GetCredentialsSet(),
+		CountUpload: n.GetUploadReport(), UploadLimitBytes: n.GetUploadLimitBytes()})
 	if err != nil {
 		if s.log != nil {
 			s.log.Warn("vmmd: sandbox network update failed", "instance", instance, "revision", rev, "err", err)
@@ -135,5 +136,8 @@ func (s *Server) sandboxNetworkEnd(ctx context.Context, instance string, act *sa
 	}
 	act.brokerLive.Store(len(n.GetCredentialsSealed()) > 0)
 	act.networkUpdated.Store(true)
+	if n.GetUploadReport() {
+		act.upload.wanted.Store(true)
+	}
 	return networkApplied(rev, "")
 }

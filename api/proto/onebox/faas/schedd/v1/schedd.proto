@@ -1425,6 +1425,8 @@ message SandboxRunNetwork {
   repeated string egress_deny = 3;
   bytes credentials_sealed = 4;
   string credentials_set = 5;
+  bool upload_report = 6;
+  int64 upload_limit_bytes = 7;
 }
 
 // SandboxRunNetworkApplied relays vmmd's RunSandboxNetworkApplied.
@@ -1633,6 +1635,11 @@ message SandboxRunStart {
   // ADR-20261228185458 §4). A sender sets it only when it reads them, since
   // an older reader ends a session on a frame it does not know.
   bool traffic_log = 52;
+  // upload_report, upload_limit_bytes and upload_sent_bytes relay to vmmd's
+  // RunSandboxStart (ADR-20270101090000 §3).
+  bool upload_report = 53;
+  int64 upload_limit_bytes = 54;
+  int64 upload_sent_bytes = 55;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -1912,7 +1919,15 @@ message SandboxRunEvent {
     SandboxRunNetworkApplied network_applied = 19;
     // traffic relays vmmd's RunSandboxTraffic.
     SandboxRunTraffic traffic = 20;
+    // upload relays vmmd's RunSandboxUpload.
+    SandboxRunUpload upload = 21;
   }
+}
+
+// SandboxRunUpload is vmmd's RunSandboxUpload as agentd reads it.
+message SandboxRunUpload {
+  int64 sent_bytes = 1;
+  bool limit_reached = 2;
 }
 
 // SandboxRunTraffic is a session's traffic since the last such frame
@@ -2387,6 +2402,10 @@ message AgentRunBooted {
   bool credentials_update = 14;
   // ipv6 relays vmmd's RunSandboxBooted.ipv6 (ADR-20261213134629 §7).
   bool ipv6 = 15;
+  // upload_limit relays vmmd's RunSandboxBooted.upload_limit
+  // (ADR-20270101090000 §3); agentd closes a session with a limit that boots
+  // without it.
+  bool upload_limit = 16;
 }
 
 message AgentRunOutput {
