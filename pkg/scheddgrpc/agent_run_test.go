@@ -390,6 +390,50 @@ func TestRunAgentContextDrives(t *testing.T) {
 	}
 }
 
+// A setup and its image key travel together, and the key must name one of the
+// account's setup images.
+func TestRunAgentSetupDrive(t *testing.T) {
+	good := agentrunproto.SetupImageKey("acct", strings.Repeat("e", 64))
+	frame := func(key string, setup bool) *scheddpb.AgentRunRequest {
+		start := agentRunStartFrame(t, "codex")
+		var run agentrunproto.Request
+		if err := json.Unmarshal(start.GetStart().GetRun(), &run); err != nil {
+			t.Fatal(err)
+		}
+		digest := strings.Repeat("b", 64)
+		run.Setup, run.Checkout = setup, &agentrunproto.Checkout{SHA256: digest, Bytes: 1, MaxExtractedBytes: 1, MaxEntries: 1}
+		body, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start.GetStart().Run, start.GetStart().InputKey, start.GetStart().SetupKey = body, agentrunproto.InputImageKey("acct", digest), key
+		return start
+	}
+	for name, tc := range map[string]struct {
+		frame *scheddpb.AgentRunRequest
+		want  codes.Code
+	}{
+		"setup":           {frame(good, true), codes.OK},
+		"no setup":        {frame("", false), codes.OK},
+		"key, no setup":   {frame(good, false), codes.InvalidArgument},
+		"setup, no key":   {frame("", true), codes.InvalidArgument},
+		"another account": {frame(agentrunproto.SetupImageKey("other", strings.Repeat("e", 64)), true), codes.InvalidArgument},
+	} {
+		runner := &fakeAgentRunner{}
+		stream, err := agentRunScheddClient(t, runner).RunAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = stream.Send(tc.frame)
+		if _, err := drainAgentRun(stream); status.Code(err) != tc.want {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+		if tc.want == codes.OK && runner.admission.SetupKey != tc.frame.GetStart().GetSetupKey() {
+			t.Errorf("%s: setup key %q", name, runner.admission.SetupKey)
+		}
+	}
+}
+
 // The usage frame reaches agentd before the result, and before the status
 // of a run that failed after it booted (ADR-20261027090011).
 func TestRunAgentForwardsUsage(t *testing.T) {

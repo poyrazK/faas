@@ -34,3 +34,12 @@ func ValidSetupImageKey(key, accountID string) bool {
 	raw, err := hex.DecodeString(digest)
 	return ok && isImage && err == nil && len(raw) == 32 && digest == strings.ToLower(digest)
 }
+
+// ValidSetupKey reports whether key fits the request: one of the account's
+// setup images when the run has a setup, and none when it has not.
+func (r Request) ValidSetupKey(key, accountID string) bool {
+	if !r.Setup {
+		return key == ""
+	}
+	return ValidSetupImageKey(key, accountID)
+}

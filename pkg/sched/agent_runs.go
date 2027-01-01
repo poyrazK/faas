@@ -110,6 +110,9 @@ type AgentRunAdmission struct {
 	ContextDepsKey string
 	// ContextPkgKey is the context's package image (ADR-20261218233807 §2).
 	ContextPkgKey string
+	// SetupKey is the run's setup image (ADR-20261231150500 §5); empty: none.
+	// Such a run cold boots.
+	SetupKey string
 	// ImageKey is the agent's own image (ADR-20261223120000 §6); empty: the
 	// preset. Such a run cold boots.
 	ImageKey string
@@ -265,13 +268,14 @@ func (r *AgentRunner) Run(ctx context.Context, a AgentRunAdmission, run agentrun
 	shape := agentSnapshotShape{node: placement.NodeID, vcpu: a.VCPU, memMiB: a.RAMMB, cpuMilli: a.CPUMillicores}
 	spec := AgentRunSpec{Instance: placement.Instance, AccountID: a.AccountID, Plan: a.Plan, BaseKey: r.cfg.BaseKey,
 		LayerKey: r.cfg.LayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB, CPUMillicores: a.CPUMillicores, Relay: a.Relay,
-		InputKey: a.InputKey, ContextSrcKey: a.ContextSrcKey, ContextDepsKey: a.ContextDepsKey, ContextPkgKey: a.ContextPkgKey,
+		InputKey: a.InputKey, ContextSrcKey: a.ContextSrcKey, ContextDepsKey: a.ContextDepsKey, ContextPkgKey: a.ContextPkgKey, SetupKey: a.SetupKey,
 		ImageKey: a.ImageKey,
 		Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a), DeadlineSec: a.DeadlineSec}
-	if spec.ContextSrcKey != "" || spec.ImageKey != "" {
-		// Preset snapshots carry no context drives yet and hold the preset's
-		// layer, so a run with a context or an image of its own cold boots (ADR-20261027090019 §3). Sending the snapshot
-		// would also drop it below as if it had failed.
+	if spec.ContextSrcKey != "" || spec.ImageKey != "" || spec.SetupKey != "" {
+		// Preset snapshots carry no context or setup drives yet and hold the
+		// preset's layer, so a run with one of these or an image of its own cold
+		// boots (ADR-20261027090019 §3). Sending the snapshot would also drop it
+		// below as if it had failed.
 		spec.Snapshot = nil
 	}
 	var method string

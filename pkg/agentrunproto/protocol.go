@@ -258,6 +258,9 @@ func (r Request) Validate() error {
 	if r.Setup && r.Checkout == nil && r.Restore == nil {
 		return fmt.Errorf("%w: a setup image needs a checkout or a workspace", ErrInvalidRequest)
 	}
+	if r.Setup && r.Context != nil {
+		return fmt.Errorf("%w: a run takes a context or a setup image, not both", ErrInvalidRequest)
+	}
 	if r.Context != nil && r.Checkout != nil {
 		return fmt.Errorf("%w: a run takes a context or a checkout, not both", ErrInvalidRequest)
 	}

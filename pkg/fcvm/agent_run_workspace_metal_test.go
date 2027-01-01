@@ -34,6 +34,7 @@ var agentModelStub []byte
 type workspaceRunner struct {
 	m           *Manager
 	base, layer string
+	setup       string // the runs' setup image; empty: none
 }
 
 // kept is one run's result and the archive it left.
@@ -52,7 +53,7 @@ type checkpoint struct {
 
 func (r workspaceRunner) wake(id, input string, snap *Snapshot) AgentRunWakeRequest {
 	return AgentRunWakeRequest{Instance: id, AccountID: "acct-agent-workspace", Plan: api.PlanPro, BaseKey: r.base, LayerKey: r.layer,
-		VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000, InputKey: input, Snapshot: snap}
+		VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000, InputKey: input, SetupKey: r.setup, Snapshot: snap}
 }
 
 // run boots one VM, from snap when set, and checks what it left behind.
