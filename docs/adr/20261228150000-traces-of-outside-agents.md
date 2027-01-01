@@ -51,8 +51,8 @@ outputs (`AgentOutputRetentionDays`) and pruned with run timelines.
 
 - Outside traces share PostgreSQL with the platform. The quota bounds what one
   account can add; if many accounts use it, traces need a store of their own.
-- Outside agents have no cost in money, only tokens: Gregale does not know what
-  the customer pays. Loop alerts and scores are for hosted runs only.
+- The cost of an outside agent is an estimate: Gregale does not know what the
+  customer pays (amendment 1).
 
 ## Rejected
 
@@ -62,3 +62,40 @@ outputs (`AgentOutputRetentionDays`) and pruned with run timelines.
   billing and gap-free order that an outside trace does not have.
 - OTLP over gRPC: every SDK can send HTTP, and the public edge would need another
   listener path.
+
+## Amendment 1 (2027-01-01): outside agents get the tools of hosted runs
+
+Owner request 2027-01-01. A trace now has what a hosted run has: an estimated
+cost, a mark when the agent looped, scores, grades by a model, and alerts.
+
+1. **Cost is an estimate at public list price**, computed per model call when it
+   arrives and shown under that name everywhere. Calls whose model has no known
+   price, or that report no tokens, are counted apart and never guessed. It is
+   stored in millionths of a millicent, so many small calls do not round up. It
+   never reaches a bill.
+2. **A trace has no end.** Steps can always follow. So a trace is settled when no
+   step came for `AgentTraceQuietSec`: agentd then marks its longest loop and may
+   queue it for grading. A later step makes it due again; it is queued for a
+   grade once.
+3. **A loop** is as in ADR-20261222121500 amendment 5: the same calls with the same
+   results, times apart, `AgentRunLoopRepeatsMin` times in a row. It needs
+   recorded text. A call whose input was cut or redacted never counts, because
+   two different calls could look the same. Gregale cannot stop an outside agent.
+4. **Scores** have the shape and limits of a run's. They go with the trace.
+5. **Grading by a model** is set per agent name at `/v1/agent-trace-scoring`,
+   because an outside agent has no version: the integration, model, criteria,
+   sample and monthly budget. It runs in outboundd beside the grading of hosted
+   runs and shares the account's daily limit with it. Text goes to the customer's
+   own model only when they turned on both recording and grading (owner decision);
+   setting it without recording is refused. The sample is taken by a hash of the
+   trace ID, so it does not depend on when a trace is settled.
+6. **Alerts** `agent_trace_failures`, `agent_trace_loops`, `agent_trace_cost_usd` and
+   `agent_trace_score_avg` are made on an app, like every rule, and read all of
+   the account's outside agents: a trace does not say which app it belongs to.
+   An app shared through an organization cannot have them, because its members
+   would read the account's traces.
+7. **Search, statistics by day and the check of the grader** are those of
+   ADR-20261222121500 amendments 9 and 10.
+
+Scores need the flag `agent_run_scores`, and grading `agent_auto_scoring` with
+`FAAS_OUTBOUND_AGENT_SCORING`, as for hosted runs.

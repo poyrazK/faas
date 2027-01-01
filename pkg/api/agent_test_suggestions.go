@@ -18,7 +18,7 @@ const (
 
 // AgentTestSuggestions is GET /v1/agents/{agent}/test-suggestions: finished
 // runs that went badly and could each become a test case (ADR-20261223120000
-// amendment). Nothing is saved: gregale agent capture saves one.
+// §13). Nothing is saved: gregale agent capture saves one.
 type AgentTestSuggestions struct {
 	Agent string                `json:"agent"`
 	Since time.Time             `json:"since"`

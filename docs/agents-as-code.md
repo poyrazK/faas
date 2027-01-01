@@ -247,6 +247,18 @@ own prompt or an agent context, or continued another run, cannot be saved. Nor
 can a run about a pull request or issue without a checkout of its repository, or
 a dev run without a checkout.
 
+### Find runs that should become tests
+
+```sh
+gregale agent test-suggestions pr-triage --days 30
+```
+
+It lists runs that failed by the agent's own doing, kept repeating the same tool
+calls, or got a [low score](agent-run-tools.md#score-runs). Runs with the same
+inputs are listed once. Save one with `gregale agent capture`, and give it the
+right answer, not the run's. Once a test case ran with those inputs, they are not
+suggested again.
+
 ### Try other models and agents on your test cases
 
 ```sh

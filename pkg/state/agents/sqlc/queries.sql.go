@@ -6447,7 +6447,7 @@ type AgentTestSuggestionsRow struct {
 }
 
 // Runs that went badly and could each be a test case (ADR-20261223120000
-// amendment): one that failed by its own doing, got a low score or kept
+// §13): one that failed by its own doing, got a low score or kept
 // repeating itself. Runs that started from the same inputs are one. Those a
 // test case cannot start, because they had more than inputs and a checkout,
 // are one row that only counts them. Inputs that a test already ran with are

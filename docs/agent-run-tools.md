@@ -419,6 +419,22 @@ and which tools fail. Runs that a person cancelled or that Gregale ended do not
 count against a version. It covers the latest 5,000 finished runs of up to 90
 days, and tools the latest 100 runs. Over MCP, use `gregale_get_agent_stats`.
 
+Add `--daily` to see success, cost, time and scores for each day (UTC), such as
+before and after a change.
+
+### Find runs by what happened
+
+```bash
+gregale agent run list --agent pr-triage --tool web_fetch --min-cost 0.50 --since 7d
+gregale agent run list --text "permission denied" --looped
+```
+
+You can filter by version (`--agent-version`), tool, model, cost, duration, time,
+loops, score and text. A run must match all you give. `--text` looks in the
+prompt, inputs, result and [recorded content](#record-what-a-run-read-and-wrote)
+that are still kept. If a search takes too long, narrow it with `--agent` or
+`--since`.
+
 ### Score runs
 
 > Scores are off until Gregale turns them on for your account.
@@ -509,6 +525,21 @@ A run can contain text from outsiders that tries to talk the model into a good
 grade. The model is told to ignore it, but treat grades as a signal and not as
 proof. To act on them, [send a worse version back](agents-as-code.md#roll-out-a-new-version-gradually)
 or [get an alert when the average falls](alerts.md#hosted-agent-failures-loops-spend-scores-and-missed-schedules).
+
+#### Check the model
+
+Score some runs yourself under the same name as a criterion. `gregale agent
+scoring get` then shows how near the model is to you:
+
+```bash
+gregale agent score set "$RUN_ID" --name accuracy --value 0.2
+gregale agent scoring get support
+```
+
+`AGREE` counts the runs where the two are at most 0.2 apart. Read the run listed
+as furthest apart: often the rubric can be read in two ways. When you change the
+rubric or the model, the comparison starts again. The command also lists graded
+runs that nobody scored yet.
 
 ### Record what a run read and wrote
 

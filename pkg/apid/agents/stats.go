@@ -57,7 +57,7 @@ func statsSince(r *http.Request) (time.Time, *api.Problem) {
 }
 
 // GetTestSuggestions handles GET /v1/agents/{agent}/test-suggestions
-// (ADR-20261223120000 amendment).
+// (ADR-20261223120000 §13).
 func (h *Handler) GetTestSuggestions(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	store, ok := h.Store.(StatsStore)
 	if !ok {

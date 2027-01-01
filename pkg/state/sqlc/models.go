@@ -2885,6 +2885,7 @@ type AgentTraceScoring struct {
 	IntegrationID pgtype.UUID
 	Scoring       []byte
 	UpdatedAt     pgtype.Timestamptz
+	RubricAt      pgtype.Timestamptz
 }
 
 // ADR-20261228150000 amendment 1: outside traces graded and the model spend of it, per agent and UTC day.
