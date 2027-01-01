@@ -23814,6 +23814,19 @@ type SandboxNamedVolumeVersion struct {
 	JobRunID      pgtype.UUID
 }
 
+// ADR-20261230143000 named egress policies for web sandbox sessions; apid is the only writer.
+type SandboxNetworkPolicy struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+	Revision    int64
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type SandboxPipelineAppPolicy struct {
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
@@ -24155,6 +24168,13 @@ type SandboxSession struct {
 	PausedRetentionSec pgtype.Int8
 	EgressReportAllow  []string
 	EgressReportDeny   []string
+	// ADR-20261230143000 the named network policy the session uses; egress_allow and egress_deny are computed from it.
+	NetworkPolicyID       pgtype.UUID
+	NetworkPolicyRevision int64
+	// ADR-20261230143000 the allow rules the session gave itself, kept to compute its policy again when the named one changes.
+	OwnEgressAllow  []string
+	OwnEgressDeny   []string
+	OwnEgressReport bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

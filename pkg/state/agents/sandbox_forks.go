@@ -52,6 +52,9 @@ type SandboxForkAdmission struct {
 	// StorageReadAllowed says the caller may read the account's storage, which
 	// forking a session with a bucket needs (ADR-20261231182920 §6).
 	StorageReadAllowed bool
+	// Rules are the current rules of the source's named network policy, or
+	// nil without one (ADR-20261230143000 §3).
+	Rules *SandboxPolicyRules
 }
 
 // ForkSandbox queues a's forks and returns them. A paused source's forks
@@ -145,7 +148,7 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 		}
 		ids = append(ids, id)
 	}
-	return ids, nil
+	return ids, s.setPolicyRules(ctx, tx, ids, a.Rules)
 }
 
 // forkable: a running or paused source with a capture to fork, not a task

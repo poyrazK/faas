@@ -8,7 +8,7 @@ import (
 	"text/tabwriter"
 )
 
-const aiIntegrationsUsage = "usage: gregale ai integrations list | gregale ai integrations rm <integration-id> [--yes]"
+const aiIntegrationsUsage = "usage: gregale ai integration list | gregale ai integration delete <integration-id> [--yes]"
 
 // cmdAIIntegrations lists and removes AI integrations. Every other ai
 // command takes an integration ID, and nothing listed them or removed one

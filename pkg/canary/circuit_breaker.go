@@ -269,11 +269,19 @@ func NoTrafficStage(o CircuitBreakerObservation) bool {
 // its predecessor, and the OOM and liveness signals are readable and clean.
 // The canary then advances at the stage boundary on evidence instead of
 // waiting api.CanaryLowTrafficMaxHold for traffic that may never come.
+//
+// Probes read only a few safe paths, so they never outvote real requests that
+// fail more often on the candidate than on its predecessor: a release whose
+// checkout route answered every call with 500 went 1% -> 10% -> 50% on clean
+// probes of "/" (prod hunt r178). The stage holds and the next requests decide.
 func ProbeEvidenceAdvanceAllowed(d CircuitBreakerDecision, o CircuitBreakerObservation) bool {
 	if d.Action != CircuitBreakerHold || !strings.HasPrefix(d.Reason, "insufficient request samples") {
 		return false
 	}
 	if o.Candidate.ProbeRequests == 0 || o.Stable.ProbeRequests == 0 {
+		return false
+	}
+	if organic5xxWorse(o.Candidate, o.Stable) {
 		return false
 	}
 	c, s := withProbes(o.Candidate), withProbes(o.Stable)
@@ -284,6 +292,19 @@ func ProbeEvidenceAdvanceAllowed(d CircuitBreakerDecision, o CircuitBreakerObser
 		return false
 	}
 	return quietSignalsClean(o)
+}
+
+// organic5xxWorse reports whether real requests alone fail more often on the
+// candidate, by the rates that abort a rollout but without their sample floor.
+func organic5xxWorse(c, s HealthWindow) bool {
+	if c.ServerErrors == 0 || c.Requests == 0 {
+		return false
+	}
+	candidatePct, stablePct := 100*float64(c.ServerErrors)/float64(c.Requests), 0.0
+	if s.Requests > 0 {
+		stablePct = 100 * float64(s.ServerErrors) / float64(s.Requests)
+	}
+	return candidatePct >= stablePct*circuitBreakerErrorRateFactor && candidatePct >= stablePct+circuitBreakerErrorRateDeltaPct
 }
 
 func quietSignalsClean(o CircuitBreakerObservation) bool {

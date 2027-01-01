@@ -38,6 +38,13 @@ func testAppTaskClaimRespectsNodeOwnership(t *testing.T, fx *Fixture) {
 		t.Fatalf("CreateAppTask: %v", err)
 	}
 	claimedAt := base.Add(time.Second)
+	releases, ok := fx.Store.(state.ReleaseAppTaskClaimer)
+	if !ok {
+		t.Fatal("store does not implement ReleaseAppTaskClaimer")
+	}
+	if _, err := releases.ClaimNextReleaseAppTaskForNode(fx.Ctx, "schedd-peer", peer.ID, claimedAt, time.Minute); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("release-only claim of a manual task = %v, want ErrNotFound", err)
+	}
 	if _, err := claimer.ClaimNextAppTaskForNode(fx.Ctx, "schedd-local", fx.Node.ID, claimedAt, time.Minute); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("claim by non-owner node = %v, want ErrNotFound", err)
 	}
@@ -45,5 +52,16 @@ func testAppTaskClaimRespectsNodeOwnership(t *testing.T, fx *Fixture) {
 	if err != nil || claimed.ID != created.ID || claimed.Status != state.AppTaskRestoring ||
 		claimed.LeaseOwner == nil || *claimed.LeaseOwner != "schedd-peer" {
 		t.Fatalf("claim by owner node = %+v, err=%v", claimed, err)
+	}
+	release, err := fx.Store.CreateAppTask(fx.Ctx, state.CreateAppTaskParams{
+		AccountID: fx.Account.ID, AppID: fx.App.ID, DeploymentID: fx.Deployment.ID,
+		Kind: state.AppTaskKindRelease, Command: []string{"bin/migrate"}, CreatedAt: base,
+	})
+	if err != nil {
+		t.Fatalf("CreateAppTask release: %v", err)
+	}
+	claimed, err = releases.ClaimNextReleaseAppTaskForNode(fx.Ctx, "schedd-peer", peer.ID, claimedAt, time.Minute)
+	if err != nil || claimed.ID != release.ID {
+		t.Fatalf("release-only claim = %+v, err=%v", claimed, err)
 	}
 }

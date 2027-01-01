@@ -773,6 +773,11 @@ const SandboxImageDefaultRAMMB = 1024
 // SandboxNetwork is a session's egress (ADR-20261027090013 §6).
 type SandboxNetwork struct {
 	Mode string `json:"mode"`
+	// Policy names the account's network policy a web-mode session uses
+	// (ADR-20261230143000). Allow and Deny can narrow it, and an edit of the
+	// policy reaches the session while it runs. In a network update an omitted
+	// policy is kept, and SandboxNetworkPolicyNone takes the session off it.
+	Policy string `json:"policy,omitempty"`
 	// Allow and Deny narrow a web-mode session's domains
 	// (ADR-20261117091026 §2): rules added to the account's default
 	// policy, never widening it.
@@ -994,6 +999,8 @@ var sandboxPreviewLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])
 type SandboxEgress struct {
 	SandboxID string `json:"sandbox_id"`
 	Mode      string `json:"mode"`
+	// Policy names the network policy the session uses (ADR-20261230143000).
+	Policy string `json:"policy,omitempty"`
 	SandboxEgressPolicy
 	// Revision is the session's network policy revision, which each PATCH
 	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
@@ -2122,6 +2129,10 @@ const (
 	CodeSandboxEgressProxyNotFound = "sandbox_egress_proxy_not_found"
 	CodeSandboxEgressProxyExists   = "sandbox_egress_proxy_exists"
 	CodeSandboxEgressProxyInUse    = "sandbox_egress_proxy_in_use"
+	// CodeSandboxNetworkPolicyNotFound: no named network policy of that name.
+	// CodeSandboxNetworkPolicyInUse: a session not yet ended uses the policy.
+	CodeSandboxNetworkPolicyNotFound = "sandbox_network_policy_not_found"
+	CodeSandboxNetworkPolicyInUse    = "sandbox_network_policy_in_use"
 	// CodeSandboxTelemetryNotFound: no telemetry destination of that name.
 	// CodeSandboxTelemetryExists: one of that name exists.
 	CodeSandboxTelemetryNotFound = "sandbox_telemetry_not_found"

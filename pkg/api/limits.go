@@ -2876,6 +2876,12 @@ const ConfigGuardBaseline = time.Hour
 const ConfigGuardCheckIntervalSeconds = 15
 const ConfigGuardBatchSize = 50
 
+// ConfigGuardMinFailedBoots is how many failed boots of the live deployment
+// after a config change, with none in the baseline and no request served with
+// the new config, count as the change crashing the app at start. One failed
+// boot can be a node fault.
+const ConfigGuardMinFailedBoots = 2
+
 // Deploy freezes (ADR-20261019071733). An account, and a company organization
 // (amendment 4), each hold at most ReleaseFreezesMax unlifted freezes that
 // have not ended; reasons are at most
@@ -4362,6 +4368,10 @@ const (
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
 	OutboundAIUnknownModelOutputReserveTokens int64 = 32_768
 	OutboundAIReserveBytesPerToken            int64 = 4
+	// OutboundAIAnswerBytesPerToken estimates the output tokens of an answer
+	// whose stream was cut before its usage (ADR-20261231150000). English
+	// prose has about four bytes a token, code and other scripts fewer.
+	OutboundAIAnswerBytesPerToken int64 = 3
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
@@ -14242,6 +14252,16 @@ var (
 	// SandboxEgressRulesMax bounds each list of a web-mode domain policy
 	// (ADR-20261117091026 §1), an account's default and a session's own.
 	SandboxEgressRulesMax = 100
+	// SandboxNetworkPoliciesMax bounds an account's named network policies
+	// (ADR-20261230143000 §1).
+	SandboxNetworkPoliciesMax = [4]int{1, 5, 20, 100}
+	// SandboxNetworkPolicyDenyRulesMax and SandboxNetworkPolicyOwnDenyRulesMax
+	// bound a named policy's deny rules and those a session adds to it. With the
+	// account's SandboxEgressRulesMax and one for SandboxEgressNothing they
+	// come to at most twice that, all a node takes for one session, so an edit
+	// never makes a list too long.
+	SandboxNetworkPolicyDenyRulesMax    = 60
+	SandboxNetworkPolicyOwnDenyRulesMax = 39
 	// SandboxEgressAddressRules says whether a plan's web-mode sessions may
 	// hold rules with a port or an address range (ADR-20261211105334 §2):
 	// arbitrary-port egress from Free signups is the common scanning path.

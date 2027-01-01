@@ -739,6 +739,12 @@ func isTransportError(err error) bool {
 	if errors.As(err, &pathErr) || errors.As(err, &linkErr) {
 		return false
 	}
+	// So does a malformed address or CIDR that a flag carried (prod hunt r150).
+	var parseErr *net.ParseError
+	var addrErr *net.AddrError
+	if errors.As(err, &parseErr) || errors.As(err, &addrErr) {
+		return false
+	}
 	var netErr net.Error
 	if errors.As(err, &netErr) {
 		return true

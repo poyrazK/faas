@@ -17648,6 +17648,8 @@ AND (task.occurrence_id IS NULL OR NOT EXISTS (SELECT 1 FROM schedule_occurrence
 WITH candidate AS (
  SELECT task.id FROM app_tasks task JOIN apps app ON app.id=task.app_id
  WHERE task.status='queued' AND task.cancel_requested_at IS NULL
+ -- schedd's reserved release worker claims only what holds up a deploy.
+ AND (NOT sqlc.arg(release_only)::boolean OR task.kind IN ('release','schema'))
  AND EXISTS(SELECT 1 FROM project_migration_task_admission admission WHERE admission.id=task.id)
  AND NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   JOIN project_environment_promotion_health h ON h.promotion_id=p.id WHERE m.task_id=task.id

@@ -7747,6 +7747,11 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	if code == api.CodeAppStartupCrash {
 		observed = crash
 	}
+	if code == api.CodeAppNotListening {
+		if mismatch, ok := whycopy.ParsePortMismatch(cause.Error()); ok {
+			observed = mismatch
+		}
+	}
 	_ = whycopy.Decorate(problem, code, observed)
 	_ = whycopy.Complete(problem, values)
 

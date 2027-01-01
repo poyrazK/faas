@@ -103,6 +103,8 @@ func credentialSQLError(err error) error {
 		return nil
 	case errors.Is(err, pgerrors.ErrAuthenticationFailed):
 		return pgerrors.ErrAuthenticationFailed
+	case errors.Is(err, pgerrors.ErrInheritedLoginLocked):
+		return pgerrors.ErrInheritedLoginLocked
 	case errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.InvalidPassword || pgErr.Code == pgerrcode.InvalidAuthorizationSpecification):
 		return pgerrors.ErrAuthenticationFailed
 	case errors.Is(err, context.Canceled):
@@ -544,13 +546,25 @@ func (m *sqlCredentialRoles) RestrictInherited(ctx context.Context, material man
 			return managedpostgres.ErrInvalid
 		}
 		if _, err := conn.Exec(ctx, "ALTER ROLE "+roleIdentifier(name)+" NOLOGIN"); err != nil {
-			return err
+			return inheritedLoginError(err)
 		}
 		if err := terminateCredentialSessions(ctx, conn, name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// inheritedLoginError names the refusal retries cannot cure: a copy taken at
+// the moment a login was being created can hold it in a state the owner may
+// not alter (prod hunt r179). The copy must never be served with that login.
+func inheritedLoginError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.InsufficientPrivilege {
+		slog.Warn("neon inherited login cannot be disabled", "err", err)
+		return pgerrors.ErrInheritedLoginLocked
+	}
+	return err
 }
 
 func terminateCredentialSessions(ctx context.Context, conn *pgx.Conn, name string) error {
