@@ -598,6 +598,22 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/account/agent-page/logo":                                     true,
 	"POST /v1/customer-agents/email":                                         true,
 	"GET /v1/account/agent-signups":                                          true,
+	"GET /v1/account/agent-widget":                                           true,
+	"PUT /v1/account/agent-widget":                                           true,
+	"DELETE /v1/account/agent-widget":                                        true,
+	"GET /v1/customer-agents/widget.js":                                      true,
+	"GET /v1/customer-agents/widget":                                         true,
+	"GET /v1/customer-agents/widget/public":                                  true,
+	"GET /v1/customer-agents/widget/logo":                                    true,
+	"POST /v1/customer-agents/widget/signup":                                 true,
+	"POST /v1/customer-agents/widget/session":                                true,
+	"GET /v1/customer-agents/widget/session":                                 true,
+	"DELETE /v1/customer-agents/widget/session":                              true,
+	"POST /v1/customer-agents/widget/page-link":                              true,
+	"GET /v1/customer-agents/widget/self/{path...}":                          true,
+	"POST /v1/customer-agents/widget/self/{path...}":                         true,
+	"PUT /v1/customer-agents/widget/self/{path...}":                          true,
+	"DELETE /v1/customer-agents/widget/self/{path...}":                       true,
 	"PUT /v1/account/platform-tenants/{id}/agent-standing":                   true,
 	"GET /v1/customer-agents/public":                                         true,
 	"GET /v1/customer-agents/public/logo":                                    true,
@@ -781,6 +797,10 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-network-policies":                                    true, // ADR-20261230143000, dark behind FAAS_SANDBOX_NETWORK_POLICIES
+	"GET /v1/sandbox-network-policies/{name}":                             true,
+	"PUT /v1/sandbox-network-policies/{name}":                             true,
+	"DELETE /v1/sandbox-network-policies/{name}":                          true,
 	"GET /v1/sandbox-preview-policy":                                      true, // ADR-20261224140700, dark behind FAAS_SANDBOX_PREVIEW_ALLOWLIST
 	"PUT /v1/sandbox-preview-policy":                                      true,
 	"GET /v1/sandbox-preview-domains":                                     true,
@@ -848,6 +868,15 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/apps/{slug}/web-agent/site":                               true, // ADR-20261223163000 slice 11, internal capability web-agents
 	"GET /v1/apps/{slug}/web-agent/site/pages":                            true, // ADR-20261223163000 slice 11, internal capability web-agents
 	"POST /v1/apps/{slug}/web-agent/update":                               true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent/tests":                                 true, // ADR-20261223163000 slice 12, internal capability web-agents
+	"PUT /v1/apps/{slug}/web-agent/tests":                                 true, // ADR-20261223163000 slice 12, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent/test-runs":                             true, // ADR-20261223163000 slice 12, internal capability web-agents
+	"POST /v1/apps/{slug}/web-agent/test-runs":                            true, // ADR-20261223163000 slice 12, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent/test-runs/{run}":                       true, // ADR-20261223163000 slice 12, internal capability web-agents
+	"POST /v1/apps/{slug}/web-agent/key-requests":                         true, // ADR-20261223163000 slice 12, internal capability web-agents
+	"POST /v1/runtime/web-agent/test-runs/{run}/start":                    true, // ADR-20261223163000 slice 12, internal capability web-agents
+	"GET /v1/runtime/web-agent/test-runs/{run}":                           true, // ADR-20261223163000 slice 12, internal capability web-agents
+	"POST /v1/runtime/web-agent/test-runs/{run}/results":                  true, // ADR-20261223163000 slice 12, internal capability web-agents
 	"GET /v1/apps/{slug}/agent-teams":                                     true, // ADR-20261229103500, dark behind agent_teams
 	"POST /v1/apps/{slug}/agent-teams/{name}/missions":                    true, // ADR-20261229103500, dark behind agent_teams
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
@@ -2337,6 +2366,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
+		filepath.Join(root, "pkg/apid/apidserver", "visual_check.go"),            // ADR-20261229210000
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes_delivery.go"),  // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "migration_check.go"),         // ADR-20261227090000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
@@ -3146,6 +3176,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
 		filepath.Join(root, "pkg", "api", "release_notes.go"),
+		filepath.Join(root, "pkg", "api", "visual_check.go"),
 		filepath.Join(root, "pkg", "api", "release_notes_delivery.go"),
 		filepath.Join(root, "pkg", "api", "migration_check.go"),
 		filepath.Join(root, "pkg", "api", "release_report.go"),

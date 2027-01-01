@@ -5,6 +5,7 @@ package main
 // CLI ships and never loses a change the developer made.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,7 +19,7 @@ import (
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
 )
 
-const webAgentUpdateUsage = "usage: gregale agent update [--path DIR] [--dry-run] [--replace-changed]"
+const webAgentUpdateUsage = "usage: gregale agent update [--path DIR] [--dry-run] [--replace-changed], or gregale agent update --app NAME"
 
 // webAgentUpdate says what happens to each file. It is the --json shape.
 type webAgentUpdate struct {
@@ -42,11 +43,18 @@ type webAgentUpdate struct {
 
 func cmdWebAgentUpdate(args []string) int {
 	fs := newFlagSet("web-agents update", flag.ContinueOnError)
+	app := fs.String("app", "", "an agent that Gregale deployed itself")
 	dir := fs.String("path", ".", "the agent's directory")
 	dryRun := fs.Bool("dry-run", false, "show what would change and change nothing")
 	replace := fs.Bool("replace-changed", false, "also replace agent code you changed; your version is kept beside it")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 0 {
 		return printErr("Invalid agent update arguments", errors.New(webAgentUpdateUsage))
+	}
+	if *app != "" {
+		if fs.NFlag() != 1 {
+			return printErr("Invalid agent update arguments", errors.New("--app is for an agent without files here; leave out the other flags"))
+		}
+		return updateHostedWebAgent(*app)
 	}
 	if !webAgentProject(*dir) {
 		return printErr("No agent here", fmt.Errorf("%s was not made by gregale agent create; name its directory with --path", *dir))
@@ -71,6 +79,24 @@ func cmdWebAgentUpdate(args []string) int {
 	if len(update.Blocked) > 0 {
 		return 1
 	}
+	return 0
+}
+
+// updateHostedWebAgent deploys the newest starter to an agent that was made
+// from a website's address, which has no files here.
+func updateHostedWebAgent(app string) int {
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	agent, err := client.UpdateWebAgent(context.Background(), app)
+	if err != nil {
+		return printErr("Could not update the agent", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(agent))
+	}
+	PrintOK(osStdout, "Deploying the newest version of %s (deployment %s)", app, agent.DeploymentID)
 	return 0
 }
 

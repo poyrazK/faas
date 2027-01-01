@@ -34,6 +34,14 @@ type PageSession struct {
 	ID, AccountID, TenantID, TenantName, SellerName string
 	Scopes                                          []string
 	ExpiresAt                                       time.Time
+	// Site is the origin a session of the widget was opened on, empty for one
+	// of the full page. Neither works in the other's place.
+	Site string
+	// Visitor: nobody signed in. The session reaches ConversationID only,
+	// empty until its first message, and may send VisitorMessages.
+	Visitor         bool
+	ConversationID  string
+	VisitorMessages int
 }
 
 func pageSecretHash(secret string) string {
@@ -63,11 +71,18 @@ func (s *Store) CreatePageLink(ctx context.Context, accountID, tenantID string, 
 }
 
 // OpenPageLink uses a link up and starts the session it was for.
-// An accountID limits it to that account's links.
-func (s *Store) OpenPageLink(ctx context.Context, link, session, accountID string, ttl time.Duration) (PageSession, error) {
-	row, err := s.q.OpenPageLink(ctx, s.pool, sqlc.OpenPageLinkParams{LinkSha256: pageSecretHash(link), SessionSha256: pageSecretHash(session),
-		AccountID: optText(accountID), TtlSec: int32(ttl / time.Second)})
-	return pageSession(sqlc.GetPageSessionRow(row), err)
+// An accountID limits it to that account's links, and a site makes it a session
+// of the widget there.
+func (s *Store) OpenPageLink(ctx context.Context, link, session, accountID, site string, ttl time.Duration) (PageSession, error) {
+	n, err := s.q.OpenPageLink(ctx, s.pool, sqlc.OpenPageLinkParams{LinkSha256: pageSecretHash(link), SessionSha256: pageSecretHash(session),
+		AccountID: optText(accountID), Site: optText(site), TtlSec: int32(ttl / time.Second)})
+	if err != nil {
+		return PageSession{}, fmt.Errorf("open page link: %w", err)
+	}
+	if n == 0 {
+		return PageSession{}, ErrPageSession
+	}
+	return s.PageSession(ctx, session)
 }
 
 // PageSession reads a live session.
@@ -83,7 +98,8 @@ func pageSession(row sqlc.GetPageSessionRow, err error) (PageSession, error) {
 		return PageSession{}, fmt.Errorf("read page session: %w", err)
 	}
 	return PageSession{ID: row.ID, AccountID: row.AccountID, TenantID: row.TenantID, TenantName: row.TenantName, SellerName: row.SellerName,
-		Scopes: row.Scopes, ExpiresAt: row.ExpiresAt.Time}, nil
+		Scopes: row.Scopes, ExpiresAt: row.ExpiresAt.Time, Site: row.Site, Visitor: row.Visitor, ConversationID: row.ConversationID,
+		VisitorMessages: int(row.VisitorMessages)}, nil
 }
 
 // EndPageSession signs one browser out.

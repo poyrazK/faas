@@ -182,7 +182,10 @@ type Handler struct {
 	// RunCheckpointsEnabled lets versions keep checkpoints and runs go back
 	// to one (ADR-20261224211500); nil: no.
 	RunCheckpointsEnabled func(state.Account) bool
-	Now                   func() time.Time
+	// EnvironmentsEnabled lets a preset run in the agent's own image
+	// (ADR-20261231150500, the agent_environments platform flag); nil: no.
+	EnvironmentsEnabled func(state.Account) bool
+	Now                 func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -765,6 +768,17 @@ func (h *Handler) runWorkspaceProblem(acct state.Account, workspace, checkpoints
 			"runs cannot take checkpoints or go back to a step until every agent node supports it")
 	}
 	return nil
+}
+
+// environmentProblem refuses a preset in an image of the agent's own while an
+// agent node may be too old to run it. An image without a preset is older and
+// always allowed.
+func (h *Handler) environmentProblem(acct state.Account, harness agentstore.Harness) *api.Problem {
+	if harness.Preset == "" || harness.Image == "" || h.EnvironmentsEnabled != nil && h.EnvironmentsEnabled(acct) {
+		return nil
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEnvironmentsUnavailable, "Presets in your own image are not available yet",
+		"harness.preset cannot be used with harness.build yet; set one of them")
 }
 
 // problem maps a store error to the customer's problem.

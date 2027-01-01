@@ -288,6 +288,11 @@ func parseImageRunArgs(args []string) (imageRunOptions, bool) {
 	rest := fs.Args()
 	if strings.TrimSpace(*image) == "" && len(rest) > 0 {
 		*image, rest = rest[0], rest[1:]
+		// `run IMAGE -- cmd` separates the command as `--image IMAGE -- cmd`
+		// does; the "--" itself is never the command.
+		if len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
 	}
 	if strings.TrimSpace(*image) == "" || *ram < 0 || *timeout < 0 || *timeout%time.Second != 0 || (tty && !interactive) ||
 		(*passwordStdin && *registryUsername == "") {

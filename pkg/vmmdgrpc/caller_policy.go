@@ -147,6 +147,7 @@ var vmmdCallerPolicy = map[string]vmmdCaller{
 	vmmdpb.Vmmd_RunDataRepairRehearsal_FullMethodName:                  callerSchedd,
 	vmmdpb.Vmmd_RunSandbox_FullMethodName:                              callerSchedd,
 	vmmdpb.Vmmd_DeleteSandboxVolume_FullMethodName:                     callerSchedd,
+	vmmdpb.Vmmd_SandboxVolumeRoom_FullMethodName:                       callerSchedd,
 	vmmdpb.Vmmd_CopySandboxCapture_FullMethodName:                      callerSchedd,
 	vmmdpb.Vmmd_WriteSandboxVolumeFiles_FullMethodName:                 callerSchedd,
 	vmmdpb.Vmmd_RuntimeAdmissionIdentity_FullMethodName:                callerSchedd,

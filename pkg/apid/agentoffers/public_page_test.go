@@ -42,6 +42,10 @@ type publicExtras struct {
 
 	authOrigin string
 
+	widget  *agentstore.Widget
+	session agentstore.PageSession // the widget's session of any secret
+	visited agentstore.VisitorSession
+
 	ratingsOff bool
 	rating     *agentstore.Rating
 	rateErr    error
@@ -94,7 +98,7 @@ func (s fakeStore) PendingSignup(_ context.Context, link string) (agentstore.Pen
 
 func (s fakeStore) UseSignupLink(_ context.Context, _ string, session agentstore.SignupSession) (agentstore.PageSession, error) {
 	s.f.used = session
-	return agentstore.PageSession{ID: "s1", AccountID: "seller", TenantID: session.TenantID, TenantName: "ada", Scopes: session.Scopes}, s.f.useErr
+	return agentstore.PageSession{ID: "s1", AccountID: "seller", TenantID: session.TenantID, TenantName: "ada", Scopes: session.Scopes, Site: session.Site}, s.f.useErr
 }
 
 func (s fakeStore) CustomerStanding(context.Context, string, string) (string, error) {

@@ -1,6 +1,7 @@
 package wsync
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -68,9 +69,12 @@ func (m *Matcher) readSkippedOwn(root *os.Root, dir []string, own *Matcher, read
 			continue
 		}
 		read[at] = true
-		data, err := root.ReadFile(path.Join(at, OwnIgnoreFile))
-		if err != nil {
-			continue // missing, a directory or unreadable, as for a scan
+		data, err := readNestedIgnore(root, path.Join(at, OwnIgnoreFile))
+		if err != nil && !errors.Is(err, errClosedDir) {
+			return err
+		}
+		if data == nil {
+			continue // missing, or in a directory whose files cannot be read either
 		}
 		lines, err := parseIgnoreFile(at, data, m.fold)
 		if err != nil {

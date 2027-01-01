@@ -873,6 +873,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPromotionHealthWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresPromotionCaptureWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runMailOutbox(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runVisualChecks(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretRotationDigest(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runHostingReconciler(ctx) })
 		// ADR-20261122220000: read-only SQL checks imaged queues while it
@@ -2704,6 +2705,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		go srv.sandboxAPI.RunJobs(ctx)
 		go srv.sandboxAPI.RunBrowserBatches(ctx)
 		go srv.sandboxAPI.RunPreviewDomainChecks(ctx)
+		go srv.sandboxAPI.RunNetworkPolicySweep(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
 
 // verifyingRestoreProvider resolves a restore's lineage like Neon: the first
@@ -229,5 +231,35 @@ func TestRestoreConfirmedAsADifferentRecordStaysPendingInTheProvingPass(t *testi
 	result, err := s.Reconcile(t.Context(), target.AccountID, target.ID)
 	if err != nil || result.State != StateProvisioning || p.confirmations != 1 {
 		t.Fatalf("proving pass: %+v %v confirmations=%d", result, err, p.confirmations)
+	}
+}
+
+// Prod hunt r179: a copy whose inherited login cannot be disabled showed
+// "provisioning" for ever. It now stops with a code of its own.
+func TestRestoreStopsWhenAnInheritedLoginIsLocked(t *testing.T) {
+	p := &fakeProvider{capabilities: testCapabilities(), provisionStatus: ProviderStatusReady}
+	store := NewMemoryStore()
+	s := testService(t, testRegistry(t, p, nil), store)
+	source, err := s.Create(t.Context(), CreateRequest{AccountID: "account", Name: "source", Spec: testSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.provisionErr = pgerrors.ErrInheritedLoginLocked
+	if _, err := s.Restore(t.Context(), RestoreDatabaseRequest{AccountID: "account", SourceDatabaseID: source.ID, Name: "target", PointInTime: source.CreatedAt}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("restore = %v", err)
+	}
+	for attempt := 1; attempt <= inheritedLoginLockedAttempts; attempt++ {
+		held, err := store.FindByName(t.Context(), "account", "target")
+		if err != nil || held.LastErrorCode != inheritedLoginLockedCode {
+			t.Fatalf("attempt %d: %+v %v", attempt, held, err)
+		}
+		if want := attempt == inheritedLoginLockedAttempts; (held.State == StateFailed) != want {
+			t.Fatalf("after attempt %d state = %s", attempt, held.State)
+		}
+		now := held.RetryAt.Add(time.Second)
+		s.now = func() time.Time { return now }
+		if attempt < inheritedLoginLockedAttempts {
+			_, _ = s.Reconcile(t.Context(), held.AccountID, held.ID)
+		}
 	}
 }

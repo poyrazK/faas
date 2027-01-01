@@ -101,6 +101,9 @@ type CustomerStart struct {
 	// LaterTurn: the conversation is already open, so it keeps the files it
 	// was opened with, whatever the offer says about files now.
 	LaterTurn bool
+
+	// visitor: nobody signed in, so the run costs nothing.
+	visitor bool
 }
 
 // NewCustomerRun is a run a tenant starts itself.
@@ -163,6 +166,13 @@ func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, 
 	if err != nil {
 		return err
 	}
+	visitors, err := s.visitors(ctx, tx, a.AccountID, a.TenantID)
+	if err != nil {
+		return err
+	}
+	if err := visitors.checkStart(&a, version); err != nil {
+		return err
+	}
 	missing, err := s.missingConnections(ctx, tx, a.AccountID, a.TenantID, offer.OfferSpec)
 	if err != nil {
 		return err
@@ -210,9 +220,12 @@ func (s *Store) missingConnections(ctx context.Context, db sqlc.DBTX, accountID,
 }
 
 // trialRun reports whether the tenant's next run under the offer is one of
-// its free ones. A message its conversation has paid for uses none. The
-// caller holds the account's admission lock.
+// its free ones. A message its conversation has paid for uses none, and a
+// visitor's always is one. The caller holds the account's admission lock.
 func (s *Store) trialRun(ctx context.Context, tx pgx.Tx, a Admission, offer Offer) (bool, error) {
+	if a.Customer != nil && a.Customer.visitor {
+		return true, nil
+	}
 	if offer.TrialRuns == 0 || a.conversationPaid {
 		return false, nil
 	}
@@ -231,23 +244,31 @@ func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission,
 	if load.SpendHeld {
 		return ErrTenantSpendHeld
 	}
+	day, queue, visitor := api.AgentCustomerShare(a.Limits.RunsPerDay), api.AgentCustomerShare(a.Limits.QueuedMax), a.Customer != nil && a.Customer.visitor
+	if visitor {
+		// The rest of the share stays for customers who signed in.
+		if int(load.AccountToday) >= api.AgentCustomerShare(day) {
+			return ErrVisitorSignIn
+		}
+		queue = api.AgentCustomerShare(queue)
+	}
 	for _, l := range []struct {
 		name       string
 		max, count int
 		applies    bool
 	}{
-		{CustomerLimitAgentConcurrent, int(plan.MaxConcurrent.Int32), int(load.AgentUnfinished), plan.MaxConcurrent.Valid},
-		{CustomerLimitAgentPerDay, int(plan.MaxRunsPerDay.Int32), int(load.AgentToday), plan.MaxRunsPerDay.Valid},
+		{CustomerLimitAgentConcurrent, int(plan.MaxConcurrent.Int32), int(load.AgentUnfinished), plan.MaxConcurrent.Valid && !visitor},
+		{CustomerLimitAgentPerDay, int(plan.MaxRunsPerDay.Int32), int(load.AgentToday), plan.MaxRunsPerDay.Valid && !visitor},
 		{CustomerLimitStartsPerDay, a.Limits.CustomerStartsPerDay, int(load.TenantToday), true},
 	} {
 		if l.applies && l.count >= l.max {
 			return &CustomerLimitError{Limit: l.name, Max: int64(l.max), Observed: int64(l.count) + 1}
 		}
 	}
-	if int(load.AccountToday) >= api.AgentCustomerShare(a.Limits.RunsPerDay) {
+	if int(load.AccountToday) >= day {
 		return ErrCustomerDayFull
 	}
-	if int(load.AccountQueued) >= api.AgentCustomerShare(a.Limits.QueuedMax) {
+	if int(load.AccountQueued) >= queue {
 		return ErrCustomerShareFull
 	}
 	if maxRun == 0 {
