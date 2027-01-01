@@ -1080,6 +1080,7 @@ var agentLimitWords = map[string]struct{ allows, feature, held string }{
 	"SandboxTCPPublicPortsMax":       {allows: "%d public TCP ports", feature: "public TCP ports"},
 	"SandboxExecTimeoutMaxSec":       {allows: "a command timeout of %d seconds"},
 	"SandboxTemplatesMax":            {allows: "%d sandbox templates", feature: "sandbox templates"},
+	"SandboxTemplateTagsMax":         {allows: "%d tags on a sandbox template", feature: "sandbox templates"},
 	"SandboxCheckpointsMax":          {allows: "%d checkpoints", feature: "checkpoints"},
 	"SandboxToolsMax":                {allows: "%d sandbox tools", feature: "sandbox tools"},
 	"SandboxNamedVolumesMax":         {allows: "%d volumes", feature: "volumes"},

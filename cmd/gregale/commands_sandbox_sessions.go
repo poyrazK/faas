@@ -167,7 +167,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	fs := newFlagSet("sandbox session create", flag.ContinueOnError)
 	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxBatchCreateMax")
 	preset := fs.String("preset", "", "the harness preset (default codex)")
-	template := fs.String("template", "", "start from this sandbox template's newest build")
+	template := fs.String("template", "", "start from this sandbox template, or from a version as NAME:TAG")
 	kind := fs.String("kind", "", "ephemeral (default) or persistent")
 	identity := fs.String("identity", "", "let processes in the session mint OIDC tokens for this identity name")
 	cliApp := fs.String("cli-app", "", "grant the guest CLI read-only access to this personal app")

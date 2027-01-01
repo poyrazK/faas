@@ -30,3 +30,27 @@ func (c *Client) ListSandboxTemplates(ctx context.Context) (SandboxTemplateList,
 func (c *Client) DeleteSandboxTemplate(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/sandbox-templates/"+url.PathEscape(name), nil, nil)
 }
+
+// SandboxTemplateBuilds lists a template's builds, newest first
+// (ADR-20270102090000 §1).
+func (c *Client) SandboxTemplateBuilds(ctx context.Context, name string) (SandboxTemplateVersionList, error) {
+	var out SandboxTemplateVersionList
+	return out, c.do(ctx, "GET", "/v1/sandbox-templates/"+url.PathEscape(name)+"/builds", nil, &out)
+}
+
+// SetSandboxTemplateTag has a tag name one of the template's builds, the
+// newest finished one when buildID is empty.
+func (c *Client) SetSandboxTemplateTag(ctx context.Context, name, tag, buildID string) (SandboxTemplateTag, error) {
+	var out SandboxTemplateTag
+	return out, c.do(ctx, "PUT", sandboxTemplateTagPath(name, tag), SandboxTemplateTagRequest{BuildID: buildID}, &out)
+}
+
+// DeleteSandboxTemplateTag removes a tag; its build stays while it is one of
+// the newest.
+func (c *Client) DeleteSandboxTemplateTag(ctx context.Context, name, tag string) error {
+	return c.do(ctx, "DELETE", sandboxTemplateTagPath(name, tag), nil, nil)
+}
+
+func sandboxTemplateTagPath(name, tag string) string {
+	return "/v1/sandbox-templates/" + url.PathEscape(name) + "/tags/" + url.PathEscape(tag)
+}

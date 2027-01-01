@@ -356,8 +356,10 @@ type SandboxTemplate struct {
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 	// Ready is true once a build finished; sessions boot the newest
-	// finished build.
+	// finished build, or the one the tag default names.
 	Ready bool `json:"ready"`
+	// Tags name builds to start from as "name:tag" (ADR-20270102090000 §1).
+	Tags []SandboxTemplateTag `json:"tags,omitempty"`
 	// Build is the newest build, if any.
 	Build   *SandboxTemplateBuild `json:"build,omitempty"`
 	BuiltAt *time.Time            `json:"built_at,omitempty"`
@@ -388,10 +390,11 @@ func ErrSandboxTemplateNotReady(name string) *Problem {
 		fmt.Sprintf("sandbox template %q has no finished build; build it with gregale sandbox template publish", name))
 }
 
-// ErrSandboxTemplateBuildUnavailable is a job whose pinned build is gone.
+// ErrSandboxTemplateBuildUnavailable is a job or session whose pinned build
+// is gone.
 func ErrSandboxTemplateBuildUnavailable(name, buildID string) *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxTemplateBuildUnavailable, "Sandbox template build unavailable",
-		fmt.Sprintf("build %s of sandbox template %q is no longer available. Start a new job to use the latest build", buildID, name))
+		fmt.Sprintf("build %s of sandbox template %q is no longer available. Start a new one to use the latest build", buildID, name))
 }
 
 // ValidSandboxTemplateName reports a template name: 1-63 lowercase letters,

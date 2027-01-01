@@ -739,6 +739,9 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-templates/{name}":                                    true,
 	"PUT /v1/sandbox-templates/{name}":                                    true,
 	"DELETE /v1/sandbox-templates/{name}":                                 true,
+	"GET /v1/sandbox-templates/{name}/builds":                             true,
+	"PUT /v1/sandbox-templates/{name}/tags/{tag}":                         true,
+	"DELETE /v1/sandbox-templates/{name}/tags/{tag}":                      true,
 	"POST /v1/sandboxes/{id}/file-links":                                  true, // ADR-20261027090013 amendment "file links"
 	"POST /v1/sandboxes/{id}/ports":                                       true,
 	"GET /v1/sandboxes/{id}/ports":                                        true,

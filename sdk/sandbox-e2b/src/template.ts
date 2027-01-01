@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 
 import { ApiError, Api, toSandboxError } from './api.js';
-import { InvalidArgumentError, SandboxError, TimeoutError } from './errors.js';
+import { InvalidArgumentError, NotFoundError, SandboxError, TimeoutError } from './errors.js';
 import type { ConnectionOpts } from './sandbox.js';
 import { controlCall } from './volume.js';
 
@@ -36,9 +36,26 @@ export type TemplateInfo = {
   ready_cmd?: string;
   ready_timeout_s: number;
   build?: { id: string; status: string; error?: string };
+  /** Names of builds, each started as 'name:tag'. */
+  tags?: TemplateTag[];
   built_at?: string;
   created_at: string;
   updated_at: string;
+};
+
+export type TemplateTag = { tag: string; build_id: string; updated_at: string };
+
+/** One of GET /v1/sandbox-templates/{name}/builds. */
+export type TemplateVersion = {
+  id: string;
+  status: string;
+  error?: string;
+  created_at: string;
+  /** Sessions can start from it; old builds without a tag are deleted. */
+  available: boolean;
+  tags: string[];
+  start_cmd?: string;
+  ready_cmd?: string;
 };
 
 export type TemplateOpts = {
@@ -311,6 +328,39 @@ function multipart(boundary: string, source: Uint8Array): Uint8Array {
 }
 
 const path = (name: string) => `/v1/sandbox-templates/${encodeURIComponent(name)}`;
+const tagPath = (name: string, tag: string) => `${path(name)}/tags/${encodeURIComponent(tag)}`;
+
+/** The tag a plain name starts; without it that is the newest build. */
+const DEFAULT_TAG = 'default';
+const TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+const BUILD_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function splitRef(ref: string): [string, string] {
+  const at = ref.indexOf(':');
+  return at < 0 ? [ref, ''] : [ref.slice(0, at), ref.slice(at + 1)];
+}
+
+function tagList(tags: string | string[] | undefined): string[] {
+  const list = typeof tags === 'string' ? [tags] : (tags ?? []);
+  for (const tag of list) {
+    if (!TAG.test(tag) || BUILD_ID.test(tag.toLowerCase())) throw new InvalidArgumentError(`"${tag}" is not a tag: use 1-128 letters, digits, dots, underscores and hyphens`);
+  }
+  return list;
+}
+
+const taggedBuild = (info: TemplateInfo, tag: string) => info.tags?.find((t) => t.tag === tag)?.build_id;
+
+async function setTag(name: string, tag: string, buildId: string | undefined, opts: ConnectionOpts): Promise<TemplateTag> {
+  return await controlCall<TemplateTag>(opts, `template ${name}:${tag}`, 'PUT', tagPath(name, tag), { build_id: buildId });
+}
+
+async function deleteTag(name: string, tag: string, opts: ConnectionOpts): Promise<void> {
+  try {
+    await new Api(opts).control<void>('DELETE', tagPath(name, tag), { signal: opts.signal, timeoutMs: opts.requestTimeoutMs });
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.code !== 'sandbox_template_version_not_found') throw toSandboxError(err, `template ${name}:${tag}`);
+  }
+}
 
 async function find(name: string, opts: ConnectionOpts): Promise<TemplateInfo | undefined> {
   try {
@@ -418,8 +468,24 @@ async function deleteFailedImages(opts: ConnectionOpts): Promise<boolean> {
 
 type TemplateFactory = {
   (opts?: TemplateOpts): TemplateBuilder;
-  /** Builds the template under a name of your own and waits for it. */
-  build(template: TemplateBuilder, name: string, opts?: TemplateBuildOpts): Promise<TemplateInfo>;
+  /**
+   * Builds the template under a name of your own and waits for it. A tag, in
+   * the name ('web:v2') or in `tags`, names this build: start it with
+   * Sandbox.create('web:v2'). A build with tags alone leaves what the plain
+   * name starts; one without starts from the plain name.
+   */
+  build(template: TemplateBuilder, name: string, opts?: TemplateBuildOpts & { tags?: string[] }): Promise<TemplateInfo>;
+  /**
+   * Has tags name the build `targetName` does: 'web:v2' a tag's,
+   * 'web:<build id>' any build's, 'web' the one it starts now. Assign
+   * 'default' to choose what the plain name starts, such as to go back.
+   */
+  assignTags(targetName: string, tags: string | string[], opts?: ConnectionOpts): Promise<{ buildId: string; tags: string[] }>;
+  /** Removes tags; a build no tag names is kept while it is one of the newest. */
+  removeTags(name: string, tags: string | string[], opts?: ConnectionOpts): Promise<void>;
+  getTags(name: string, opts?: ConnectionOpts): Promise<{ tag: string; buildId: string; updatedAt: Date }[]>;
+  /** Gregale only: the template's builds, newest first, with their tags and whether sessions can still start from each. */
+  listBuilds(name: string, opts?: ConnectionOpts): Promise<TemplateVersion[]>;
   /** The account's templates, built from code or not. */
   list(opts?: ConnectionOpts): Promise<TemplateInfo[]>;
   exists(name: string, opts?: ConnectionOpts): Promise<boolean>;
@@ -429,8 +495,43 @@ type TemplateFactory = {
 
 /** Starts a sandbox image in code; see TemplateBuilder. */
 export const Template: TemplateFactory = Object.assign((opts?: TemplateOpts) => new TemplateBuilder(opts), {
-  async build(template: TemplateBuilder, name: string, opts: TemplateBuildOpts = {}) {
-    return await publish(name, template, await template.render(), opts);
+  async build(template: TemplateBuilder, ref: string, opts: TemplateBuildOpts & { tags?: string[] } = {}) {
+    const [name, version] = splitRef(ref);
+    const tags = tagList([...(version ? [version] : []), ...(opts.tags ?? [])]);
+    const before = tags.length > 0 ? await find(name, opts) : undefined;
+    if (before?.ready && !tags.includes(DEFAULT_TAG) && !taggedBuild(before, DEFAULT_TAG)) {
+      // The plain name keeps what it starts while this build goes live.
+      await setTag(name, DEFAULT_TAG, undefined, opts);
+    }
+    const built = await publish(name, template, await template.render(), opts);
+    for (const tag of tags) await setTag(name, tag, built.build?.id, opts);
+    if (tags.length === 0) {
+      if (!taggedBuild(built, DEFAULT_TAG)) return built;
+      await deleteTag(name, DEFAULT_TAG, opts);
+    }
+    return (await find(name, opts)) ?? built;
+  },
+  async assignTags(targetName: string, tags: string | string[], opts: ConnectionOpts = {}) {
+    const [name, version] = splitRef(targetName);
+    const list = tagList(tags);
+    let buildId: string | undefined = version;
+    if (!BUILD_ID.test(version)) {
+      const info = await controlCall<TemplateInfo>(opts, `template ${name}`, 'GET', path(name));
+      buildId = taggedBuild(info, version || DEFAULT_TAG);
+      if (!buildId && version && version !== DEFAULT_TAG) throw new NotFoundError(`template ${name} has no tag ${version}`);
+    }
+    for (const tag of list) buildId = (await setTag(name, tag, buildId, opts)).build_id;
+    return { buildId: buildId ?? '', tags: list };
+  },
+  async removeTags(name: string, tags: string | string[], opts: ConnectionOpts = {}) {
+    for (const tag of tagList(tags)) await deleteTag(name, tag, opts);
+  },
+  async getTags(name: string, opts: ConnectionOpts = {}) {
+    const info = await controlCall<TemplateInfo>(opts, `template ${name}`, 'GET', path(name));
+    return (info.tags ?? []).map((t) => ({ tag: t.tag, buildId: t.build_id, updatedAt: new Date(t.updated_at) }));
+  },
+  async listBuilds(name: string, opts: ConnectionOpts = {}) {
+    return (await controlCall<{ items: TemplateVersion[] }>(opts, `template ${name}`, 'GET', `${path(name)}/builds`)).items;
   },
   async list(opts: ConnectionOpts = {}) {
     return (await controlCall<{ items: TemplateInfo[] }>(opts, 'templates', 'GET', '/v1/sandbox-templates')).items;

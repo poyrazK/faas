@@ -150,8 +150,8 @@ func (r CreateSandboxJobRequest) ValidateCommand() *Problem {
 	if prob := validateSandboxJobSecrets(r.Secrets); prob != nil {
 		return prob
 	}
-	if r.Template != "" && !ValidSandboxTemplateName(r.Template) {
-		return ErrValidation("template must be a name of 1 to 63 lowercase letters, digits, and inner hyphens")
+	if r.Template != "" && !ValidSandboxTemplateRef(r.Template) {
+		return ErrValidation("template must be a name of 1 to 63 lowercase letters, digits, and inner hyphens, alone or with a version as name:tag")
 	}
 	if r.TimeoutSeconds < 0 {
 		return ErrValidation("timeout_seconds must be positive or omitted")

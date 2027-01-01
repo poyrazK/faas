@@ -328,8 +328,11 @@ type SandboxAdmission struct {
 }
 
 // SandboxTemplatePin identifies the build and commands approved at admission.
+// Version says the request named a version (ADR-20270102090000 §1), so the
+// session boots this build, not the template's newest.
 type SandboxTemplatePin struct {
 	RootfsKey string
+	Version   bool
 	SandboxTemplateSpec
 }
 
@@ -596,7 +599,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 		params.PinnedRegistryRootfsKey = optText(key)
 	}
-	if requiresAppRead && a.TemplateID != "" {
+	// A session of a template version keeps that build and its layer, as an
+	// app-linked one keeps the build it was admitted with.
+	if a.TemplateID != "" && (requiresAppRead || a.TemplatePin != nil && a.TemplatePin.Version) {
 		pin := a.TemplatePin
 		if pin == nil || pin.RootfsKey == "" {
 			return "", ErrSandboxCLIApp

@@ -1918,9 +1918,9 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
     tpl.rootfs_key, '')::text AS image_key,
   (sb.image_ref IS NOT NULL)::boolean AS from_image,
   coalesce(sb.template_build_id::text, '')::text AS template_build_id,
-  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_start_cmd END, sb.pinned_template_start_cmd, CASE WHEN sb.template_build_id IS NULL THEN st.start_cmd END, '')::text AS start_cmd,
-  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_ready_cmd END, sb.pinned_template_ready_cmd, CASE WHEN sb.template_build_id IS NULL THEN st.ready_cmd END, '')::text AS ready_cmd,
-  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_ready_timeout_s END, sb.pinned_template_ready_timeout_s, CASE WHEN sb.template_build_id IS NULL THEN st.ready_timeout_s END, 0)::integer AS ready_timeout_s, sb.browser, sb.record,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_start_cmd END, sb.pinned_template_start_cmd, CASE WHEN sb.template_build_id IS NULL AND sb.pinned_template_rootfs_key IS NULL THEN st.start_cmd END, '')::text AS start_cmd,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_ready_cmd END, sb.pinned_template_ready_cmd, CASE WHEN sb.template_build_id IS NULL AND sb.pinned_template_rootfs_key IS NULL THEN st.ready_cmd END, '')::text AS ready_cmd,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_ready_timeout_s END, sb.pinned_template_ready_timeout_s, CASE WHEN sb.template_build_id IS NULL AND sb.pinned_template_rootfs_key IS NULL THEN st.ready_timeout_s END, 0)::integer AS ready_timeout_s, sb.browser, sb.record,
   -- ADR-20261207200000 §2: the kind of the session's first action, which
   -- says the tool that opened it; empty when none did.
   coalesce((SELECT fa.kind FROM sandbox_actions fa WHERE fa.session_id = sb.id AND fa.seq = 1), '')::text AS first_action_kind,
@@ -2810,7 +2810,7 @@ UPDATE sandbox_sessions sb SET state='failed',
   outcome_code=CASE WHEN sb.template_build_id IS NULL THEN 'image_unavailable' ELSE 'sandbox_template_build_unavailable' END,
   outcome_message=left(CASE WHEN sb.template_build_id IS NOT NULL
     THEN 'build ' || sb.template_build_id::text || ' of template ' || substr(sb.image_ref, 10) ||
-      ' is no longer available. Start a new job to use the latest build'
+      ' is no longer available. Start a new one to use the latest build'
     WHEN sb.image_ref LIKE 'template:%'
     THEN 'the template ' || substr(sb.image_ref, 10) || ' was deleted before the session started'
     ELSE 'the image ' || sb.image_ref || ' could not be prepared' ||
@@ -3117,6 +3117,57 @@ LEFT JOIN LATERAL (SELECT d.id, d.rootfs_key, d.created_at FROM deployments d WH
 WHERE t.account_id = sqlc.arg(account_id)::text::uuid
   AND (sqlc.arg(name)::text = '' OR t.name = sqlc.arg(name)::text)
 ORDER BY t.name;
+
+-- name: ListSandboxTemplateBuilds :many
+-- ADR-20270102090000 §1: a template's builds, newest first, with the tags
+-- that name each and the commands it was built with. Given ref, only the
+-- build it names: a tag, or a build's own id. available is a build sessions
+-- can start from.
+SELECT d.id::text AS id, t.id::text AS template_id, d.status::text AS status, coalesce(d.error,'')::text AS error, d.created_at,
+  (d.status IN ('live','superseded') AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained'))::boolean AS available,
+  coalesce(d.rootfs_key,'')::text AS rootfs_key,
+  coalesce((SELECT array_agg(g.tag ORDER BY g.tag) FROM sandbox_template_tags g WHERE g.template_id=t.id AND g.build_id=d.id), '{}')::text[] AS tags,
+  coalesce(CASE WHEN c.template_id IS NULL THEN t.start_cmd ELSE c.start_cmd END,'')::text AS start_cmd,
+  coalesce(CASE WHEN c.template_id IS NULL THEN t.ready_cmd ELSE c.ready_cmd END,'')::text AS ready_cmd,
+  coalesce(c.ready_timeout_s,t.ready_timeout_s)::integer AS ready_timeout_s
+FROM sandbox_templates t
+JOIN deployments d ON d.app_id=t.app_id AND d.deleted_at IS NULL
+LEFT JOIN LATERAL (SELECT h.template_id, h.start_cmd, h.ready_cmd, h.ready_timeout_s FROM sandbox_template_commands h
+  WHERE h.template_id=t.id AND h.created_at <= d.created_at ORDER BY h.created_at DESC LIMIT 1) c ON true
+WHERE t.account_id=sqlc.arg(account_id)::text::uuid AND t.name=sqlc.arg(name)::text
+  AND (sqlc.arg(ref)::text='' OR d.id::text=sqlc.arg(ref)::text
+    OR d.id=(SELECT g.build_id FROM sandbox_template_tags g WHERE g.template_id=t.id AND g.tag=sqlc.arg(ref)::text))
+ORDER BY d.created_at DESC, d.id DESC
+LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSandboxTemplateTags :many
+SELECT t.name, g.tag, g.build_id::text AS build_id, g.updated_at
+FROM sandbox_template_tags g JOIN sandbox_templates t ON t.id=g.template_id
+WHERE t.account_id=sqlc.arg(account_id)::text::uuid AND (sqlc.arg(name)::text='' OR t.name=sqlc.arg(name)::text)
+ORDER BY t.name, g.tag;
+
+-- name: LockSandboxTemplate :one
+SELECT id::text AS id FROM sandbox_templates
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text FOR UPDATE;
+
+-- name: RequireRetainedLayerArtifact :exec
+-- Takes the layer's retention row, or fails on a retired layer: a build is
+-- tagged before its layer goes, or not at all.
+SELECT require_retained_layer_artifact(sqlc.arg(storage_key)::text);
+
+-- name: UpsertSandboxTemplateTag :execrows
+-- max_tags bounds the tags besides default.
+INSERT INTO sandbox_template_tags (template_id, tag, build_id)
+SELECT sqlc.arg(template_id)::text::uuid, sqlc.arg(tag)::text, sqlc.arg(build_id)::text::uuid
+WHERE sqlc.arg(tag)::text='default'
+  OR EXISTS (SELECT 1 FROM sandbox_template_tags g WHERE g.template_id=sqlc.arg(template_id)::text::uuid AND g.tag=sqlc.arg(tag)::text)
+  OR (SELECT count(*) FROM sandbox_template_tags g WHERE g.template_id=sqlc.arg(template_id)::text::uuid AND g.tag<>'default') < sqlc.arg(max_tags)::integer
+ON CONFLICT (template_id, tag) DO UPDATE SET build_id=EXCLUDED.build_id, updated_at=now();
+
+-- name: DeleteSandboxTemplateTag :execrows
+DELETE FROM sandbox_template_tags g USING sandbox_templates t
+WHERE g.template_id=t.id AND t.account_id=sqlc.arg(account_id)::text::uuid AND t.name=sqlc.arg(name)::text AND g.tag=sqlc.arg(tag)::text;
 
 -- name: SandboxTemplateBuildAvailable :one
 -- A previously selected build remains usable after a newer one goes live.

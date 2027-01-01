@@ -409,6 +409,22 @@ class AsyncTemplate(Template):
         return await _call(Template.build, template, name, **opts)
 
     @staticmethod
+    async def assign_tags(target_name: str, tags: Any, **opts: Any) -> Dict[str, Any]:  # type: ignore[override]
+        return await _call(Template.assign_tags, target_name, tags, **opts)
+
+    @staticmethod
+    async def remove_tags(name: str, tags: Any, **opts: Any) -> None:  # type: ignore[override]
+        await _call(Template.remove_tags, name, tags, **opts)
+
+    @staticmethod
+    async def get_tags(name: str, **opts: Any) -> List[Dict[str, Any]]:  # type: ignore[override]
+        return await _call(Template.get_tags, name, **opts)
+
+    @staticmethod
+    async def list_builds(name: str, **opts: Any) -> List[Dict[str, Any]]:  # type: ignore[override]
+        return await _call(Template.list_builds, name, **opts)
+
+    @staticmethod
     async def list(**opts: Any) -> List[Dict[str, Any]]:  # type: ignore[override]
         return await _call(Template.list, **opts)
 

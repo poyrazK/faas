@@ -46,10 +46,9 @@ func (s *Store) workspaceCheckpoints(ctx context.Context, db sqlc.DBTX, accountI
 	for _, r := range rows {
 		boot := ExecOpen{Network: r.NetworkMode, RAMMB: int(r.RamMb)}
 		switch {
-		case r.Template != "":
-			boot.Template = r.Template
 		case strings.HasPrefix(r.Image, api.SandboxTemplateRefPrefix):
-			// The template was deleted; opening it says so.
+			// The template as the session named it, its version too. Opening
+			// one that was deleted says so.
 			boot.Template = strings.TrimPrefix(r.Image, api.SandboxTemplateRefPrefix)
 		case r.Image != "":
 			boot.Image = r.Image

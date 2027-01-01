@@ -1343,6 +1343,23 @@ CREATE TABLE sandbox_templates (
  updated_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE (account_id, name)
 );
+CREATE TABLE sandbox_template_tags (
+ template_id uuid NOT NULL,
+ tag text NOT NULL,
+ build_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (template_id, tag)
+);
+CREATE TABLE sandbox_template_commands (
+ template_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ start_cmd text,
+ ready_cmd text,
+ ready_timeout_s integer NOT NULL,
+ PRIMARY KEY (template_id, created_at)
+);
+CREATE FUNCTION require_retained_layer_artifact(key text) RETURNS void LANGUAGE sql AS 'SELECT';
 CREATE TABLE agent_run_capability_summaries (
  run_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

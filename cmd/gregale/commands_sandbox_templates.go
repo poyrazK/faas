@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	sandboxTemplatesUsage      = "usage: gregale sandbox template <build|list|get|rm> [args]"
-	sandboxTemplateBuildUsage  = "usage: gregale sandbox template publish [<dir>] [--name NAME] [--dockerfile FILE] [--start-cmd CMD] [--ready-cmd CMD] [--ready-timeout S] [--no-wait] [--wait-timeout D]"
+	sandboxTemplatesUsage      = "usage: gregale sandbox template <publish|list|get|version|tag|delete> [args]"
+	sandboxTemplateBuildUsage  = "usage: gregale sandbox template publish [<dir>] [--name NAME] [--tag TAG] [--dockerfile FILE] [--start-cmd CMD] [--ready-cmd CMD] [--ready-timeout S] [--no-wait] [--wait-timeout D]"
 	sandboxTemplateConfigFile  = "e2b.toml"
 	sandboxTemplateDockerfile  = "e2b.Dockerfile"
 	sandboxTemplatePollDefault = 3 * time.Second
@@ -55,6 +55,12 @@ func cmdSandboxTemplates(args []string) int {
 		return cmdSandboxTemplateList(args[1:])
 	case subGet:
 		return cmdSandboxTemplateGet(args[1:])
+	case "versions":
+		return cmdSandboxTemplateVersions(args[1:])
+	case "tag":
+		return cmdSandboxTemplateTag(args[1:])
+	case "untag":
+		return cmdSandboxTemplateUntag(args[1:])
 	case subRm:
 		return cmdSandboxTemplateRm(args[1:])
 	}
@@ -64,6 +70,7 @@ func cmdSandboxTemplates(args []string) int {
 
 type sandboxTemplateBuildOpts struct {
 	dir, name, dockerfile string
+	tags                  []string
 	req                   api.SandboxTemplateRequest
 	wait                  bool
 	waitTimeout           time.Duration
@@ -77,6 +84,8 @@ func parseSandboxTemplateBuild(args []string) (sandboxTemplateBuildOpts, bool) {
 	startCmd := fs.String("start-cmd", "", "command a session runs in the background at boot (default: e2b.toml start_cmd)")
 	readyCmd := fs.String("ready-cmd", "", "command polled until it exits 0 before a session is ready (default: e2b.toml ready_cmd)")
 	readyTimeout := fs.Int("ready-timeout", 0, "seconds the ready command may take (default 60)")
+	var tags repeatedFlag
+	fs.Var(&tags, "tag", "name this build NAME:TAG (repeatable); what the plain name starts does not change")
 	noWait := fs.Bool("no-wait", false, "queue the build and return")
 	waitTimeout := fs.Duration("wait-timeout", 20*time.Minute, "maximum time to wait for the build")
 	if err := fs.Parse(flags); err != nil {
@@ -86,7 +95,11 @@ func parseSandboxTemplateBuild(args []string) (sandboxTemplateBuildOpts, bool) {
 		PrintUsage(os.Stderr, sandboxTemplateBuildUsage, "sandbox-templates")
 		return sandboxTemplateBuildOpts{}, false
 	}
-	opts := sandboxTemplateBuildOpts{dir: ".", wait: !*noWait, waitTimeout: *waitTimeout}
+	opts := sandboxTemplateBuildOpts{dir: ".", wait: !*noWait, waitTimeout: *waitTimeout, tags: tags}
+	if prob := checkSandboxTemplateTags(opts.tags, opts.wait); prob != nil {
+		printErr("Invalid --tag", prob)
+		return sandboxTemplateBuildOpts{}, false
+	}
 	if len(positional) == 1 {
 		opts.dir = positional[0]
 	}
@@ -248,6 +261,9 @@ func cmdSandboxTemplateBuild(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
+	if err := keepSandboxTemplateDefault(ctx, client, opts.name, opts.tags); err != nil {
+		return printErr("Could not keep what the template's plain name starts", err)
+	}
 	tpl, err := client.PutSandboxTemplate(ctx, opts.name, opts.req)
 	if err != nil {
 		return printErr("Could not save the template", err)
@@ -271,11 +287,12 @@ func cmdSandboxTemplateBuild(args []string) int {
 		PrintOK(osStdout, "Template %s build %s queued; check it with `gregale sandbox template get %s`", opts.name, dep.ID, opts.name)
 		return 0
 	}
-	return waitSandboxTemplateBuild(ctx, client, opts.name, dep.ID, opts.waitTimeout)
+	return waitSandboxTemplateBuild(ctx, client, opts.name, dep.ID, opts.waitTimeout, opts.tags)
 }
 
-// waitSandboxTemplateBuild polls the template until build buildID ends.
-func waitSandboxTemplateBuild(ctx context.Context, client *Client, name, buildID string, timeout time.Duration) int {
+// waitSandboxTemplateBuild polls the template until build buildID ends, and
+// tags it.
+func waitSandboxTemplateBuild(ctx context.Context, client *Client, name, buildID string, timeout time.Duration, tags []string) int {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
@@ -284,6 +301,11 @@ func waitSandboxTemplateBuild(ctx context.Context, client *Client, name, buildID
 			return printErr("Could not read the template", err)
 		}
 		if err == nil && tpl.Build != nil && tpl.Build.ID == buildID && isTerminalDeploymentStatus(tpl.Build.Status) {
+			if tpl.Build.Status == statusLive {
+				if tpl, err = tagSandboxTemplateBuild(ctx, client, tpl, tags); err != nil {
+					return printErr("The build is live, but could not be tagged", err)
+				}
+			}
 			if jsonOutput {
 				_ = writeJSON(tpl)
 			}
@@ -291,7 +313,7 @@ func waitSandboxTemplateBuild(ctx context.Context, client *Client, name, buildID
 				return printErr("Template build failed", fmt.Errorf("build %s %s: %s (details: gregale deployment get %s)", buildID, tpl.Build.Status, firstNonEmpty(tpl.Build.Error, "no error recorded"), buildID))
 			}
 			if !jsonOutput {
-				PrintOK(osStdout, "Template %s is ready; start a session with {\"template\":%q}", name, name)
+				PrintOK(osStdout, "Template %s is ready; start a session with {\"template\":%q}", name, strings.Join(append([]string{name}, tags[:min(len(tags), 1)]...), ":"))
 			}
 			return 0
 		}
@@ -351,6 +373,9 @@ func cmdSandboxTemplateGet(args []string) int {
 		if t.Build.Error != "" {
 			_, _ = fmt.Fprintf(osStdout, "error:     %s\n", t.Build.Error)
 		}
+	}
+	for _, g := range t.Tags {
+		_, _ = fmt.Fprintf(osStdout, "tag:       %s -> %s\n", g.Tag, g.BuildID)
 	}
 	if t.StartCmd != "" {
 		_, _ = fmt.Fprintf(osStdout, "start_cmd: %s\n", t.StartCmd)

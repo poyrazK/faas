@@ -20,11 +20,11 @@ import tarfile
 import time
 from dataclasses import dataclass
 from http.client import HTTPException
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import quote as url_quote
 
 from .api import Api, ApiError, to_sandbox_error
-from .errors import InvalidArgumentException, SandboxException, TimeoutException
+from .errors import InvalidArgumentException, NotFoundException, SandboxException, TimeoutException
 from .volume import control
 
 #: The most a template's copied files may add up to, before compression.
@@ -259,14 +259,79 @@ class Template:
         return self
 
     @staticmethod
-    def build(template: "Template", name: str, build_timeout: float = _BUILD_TIMEOUT_S, poll: float = _POLL_S, **opts: Any) -> Dict[str, Any]:
+    def build(
+        template: "Template",
+        name: str,
+        build_timeout: float = _BUILD_TIMEOUT_S,
+        poll: float = _POLL_S,
+        *,
+        tags: Union[str, Sequence[str], None] = None,
+        **opts: Any,
+    ) -> Dict[str, Any]:
         """Builds the template under a name of your own and waits for it.
+
+        A tag, in the name ("web:v2") or in tags, names this build: start it
+        with Sandbox.create("web:v2"). A build with tags alone leaves what
+        the plain name starts; one without starts from the plain name.
 
         Like every static method here, it takes the connection options
         (api_key, api_base, request_timeout, transport) and answers the API's
         JSON.
         """
-        return _publish(name, template, template.render(), build_timeout, poll, opts)
+        name, version = _split(name)
+        wanted = [*([version] if version else []), *([tags] if isinstance(tags, str) else tags or [])]
+        for tag in wanted:
+            _check_tag(tag)
+        info = _find(name, opts) if wanted else None
+        if info and info.get("ready") and DEFAULT_TAG not in [*wanted, *_tags(info)]:
+            # The plain name keeps what it starts while this build goes live.
+            _set_tag(name, DEFAULT_TAG, None, opts)
+        built = _publish(name, template, template.render(), build_timeout, poll, opts)
+        for tag in wanted:
+            _set_tag(name, tag, built["build"]["id"], opts)
+        if not wanted and DEFAULT_TAG in _tags(built):
+            _delete_tag(name, DEFAULT_TAG, opts)
+        elif not wanted:
+            return built
+        return _find(name, opts) or built
+
+    @staticmethod
+    def assign_tags(target_name: str, tags: Union[str, Sequence[str]], **opts: Any) -> Dict[str, Any]:
+        """Has tags name the build target_name does: "web:v2" a tag's,
+        "web:<build id>" any build's, "web" the one it starts now. Assign
+        "default" to choose what the plain name starts, such as to go back."""
+        name, version = _split(target_name)
+        wanted = [tags] if isinstance(tags, str) else builtins.list(tags)
+        for tag in wanted:
+            _check_tag(tag)
+        build_id: Optional[str] = version
+        if not _BUILD_ID.match(version or ""):
+            named = _tags(control(opts, f"template {name}", "GET", _path(name)))
+            if version and version != DEFAULT_TAG and version not in named:
+                raise NotFoundException(f"template {name} has no tag {version}")
+            build_id = named.get(version or DEFAULT_TAG)
+        for tag in wanted:
+            build_id = _set_tag(name, tag, build_id, opts)["build_id"]
+        return {"build_id": build_id, "tags": wanted}
+
+    @staticmethod
+    def remove_tags(name: str, tags: Union[str, Sequence[str]], **opts: Any) -> None:
+        """Removes tags; a build no tag names is kept while it is one of the
+        newest. A tag that is not there is left out."""
+        for tag in [tags] if isinstance(tags, str) else tags:
+            _check_tag(tag)
+            _delete_tag(name, tag, opts)
+
+    @staticmethod
+    def get_tags(name: str, **opts: Any) -> List[Dict[str, Any]]:
+        """The template's tags: {"tag", "build_id", "updated_at"} each."""
+        return builtins.list(control(opts, f"template {name}", "GET", _path(name)).get("tags") or [])
+
+    @staticmethod
+    def list_builds(name: str, **opts: Any) -> List[Dict[str, Any]]:
+        """Gregale only: the template's builds, newest first, with their tags
+        and whether sessions can still start from each (available)."""
+        return builtins.list(control(opts, f"template {name}", "GET", _path(name) + "/builds").get("items") or [])
 
     @staticmethod
     def list(**opts: Any) -> List[Dict[str, Any]]:
@@ -284,6 +349,42 @@ class Template:
             return False
         control(opts, f"template {name}", "DELETE", _path(name))
         return True
+
+
+#: The tag a plain name starts; without it that is the newest build.
+DEFAULT_TAG = "default"
+_TAG = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+_BUILD_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+
+
+def _split(ref: str) -> Tuple[str, str]:
+    name, _, version = ref.partition(":")
+    return name, version
+
+
+def _check_tag(tag: str) -> None:
+    if not _TAG.match(tag) or _BUILD_ID.match(tag.lower()):
+        raise InvalidArgumentException(f'"{tag}" is not a tag: use 1-128 letters, digits, dots, underscores and hyphens')
+
+
+def _tags(info: Dict[str, Any]) -> Dict[str, str]:
+    return {t["tag"]: t["build_id"] for t in info.get("tags") or []}
+
+
+def _tag_path(name: str, tag: str) -> str:
+    return f"{_path(name)}/tags/{url_quote(tag, safe='')}"
+
+
+def _set_tag(name: str, tag: str, build_id: Optional[str], opts: Dict[str, Any]) -> Dict[str, Any]:
+    return control(opts, f"template {name}:{tag}", "PUT", _tag_path(name, tag), {"build_id": build_id} if build_id else {})
+
+
+def _delete_tag(name: str, tag: str, opts: Dict[str, Any]) -> None:
+    try:
+        Api(**opts).control("DELETE", _tag_path(name, tag))
+    except ApiError as err:
+        if err.code != "sandbox_template_version_not_found":
+            raise to_sandbox_error(err, f"template {name}:{tag}") from err
 
 
 def _path(name: str) -> str:
