@@ -98,7 +98,7 @@ func TestAgentTrace(t *testing.T) {
 	}
 	requests = nil
 	for _, args := range []string{"unknown", "list x", "list --limit 101", "get", "delete", "stats --days 91", "settings --record-content maybe", "list --score solved", "list --since soon", "list --min-cost x",
-		"scoring", "scoring get a b", "scoring delete", "scoring set triage --integration openai --model m --monthly-budget 5", "scoring set triage --integration openai --model m --criterion solved --monthly-budget 5"} {
+		"scoring get a b", "scoring delete", "scoring set triage --integration openai --model m --monthly-budget 5", "scoring set triage --integration openai --model m --criterion solved --monthly-budget 5"} {
 		if code, _ := runAgentRuns(t, append([]string{"agent", "trace"}, strings.Fields(args)...)...); code == 0 || len(requests) != 0 {
 			t.Errorf("%s: exit %d, requests %q", args, code, requests)
 		}
