@@ -25504,12 +25504,13 @@ Deploy the agent afterwards.
 
 Use the agent in more places, hand chats over, save questions
 
-`gregale agent connect [--to <WHO>] [--from <ADDRESS>] [--path <DIR>] <slack|discord|mcp|handoff|questions>`
+`gregale agent connect [--to <WHO>] [--from <ADDRESS>] [--live] [--path <DIR>] <slack|discord|mcp|handoff|questions>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--to <WHO>` | handoff: an email address or a Slack channel (default: your account&#39;s address) |  |
 | `--from <ADDRESS>` | handoff: the sender, on a domain you verified for email |  |
+| `--live` | handoff: your team answers in the visitor&#39;s chat by replying in Slack |  |
 | `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
 
 Examples:
@@ -25520,6 +25521,7 @@ gregale agent connect discord --path ./support
 gregale agent connect mcp
 gregale agent connect handoff
 gregale agent connect handoff --to '#support'
+gregale agent connect handoff --to '#support' --live
 gregale agent connect questions
 ```
 
@@ -25530,6 +25532,8 @@ discord: answers /ask in a server. Asks for the Discord app&#39;s bot token with
 mcp: gives Claude, ChatGPT, Cursor and other AI apps what the agent knows. Sets &#34;mcp&#34; in agent.json and deploys the directory. Anyone with the address can read all of knowledge/ and call the tools marked public in tools.js. It never calls your model.
 
 handoff: when the agent cannot help or a visitor wants a person, it asks for their email address and, once they approve, sends the chat to --to. Without --to it goes to your account&#39;s own email address, which needs no domain. A Slack channel needs agent connect slack first. Email needs a plan with Gregale email.
+
+handoff --live: your team answers in the visitor&#39;s chat. Replies in the Slack thread appear in the chat and the agent stays quiet, until someone writes !agent in the thread or the visitor goes back to the assistant. A line that starts with // stays in Slack.
 
 questions: saves what visitors ask in the chat and the answers in a private bucket of the app, and adds a daily cron that deletes them before they are 30 days old. The chat tells visitors. gregale agent questions shows them. Needs a plan that binds buckets to apps.
 
