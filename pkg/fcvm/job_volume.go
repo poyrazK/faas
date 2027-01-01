@@ -136,29 +136,35 @@ func (m *Manager) acquireJobVolumes(ctx context.Context, req JobBootRequest) ([]
 	if err := m.checkJobVolumes(req); err != nil {
 		return nil, err
 	}
-	drives := make([]SandboxNamedVolumeDrive, 0, len(req.Volumes))
-	for _, v := range req.Volumes {
-		var path string
-		var err error
+	// The VM opens its copy alone, so the copy's base is read only until it
+	// is made.
+	baseReader := req.Instance + "-base"
+	defer m.volumeReads.Release(baseReader)
+	// Every version has its reader before the copy claims its disk, which may
+	// remove the ones without.
+	paths := make([]string, len(req.Volumes))
+	for i, v := range req.Volumes {
+		if v.VersionID == "" {
+			continue
+		}
 		reader := req.Instance
 		if v.Write {
-			// The VM opens the copy alone, so its base is read only for
-			// as long as the copy takes.
-			reader += "-base"
+			reader = baseReader
 		}
-		if v.VersionID != "" {
-			if path, err = m.volumeReads.Acquire(ctx, m.storage, req.AccountID, v.VolumeID, v.VersionID, reader); err != nil {
-				return nil, fmt.Errorf("fcvm: volume %s: %w", v.VolumeID, err)
-			}
+		var err error
+		if paths[i], err = m.volumeReads.Acquire(ctx, m.storage, req.AccountID, v.VolumeID, v.VersionID, reader); err != nil {
+			return nil, fmt.Errorf("fcvm: volume %s: %w", v.VolumeID, err)
 		}
+	}
+	drives := make([]SandboxNamedVolumeDrive, 0, len(req.Volumes))
+	for i, v := range req.Volumes {
 		if v.Write {
-			path, err = m.jobVolumes.place(ctx, m.storage, req, v, path)
-			m.volumeReads.Release(reader)
-			if err != nil {
+			var err error
+			if paths[i], err = m.jobVolumes.place(ctx, m.storage, req, v, paths[i]); err != nil {
 				return nil, fmt.Errorf("fcvm: volume %s: %w", v.VolumeID, err)
 			}
 		}
-		drives = append(drives, SandboxNamedVolumeDrive{Path: path, ReadOnly: !v.Write, MountPath: v.MountPath})
+		drives = append(drives, SandboxNamedVolumeDrive{Path: paths[i], ReadOnly: !v.Write, MountPath: v.MountPath})
 	}
 	return drives, validNamedVolumeDrives(drives)
 }

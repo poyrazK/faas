@@ -545,7 +545,14 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 			deferErr := e.deferFinancialJobClaim(ctx, runID, taskIndex, instanceID, nodeID, tok)
 			return JobWakeResult{}, errors.Join(reason, deferErr)
 		}
-		e.rollbackJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, jobBootRetryMax(err, volumes, effectiveJobRetryMax(job, run)), "job_vmm_cold_boot_failed", "job VM failed to boot before execution; verify the image artifact exists and is readable")
+		if len(volumes) > 0 && nodeVolumeDiskFull(err) {
+			deferErr := e.deferFullNodeJob(ctx, runID, taskIndex, instanceID, nodeID, tok)
+			if deferErr == nil {
+				return JobWakeResult{}, fmt.Errorf("%w: node %s: %w", errJobVolumesNotPlaced, nodeID, err)
+			}
+			e.log.Warn("sched: a job's full node costs it an attempt", "run", runID, "task", taskIndex, "err", deferErr)
+		}
+		e.rollbackJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, effectiveJobRetryMax(job, run), "job_vmm_cold_boot_failed", "job VM failed to boot before execution; verify the image artifact exists and is readable")
 		return JobWakeResult{}, fmt.Errorf("sched: WakeJob vmmd cold boot: %w", err)
 	}
 	if out.InstanceID != instanceID {
@@ -768,6 +775,7 @@ func (e *Engine) rollbackJobAdmissionAfter(ctx context.Context, bootRequested bo
 			e.log.Warn("sched: job boot cleanup still pending", "instance", instanceID, "err", err)
 			return // retain task, RAM and funding while a late boot may exist
 		}
+		e.abandonJobVolume(cleanupCtx, runID, ins.NodeID, instanceID)
 	}
 	if retryMax < 0 {
 		retryMax = 0
@@ -949,6 +957,7 @@ func (e *Engine) HandleJobExit(ctx context.Context, accountID, runID string, tas
 				nodeID = ins.NodeID
 			}
 			e.cleanupJobInstance(ctx, *task.InstanceID, nodeID, "late_job_exit")
+			e.abandonJobVolume(ctx, runID, nodeID, *task.InstanceID)
 		}
 		return nil
 	}
@@ -1052,6 +1061,9 @@ func (e *Engine) HandleJobExit(ctx context.Context, accountID, runID string, tas
 			// A boot failure, cancellation, or newer claim won while logs were
 			// captured. Never settle that newer attempt with this old receipt.
 			e.stopJobInstance(ctx, instanceID, computeNodeID, "stale_job_exit")
+			if writes {
+				e.dropJobVolume(ctx, computeNodeID, accountID, instanceID)
+			}
 			return nil
 		}
 		return fmt.Errorf("sched: HandleJobExit mark terminal: %w", err)
@@ -1290,9 +1302,11 @@ func (e *Engine) ReconcileCancelledJobRun(ctx context.Context, runID string) err
 			if stopErr != nil {
 				e.log.Warn("sched: graceful job cancellation failed; falling back to destroy", "instance", *task.InstanceID, "node", nodeID, "err", stopErr)
 				e.cleanupJobInstance(ctx, *task.InstanceID, nodeID, "job_cancelled")
+				e.abandonJobVolume(ctx, runID, nodeID, *task.InstanceID)
 				continue
 			}
 			e.settleJobInstance(ctx, *task.InstanceID, "job_cancelled")
+			e.abandonJobVolume(ctx, runID, nodeID, *task.InstanceID)
 			continue
 		}
 		e.settleJobInstance(ctx, *task.InstanceID, "job_cancelled")

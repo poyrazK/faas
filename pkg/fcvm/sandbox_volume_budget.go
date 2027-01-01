@@ -3,6 +3,7 @@ package fcvm
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -212,39 +213,37 @@ func (v *SandboxVolumes) roomFor(want map[string]int64, evict bool) error {
 		unwritten += grows
 	}
 	b.mu.Unlock()
-	reads, err := b.reads.usage(b.readsKept())
-	if err != nil {
-		return err
+	// readsMax is what the budget leaves the copies apps read, and short what
+	// the disk lacks: they make room for both.
+	readsMax, short := int64(math.MaxInt64), int64(0)
+	limit, held := b.limitBytes(), v.ClaimedBytes()
+	if limit > 0 && added > 0 {
+		readsMax = limit - held - added
 	}
-	// drop is what the read copies have to give up.
-	var drop int64
-	if limit, held := b.limitBytes(), v.ClaimedBytes(); limit > 0 && added > 0 {
-		if held+added+reads.kept > limit {
-			return fmt.Errorf("%w: %d bytes promised, %d of copies apps read, %d more asked for, budget %d", ErrSandboxVolumeDiskFull, held, reads.kept, added, limit)
-		}
-		drop = held + added + reads.total - limit
-	}
+	var free, floor int64
 	if b.floor != nil && unwritten > 0 {
-		if floor := b.floor(); floor > 0 {
-			free, err := b.free(v.Root)
-			if err != nil {
+		if floor = b.floor(); floor > 0 {
+			var err error
+			if free, err = b.free(v.Root); err != nil {
 				return fmt.Errorf("fcvm: free space for sandbox volumes: %w", err)
 			}
-			if free+reads.total-reads.kept-unwritten < floor {
-				return fmt.Errorf("%w: %d bytes free, %d may be written, floor %d", ErrSandboxVolumeDiskFull, free, unwritten, floor)
-			}
-			drop = max(drop, floor+unwritten-free)
+			short = floor + unwritten - free
 		}
 	}
-	if !evict || drop <= 0 {
-		return nil
+	reads, ok, err := b.reads.makeRoom(readsMax, short, b.readsKept(), evict)
+	switch {
+	case err != nil || ok:
+		return err
+	case reads.kept > readsMax:
+		return fmt.Errorf("%w: %d bytes promised, %d of copies apps read, %d more asked for, budget %d", ErrSandboxVolumeDiskFull, held, reads.kept, added, limit)
 	}
-	return b.reads.drop(drop)
+	return fmt.Errorf("%w: %d bytes free, %d may be written, floor %d", ErrSandboxVolumeDiskFull, free, unwritten, floor)
 }
 
 // readsKept is how much of the copies apps read no claim drops, so an app
 // that scaled to zero still wakes on a busy node. The largest session always
-// fits beside it.
+// fits beside it. Copies go whole, so the last one removed may take the rest
+// below it.
 func (b *volumeBudget) readsKept() int64 {
 	kept := int64(api.VolumeReadCacheKeptGB) << 30
 	if limit := b.limitBytes(); limit > 0 {

@@ -2772,9 +2772,15 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(503, api.CodeCapacity,
 			"Node disk low", "this node's sandbox disk is below its free-space floor (sandbox_node_min_free_disk_gb)")
 	}
-	if errors.Is(err, fcvm.ErrSandboxVolumeDiskFull) || errors.Is(err, fcvm.ErrVolumeReadCacheFull) {
+	if errors.Is(err, fcvm.ErrSandboxVolumeDiskFull) {
 		return api.NewProblem(503, api.CodeCapacity,
-			"Node volume disk full", "this node has no disk left for the volumes (sandbox_volume_node_budget_gb)")
+			api.NodeVolumeDiskFullTitle, "this node has no disk left for the volumes (sandbox_volume_node_budget_gb)")
+	}
+	if errors.Is(err, fcvm.ErrVolumeReadCacheFull) {
+		// Not CodeCapacity: schedd parks an idle app for that, which frees
+		// memory and no volume disk.
+		return api.NewProblem(503, api.CodeInternal,
+			api.NodeVolumeDiskFullTitle, "this node has no disk left for the volumes (sandbox_volume_node_budget_gb)")
 	}
 	if errors.Is(err, fcvm.ErrInstanceBusy) {
 		return api.NewProblem(409, api.CodeInstanceBusy,

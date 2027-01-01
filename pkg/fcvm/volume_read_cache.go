@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -375,37 +376,47 @@ func evictCopies(idle []volumeCopy, excess int64) error {
 type volumeReadUsage struct{ total, kept int64 }
 
 func (c *VolumeReadCache) usage(keep int64) (volumeReadUsage, error) {
+	u, _, err := c.makeRoom(math.MaxInt64, 0, keep, false)
+	return u, err
+}
+
+// makeRoom reports whether the cache can go down to most bytes and give up
+// short bytes of disk without going below what it keeps, and with evict does
+// so. No copy gets a reader in between.
+func (c *VolumeReadCache) makeRoom(most, short, keep int64, evict bool) (u volumeReadUsage, ok bool, err error) {
 	if c == nil {
-		return volumeReadUsage{}, nil
+		return u, most >= 0 && short <= 0, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	copies, err := c.copies()
 	if err != nil {
-		return volumeReadUsage{}, err
+		return u, false, err
 	}
 	idle, used := c.split(copies)
-	u := volumeReadUsage{total: used}
+	u.total = used
 	for _, f := range idle {
 		u.total += f.bytes
 	}
 	u.kept = max(used, min(u.total, keep))
-	return u, nil
-}
-
-// drop deletes the least recently used idle copies until bytes are gone.
-func (c *VolumeReadCache) drop(bytes int64) error {
-	if c == nil {
-		return nil
+	excess := max(u.total-most, short)
+	if excess > u.total-u.kept && excess > 0 {
+		return u, false, nil
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	copies, err := c.copies()
-	if err != nil {
-		return err
+	if !evict || excess <= 0 {
+		return u, true, nil
 	}
-	idle, _ := c.split(copies)
-	return evictCopies(idle, bytes)
+	// First the ones whose removal leaves what is kept whole.
+	var first, last []volumeCopy
+	left := u.total
+	for _, f := range idle {
+		if left-f.bytes >= u.kept {
+			first, left = append(first, f), left-f.bytes
+		} else {
+			last = append(last, f)
+		}
+	}
+	return u, true, evictCopies(append(first, last...), excess)
 }
 
 // pending is what the running downloads may still write.

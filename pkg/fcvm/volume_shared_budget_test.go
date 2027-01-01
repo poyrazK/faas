@@ -202,3 +202,41 @@ func TestJobCopiesTakeVolumeBudget(t *testing.T) {
 		t.Fatalf("a dropped copy keeps %d bytes", got)
 	}
 }
+
+// Copies go whole. One whose removal leaves apps their share goes before an
+// older one whose removal does not.
+func TestRoomComesFirstFromCopiesPastTheShare(t *testing.T) {
+	d := newSharedDisk(t, 80)
+	older, old, small := d.copyOf("v1", 10), d.copyOf("v2", 10), d.copyOf("v3", 5)
+	mustClaim(t, d.sandbox, claimOf("a", 60))
+	if !fileThere(older) || !fileThere(old) || fileThere(small) {
+		t.Fatal("apps lost more than they had to")
+	}
+}
+
+// A job's claim never removes the versions the same job is about to read.
+func TestAJobsCopyLeavesTheVersionsItReads(t *testing.T) {
+	d := newSharedDisk(t, 80)
+	mustClaim(t, d.sandbox, claimOf("a", 40))
+	m := (&Manager{}).WithVolumeReads(d.reads).WithJobVolumes(d.jobs)
+	req := JobBootRequest{Instance: uuid.NewString(), AccountID: backupAccount,
+		Volumes: []JobVolume{{VolumeID: uuid.NewString(), MountPath: "/out", Write: true, SizeGB: 10}}}
+	var paths []string
+	for range 3 {
+		version := uuid.NewString()
+		paths = append(paths, d.copyOf(version, 10))
+		req.Volumes = append(req.Volumes, JobVolume{VolumeID: uuid.NewString(), VersionID: version, MountPath: "/in" + version})
+	}
+	unused := d.copyOf("unused", 10)
+	if _, err := m.acquireJobVolumes(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if !fileThere(path) {
+			t.Fatal("the job's claim removed a version it reads")
+		}
+	}
+	if fileThere(unused) {
+		t.Fatal("nothing made room")
+	}
+}

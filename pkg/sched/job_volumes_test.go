@@ -145,9 +145,8 @@ func TestWakeJobAttachesItsVolumes(t *testing.T) {
 	if len(f.prepared) != 2 || f.prepared[1].VersionID != "newest" {
 		t.Fatalf("prepared %+v", f.prepared)
 	}
-	// The node has room for the written copy and the base it is made from.
-	if f.roomGB != 16 {
-		t.Fatalf("asked for %d GB, want 16", f.roomGB)
+	if f.roomGB != 8 {
+		t.Fatalf("asked for %d GB of room, want the written copy's 8", f.roomGB)
 	}
 }
 
@@ -195,34 +194,61 @@ func TestJobWaitsForItsVolumes(t *testing.T) {
 	}
 }
 
-// A node that filled up after it was asked is no failure of the job, which is
-// tried again even without retries of its own.
-func TestJobIsTriedAgainWhenItsNodeFilledUp(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		bootErr error
-		status  string
-	}{
-		{"node full", api.NewProblem(503, api.CodeCapacity, "Node volume disk full", "full"), "queued"},
-		{"boot failed", errors.New("no kernel"), "failed"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			store := state.NewMemStore()
-			acct, job, _ := sched.SeedJobRun(t, store, json.RawMessage(`{}`), json.RawMessage(`{}`))
-			zero := 0
-			run, _, err := store.JobRunCreate(t.Context(), job.ID, acct.ID, "manual", nil, &zero, nil, nil, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f := &jobVolumesFake{FakeVMM: &sched.FakeVMM{}, vols: jobReadsAndWrites, bootErr: tc.bootErr}
-			if _, err := jobVolumesEngine(t, store, f).WakeJob(t.Context(), acct.ID, run.ID, 0); err == nil {
-				t.Fatal("the refused boot succeeded")
-			}
-			task, err := store.JobTaskGet(t.Context(), run.ID, 0)
-			if err != nil || task.Status != tc.status {
-				t.Fatalf("task %+v, %v; want %s", task, err, tc.status)
-			}
-		})
+// A node that filled up after it was asked is no failure of the job: the task
+// waits with all its tries, and does not go straight back to that node.
+func TestJobOfAFullNodeKeepsItsTries(t *testing.T) {
+	store := state.NewMemStore()
+	acct, job, _ := sched.SeedJobRun(t, store, json.RawMessage(`{}`), json.RawMessage(`{}`))
+	zero := 0
+	run, _, err := store.JobRunCreate(t.Context(), job.ID, acct.ID, "manual", nil, &zero, nil, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &jobVolumesFake{FakeVMM: &sched.FakeVMM{}, vols: jobReadsAndWrites,
+		bootErr: api.NewProblem(503, api.CodeCapacity, api.NodeVolumeDiskFullTitle, "full")}
+	e := jobVolumesEngine(t, store, f)
+	before, err := store.JobTaskGet(t.Context(), run.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.WakeJob(t.Context(), acct.ID, run.ID, 0); !errors.Is(err, sched.ErrJobVolumesNotPlaced) {
+		t.Fatalf("a full node: %v", err)
+	}
+	task, err := store.JobTaskGet(t.Context(), run.ID, 0)
+	if err != nil || task.Status != "queued" || task.InstanceID != nil || task.Attempt != before.Attempt ||
+		task.NextAttemptAt == nil || !task.NextAttemptAt.After(time.Now()) {
+		t.Fatalf("task %+v, %v; want it queued at attempt %d", task, err, before.Attempt)
+	}
+
+	// The only node is left out once, then tried again.
+	f.bootErr = nil
+	for i, want := range []error{sched.ErrJobVolumesNotPlaced, nil} {
+		if err := store.JobTaskRequeue(t.Context(), run.ID, 0, time.Now().Add(-time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.WakeJob(t.Context(), acct.ID, run.ID, 0); !errors.Is(err, want) {
+			t.Fatalf("try %d: %v, want %v", i, err, want)
+		}
+	}
+}
+
+// Nobody publishes what a cancelled attempt wrote, so its disk is freed.
+func TestCancelledJobDropsItsVolumeCopy(t *testing.T) {
+	store := state.NewMemStore()
+	acct, _, run := sched.SeedJobRun(t, store, json.RawMessage(`{}`), json.RawMessage(`{}`))
+	f := &jobVolumesFake{FakeVMM: &sched.FakeVMM{}, vols: jobReadsAndWrites}
+	e := jobVolumesEngine(t, store, f)
+	if _, err := e.WakeJob(t.Context(), acct.ID, run.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.JobTaskCancel(t.Context(), run.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ReconcileCancelledJobRun(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(f.seen(), "drop") {
+		t.Fatalf("the copy stays: %v", f.seen())
 	}
 }
 

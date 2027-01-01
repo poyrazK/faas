@@ -49,7 +49,8 @@ a node:
   read copies below that, so an app that scaled to zero still wakes on a busy
   node. The share is taken only by copies that exist, so a node whose apps read
   no volume loses nothing. It shrinks where the largest session (60 GB) would
-  not fit beside it.
+  not fit beside it. Copies go whole, so the last one removed may take the rest
+  a little below the share.
 - A new read copy takes what claims leave, and removes only other read copies.
   Idle copies of sandbox volumes, which need their backup checked first, go
   within a minute (`ReclaimIdle`).
@@ -62,10 +63,21 @@ budget. 40 GB is the most one app attaches: four full 10 GB volumes.
 ### 4. A full node is passed over
 
 Before a task that writes takes an instance, schedd asks the node for room for
-the copy and its base (`SandboxVolumeRoom`, as for a session). A full node is
-passed over, and with no node the task stays queued. A node that fills up
-between the question and the boot refuses it for capacity, and the task is
-tried again even if its job has no retries.
+the copy (`SandboxVolumeRoom`, as for a session). A full node is passed over,
+and with no node the task stays queued. A node that fills up between the
+question and the boot refuses it. The task then goes back to the queue with all
+its tries, and its next try leaves that node out.
+
+An app's wake that finds no room goes to another node (failover reason
+`volume_disk`). Two things that follow other refusals do not follow this one:
+
+- It does not count against the node's wake breaker. The node still boots every
+  app that reads no volume.
+- It does not park another customer's idle app, which would free memory and no
+  volume disk.
+
+schedd drops the copy of an attempt that was cancelled, reaped or lost as soon
+as its VM stops, so its disk does not wait for vmmd's two-hour sweep.
 
 ## Consequences
 
