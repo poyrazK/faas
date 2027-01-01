@@ -4,14 +4,17 @@
 // Set up by `gregale agent connect handoff`, which stores:
 //   AGENT_HANDOFF_TO     a Slack channel, or an email address
 //   AGENT_HANDOFF_FROM   the sender, for email
+//   AGENT_HANDOFF_LIVE   "on" when your team answers in the chat (team.js)
 import { pieces } from "./slack.js";
 import { deliver } from "./http.js";
 import { limits } from "./limits.js";
+import { Handover } from "./loop.js";
+import { teamNote } from "./team.js";
 
 const maxChatChars = 20_000;
 
 // handoffTool returns the tool, or null when nobody is set to receive a chat.
-export function handoffTool({ to, from, botToken, emailURL, identityURL } = {}, { name, fetch = globalThis.fetch, log = console, now = Date.now }) {
+export function handoffTool({ to, from, live, botToken, emailURL, identityURL } = {}, { name, fetch = globalThis.fetch, log = console, now = Date.now }) {
   if (!to) return null;
   const byEmail = to.includes("@");
   if (byEmail ? !(from && emailURL && identityURL) : !botToken) {
@@ -19,21 +22,26 @@ export function handoffTool({ to, from, botToken, emailURL, identityURL } = {}, 
     return null;
   }
   const send = byEmail ? mail : slack;
+  const joins = live && !byEmail; // the team answers in the chat itself
   let hour = { since: 0, count: 0, visitors: new Map() };
 
   return {
     name: "contact_team",
     title: "Send this chat to our team?",
-    description: "Send this chat to the people behind this website, who answer by email. Use it when the visitor asks for a person, or when you cannot help and they want to be contacted. " +
-      "Ask for their email address first; never guess it. The visitor confirms before anything is sent.",
-    input_schema: { type: "object", additionalProperties: false, required: ["email", "summary"], properties: {
+    description: joins
+      ? "Bring a person from the team behind this website into this chat. Use it when the visitor asks for a person, or when you cannot help and they want one. " +
+        "Ask once for an email address, in case they leave before the team answers; never guess it, and go on without one if they do not want to give it. The visitor confirms before anything is sent."
+      : "Send this chat to the people behind this website, who answer by email. Use it when the visitor asks for a person, or when you cannot help and they want to be contacted. " +
+        "Ask for their email address first; never guess it. The visitor confirms before anything is sent.",
+    input_schema: { type: "object", additionalProperties: false, required: joins ? ["summary"] : ["email", "summary"], properties: {
       email: { type: "string", description: "The address the visitor gave in this chat" },
       summary: { type: "string", description: "What they need, in one or two sentences" },
     } },
     approve: true,
     run: async ({ email, summary }, { user, visitor, key, conversation }) => {
       // One plain address: it goes into a mail header.
-      if (typeof email !== "string" || email.length > 254 || !/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(email)) throw new Error("That is not an email address. Ask the visitor again.");
+      if (joins && !email) email = "";
+      else if (typeof email !== "string" || email.length > 254 || !/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(email)) throw new Error("That is not an email address. Ask the visitor again.");
       if (typeof summary !== "string" || !summary.trim()) throw new Error("Say what the visitor needs.");
       if (now() - hour.since >= 3_600_000) hour = { since: now(), count: 0, visitors: new Map() };
       const { visitors } = hour;
@@ -43,9 +51,10 @@ export function handoffTool({ to, from, botToken, emailURL, identityURL } = {}, 
       const counted = hour;
       counted.count++;
       visitors.set(visitor, mine + 1);
-      const about = [`Reply to: ${email}`, ...(user ? [`Signed in as: ${[user.name, user.id].filter(Boolean).join(", ")}`] : []), "", summary.trim().slice(0, 2_000)].join("\n");
+      const about = [email ? `Reply to: ${email}` : "They gave no email address.", ...(user ? [`Signed in as: ${[user.name, user.id].filter(Boolean).join(", ")}`] : []), "", summary.trim().slice(0, 2_000)].join("\n");
+      let team;
       try {
-        await send({ about, email, key, chat: transcript(conversation, name) });
+        team = await send({ about, email, key, chat: transcript(conversation, name) });
       } catch (err) {
         // It reached nobody, so it does not count.
         counted.count--;
@@ -53,6 +62,7 @@ export function handoffTool({ to, from, botToken, emailURL, identityURL } = {}, 
         log.error("a chat was not handed over:", err?.message ?? err);
         throw new Error("It could not be sent. Tell the visitor so, and how else to reach the team if you know.");
       }
+      if (joins) return new Handover("Sent. The team has the chat now and answers in it. Tell the visitor that someone will write here soon, in one short sentence. You do not answer again until the team gives the chat back.", team);
       return `Sent. The team will answer at ${email}.`;
     },
   };
@@ -65,15 +75,17 @@ export function handoffTool({ to, from, botToken, emailURL, identityURL } = {}, 
       });
       const out = await res.json().catch(() => ({ error: `status ${res.status}` }));
       if (!out.ok) throw new Error(`Slack: ${out.error}`);
-      return out.ts;
+      return out;
     };
     const [first, ...more] = pieces(`Someone in the chat of ${name} needs a person.\n${about}`);
-    const thread = await post(first);
+    const opened = await post(first);
     try {
-      for (const part of [...more, ...pieces(chat)]) await post(part, thread);
+      for (const part of [...more, ...pieces(chat), ...(joins ? [teamNote] : [])]) await post(part, opened.ts);
     } catch (err) {
       log.error("the team got the request without the whole chat:", err?.message ?? err);
     }
+    // Someone may have answered while the chat was still being posted.
+    return { channel: opened.channel ?? to, thread: opened.ts, seen: opened.ts, bot: opened.message?.user };
   }
 
   async function mail({ about, email, key, chat }) {

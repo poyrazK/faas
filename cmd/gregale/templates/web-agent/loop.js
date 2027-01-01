@@ -11,6 +11,14 @@ export class TurnError extends Error {
   }
 }
 
+// Handover is what the tool returns when the team takes the chat over: text
+// for the model, and where the team is.
+export class Handover {
+  constructor(text, team) {
+    Object.assign(this, { text, team });
+  }
+}
+
 // runTurn works on one visitor message. turn holds its progress:
 //   messages  everything sent to the model so far
 //   reply     the text written so far
@@ -72,6 +80,7 @@ export async function runTool(tools, use, context, log) {
     const tool = tools.find((t) => t.name === use.name);
     if (!tool) throw new Error(`unknown tool ${use.name}`);
     const out = await tool.run(use.input, context);
+    if (out instanceof Handover) return { ...result, content: out.text, team: out.team };
     return { ...result, content: typeof out === "string" ? out : JSON.stringify(out ?? null) };
   } catch (err) {
     log.error("tool failed:", use.name, err?.message ?? err);

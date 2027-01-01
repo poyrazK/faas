@@ -5,6 +5,7 @@
 //   GET  /healthz     health check; never calls the model
 //   POST /slack/events, /discord/interactions, /mcp
 //                     the agent in other places (slack.js, discord.js, mcp.js)
+//   POST /v1/team    a chat your team has taken over (team.js)
 //   POST /v1/work     what the app sends to itself for them (work.js)
 //   POST /v1/tests    Gregale starts a run of your test questions (tests.js)
 //   POST /v1/cleanup  the daily cron that deletes old questions (questions.js)
@@ -24,6 +25,7 @@ import { cleanupPath, createQuestions } from "./questions.js";
 import { createSlack } from "./slack.js";
 import { newConversation, openPending, openState, sealPending, sealState, userID, visitorID } from "./state.js";
 import { createAsk, testsPath } from "./tests.js";
+import { createTeam, teamPath } from "./team.js";
 import { readUser, UserTokenError } from "./user.js";
 import { createWork, workPath } from "./work.js";
 
@@ -54,11 +56,12 @@ export function frameAncestors(origins) {
   return ["'self'", "http://localhost:*", ...origins].join(" ");
 }
 
-export function createApp({ client, secret, userSecret, config, system, tools: ownTools, pageOrigins = [], docs = [], slack, discord, handoff, tests, questions: storage, gateway = false, limiter = new VisitorLimiter(), log = console, fetch = globalThis.fetch }) {
+export function createApp({ client, secret, userSecret, config, system, tools: ownTools, pageOrigins = [], docs = [], services = 0, slack, discord, handoff, tests, questions: storage, gateway = false, limiter = new VisitorLimiter(), log = console, fetch = globalThis.fetch }) {
   if (typeof secret !== "string" || secret.length < 32) throw new Error("AGENT_SECRET must have at least 32 characters");
   if (userSecret && userSecret.length < 32) throw new Error("AGENT_USER_SECRET must have at least 32 characters");
   const questions = createQuestions(storage, { fetch, log });
   // A tool of yours replaces one of ours with the same name, on the page too.
+  const team = createTeam({ live: handoff?.live, botToken: slack?.botToken, secret }, { fetch, log });
   const toTeam = handoffTool({ ...handoff, botToken: slack?.botToken }, { name: config.name ?? "Assistant", fetch, log });
   const tools = [...ownTools, ...[questions.tool, toTeam].filter((tool) => tool && !ownTools.some(({ name }) => name === tool.name))];
   const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; " +
@@ -67,36 +70,50 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
   // The button has the agent's color unless the page's script tag names one.
   const button = { ...assets["/agent.js"], body: String(assets["/agent.js"].body).replace("#1f6feb", config.color || "#1f6feb") };
 
-  // open checks one request to /v1/chat. It returns the conversation, who is
-  // asking and what to work on, or answers with the problem and returns null.
-  async function open(req, res) {
-    const refuse = (...answer) => (problem(res, ...answer), null);
+  // enter checks what every request of a chat needs. It returns the
+  // conversation and who is asking, or refuses and returns null.
+  async function enter(req, refuse) {
     // A JSON body makes a browser ask permission first, which this app never
     // gives, so a page on another site cannot post here.
     if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return refuse(415, "json_required", "Send a JSON body.");
-    const body = parseJSON(await readBody(req));
-    const step = body?.results != null;
-    const message = typeof body?.message === "string" ? body.message.trim() : "";
-    if (!message && !step) return refuse(400, "message_required", "Write a message first.");
+    const body = parseJSON(await readBody(req)) ?? {};
+    const message = typeof body.message === "string" ? body.message.trim() : "";
     if (message.length > limits.messageChars) return refuse(400, "message_too_long", `Please keep messages under ${limits.messageChars} characters.`);
     let user = null;
-    let pageTools;
     try {
       if (body.user_token != null) user = readUser(userSecret, body.user_token);
-      pageTools = readPageTools(body.tools, ownTools);
     } catch (err) {
-      if (err instanceof PageToolError) return refuse(400, "invalid_tools", err.message);
       if (!(err instanceof UserTokenError)) throw err;
       log.error("sign-in refused:", err.message);
       return refuse(401, "sign_in_expired", "Your sign-in has expired. Please reload the page.");
     }
     const who = user ? userID(secret, user.id) : visitorID(secret, clientAddress(req));
     const state = body.state == null ? newConversation() : openState(secret, body.state);
-    if (!state || (step && !state.pending)) return refuse(409, "conversation_expired", "This conversation has expired. Please start a new one.");
+    if (!state) return refuse(409, "conversation_expired", "This conversation has expired. Please start a new one.");
     // Someone who signs in keeps their chat. After that it is theirs alone:
     // the next person at the same browser must not continue it.
     if (state.user && state.user !== (user && who)) return refuse(409, "user_changed", "You are signed in differently now. Please start a new chat.");
     if (user) state.user = who;
+    return { body, message, state, user, who };
+  }
+
+  // open checks one request to /v1/chat and returns what to work on too.
+  async function open(req, res) {
+    const refuse = (...answer) => (problem(res, ...answer), null);
+    const found = await enter(req, refuse);
+    if (!found) return null;
+    const { body, message, state, user, who } = found;
+    const step = body.results != null;
+    if (!message && !step) return refuse(400, "message_required", "Write a message first.");
+    if (step && !state.pending) return refuse(409, "conversation_expired", "This conversation has expired. Please start a new one.");
+    if (state.team && !step) return refuse(409, "with_team", "Our team has this chat now.");
+    let pageTools;
+    try {
+      pageTools = readPageTools(body.tools, ownTools);
+    } catch (err) {
+      if (err instanceof PageToolError) return refuse(400, "invalid_tools", err.message);
+      throw err;
+    }
     const pending = state.pending ? openPending(secret, state.id, state.pending) : null;
     delete state.pending;
     if (!step) {
@@ -150,7 +167,8 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
         turn = await carryOn(turn, sent, { secret, tools: offered, user, visitor: who, conversation, log });
         // The model may fail now, but what was done stays known.
         const { messages, reply, calls } = turn;
-        send("state", { state: hold({ messages, reply, calls, results: [], waiting: [] }) });
+        if (turn.team) team.join(state, turn.team);
+        send("state", { state: hold({ messages, reply, calls, results: [], waiting: [] }), team: Boolean(state.team) });
       }
       const { reply, paused } = await runTurn({
         client, model: config.model, system: prompt, tools: offered, pageTools: turn.pageTools, turn, user, conversation, signal: abort.signal, log,
@@ -167,7 +185,7 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
         return;
       }
       const messages = [...state.messages, { role: "user", content: turn.message }, { role: "assistant", content: reply }];
-      send("done", { state: sealState(secret, { ...state, at: Date.now(), turns: state.turns + 1, messages }) });
+      send("done", { state: sealState(secret, { ...state, at: Date.now(), turns: state.turns + 1, messages }), team: Boolean(state.team) });
       await questions.save({ state, turn, reply, user });
     } catch (err) {
       if (!abort.signal.aborted) send("error", visitorError(err, log));
@@ -179,10 +197,34 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
     }
   }
 
+  // withTeam serves a chat that a person from your team has taken over.
+  async function withTeam(req, res) {
+    const refuse = (...answer) => (problem(res, ...answer), null);
+    const found = await enter(req, refuse);
+    if (!found) return;
+    const { body, message, state, who } = found;
+    if (!state.team || !team.on) return refuse(409, "no_team", "Our team is not in this chat.");
+    const leave = limiter.enter(who, !message);
+    if (!leave) return refuse(429, "too_many_messages", "You're sending messages too quickly. Please wait a minute.");
+    try {
+      // The assistant's last answer may have broken off after the handover.
+      const pending = state.pending && openPending(secret, state.id, state.pending);
+      delete state.pending;
+      if (pending) await abandon(secret, state, pending);
+      const news = await team.visit(state, { text: message, leave: body.leave === true });
+      json(res, 200, { ...news, state: sealState(secret, { ...state, at: Date.now() }) });
+    } catch (err) {
+      log.error("the team did not get a message:", err?.message ?? err);
+      refuse(502, "not_sent", "That did not reach our team. Please try again.");
+    } finally {
+      leave();
+    }
+  }
+
   const asker = { client, config, system, tools: ownTools, gateway, limiter, log };
 
   // Paths with a POST of their own. serve reads the body and answers.
-  const routes = { "/v1/chat": chat, [cleanupPath]: questions.cleanup, ...otherPlaces() };
+  const routes = { "/v1/chat": chat, [teamPath]: withTeam, [cleanupPath]: questions.cleanup, ...otherPlaces() };
 
   function otherPlaces() {
     const answer = createAnswer(asker);
@@ -210,7 +252,7 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
     }
     if (req.method !== "GET" && req.method !== "HEAD") return problem(res, 404, "not_found", "Not found.");
     if (path === "/healthz") return json(res, 200, { ok: true });
-    if (path === "/config.json") return json(res, 200, { name: config.name, greeting: config.greeting, color: config.color, notice: questions.notice, handoff: Boolean(toTeam), links: [...(config.allowed_origins ?? []), ...pageOrigins] });
+    if (path === "/config.json") return json(res, 200, { name: config.name, greeting: config.greeting, color: config.color, notice: questions.notice, handoff: Boolean(toTeam), live: team.on && Boolean(toTeam), services, links: [...(config.allowed_origins ?? []), ...pageOrigins] });
     const asset = path === "/agent.js" ? button : assets[path];
     if (!asset) return problem(res, 404, "not_found", "Not found.");
     res.writeHead(200, { "content-type": asset.type, "cache-control": path === "/" ? "no-cache" : "public, max-age=300", "content-security-policy": csp,

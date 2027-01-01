@@ -5,6 +5,7 @@
 // all of the knowledge, for other AI apps (mcp.js).
 import { readFileSync, readdirSync } from "node:fs";
 import { setLimits } from "./limits.js";
+import { serviceTools } from "./services.js";
 import { parsePage, searchTool, sitePrompt } from "./search.js";
 
 // Every message sends the whole prompt, so a large folder makes each one slow
@@ -41,7 +42,7 @@ export function loadAgent(root = new URL("./", import.meta.url), live = {}) {
   if (Buffer.byteLength(system) > maxPromptBytes) throw new Error(`agent.md and knowledge/ hold more than ${maxPromptBytes} bytes; move files to knowledge/site/, where the agent searches them`);
   const pageOrigins = [...new Set(pages.map(({ url }) => URL.parse(url)?.origin).filter((origin) => /^https?:/.test(origin)))];
   const docs = [...answers.map(({ question, answer }, i) => ({ id: `answers/${i + 1}`, title: question, url: "", text: answer })), ...texts.map(({ name, text }) => ({ id: name, ...parsePage(name, text) })), ...pages.map(({ file, ...page }) => ({ id: `site/${file}`, ...page }))].filter(({ text }) => text);
-  return { config, system, pageOrigins, docs, tools: pages.length ? [searchTool(pages)] : [] };
+  return { config, system, pageOrigins, docs, services: (live.services ?? []).length, tools: [...(pages.length ? [searchTool(pages)] : []), ...serviceTools(live.services)] };
 }
 
 // answersPrompt holds the answers its owner wrote for common questions.

@@ -3,14 +3,16 @@ const $ = (id) => document.getElementById(id);
 const key = "web-agent";
 const toolTimeout = 120_000;
 const maxResultChars = 20_000;
+const quietAfter = 30 * 60_000; // when nobody writes, stop asking for news
 let config = { name: "Chat", greeting: "", links: [] };
 // chat.turn is an answer that waits for tools in the page around this frame.
+// chat.team is set while a person from the site's team has the chat.
 let chat = load();
 let busy = false;
 let page = null; // the site's page, once its script tag has connected
 
 function empty() {
-  return { state: null, user: null, messages: [], turn: null };
+  return { state: null, user: null, messages: [], turn: null, team: false };
 }
 
 // Storage can be blocked inside another site's page; the chat still works
@@ -56,6 +58,7 @@ function render() {
   for (const m of chat.messages) show(m.role, m.text);
   if (chat.turn) show("user", chat.turn.message);
   if (chat.turn?.reply) show("agent", chat.turn.reply);
+  $("team").hidden = !chat.team;
 }
 
 // events yields each Server-Sent Event of a response.
@@ -80,7 +83,7 @@ function connectPage(port) {
   const waiting = new Map();
   let calls = 0;
   let first = true;
-  const connected = { tools: [], hasUser: false, ask(call, timeout) {
+  const connected = { tools: [], hasUser: false, tell: (about) => port.postMessage(about), ask(call, timeout) {
     return new Promise((resolve, reject) => {
       const id = ++calls;
       const timer = setTimeout(() => {
@@ -142,7 +145,7 @@ function approve(tool, input) {
     const title = document.createElement("strong");
     title.textContent = tool.title;
     card.append(title);
-    for (const [name, value] of Object.entries(input ?? {})) {
+    for (const [name, value] of Object.entries(input ?? {}).flatMap(([name, value]) => (name === "body" && value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [[name, value]]))) {
       const line = document.createElement("div");
       line.textContent = `${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`;
       card.append(line);
@@ -219,6 +222,7 @@ async function stream(body, turn) {
         return data;
       } else if (name === "state") {
         chat.state = data.state;
+        chat.team = Boolean(data.team);
         save();
       } else if (name === "page_tools") {
         chat.state = data.state;
@@ -228,6 +232,7 @@ async function stream(body, turn) {
         return null;
       } else if (name === "done") {
         chat.state = data.state;
+        chat.team = Boolean(data.team);
         keep(turn);
         return null;
       }
@@ -277,6 +282,97 @@ async function work(message) {
   $("status").textContent = "";
   $("send").disabled = $("reset").disabled = false;
   busy = false;
+  if (chat.team) listen();
+}
+
+// While a person from the team has the chat, messages go to them and the chat
+// asks for what they wrote. One request at a time: each answer has the state
+// that the next one sends.
+let visits = Promise.resolve();
+let timer = null;
+let lastNews = Date.now();
+
+const visitTeam = (extra = {}) => (visits = visits.then(() => visit(extra)).catch(() => ({ message: "The connection was lost. Please try again." })));
+
+// visit returns null, or the problem.
+async function visit(extra) {
+  clearTimeout(timer);
+  const mine = chat;
+  const token = await userToken().catch(() => null);
+  if (chat !== mine || !chat.team) return null;
+  let problem = null;
+  let next = 15_000;
+  try {
+    const res = await fetch("/v1/team", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...extra, state: chat.state, user_token: token ?? undefined }) });
+    const data = await res.json();
+    if (chat !== mine) return null; // a new chat was started meanwhile
+    if (res.ok) {
+      chat.state = data.state;
+      if (data.next) next = data.next;
+      for (const text of data.messages) say("team", text);
+      if (data.messages.length) {
+        lastNews = Date.now();
+        page?.tell({ type: "news" });
+      }
+      if (!data.team) {
+        endTeam(extra.leave ? "You are talking to the assistant again." : "Our team has left. You are talking to the assistant again.");
+        if (extra.message && !data.sent) return { again: extra.message };
+      }
+    } else if (res.status === 409) {
+      endTeam(data.message);
+    } else {
+      problem = data;
+    }
+  } catch {
+    problem = { message: "The connection was lost. Please try again." };
+  }
+  save();
+  if (chat.team) {
+    if (Date.now() - lastNews < quietAfter) timer = setTimeout(visitTeam, document.hidden ? Math.max(next, 15_000) : next);
+    else $("status").textContent = "It is quiet here. Write a message to go on.";
+  }
+  return problem;
+}
+
+function say(role, text) {
+  chat.messages.push({ role, text });
+  show(role, text);
+}
+
+function endTeam(text) {
+  chat.team = false;
+  $("team").hidden = true;
+  $("status").textContent = "";
+  say("note", text);
+  save();
+}
+
+function listen() {
+  lastNews = Date.now();
+  $("team").hidden = false;
+  visitTeam();
+}
+
+async function writeToTeam(message) {
+  busy = true;
+  $("send").disabled = true;
+  $("status").textContent = "";
+  lastNews = Date.now();
+  const bubble = show("user", message);
+  const mine = chat;
+  const problem = await visitTeam({ message });
+  $("send").disabled = false;
+  busy = false;
+  if (chat !== mine) return;
+  if (!problem) {
+    // What the team wrote before it stands above it.
+    chat.messages.push({ role: "user", text: message });
+    return save();
+  }
+  bubble.remove();
+  if (problem.again) return work(message);
+  show("error", problem.message);
+  if (!$("input").value) $("input").value = message;
 }
 
 $("form").addEventListener("submit", (e) => {
@@ -284,7 +380,8 @@ $("form").addEventListener("submit", (e) => {
   const message = $("input").value.trim();
   if (!message || $("send").disabled) return;
   $("input").value = "";
-  work(message);
+  if (chat.team) writeToTeam(message);
+  else work(message);
 });
 $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -292,7 +389,10 @@ $("input").addEventListener("keydown", (e) => {
     $("form").requestSubmit();
   }
 });
-$("reset").addEventListener("click", () => {
+$("leave").addEventListener("click", () => visitTeam({ leave: true }).then((problem) => problem && show("error", problem.message)));
+$("reset").addEventListener("click", async () => {
+  // Nobody should keep writing to a chat that is gone.
+  if (chat.team) await visitTeam({ leave: true });
   chat = { ...empty(), user: chat.user };
   save();
   render();
@@ -306,6 +406,7 @@ if (window.parent !== window) {
 render();
 // The visitor reloaded while the agent waited for their answer.
 if (window.parent === window && chat.turn) work(null);
+else if (chat.team && !chat.turn) listen();
 // The visitor may already be chatting when this answers, so it only adds to
 // the page.
 fetch("/config.json").then((r) => r.json()).then((c) => {

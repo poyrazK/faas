@@ -55,7 +55,7 @@ export function createTests({ call, agent, log = console, wait = sleep }) {
   function open(id, job) {
     const run = { id, ...job };
     try {
-      run.ask = agent({ settings: job.settings, pages: job.pages }).ask;
+      run.ask = agent({ settings: job.settings, pages: job.pages, services: job.services }).ask;
     } catch (err) {
       run.problem = `The agent cannot use these settings: ${err?.message ?? err}`;
     }

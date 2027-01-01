@@ -20,6 +20,7 @@
   let token = null;
   let port = null;
   let setOpen = null;
+  let news = () => {};
   let wantOpen = wasOpen();
   let host = null;
   let shown = true;
@@ -121,6 +122,7 @@
     const channel = new MessageChannel();
     port = channel.port1;
     port.onmessage = async ({ data }) => {
+      if (data.type === "news") return news();
       const reply = channel.port1;
       try {
         reply.postMessage({ id: data.id, result: await answer(data) });
@@ -165,6 +167,10 @@
       rememberOpen(open);
     };
     button.addEventListener("click", () => setOpen(!isOpen));
+    // Someone from the team wrote while the chat was closed.
+    news = () => {
+      if (!isOpen) button.textContent = `${label} •`;
+    };
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") setOpen(false);
     });
