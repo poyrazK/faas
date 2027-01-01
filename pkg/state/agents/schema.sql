@@ -3119,7 +3119,12 @@ CREATE TABLE agent_run_workspaces (
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL,
  checkpoints_stopped text,
- conversation_id uuid
+ conversation_id uuid,
+ checkout_sha256 text,
+ checkout_bytes bigint,
+ image_key text,
+ image_sha256 text,
+ image_bytes bigint
 );
 CREATE TABLE agent_conversations (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -3241,6 +3246,8 @@ CREATE TABLE agent_run_checkpoints (
  image_bytes bigint,
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL,
+ checkout_sha256 text,
+ checkout_bytes bigint,
  PRIMARY KEY (run_id, attempt, step)
 );
 CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint,

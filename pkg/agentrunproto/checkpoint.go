@@ -46,10 +46,10 @@ const (
 // checkpoint before.
 const removedRecord = "GREGALE.removed"
 
-// freshWindow is how close to a scan a file may have changed and still be
+// FreshWindow is how close to a scan a file may have changed and still be
 // changed again without its times showing it: the kernel stamps files with
 // a clock of a few milliseconds.
-const freshWindow = 20 * time.Millisecond
+const FreshWindow = 20 * time.Millisecond
 
 // Checkpoints asks the guest for the run's checkpoints and bounds them.
 type Checkpoints struct {
@@ -94,6 +94,9 @@ type Checkpoint struct {
 	Bytes  int64  `json:"bytes"`
 	// Session: the workspace held harness session files at that step.
 	Session bool `json:"session,omitempty"`
+	// FromCheckout: checkpoint 0 holds only what changed since the run's
+	// checkout was unpacked.
+	FromCheckout bool `json:"from_checkout,omitempty"`
 }
 
 // CheckpointReceiver checks the checkpoint streams of one run as each host
@@ -124,7 +127,7 @@ func (c *CheckpointReceiver) announce(payload []byte) error {
 	if c.taken == 0 {
 		inOrder = cp.Step == 0
 	}
-	if c.coming != 0 || !inOrder || cp.Bytes < 1 || !sha256Digest.MatchString("sha256:"+cp.SHA256) {
+	if c.coming != 0 || !inOrder || cp.Bytes < 1 || (cp.FromCheckout && cp.Step != 0) || !sha256Digest.MatchString("sha256:"+cp.SHA256) {
 		return fmt.Errorf("%w: checkpoint %d", ErrInvalidResult, cp.Step)
 	}
 	c.taken++
@@ -174,6 +177,8 @@ func checkpointSender(w *frameWriter) func(context.Context, Checkpoint, io.Reade
 type WorkspaceState struct {
 	entries map[string]entryState
 	session bool
+	// checkout: this is what a commit's archive unpacked, and nothing else.
+	checkout bool
 }
 
 // Session reports whether the workspace held harness session files.
@@ -197,13 +202,14 @@ type scanned struct {
 
 // WriteWorkspaceChanges writes to w an archive of what changed in the
 // workspace after since, and returns what the workspace holds now. Without
-// since it archives all of it. The rest is as WriteWorkspace. The workspace
+// since it archives all of it; with the state of a checkout the archive is
+// marked as holding only what changed since. The rest is as WriteWorkspace. The workspace
 // must not change meanwhile.
 func WriteWorkspaceChanges(w io.Writer, dirs WorkspaceDirs, k KeepWorkspace, skip map[string]bool, since *WorkspaceState, deadline time.Time) (*WorkspaceState, error) {
 	if since == nil {
 		since = &WorkspaceState{}
 	}
-	s := workspaceScan{limits: k, skip: skip, deadline: deadline, since: since, fresh: time.Now().Add(-freshWindow).UnixNano(),
+	s := workspaceScan{limits: k, skip: skip, deadline: deadline, since: since, fresh: time.Now().Add(-FreshWindow).UnixNano(),
 		now: &WorkspaceState{entries: make(map[string]entryState, len(since.entries))}}
 	defer s.close()
 	for _, tree := range append([][3]string{{dirs.Work, WorkspaceWork, "."}, {dirs.Repo, WorkspaceRepo, "."}}, homeTrees(dirs, k)...) {
@@ -217,6 +223,11 @@ func WriteWorkspaceChanges(w io.Writer, dirs WorkspaceDirs, k KeepWorkspace, ski
 		return nil, err
 	}
 	a := &workspaceWriter{tw: tar.NewWriter(gz), limits: k, deadline: deadline}
+	if since.checkout {
+		if err := writeCheckoutMarker(a.tw); err != nil {
+			return nil, err
+		}
+	}
 	for _, name := range s.removed() {
 		if err := a.tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Format: tar.FormatPAX,
 			PAXRecords: map[string]string{removedRecord: "1"}}); err != nil {
