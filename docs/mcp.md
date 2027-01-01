@@ -12804,7 +12804,7 @@ customers get, so by default a person approves each first.
 
 ## Read product analytics
 
-Five read-only tools in the `diagnose` toolset query product analytics (see
+Read-only tools in the `diagnose` toolset query product analytics (see
 [Flags](flags.md#analyze-product-events)). All take `project` and
 `environment`; the first three also take optional `from`, `until` (RFC 3339),
 `unit` (`customer` or `subject`) and `by` (`flag:KEY` or `property:KEY`).
@@ -12816,6 +12816,15 @@ Five read-only tools in the `diagnose` toolset query product analytics (see
   `periods`.
 - `gregale_get_insight_requests` takes `flag` and returns requests, server
   errors and p95 latency per variant.
+- `gregale_get_insight_drop_off` takes a funnel's `steps` and ranks what
+  customers did instead of the next step. Without `step` it explains the
+  largest loss; `accounts_for` lists the customers behind one row.
+- `gregale_get_insight_paths` takes `event` and returns what customers did in
+  the next 30 minutes; `then` and `stopped` list the customers on one branch.
+- `gregale_list_insight_accounts` takes `event` and lists the customers who
+  sent it over at most 7 days; `gregale_get_insight_account` takes
+  `customer_id` and lists that customer's events. See
+  [Why customers drop off](flags.md#find-out-why-customers-drop-off).
 - `gregale_list_insight_cohorts` lists saved cohorts with their definition,
   member count, the plan's member bound and the last refresh; rules target a
   cohort with the `gregale.cohort` attribute (see

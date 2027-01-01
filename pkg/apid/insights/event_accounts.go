@@ -10,7 +10,7 @@ import (
 )
 
 func EventAccountsRange(req api.InsightEventAccountsRequest, now time.Time, retentionDays int) (Range, error) {
-	if req.From.IsZero() || req.Until.IsZero() || req.Until.Sub(req.From) > 7*24*time.Hour {
+	if req.From.IsZero() || req.Until.IsZero() || req.Until.Sub(req.From) > api.InsightEventAccountsMaxRange {
 		return Range{}, invalid("select a chart period of up to seven days")
 	}
 	r, err := ResolveRange(&req.From, &req.Until, now, retentionDays, 0)

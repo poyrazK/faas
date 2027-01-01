@@ -9474,6 +9474,23 @@ var cliCommands = []cliCommand{
 				cliFlag{Name: "where", Short: "property filter KEY:VALUE (repeatable)", Value: "KEY:VALUE", Repeatable: true})},
 			{Name: "funnel", Short: "Count units that complete steps in order within a window", Positionals: []string{"<step>", "<step>", "[<step>...]"}, Flags: append(insightsMetaCommon(),
 				cliFlag{Name: "window", Short: "conversion window, 1h to 720h (default 168h)", Value: "DURATION"})},
+			{Name: "drop-off", Short: "Show what customers did instead of a funnel's next step", Positionals: []string{"<step>", "<step>", "[<step>...]"}, Notes: []string{
+				"Ranks the first event each customer sent after the step they stopped at. Customers who still have time left to convert are counted apart. --next lists the customers behind one row."},
+				Examples: []string{"gregale insight funnel explain signup add_to_cart order_completed --project shop", "gregale insight funnel explain signup order_completed --next help_opened --project shop"}, Flags: append(insightAccountsMetaCommon(),
+					cliFlag{Name: "window", Short: "conversion window, 1h to 720h (default 168h)", Value: "DURATION"},
+					cliFlag{Name: "step", Short: "explain the loss after this step, from 1 (default: the largest loss)", Value: "N"},
+					cliFlag{Name: "next", Short: "list the customers whose next event was this one; none for no further event", Value: "EVENT"})},
+			{Name: "paths", Short: "Show what customers do in the 30 minutes after an event", Positionals: []string{"<event>"}, Notes: []string{
+				"Follows each customer from their first such event for up to 3 more events. --then lists the customers on one branch."},
+				Examples: []string{"gregale insight path get signup --project shop", "gregale insight path get signup --then import_started --stopped --project shop"}, Flags: append(insightAccountsMetaCommon(),
+					cliFlag{Name: "then", Short: "list the customers who did this next (repeatable, up to 3)", Value: "EVENT", Repeatable: true},
+					cliFlag{Name: "stopped", Short: "only customers who did nothing after that", Bool: true})},
+			{Name: "accounts", Short: "See which customers are behind a number", Subcommands: []cliSub{
+				{Name: "list", Short: "List the customers who sent an event, over at most 7 days", Positionals: []string{"<event>"}, Examples: []string{"gregale insight account list order_completed --project shop"}, Flags: append(insightAccountsMetaCommon(),
+					cliFlag{Name: "where", Short: "property filter KEY:VALUE (repeatable)", Value: "KEY:VALUE", Repeatable: true})},
+				{Name: "get", Short: "List one customer's events, newest first", Positionals: []string{"<customer-id>"}, Examples: []string{"gregale insight account get 7b0c6f0e-3c0e-4f0e-9a53-0e6f6f2f4f11 --project shop"}, Flags: append(insightAccountsMetaCommon(),
+					cliFlag{Name: "event", Short: "only this event", Value: "EVENT"})},
+			}},
 			{Name: "retention", Short: "Show how many units come back after their first start event", Positionals: []string{"<start-event>", "<return-event>"}, Flags: append(insightsMetaCommon(),
 				cliFlag{Name: "period", Short: "day (default) or week", Value: "PERIOD"},
 				cliFlag{Name: "periods", Short: "periods after the cohort, 1 to 12 (default 7)", Value: "N"})},

@@ -1340,6 +1340,33 @@ gregale insight request list --project shop --flag checkout
 
 The [reference](flags-reference.md#api) lists the API routes and MCP tools.
 
+### Find out why customers drop off
+
+A funnel says how many customers you lose. These commands say what they did
+instead, and who they are:
+
+```bash
+gregale insight funnel explain signup add_to_cart order_completed --project shop
+gregale insight funnel explain signup add_to_cart order_completed --step 1 --next help_opened --project shop
+gregale insight path get signup --project shop
+gregale insight account list order_completed --project shop
+gregale insight account get CUSTOMER_ID --project shop
+```
+
+- `funnel explain` takes the step with the largest loss, or `--step`, and
+  ranks the first event each customer sent after it. `none` is customers who
+  sent nothing more. Customers who still have time left in the window are
+  counted apart. `--next` lists the customers behind one row.
+- `path get` follows each customer from their first such event for 30 minutes,
+  up to 3 more events. `--then EVENT` (repeatable) and `--stopped` list the
+  customers on one branch. It refuses an event that more than 50,000 customers
+  sent in the range.
+- `account list` shows who sent an event over at most 7 days, and
+  `account get` one customer's events, newest first.
+- All of them count verified customers. Visitors who have not signed up, and
+  other events with only a subject, are not included. They read at most the
+  last 90 days, 7 by default.
+
 ### Target a cohort
 
 A cohort is a saved query whose customers a flag rule can target:

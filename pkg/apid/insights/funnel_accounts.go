@@ -27,37 +27,12 @@ type FunnelAccountsRequest struct {
 	Segment              *api.InsightFunnelSegmentFilter `json:"segment,omitempty"`
 }
 
-type FunnelAccountEvent struct {
-	Step  int       `json:"step"`
-	Event string    `json:"event"`
-	At    time.Time `json:"at"`
-}
-
-type FunnelFollowingEvent struct {
-	Event string    `json:"event"`
-	At    time.Time `json:"at"`
-}
-
-type FunnelAccount struct {
-	CustomerID   string                `json:"customer_id"`
-	Name         string                `json:"name,omitempty"`
-	ExternalRef  string                `json:"external_ref,omitempty"`
-	Breakdown    string                `json:"breakdown,omitempty"`
-	WindowEndsAt time.Time             `json:"window_ends_at"`
-	Events       []FunnelAccountEvent  `json:"events"`
-	NextEvent    *FunnelFollowingEvent `json:"next_event,omitempty"`
-	ElapsedMS    *float64              `json:"elapsed_ms,omitempty"`
-}
-
-type FunnelAccountsPage struct {
-	From       time.Time       `json:"from"`
-	Until      time.Time       `json:"until"`
-	AsOf       time.Time       `json:"as_of"`
-	Total      int             `json:"total"`
-	Accounts   []FunnelAccount `json:"accounts"`
-	NextCursor string          `json:"next_cursor,omitempty"`
-	Truncated  bool            `json:"truncated"`
-}
+type (
+	FunnelAccountEvent   = api.InsightFunnelAccountEvent
+	FunnelFollowingEvent = api.InsightFunnelFollowingEvent
+	FunnelAccount        = api.InsightFunnelAccount
+	FunnelAccountsPage   = api.InsightFunnelAccountsPage
+)
 
 // FunnelAccounts lists account units for a one-based step in the funnel.
 // Missing next step means the same reached-minus-next-step population in the
