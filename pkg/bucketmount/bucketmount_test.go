@@ -128,6 +128,32 @@ func TestLargeDirectory(t *testing.T) {
 	}
 }
 
+// The kernel looks up every name a listing gives it: that must not cost
+// requests of its own.
+func TestLookupsDuringAListingAskNothing(t *testing.T) {
+	g := &bucketmounttest.Gateway{}
+	for i := range 3500 {
+		g.Put(fmt.Sprintf("%05d", i), []byte("x"))
+	}
+	tree := bucketmount.NewTree(newClient(t, g))
+	n := 0
+	for l := tree.List(""); ; n++ {
+		e, ok, err := l.Next(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		if got, err := tree.Lookup(t.Context(), "", e.Name); err != nil || got.Dir {
+			t.Fatalf("lookup %s: %+v, %v", e.Name, got, err)
+		}
+	}
+	if got := g.Requests(); n != 3500 || len(got) != 4 {
+		t.Errorf("%d names took %d requests", n, len(got))
+	}
+}
+
 func lookup(t *testing.T, client *bucketmount.Client, key string) bucketmount.Object {
 	t.Helper()
 	page, err := client.List(t.Context(), key, false, "", 1)

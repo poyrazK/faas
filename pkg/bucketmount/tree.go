@@ -257,7 +257,6 @@ func (l *Listing) Next(ctx context.Context) (e Entry, ok bool, err error) {
 		}
 		entries := entriesOf(l.dir, page)
 		l.cursor, l.done = page.Cursor, page.Cursor == ""
-		l.store(entries)
 		dirs := map[string]bool{}
 		for _, e := range entries {
 			if e.Dir {
@@ -272,9 +271,15 @@ func (l *Listing) Next(ctx context.Context) (e Entry, ok bool, err error) {
 			case e.unsure && !page.reached(l.dir+e.Name+"/"):
 				l.held = append(l.held, e)
 			default:
+				if e.unsure {
+					// Settled: a lookup of it need not ask.
+					e.unsure = false
+					entries = append(entries, e)
+				}
 				l.next = append(l.next, e)
 			}
 		}
+		l.store(entries)
 	}
 	e, l.next = l.next[0], l.next[1:]
 	return e, true, nil
