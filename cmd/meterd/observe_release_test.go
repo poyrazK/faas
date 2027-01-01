@@ -20,6 +20,7 @@ type observeReleaseFake struct {
 	accounts map[string]state.Account
 	apps     map[string]state.App
 	orgs     map[string]state.Org
+	projects map[string]state.Project
 	err      error
 }
 
@@ -43,6 +44,13 @@ func (f observeReleaseFake) AppByID(_ context.Context, id string) (state.App, er
 		return app, nil
 	}
 	return state.App{}, state.ErrNotFound
+}
+
+func (f observeReleaseFake) ProjectByID(_ context.Context, id string) (state.Project, error) {
+	if project, ok := f.projects[id]; ok {
+		return project, nil
+	}
+	return state.Project{}, state.ErrNotFound
 }
 
 func (f observeReleaseFake) OrgByID(_ context.Context, id string) (state.Org, error) {
@@ -278,5 +286,45 @@ func TestObserveReleaseDecidesAgentScheduleEmails(t *testing.T) {
 	}
 	if releaseFor(t, observeReleaseFake{err: errors.New("connection refused")}, written).agentSchedules(ctx, proAccount, "app") {
 		t.Error("an unreadable owner must wait for the next pass")
+	}
+}
+
+// adr: 20261225220000 — the release monitor checks deploys only with both
+// switches on, and an organization rule decides by the project's organization.
+func TestObserveReleaseDecidesDeployMonitoring(t *testing.T) {
+	no := false
+	on := platformflags.Definition{Enabled: true, Default: true}
+	exceptOrg := platformflags.Definition{Enabled: true, Default: true,
+		Rules: []platformflags.Rule{{ID: "not-this-org", Orgs: []string{proOrg}, Value: &no}}}
+	store := observeReleaseFake{accounts: releaseAccounts(), projects: map[string]state.Project{
+		"personal": {ID: "personal", AccountID: proAccount},
+		"company":  {ID: "company", AccountID: proAccount, OrgID: proOrg},
+	}}
+	for _, tc := range []struct {
+		name, account, project string
+		compare, monitor       platformflags.Definition
+		want                   bool
+	}{
+		{"both on", proAccount, "personal", on, on, true},
+		{"monitor switch off", proAccount, "personal", on, platformflags.Definition{}, false},
+		{"comparison switch off", proAccount, "personal", platformflags.Definition{}, on, false},
+		{"organization excluded from comparisons", proAccount, "company", exceptOrg, on, false},
+		{"organization excluded from the monitor", proAccount, "company", on, exceptOrg, false},
+		{"another project of that account", proAccount, "personal", exceptOrg, exceptOrg, true},
+		{"project not readable", proAccount, "gone", on, on, false},
+		{"suspended account", suspendedAccount, "personal", on, on, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := releaseFor(t, store, nil)
+			for key, def := range map[string]platformflags.Definition{
+				platformflags.FunnelDeploymentComparison: tc.compare, platformflags.FunnelDeploymentMonitor: tc.monitor} {
+				if err := r.flags.Apply(platformflags.ConfigKey(key), def.Marshal(), 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := r.deployComparisons(t.Context(), state.SavedInsight{AccountID: tc.account, ProjectID: tc.project}); got != tc.want {
+				t.Errorf("checks deploys = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
