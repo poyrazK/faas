@@ -47,7 +47,7 @@ func (s *server) foldRequestEventsFor(ctx context.Context, sources state.Analyti
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	_, err = store.IngestFlagEvents(ctx, state.FlagEventIngest{Scope: fold.Scope, Quota: api.Plan(acct.Plan).FlagEventsPerMonth(),
+	_, err = store.IngestFlagEvents(ctx, state.FlagEventIngest{Scope: fold.Scope, Quota: s.flagEventQuota(acct),
 		MaxNames: api.FlagEventNamesMaxPerEnvironment, Events: requestEvents(rows), Now: now, Analytics: true,
 		MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: state.AnalyticsSourceRequest})
 	if err != nil {

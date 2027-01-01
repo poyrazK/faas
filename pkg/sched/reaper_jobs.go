@@ -132,6 +132,7 @@ func (e *Engine) ReapStuckJobTasks(ctx context.Context, cfg StuckJobReaperConfig
 			}
 		}
 		e.cleanupJobInstance(ctx, instanceID, nodeID, "job_reaper_timeout")
+		e.abandonJobVolume(ctx, t.RunID, nodeID, instanceID)
 	}
 	return reclaimed, nil
 }
