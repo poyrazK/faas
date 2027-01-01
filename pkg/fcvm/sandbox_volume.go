@@ -60,8 +60,9 @@ type SandboxVolumes struct {
 	// whole.
 	loader *volumeLoader
 
-	// budget is the disk promised to live sessions' volumes (Claim).
-	budget volumeBudget
+	// budget is the disk promised to live sessions' volumes (Claim), shared
+	// with the node's other volume files (ShareBudget).
+	budget *volumeBudget
 	// changedRanges is storage.ChangedRanges and reflink storage.ReflinkFile,
 	// for sharesBackup; tests replace them. checking is held while it does.
 	changedRanges func(prev, cur string) ([]storage.Range, error)
@@ -76,7 +77,7 @@ type SandboxVolumes struct {
 
 // NewSandboxVolumes keeps volumes under root.
 func NewSandboxVolumes(root string) *SandboxVolumes {
-	return &SandboxVolumes{Root: root, changedRanges: storage.ChangedRanges, reflink: storage.ReflinkFile, run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return &SandboxVolumes{Root: root, budget: &volumeBudget{}, changedRanges: storage.ChangedRanges, reflink: storage.ReflinkFile, run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).CombinedOutput()
 	}}
 }

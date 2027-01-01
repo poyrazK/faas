@@ -91,6 +91,11 @@ gregale sandbox browser runs cancel <sandbox-id> <run-id>
 A run ends `succeeded`, `failed` or `cancelled`, and its session closes with
 it. You can still read the run afterwards.
 
+`succeeded` means the run ended with an answer. Whether it did what you asked
+is `goal_reached`: `true`, `false` with the reason in `goal_problem`, or absent
+when the model did not say. It is the model's own judgement, so check results
+that matter. The CLI exits 1 when a run fails or did not reach its goal.
+
 ## Repeat a run without the model
 
 A run that succeeded can be saved as a recipe. A recipe plays the saved steps
@@ -105,7 +110,7 @@ Name each value that changes from run to run with `--input`, exactly as the
 saved run typed or opened it. A run of the recipe then gives its own value for
 each name.
 
-- Only a run in the `text` view saves.
+- Only a run in the `text` view saves, and not one that missed its goal.
 - The recipe has its own page, goal, schema and `confirm`, so leave them out.
 - When a step no longer fits the page, the model takes over from there. The
   run's `recipe` says at which step and why.

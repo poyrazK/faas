@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,6 +47,65 @@ func TestParseNamedVolumes(t *testing.T) {
 	} {
 		if got, err := parseNamedVolumes(bad); err == nil {
 			t.Errorf("%q parsed as %+v", bad, got)
+		}
+	}
+}
+
+// adr: 20270101094500 — a volume at E2B's home path, or volumes under both
+// paths of the home, get a directory of their own there.
+func TestVolumesTakeE2BHome(t *testing.T) {
+	for _, tc := range []struct {
+		paths []string
+		want  bool
+	}{
+		{nil, false},
+		{[]string{"/data"}, false},
+		{[]string{"/home/user"}, true},
+		{[]string{"/home/username"}, false},
+		{[]string{"/home/user/cache"}, false},
+		{[]string{"/home/user/cache", "/home/app/models"}, true},
+		{[]string{"/home/user", "/home/app"}, true},
+	} {
+		var vols []namedVolume
+		for _, p := range tc.paths {
+			vols = append(vols, namedVolume{mountPath: p})
+		}
+		if got := volumesTakeE2BHome(vols); got != tc.want {
+			t.Errorf("volumesTakeE2BHome(%v) = %v, want %v", tc.paths, got, tc.want)
+		}
+	}
+}
+
+// adr: 20270101094500 — the link an image saved from a session brings is
+// removed when a volume needs the path; an image's own directory stays.
+func TestLinkE2BHome(t *testing.T) {
+	dir := t.TempDir()
+	link, home := filepath.Join(dir, "user"), filepath.Join(dir, "app")
+	for range 2 {
+		if err := linkE2BHome(link, home, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.Readlink(link); err != nil || got != home {
+		t.Fatalf("link = %q, %v", got, err)
+	}
+	for range 2 {
+		if err := linkE2BHome(link, home, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("the link is still there: %v", err)
+	}
+	if err := os.Mkdir(link, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		if err := linkE2BHome(link, home, want); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Lstat(link); err != nil || !info.IsDir() {
+			t.Fatalf("want=%v: the image's own directory is gone: %v", want, err)
 		}
 	}
 }
