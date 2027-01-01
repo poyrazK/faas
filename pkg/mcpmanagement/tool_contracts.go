@@ -1869,6 +1869,31 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("object", "config", "dependencies")
 		props["runtime"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"field"}}}
 		add("boolean", "code_changed", "image_changed", "release_command_changed", "details_truncated")
+	case name == migrationCheckTool:
+		required = []string{"deployment_id", "status", "migrations", "new_migrations", "risks", "unread"}
+		add("string", "deployment_id", "status", "policy", "baseline_deployment_id", "note")
+		add("integer", "migrations")
+		add("boolean", "accepted", "truncated")
+		props["risks"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"code", "effect", "path", "next_action"}}}
+	case name == visualCheckTool:
+		required = []string{"deployment_id", "app", "state", "pages", "holding", "person_must_accept"}
+		add("string", "deployment_id", "app", "state", "detail", "base_deployment_id")
+		add("boolean", "holding", "person_must_accept")
+		props["pages"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"page", "path", "state", "pictures"}}}
+	case name == releaseNotesTool:
+		required = []string{"app", "deployment_id", "commits_known", "total_commits", "commits", "pull_requests", "authors", "details_truncated"}
+		add("string", "app", "deployment_id", "against", "commits_note", "change_summary")
+		add("integer", "total_commits")
+		add("boolean", "commits_known", "details_truncated")
+		add("object", "summary", "compare")
+		props["commits"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"sha", "subject", "url"}}}
+		props["pull_requests"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"number", "title", "url"}}}
+	case name == releaseReportTool:
+		required = []string{"days", "from", "until", "current", "previous", "apps"}
+		add("string", "app")
+		add("integer", "days")
+		add("object", "current", "previous")
+		add("boolean", "truncated")
 	case name == "gregale_get_release_review":
 		required = []string{"project", "environment", "workspace", "activation_id", "activated_at", "through", "review_path", "sources", "events", "page_counts"}
 		add("string", "project", "environment", "workspace", "activation_id", "review_path", "review_url", "change_kind", "workload")

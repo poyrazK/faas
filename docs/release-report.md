@@ -38,6 +38,9 @@ even when it was rolled back later.
 A report reads the newest 10,000 releases and says when there
 were more.
 
+Agents on the [MCP server](mcp.md) read the report with
+`gregale_get_release_report` from the `release` toolset.
+
 ## Related
 
 - [Roll back to an earlier revision](rollback-to-revision.md)
