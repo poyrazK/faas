@@ -78,8 +78,8 @@ also behind an OpenAI-compatible API, uses Claude's higher rates, and settles at
 the reserved output while a Responses tool call is still being written. One
 token per stream event stays the minimum.
 
-Checked on about 30,000 billed Claude answers not used to choose the rates, the
-estimate came to 0.97 to 1.04 times the billed output in total, per model and
+On a random sample of about 30,000 billed Claude answers, partly the same ones
+the rates were chosen on, the estimate came to 0.97 to 1.04 times the billed output in total, per model and
 kind of answer. Against OpenAI's tokenizers it came to 0.99 to 1.02. A single
 answer can be a third off.
 
