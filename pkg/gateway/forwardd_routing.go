@@ -87,7 +87,7 @@ func (f ForwarddRouting) Dial(ctx context.Context, target, name string) (*grpc.C
 	}
 	cfg := f.TLS.Clone()
 	cfg.ServerName = pki.ForwarddServerName
-	return overlay.Dial(ctx, overlay.New(target), wire.ExpectPeerCN(cfg, name))
+	return overlay.DialNode(ctx, overlay.New(target), wire.ExpectPeerCN(cfg, name))
 }
 
 // PreferForwardd turns forwardd routing on for the cache in mode (local or

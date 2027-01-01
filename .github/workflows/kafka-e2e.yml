@@ -1,28 +1,8 @@
-name: kafka e2e
+name: broker trigger e2e
 
-# Manual-only acceptance job for the Kafka poller e2e
-# (issue #757 / ADR-118, commit 10 of the mega-PR). Runs the
-# whitebox test in pkg/sched/poller_kafka_e2e_test.go against a
-# real broker brought up via testcontainers-go / modules/kafka
-# (confluentinc/confluent-local:7.5.0 by default).
-#
-# The kafka_e2e build tag keeps this off the default `go test
-# ./...` path. The CI workflow is workflow_dispatch only — the
-# GHA shared runners have unreliable Docker access (TCP port
-# 9092 bind races with caching daemons), and Kafka availability
-# must not block merges. Same gating pattern used by
-# paddle-sandbox.yml and stripex-sandbox.yml.
-#
-# Why whitebox (package sched) and not cmd/e2e/trigger_kafka_e2e_test.go:
-# newKafkaPoller is unexported — the test must live in the same
-# package as the poller. The testdata README at
-# cmd/e2e/testdata/trigger-kafka/README.md documents the
-# pipeline-level rationale; the workflow file is the operator
-# surface.
-#
-# Hardening: pin setup-go to v7 (matches ci.yml), pin Go version
-# to 1.26.12 (matches ci.yml for consistent formatting), enable Go module/build cache, set timeout-minutes,
-# add a concurrency cancel-in-progress group.
+# Kafka and Redis Streams triggers against real brokers and Postgres
+# (ADR-20261231180000). Manual only: ci.yml runs the same tests on in-process
+# brokers, and a broker image that cannot be pulled must not block a merge.
 
 on:
   workflow_dispatch:
@@ -35,32 +15,53 @@ permissions:
   contents: read
 
 jobs:
-  kafka-e2e:
+  broker-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        redis: ["redis:8", "redis:6.2"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: faas
+          POSTGRES_PASSWORD: faas
+          POSTGRES_DB: faas
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U faas" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      kafka:
+        image: apache/kafka:4.1.1
+        env:
+          KAFKA_NODE_ID: "1"
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+        ports: ["9092:9092"]
+      redis:
+        image: ${{ matrix.redis }}
+        ports: ["6379:6379"]
     env:
-      GO_VERSION: "1.26.12"
+      DATABASE_URL: postgres://faas:faas@127.0.0.1:5432/faas?sslmode=disable
+      FAAS_PGTEST_TEMPLATE_DATABASE: "1"
+      FAAS_TEST_KAFKA_ADDR: 127.0.0.1:9092
+      FAAS_TEST_REDIS_ADDR: 127.0.0.1:6379
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version: "1.26.12"
           cache: true
-      - name: check Docker pre-condition
-        run: |
-          set -euo pipefail
-          if ! command -v docker >/dev/null 2>&1; then
-            echo "::warning::docker not available on this runner; skipping kafka e2e"
-            exit 0
-          fi
-          if ! docker info >/dev/null 2>&1; then
-            echo "::warning::docker daemon not reachable; skipping kafka e2e"
-            exit 0
-          fi
-      - name: kafka poller e2e
-        run: |
-          set -euo pipefail
-          # Build tag: kafka_e2e. The test container is
-          # `confluentinc/confluent-local:7.5.0` — the
-          # testcontainers Go module pulls it on first run.
-          go test -tags kafka_e2e -race -count=1 -run TestKafkaPollerE2E -v -timeout=10m ./pkg/sched/...
+      - name: broker trigger e2e
+        run: go test -count=1 -run TestBrokerE2E -v -timeout=15m ./pkg/sched

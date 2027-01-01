@@ -142,13 +142,17 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
+	scoring, prob := validScoring(in.Scoring, integrations)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
 	if first && in.CapabilityPolicy == nil && harness.Preset != "" {
 		policy = PresetDefaultPolicy(h.PresetDefaultTools)
 	}
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema, Fanout: fanout}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, Scoring: scoring, ResultSchema: schema, Fanout: fanout}, nil
 }
 
 // validCheckpoints refuses checkpoints for a version whose runs would take

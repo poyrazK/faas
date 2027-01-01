@@ -329,6 +329,22 @@ func TestPgAgentRunFailures(t *testing.T) {
 		t.Fatalf("loops %+v %v", loops, err)
 	}
 
+	// adr: 20261222121500 amendment 8 — a run counts once, however many scores
+	// it has, and neither dev nor test runs count.
+	f.exec(t, `insert into agent_run_scores (run_id, account_id, name, source, rater, value)
+		select r.id, r.account_id, t.name, t.source, t.rater, t.value from agent_runs r, (values ('accuracy', 'auto', '', 0.5::float8), ('accuracy', 'user', 'u1', 0.3), ('tone', 'api', '', 1)) t(name, source, rater, value)
+		where r.account_id = $1`, f.app.AccountID)
+	scores, err := f.store.AgentRunScoreAverage(ctx, f.app.AccountID, f.app.ID, "", "accuracy", now.Add(-time.Hour), time.Now().Add(time.Hour), 2)
+	if err != nil || scores.Runs < 3 || len(scores.Lowest) != 2 || scores.Average < 0.399 || scores.Average > 0.401 || scores.Lowest[0].AgentName == "" {
+		t.Fatalf("scores %+v %v", scores, err)
+	}
+	if one, err := f.store.AgentRunScoreAverage(ctx, f.app.AccountID, f.app.ID, "from-api", "", now.Add(-time.Hour), time.Now().Add(time.Hour), 2); err != nil || one.Runs != 1 || one.Average < 0.599 || one.Average > 0.601 {
+		t.Fatalf("one agent's scores %+v %v", one, err)
+	}
+	if none, err := f.store.AgentRunScoreAverage(ctx, f.app.AccountID, f.app.ID, "", "accuracy", now.Add(-2*time.Hour), now.Add(-time.Hour), 2); err != nil || none.Runs != 0 {
+		t.Fatalf("scores before the window %+v %v", none, err)
+	}
+
 	org := f.id(t, `insert into orgs (slug, name) values ($1, 'Team') returning id`, "team-"+uuid.NewString()[:8])
 	f.exec(t, `update apps set org_id = $2 where id = $1`, f.app.ID, org)
 	if n, got := count(f.app.ID, ""), target(f.app.ID, "from-api"); n != 2 || got != "none" {

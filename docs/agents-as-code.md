@@ -83,6 +83,12 @@ If the repository has only agents, and no app to serve, add
     loop_limit: 20                    # stop a run stuck on the same tool calls
     checkpoints: true                 # and go back to any step; preset agents only
     memory: { model: gpt-5-mini }     # remember facts between runs; needs record_content
+    scoring:                          # a model grades some of the finished runs
+      model: gpt-5-mini
+      sample: 10                      # percent of succeeded runs
+      monthly_budget_usd: "5.00"
+      criteria:
+        - { name: accuracy, rubric: "Does the label match what the issue asks for?" }
 ```
 
 A `caller_tools` entry needs no server: Gregale sends each call to your webhook and
@@ -297,7 +303,7 @@ For an organization's app the email goes to the member who created the app, and
 to the organization's owners and admins once that member has left it.
 
 To be told about runs that something else started, or on Slack or PagerDuty,
-create an [alert rule](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
+create an [alert rule](alerts.md#hosted-agent-failures-loops-spend-scores-and-missed-schedules).
 
 ## Test a new version before it goes live
 
@@ -399,6 +405,7 @@ the past run. Dev runs and runs that continued another cannot be replayed.
       share: 20                 # percent of runs the new version takes
       runs: 10                  # finished runs before it takes all, 5 to 100
       max_spend_increase: 50    # optional: percent more model spend per run
+      max_score_drop: 10        # optional: points of 100 the grades may fall
 ```
 
 Without `rollout`, a new version takes all runs when the app's release has all
@@ -410,6 +417,15 @@ failed, and a larger part of them than of the old version's last 50. With
 `max_spend_increase`, it also goes back when a run of the new version costs
 that much more on average, once both versions have 5 finished runs. You get an
 email. The app's release stays live.
+
+`max_score_drop` needs [`scoring`](agent-run-tools.md#let-a-model-grade-runs). While
+the version rolls out, the model grades every run of both versions with the new
+version's criteria, whatever `sample` says. The agent goes back when the average
+of any criterion falls by more than that: with 10, from 0.80 to below 0.70. Both
+versions need 5 graded runs since the rollout started. If the old version gets
+too few of them, for example with a large `share`, or grading stops at its
+budget or daily limit, scores do not decide. The model reads the steps between
+only when both versions have `record_content`, so that it compares like with like.
 
 ```sh
 gregale agent rollout get pr-triage        # compare both versions

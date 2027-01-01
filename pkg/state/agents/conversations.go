@@ -1015,6 +1015,7 @@ func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) err
 		}
 		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.EraseAgentConversationRunWebhooks,
 			s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories,
+			s.q.DropAgentConversationGradings, s.q.EraseAgentConversationGradeReasons,
 			s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
 			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationCallerCalls, s.q.EraseAgentConversationDrafts,
 			eraseEvents, s.q.DeleteAgentConversation} {
