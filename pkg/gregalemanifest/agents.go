@@ -273,19 +273,19 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 
 func (a *AgentConfig) validateHarness() error {
 	h := a.Harness
-	switch {
-	case h.Build != "" && h.Preset != "":
-		return errors.New("harness: set preset or build, not both")
-	case h.Build != "":
+	if h.Build != "" {
 		if err := validAgentFilePath(strings.TrimPrefix(h.Build, "./")); err != nil {
 			return fmt.Errorf("harness.build: %q must be a folder inside the project, without . or .. parts", h.Build)
 		}
-		if len(h.Run) == 0 {
-			return errors.New("harness.run is required with build: the command that starts the agent")
+	}
+	if h.Preset == "" {
+		switch {
+		case h.Build == "":
+			return errors.New("harness.preset or harness.build is required")
+		case len(h.Run) == 0:
+			return errors.New("harness.run is required with build unless preset is set: the command that starts the agent")
 		}
 		return nil
-	case h.Preset == "":
-		return errors.New("harness.preset or harness.build is required")
 	}
 	if _, ok := agentpresets.Lookup(h.Preset); !ok {
 		return fmt.Errorf("harness.preset %q is not one of %s", h.Preset, strings.Join(agentpresets.Names(), ", "))

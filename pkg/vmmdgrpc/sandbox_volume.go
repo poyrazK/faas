@@ -101,6 +101,15 @@ func (s *Server) prepareVolumeFile(ctx context.Context, accountID, id string, gb
 		return status.Error(codes.Unavailable, "the session's volume could not be prepared")
 	}
 	local := v.Exists(accountID, id)
+	if !local && source == id {
+		restored, err := s.restoreEvicted(ctx, accountID, id, backupID)
+		if err != nil {
+			return "", unavailable(err)
+		}
+		if restored {
+			local, backupID = true, ""
+		}
+	}
 	if local && backupID != "" {
 		last, ok := v.LastBackup(accountID, id)
 		// A backup this node cloned the volume for (a pause's, still

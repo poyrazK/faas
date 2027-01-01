@@ -1,4 +1,4 @@
--- filename: 20270101035241100_agent_checkout_branch.sql
+-- filename: 20270101132251100_agent_checkout_branch.sql
 -- migration-compat: expand
 -- ADR-20261231160000 §1: a run may name a branch. agentd stores the branch's
 -- head as checkout_commit when the run starts. The next two migrations put

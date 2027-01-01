@@ -1008,7 +1008,7 @@ type fileProxy struct {
 }
 
 func (p *fileProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec,
-	_ netip.Addr) error {
+	_ netip.Addr, _ bool) error {
 	return p.append(fmt.Sprintf("register %s %s %s %q", addr, accountID, sandboxID, upstream))
 }
 

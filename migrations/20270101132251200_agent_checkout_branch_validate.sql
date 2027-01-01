@@ -1,6 +1,6 @@
--- filename: 20270101035241200_agent_checkout_branch_validate.sql
+-- filename: 20270101132251200_agent_checkout_branch_validate.sql
 -- migration-compat: expand
--- ADR-20261231160000 §1: validate the check that 20270101035241100 added.
+-- ADR-20261231160000 §1: validate the check that 20270101132251100 added.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

@@ -460,3 +460,14 @@ func TestInboundWebhookCreateWithoutRecipientIsUnavailable(t *testing.T) {
 		t.Fatalf("create without recipient: HTTP %d %s, want 503", rec.Code, rec.Body.String())
 	}
 }
+
+// Prod hunt r176: the refusal did not name the headers a sender must set.
+func TestGenericInboundWebhookNamesItsHeaders(t *testing.T) {
+	e := setupWebhookTest(t, api.PlanPro)
+	apidserver.MustSeedApp(t, e, "inbound-headers")
+	endpoint := mustCreateGenericInboundWebhook(t, e, "inbound-headers")
+	rec := postGenericInboundWebhook(t, e, endpoint.EndpointURL, []byte(`{}`), genericInboundWebhookTestSecret, "", "order.created", time.Now().UTC())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), api.InboundWebhookEventIDHeader) || !strings.Contains(rec.Body.String(), api.InboundWebhookEventTypeHeader) {
+		t.Fatalf("missing event id = %d %s", rec.Code, rec.Body)
+	}
+}

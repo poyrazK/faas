@@ -284,6 +284,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261228030022200_sandbox_connectors.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
+		"20261231205127100_sandbox_network_policies.sql",
+		"20270101071451593_sandbox_mcp.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
@@ -333,6 +335,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql", "20261231120408300_agent_charge_disputes_validate.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
+		"20270101090500100_agent_widgets.sql", "20270101090500200_agent_widgets_validate.sql", "20270101090500300_agent_conversation_visitors.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -362,7 +365,7 @@ func open(t *testing.T) *pgxpool.Pool {
 var agentMigrations = []string{"20261029093503390_agent_runs.sql", "20261029093510563_agent_run_execution.sql",
 	"20261029093517736_agent_run_model_access.sql", "20261029093524909_agent_run_checkout.sql",
 	// ADR-20261231160000: a checkout may name a branch.
-	"20270101035241100_agent_checkout_branch.sql", "20270101035241200_agent_checkout_branch_validate.sql", "20270101035241300_agent_checkout_branch_swap.sql",
+	"20270101132251100_agent_checkout_branch.sql", "20270101132251200_agent_checkout_branch_validate.sql", "20270101132251300_agent_checkout_branch_swap.sql",
 	"20261029093538256_agent_deliveries.sql", "20261029093545429_agent_delivery_destinations.sql", "20261029093606948_agent_run_workflow_steps.sql",
 	"20261030205907043_agent_version_pause_during_model_calls.sql",
 	"20261031122245453_agent_run_usage.sql", "20261031215544747_agent_callback_revocations.sql",

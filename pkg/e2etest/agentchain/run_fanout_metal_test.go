@@ -25,7 +25,8 @@ import (
 // name as the answer; OpenCode takes ten minutes over a prompt that says
 // "slow". As the judge it picks OpenCode's answer. Each saves a session, so a
 // follow-up resumes it; that one reports the answer and session it finds. Over
-// a prompt that says "strict" it fails when the gateway refuses its call.
+// a prompt that says "strict" it fails when the gateway refuses its call. A
+// later try reports what it hears of the first one.
 const fanoutHarness = `#!/usr/bin/env node
 const fs=require("fs"),me=require("path").basename(process.argv[1]),args=process.argv.slice(2),text=args.join("\n");
 const read=f=>fs.readFileSync(f,"utf8").trim();
@@ -40,7 +41,8 @@ if(args.includes("--continue"))return done({by:me,found:read("/work/answer.txt")
 if(text.includes("strict")&&status!==401)process.exit(3);
 if(me==="opencode"&&text.includes("slow"))await new Promise(r=>setTimeout(r,600000));
 fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(session,"session of "+me);
-fs.writeFileSync("/work/answer.txt",me);done({by:me,status});fs.writeFileSync("/work/output/answer.txt",me)})()
+const was="/input/earlier-tries/1/",heard=text.includes(was.slice(0,-1))?read(was+"why.txt")+": "+read(was+"test-output.txt"):undefined;
+fs.writeFileSync("/work/answer.txt",me);done({by:me,status,heard});fs.writeFileSync("/work/output/answer.txt",me)})()
 `
 
 type fanoutTest struct {
@@ -232,7 +234,7 @@ func TestMetalAgentRunFanout(t *testing.T) {
 
 	sub("an escalation starts the next after a failure", func(f fanoutTest) {
 		run, candidates := f.run("fix it", api.AgentFanout{Count: 3, Pick: api.AgentFanoutPickEscalate,
-			Variants: []string{"opencode", "claude-code"}, Test: "grep -qx claude answer.txt"})
+			Variants: []string{"opencode", "claude-code"}, Test: `echo "the answer is $(cat answer.txt)"; grep -qx claude answer.txt`})
 		f.requireWinner(run, candidates, "claude-code", api.AgentFanoutPickedOnly)
 		tries := run.Fanout.Candidates
 		if len(tries) != 2 || tries[0].Preset != "opencode" || tries[0].Verdict != api.AgentFanoutFailed {
@@ -241,6 +243,10 @@ func TestMetalAgentRunFanout(t *testing.T) {
 		first, second := f.client.awaitRun(api.AgentRun{ID: tries[0].TestRunID}), f.client.awaitRun(api.AgentRun{ID: tries[1].RunID})
 		if second.QueuedAt.Before(*first.FinishedAt) {
 			f.t.Errorf("the second try was queued at %v, before the first one's test ended at %v", second.QueuedAt, first.FinishedAt)
+		}
+		var result struct{ Heard string }
+		if err := json.Unmarshal(f.client.outputs(run.ID).Result, &result); err != nil || result.Heard != "the test command exited with code 1: the answer is opencode" {
+			f.t.Errorf("the second try heard %q of the first: %v", result.Heard, err)
 		}
 	})
 

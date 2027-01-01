@@ -109,7 +109,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	for _, name := range []string{"20261029093503390_agent_runs.sql", "20261029093510563_agent_run_execution.sql",
 		"20261029093517736_agent_run_model_access.sql", "20261029093524909_agent_run_checkout.sql",
 		// ADR-20261231160000: a checkout may name a branch.
-		"20270101035241100_agent_checkout_branch.sql", "20270101035241200_agent_checkout_branch_validate.sql", "20270101035241300_agent_checkout_branch_swap.sql",
+		"20270101132251100_agent_checkout_branch.sql", "20270101132251200_agent_checkout_branch_validate.sql", "20270101132251300_agent_checkout_branch_swap.sql",
 		"20261029093538256_agent_deliveries.sql", "20261029093545429_agent_delivery_destinations.sql", "20261029093606948_agent_run_workflow_steps.sql",
 		"20261030205907043_agent_version_pause_during_model_calls.sql",
 		"20261119124526531_agent_capability_policy.sql",
@@ -291,6 +291,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
+		"20261231205127100_sandbox_network_policies.sql",
+		"20270101071451593_sandbox_mcp.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
@@ -302,6 +304,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
+		"20261224201203800_agent_page_sessions.sql", "20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

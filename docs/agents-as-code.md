@@ -633,6 +633,35 @@ writes its answer to `/work/output/result.json`.
 
 `models` names the variable your program reads the provider's address from.
 
+### Use a preset with your own tools
+
+Set `preset` and `build` together to run Codex, Claude Code or OpenCode in your
+image. Use it when the agent needs a compiler, a package manager or another
+version of a language:
+
+```yaml
+    harness:
+      preset: claude-code
+      build: ./agents/env
+```
+
+```dockerfile
+FROM golang:1.26
+RUN apt-get update && apt-get install -y --no-install-recommends git make
+```
+
+Do not install the harness: Gregale adds it, and keeps it up to date. Your
+image's programs come first on `PATH`. The image must be x86-64 Linux with
+`/bin/sh`, and Claude Code also needs `bash` or `zsh`. An Alpine image must be a
+recent one: Claude Code and OpenCode do not start in Alpine 3.12. A run in an image without
+them fails with `agent_image_unsupported` and says what is missing. Commands
+that the agent runs do not see an `LD_PRELOAD` you set in the image with Claude
+Code or OpenCode, nor an `LD_LIBRARY_PATH` with OpenCode.
+
+This is off until it is released for your account: a deploy then answers
+`agent_environments_unavailable`. `gregale agent dev --local` does not support
+it yet; leave out `--local`.
+
 An image is removed after 24 hours without use when no recent release needs
 it. If you see `image_unavailable`, or a build failed, deploy again. Retrying
 the old deployment does not build the image.

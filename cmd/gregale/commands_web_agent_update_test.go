@@ -2,13 +2,16 @@ package main_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // agentProject writes the starter to a new directory, then the given files;
@@ -126,5 +129,20 @@ func TestCmdWebAgentUpdateNeedsAnAgent(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("agent update wrote %v", entries)
+	}
+}
+
+func TestCmdWebAgentUpdateOfAHostedAgent(t *testing.T) {
+	var asked []string
+	out, _ := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.WebAgent{App: "support", DeploymentID: "dep-2"})
+	})
+	if code := main.CmdWebAgents([]string{"update", "--app", "support", "--dry-run"}); code == 0 || len(asked) != 0 {
+		t.Fatalf("a dry run of a deploy = %d, asked %v", code, asked)
+	}
+	if code := main.CmdWebAgents([]string{"update", "--app", "support"}); code != 0 || !strings.Contains(out.String(), "dep-2") || !slices.Equal(asked, []string{"POST /v1/apps/support/web-agent/update"}) {
+		t.Fatalf("update = %d %s, asked %v", code, out, asked)
 	}
 }

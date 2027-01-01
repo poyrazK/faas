@@ -33,6 +33,12 @@ const (
 	appTaskAttachPingInterval = 30 * time.Second
 	appTaskAttachWriteTimeout = 10 * time.Second
 	appTaskAttachDialTimeout  = 10 * time.Second
+	// appTaskAttachMissedPings is how many pings in a row a client may leave
+	// unanswered. A proxy in front of the gateway can hold the connection of a
+	// client that vanished, and the session then kept its node's task slot for
+	// 16 minutes (prod hunt r154). Five minutes spares a client whose output is
+	// parked in a pager.
+	appTaskAttachMissedPings = 10
 )
 
 type appTaskAttachTargets interface {
@@ -195,10 +201,15 @@ func (h *AppTaskAttachHandler) relay(ctx context.Context, cancel context.CancelF
 		return
 	}
 	conn.SetReadLimit(api.AppTaskAttachMaxMessageBytes)
+	heard := func() error {
+		return conn.SetReadDeadline(time.Now().Add(appTaskAttachMissedPings * h.pingInterval()))
+	}
+	conn.SetPongHandler(func(string) error { return heard() })
 
 	go func() {
 		defer cancel()
 		for {
+			_ = heard()
 			messageType, msg, err := conn.ReadMessage()
 			if err != nil {
 				return

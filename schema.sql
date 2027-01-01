@@ -24944,6 +24944,22 @@ END $$;
 
 
 --
+-- Name: keep_orphaned_visual_check_pictures(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.keep_orphaned_visual_check_pictures() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO visual_check_orphaned_pictures (deployment_id, account_id, pages)
+    VALUES (OLD.deployment_id, OLD.account_id, OLD.pages)
+    ON CONFLICT (deployment_id) DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: keep_private_preview_internal(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -41726,6 +41742,7 @@ CREATE TABLE public.agent_conversations (
     customer_files_id uuid,
     offer_revision integer,
     ai_budget_millicents bigint,
+    visitor boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_conversations_ai_budget_check CHECK (((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint))),
     CONSTRAINT agent_conversations_checkout_check CHECK (((checkout_repository IS NULL) = (checkout_commit IS NULL))),
     CONSTRAINT agent_conversations_checkout_commit_check CHECK ((checkout_commit ~ '^[0-9a-f]{40}$'::text)),
@@ -43776,11 +43793,15 @@ CREATE TABLE public.agent_page_sessions (
     session_sha256 text,
     expires_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    site text,
+    visitor boolean DEFAULT false NOT NULL,
+    conversation_id uuid,
     CONSTRAINT agent_page_sessions_link_or_session CHECK (((link_sha256 IS NULL) <> (session_sha256 IS NULL))),
     CONSTRAINT agent_page_sessions_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_page_sessions_scopes_v2_chk CHECK (((scopes <@ ARRAY['platform_tenant:agents:read'::text, 'platform_tenant:agents:run'::text, 'platform_tenant:agents:approve'::text, 'platform_tenant:agents:keys'::text, 'platform_tenant:agents:connect'::text]) AND ('platform_tenant:agents:read'::text = ANY (scopes)))),
     CONSTRAINT agent_page_sessions_seller_name_check CHECK ((char_length(seller_name) <= 100)),
-    CONSTRAINT agent_page_sessions_session_sha256_check CHECK ((session_sha256 ~ '^[0-9a-f]{64}$'::text))
+    CONSTRAINT agent_page_sessions_session_sha256_check CHECK ((session_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_page_sessions_widget_check CHECK ((((site IS NULL) OR ((octet_length(site) <= 300) AND (session_sha256 IS NOT NULL))) AND ((NOT visitor) OR (site IS NOT NULL)) AND ((conversation_id IS NULL) OR visitor)))
 );
 
 
@@ -45736,11 +45757,11 @@ CREATE TABLE public.agent_versions (
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
-    CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
     CONSTRAINT agent_versions_harness_image_check CHECK (((harness_image IS NULL) OR ((char_length(harness_image) >= 1) AND (char_length(harness_image) <= 512)))),
     CONSTRAINT agent_versions_harness_models_check CHECK ((jsonb_typeof(harness_models) = 'object'::text)),
     CONSTRAINT agent_versions_harness_preset_check CHECK (((harness_preset IS NULL) OR (harness_preset = ANY (ARRAY['codex'::text, 'opencode'::text, 'claude-code'::text])))),
     CONSTRAINT agent_versions_harness_run_check CHECK ((cardinality(harness_run) <= 64)),
+    CONSTRAINT agent_versions_harness_v2_check CHECK (((harness_preset IS NOT NULL) OR (harness_image IS NOT NULL))),
     CONSTRAINT agent_versions_image_run_check CHECK (((harness_image IS NULL) OR (cardinality(harness_run) >= 1))),
     CONSTRAINT agent_versions_loop_limit_check CHECK (((loop_limit >= 5) AND (loop_limit <= 100))),
     CONSTRAINT agent_versions_model_integrations_check CHECK ((jsonb_typeof(model_integrations) = 'object'::text)),
@@ -45796,6 +45817,26 @@ CREATE TABLE public.agent_webhook_receipts (
     delivered_at timestamp with time zone,
     CONSTRAINT agent_webhook_receipts_event_body_check CHECK (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 6144))),
     CONSTRAINT agent_webhook_receipts_event_id_check CHECK (((char_length(event_id) >= 1) AND (char_length(event_id) <= 128)))
+);
+
+
+--
+-- Name: agent_widgets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_widgets (
+    account_id uuid NOT NULL,
+    widget_key text NOT NULL,
+    sites text[] NOT NULL,
+    visitor_messages integer DEFAULT 0 NOT NULL,
+    visitor_messages_per_day integer NOT NULL,
+    visitor_tenant_id uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_widgets_sites_check CHECK (((cardinality(sites) <= 10) AND (array_position(sites, NULL::text) IS NULL))),
+    CONSTRAINT agent_widgets_visitor_messages_check CHECK (((visitor_messages >= 0) AND (visitor_messages <= 3))),
+    CONSTRAINT agent_widgets_visitor_messages_per_day_check CHECK (((visitor_messages_per_day >= 1) AND (visitor_messages_per_day <= 1000))),
+    CONSTRAINT agent_widgets_visitors_check CHECK (((visitor_messages = 0) OR (visitor_tenant_id IS NOT NULL))),
+    CONSTRAINT agent_widgets_widget_key_check CHECK ((widget_key ~ '^wgt_[a-z0-9]{24}$'::text))
 );
 
 
@@ -49677,6 +49718,27 @@ CREATE TABLE public.app_verification_contracts (
 --
 
 COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.yaml contract (validated JSON) run against deployment candidates before promotion (ADR-20261122220000).';
+
+
+--
+-- Name: app_visual_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_visual_checks (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    paths text[] NOT NULL,
+    width integer NOT NULL,
+    max_difference integer NOT NULL,
+    hold_since timestamp with time zone,
+    updated_by text NOT NULL,
+    enabled_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT app_visual_checks_max_difference_check CHECK (((max_difference >= 0) AND (max_difference <= 10000))),
+    CONSTRAINT app_visual_checks_paths_check CHECK (((cardinality(paths) >= 1) AND (cardinality(paths) <= 5))),
+    CONSTRAINT app_visual_checks_updated_by_check CHECK (((length(updated_by) >= 1) AND (length(updated_by) <= 320))),
+    CONSTRAINT app_visual_checks_width_check CHECK (((width >= 320) AND (width <= 1920)))
+);
 
 
 --
@@ -79620,6 +79682,37 @@ UNION ALL
 
 
 --
+-- Name: release_visual_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_visual_checks (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    base_deployment_id uuid,
+    paths text[] NOT NULL,
+    width integer NOT NULL,
+    max_difference integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
+    pages jsonb DEFAULT '[]'::jsonb NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    accepted_at timestamp with time zone,
+    accepted_by text DEFAULT ''::text NOT NULL,
+    accept_comment text DEFAULT ''::text NOT NULL,
+    pictures_deleted_at timestamp with time zone,
+    CONSTRAINT release_visual_checks_accepted_check CHECK (((accepted_at IS NULL) = (accepted_by = ''::text))),
+    CONSTRAINT release_visual_checks_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT release_visual_checks_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
+    CONSTRAINT release_visual_checks_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'first'::text, 'unchanged'::text, 'changed'::text, 'failed'::text]))),
+    CONSTRAINT release_visual_checks_text_check CHECK (((length(detail) <= 2000) AND (length(accept_comment) <= 1000) AND (length(accepted_by) <= 320)))
+);
+
+
+--
 -- Name: request_analytics_app_gaps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83334,6 +83427,26 @@ CREATE TABLE public.sandbox_jobs (
 
 
 --
+-- Name: sandbox_mcp_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_mcp_grants (
+    sandbox_id uuid NOT NULL,
+    servers jsonb NOT NULL,
+    calls_per_day integer DEFAULT 0 NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    calls_day date DEFAULT CURRENT_DATE NOT NULL,
+    calls_count integer DEFAULT 0 NOT NULL,
+    refused_calls bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT sandbox_mcp_grants_calls_count_check CHECK ((calls_count >= 0)),
+    CONSTRAINT sandbox_mcp_grants_calls_per_day_check CHECK ((calls_per_day >= 0)),
+    CONSTRAINT sandbox_mcp_grants_refused_calls_check CHECK ((refused_calls >= 0)),
+    CONSTRAINT sandbox_mcp_grants_servers_check CHECK (((jsonb_typeof(servers) = 'array'::text) AND ((jsonb_array_length(servers) >= 1) AND (jsonb_array_length(servers) <= 32))))
+);
+
+
+--
 -- Name: sandbox_named_volume_versions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83417,6 +83530,35 @@ COMMENT ON COLUMN public.sandbox_named_volumes.private_session_id IS 'ADR-202612
 --
 
 COMMENT ON COLUMN public.sandbox_named_volumes.fork_of_volume_id IS 'ADR-20261227150000: the volume the forked session writes, which this one is a copy of.';
+
+
+--
+-- Name: sandbox_network_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_network_policies (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    allow_rules text[] DEFAULT '{}'::text[] NOT NULL,
+    deny_rules text[] DEFAULT '{}'::text[] NOT NULL,
+    enforcement text DEFAULT 'enforce'::text NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_network_policies_allow_rules_check CHECK ((cardinality(allow_rules) <= 100)),
+    CONSTRAINT sandbox_network_policies_deny_rules_check CHECK ((cardinality(deny_rules) <= 60)),
+    CONSTRAINT sandbox_network_policies_enforcement_check CHECK ((enforcement = ANY (ARRAY['enforce'::text, 'report'::text]))),
+    CONSTRAINT sandbox_network_policies_name_check CHECK (((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text) AND (name <> 'none'::text))),
+    CONSTRAINT sandbox_network_policies_revision_check CHECK ((revision > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_network_policies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_network_policies IS 'ADR-20261230143000 named egress policies for web sandbox sessions; apid is the only writer.';
 
 
 --
@@ -84157,6 +84299,11 @@ CREATE TABLE public.sandbox_sessions (
     paused_retention_sec bigint,
     egress_report_allow text[],
     egress_report_deny text[],
+    network_policy_id uuid,
+    network_policy_revision bigint DEFAULT 0 NOT NULL,
+    own_egress_allow text[],
+    own_egress_deny text[],
+    own_egress_report boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -84407,6 +84554,20 @@ COMMENT ON COLUMN public.sandbox_sessions.record_key_sealed IS 'ADR-202612010815
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.paused_retention_sec IS 'ADR-20261227171500: seconds a persistent session stays paused before it ends; NULL is the plan''s.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_policy_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_policy_id IS 'ADR-20261230143000 the named network policy the session uses; egress_allow and egress_deny are computed from it.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.own_egress_allow; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.own_egress_allow IS 'ADR-20261230143000 the allow rules the session gave itself, kept to compute its policy again when the named one changes.';
 
 
 --
@@ -88146,6 +88307,18 @@ COMMENT ON COLUMN public.usage_statement_invoice_exports.payment_status IS 'Stri
 
 
 --
+-- Name: visual_check_orphaned_pictures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.visual_check_orphaned_pictures (
+    deployment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    pages jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: warm_hint; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -88171,6 +88344,37 @@ CREATE TABLE public.web_agent_pages (
     CONSTRAINT web_agent_pages_text_check CHECK (((octet_length(text) >= 1) AND (octet_length(text) <= 100000))),
     CONSTRAINT web_agent_pages_title_check CHECK ((octet_length(title) <= 4096)),
     CONSTRAINT web_agent_pages_url_check CHECK (((octet_length(url) >= 1) AND (octet_length(url) <= 2048)))
+);
+
+
+--
+-- Name: web_agent_test_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.web_agent_test_runs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    revision bigint NOT NULL,
+    settings jsonb NOT NULL,
+    tests jsonb NOT NULL,
+    results jsonb DEFAULT '{}'::jsonb NOT NULL,
+    url text NOT NULL,
+    publish boolean DEFAULT false NOT NULL,
+    published_revision bigint,
+    invocation_id text DEFAULT ''::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    active_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT web_agent_test_runs_detail_check CHECK ((octet_length(detail) <= 2000)),
+    CONSTRAINT web_agent_test_runs_invocation_id_check CHECK ((octet_length(invocation_id) <= 128)),
+    CONSTRAINT web_agent_test_runs_results_check CHECK (((jsonb_typeof(results) = 'object'::text) AND (octet_length((results)::text) <= 2000000))),
+    CONSTRAINT web_agent_test_runs_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT web_agent_test_runs_settings_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (octet_length((settings)::text) <= 400000))),
+    CONSTRAINT web_agent_test_runs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'error'::text]))),
+    CONSTRAINT web_agent_test_runs_tests_check CHECK (((jsonb_typeof(tests) = 'array'::text) AND (octet_length((tests)::text) <= 400000))),
+    CONSTRAINT web_agent_test_runs_url_check CHECK ((octet_length(url) <= 2048))
 );
 
 
@@ -88207,6 +88411,7 @@ CREATE TABLE public.web_agents (
     seen_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    tests jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT web_agents_pages_revision_check CHECK ((pages_revision >= 0)),
     CONSTRAINT web_agents_reads_check CHECK ((reads >= 0)),
     CONSTRAINT web_agents_revision_check CHECK ((revision >= 1)),
@@ -90956,6 +91161,30 @@ ALTER TABLE ONLY public.agent_webhook_receipts
 
 
 --
+-- Name: agent_widgets agent_widgets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_widgets agent_widgets_visitor_tenant_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_visitor_tenant_id_key UNIQUE (visitor_tenant_id);
+
+
+--
+-- Name: agent_widgets agent_widgets_widget_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_widget_key_key UNIQUE (widget_key);
+
+
+--
 -- Name: agent_work_artifact_uses agent_work_artifact_uses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -92729,6 +92958,14 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: app_visual_checks app_visual_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_pkey PRIMARY KEY (app_id);
 
 
 --
@@ -106396,6 +106633,14 @@ ALTER TABLE ONLY public.release_secret_key_retirements
 
 
 --
+-- Name: release_visual_checks release_visual_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: request_analytics_app_gaps request_analytics_app_gaps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107804,6 +108049,14 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 
 --
+-- Name: sandbox_mcp_grants sandbox_mcp_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_mcp_grants
+    ADD CONSTRAINT sandbox_mcp_grants_pkey PRIMARY KEY (sandbox_id);
+
+
+--
 -- Name: sandbox_named_volume_versions sandbox_named_volume_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107817,6 +108070,22 @@ ALTER TABLE ONLY public.sandbox_named_volume_versions
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_account_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_account_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_pkey PRIMARY KEY (id);
 
 
 --
@@ -109804,6 +110073,14 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 
 --
+-- Name: visual_check_orphaned_pictures visual_check_orphaned_pictures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visual_check_orphaned_pictures
+    ADD CONSTRAINT visual_check_orphaned_pictures_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: warm_hint warm_hint_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -109817,6 +110094,14 @@ ALTER TABLE ONLY public.warm_hint
 
 ALTER TABLE ONLY public.web_agent_pages
     ADD CONSTRAINT web_agent_pages_pkey PRIMARY KEY (app_id, "position");
+
+
+--
+-- Name: web_agent_test_runs web_agent_test_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_test_runs
+    ADD CONSTRAINT web_agent_test_runs_pkey PRIMARY KEY (id);
 
 
 --
@@ -113947,6 +114232,13 @@ CREATE UNIQUE INDEX app_udp_listeners_public_port_uniq ON public.app_udp_listene
 --
 
 CREATE INDEX app_verification_contracts_account_idx ON public.app_verification_contracts USING btree (account_id);
+
+
+--
+-- Name: app_visual_checks_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_visual_checks_account_idx ON public.app_visual_checks USING btree (account_id);
 
 
 --
@@ -124930,6 +125222,41 @@ CREATE INDEX release_recovery_retention_captures_due ON public.release_recovery_
 
 
 --
+-- Name: release_visual_checks_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_account_idx ON public.release_visual_checks USING btree (account_id);
+
+
+--
+-- Name: release_visual_checks_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_app_idx ON public.release_visual_checks USING btree (app_id, created_at DESC);
+
+
+--
+-- Name: release_visual_checks_base_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_base_idx ON public.release_visual_checks USING btree (base_deployment_id) WHERE (base_deployment_id IS NOT NULL);
+
+
+--
+-- Name: release_visual_checks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_due_idx ON public.release_visual_checks USING btree (next_attempt_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: release_visual_checks_pictures_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_pictures_idx ON public.release_visual_checks USING btree (finished_at) WHERE ((finished_at IS NOT NULL) AND (pictures_deleted_at IS NULL));
+
+
+--
 -- Name: request_analytics_app_gaps_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -127773,6 +128100,20 @@ CREATE INDEX usage_statement_invoice_exports_sync_idx ON public.usage_statement_
 --
 
 CREATE INDEX warm_hint_node_id_idx ON public.warm_hint USING btree (node_id);
+
+
+--
+-- Name: web_agent_test_runs_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX web_agent_test_runs_active ON public.web_agent_test_runs USING btree (app_id) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: web_agent_test_runs_by_app; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX web_agent_test_runs_by_app ON public.web_agent_test_runs USING btree (app_id, created_at DESC);
 
 
 --
@@ -136123,6 +136464,13 @@ CREATE TRIGGER release_secret_suppression_presence AFTER INSERT OR DELETE OR UPD
 
 
 --
+-- Name: release_visual_checks release_visual_checks_orphaned_pictures; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_visual_checks_orphaned_pictures AFTER DELETE ON public.release_visual_checks FOR EACH ROW WHEN (((old.pictures_deleted_at IS NULL) AND (old.pages <> '[]'::jsonb))) EXECUTE FUNCTION public.keep_orphaned_visual_check_pictures();
+
+
+--
 -- Name: object_storage_multipart_uploads replication_multipart_destination_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -140247,6 +140595,22 @@ ALTER TABLE ONLY public.agent_webhook_receipts
 
 
 --
+-- Name: agent_widgets agent_widgets_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_widgets agent_widgets_visitor_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_visitor_tenant_fkey FOREIGN KEY (account_id, visitor_tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_work_artifact_uses agent_work_artifact_uses_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -142788,6 +143152,22 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_visual_checks app_visual_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_visual_checks app_visual_checks_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -158471,6 +158851,38 @@ ALTER TABLE ONLY public.release_recovery_retention_captures
 
 
 --
+-- Name: release_visual_checks release_visual_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_base_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_base_deployment_id_fkey FOREIGN KEY (base_deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: request_analytics_app_gaps request_analytics_app_gaps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -159975,6 +160387,14 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 
 --
+-- Name: sandbox_mcp_grants sandbox_mcp_grants_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_mcp_grants
+    ADD CONSTRAINT sandbox_mcp_grants_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_named_volume_versions sandbox_named_volume_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -160004,6 +160424,14 @@ ALTER TABLE ONLY public.sandbox_named_volumes
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_writer_session_id_fkey FOREIGN KEY (writer_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -162236,6 +162664,14 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.web_agent_pages
     ADD CONSTRAINT web_agent_pages_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.web_agents(app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: web_agent_test_runs web_agent_test_runs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_test_runs
+    ADD CONSTRAINT web_agent_test_runs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.web_agents(app_id) ON DELETE CASCADE;
 
 
 --

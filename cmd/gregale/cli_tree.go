@@ -117,6 +117,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release diff", "deployment diff"},
 	{"release notes", "deployment notes"},
 	{"release report", "deployment report"},
+	{"release visual", "deployment visual"},
+	{"release visual-check", "deployment visual-check"},
 	{"release notes-delivery", "deployment notes-delivery"},
 	{"release migrations", "deployment migrations"},
 	{"release timeline", "deployment timeline"},
@@ -267,6 +269,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261230143000: named network policies for web sessions.
+	{"sandbox network policy", "sandbox-network-policy"},
 	// ADR-20261226073706: connectors to the account's own network.
 	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
@@ -562,6 +566,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent connect", "web-agents connect"},
 	{"agent questions", "web-agents questions"},
 	{"agent settings", "web-agents settings"},
+	{"agent checks", "web-agents tests"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -666,6 +671,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer widget get", "agents offers widget"}, // ADR-20261231165000
+	{"agent offer widget set", "agents offers widget-set"},
+	{"agent offer widget delete", "agents offers widget-delete"},
 	{"agent offer rating list", "agents offers ratings"}, // ADR-20261228160000
 	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
 	{"agent offer signup approve", "agents offers signup-approve"},
@@ -1030,8 +1038,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai model list", "ai models"},
 	{"ai credit get", "ai credit"},
 	{"ai credit buy", "ai credit"},
-	{"ai integration list", "ai integrations"},
-	{"ai integration delete", "ai integrations"},
+	{"ai integration", "ai integrations"},
 	{"ai request-policy get", "ai request-policy"},
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},

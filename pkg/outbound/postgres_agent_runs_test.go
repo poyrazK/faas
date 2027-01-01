@@ -70,7 +70,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 	for _, name := range []string{"20261029093503390_agent_runs.sql", "20261029093510563_agent_run_execution.sql",
 		"20261029093517736_agent_run_model_access.sql", "20261029093524909_agent_run_checkout.sql",
 		// ADR-20261231160000: a checkout may name a branch.
-		"20270101035241100_agent_checkout_branch.sql", "20270101035241200_agent_checkout_branch_validate.sql", "20270101035241300_agent_checkout_branch_swap.sql",
+		"20270101132251100_agent_checkout_branch.sql", "20270101132251200_agent_checkout_branch_validate.sql", "20270101132251300_agent_checkout_branch_swap.sql",
 		"20261029093538256_agent_deliveries.sql", "20261029093545429_agent_delivery_destinations.sql", "20261029093606948_agent_run_workflow_steps.sql",
 		"20261030205907043_agent_version_pause_during_model_calls.sql",
 		"20261031122245453_agent_run_usage.sql", "20261119124526531_agent_capability_policy.sql",
@@ -109,7 +109,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261230081624100_agent_outcome_checks.sql", "20261230100526100_agent_run_fanout_chosen.sql", "20261231090000100_agent_outcome_check_kinds.sql",
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
-		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql"} {
+		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
+		"20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
