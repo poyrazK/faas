@@ -62,6 +62,7 @@ func TestWebAgent(t *testing.T) {
 	s.check("other_ai_apps_search_it", j.mcp)
 	s.check("hands_over_and_saves_questions", j.inbox)
 	s.check("changes_without_a_deploy", j.liveSettings)
+	s.check("tests_a_change_first", j.tests)
 	s.check("real_model_uses_a_page_tool", j.pageTool)
 }
 
@@ -257,12 +258,42 @@ func (j *webAgentJourney) config(t *testing.T) map[string]any {
 	return out
 }
 
-// liveSettings changes the running agent, then takes the change back.
-func (j *webAgentJourney) liveSettings(t *testing.T) {
+func (j *webAgentJourney) released(t *testing.T) {
+	t.Helper()
 	list, _ := field(object(t, j.tg.ok(t, time.Minute, "feature", "list").stdout), "capabilities").([]any)
 	if !slices.ContainsFunc(list, func(c any) bool { return str(c, "key") == "web-agents" && str(c, "enabled") == "true" }) {
 		t.Skip("web-agents is not on for this account")
 	}
+}
+
+// tests asks the agent two questions with a new greeting. Its key is a
+// stand-in, so the model refuses: the run says so, and visitors keep what
+// they have.
+func (j *webAgentJourney) tests(t *testing.T) {
+	j.released(t)
+	before := str(j.config(t), "greeting")
+	j.tg.ok(t, time.Minute, "agent", "checks", "create", "Do you ship abroad?", "--expect", "Yes, to all of Europe", "--path", j.dir)
+	j.tg.ok(t, time.Minute, "agent", "checks", "create", "Where are you?", "--path", j.dir)
+	r := j.tg.run(t, 5*time.Minute, "agent", "checks", "run", "--greeting", "Never published", "--publish", "--path", j.dir)
+	run := object(t, r.stdout)
+	results, _ := field(run, "results").([]any)
+	if r.exit != 1 || str(run, "state") != "error" || len(results) != 2 {
+		t.Fatalf("a run without a working key: exit %d: %s", r.exit, r.stdout)
+	}
+	for _, result := range results {
+		if str(result, "state") != "error" || str(result, "reason") == "" {
+			t.Errorf("result = %v; want the reason the model did not answer", result)
+		}
+	}
+	if got := str(j.config(t), "greeting"); got != before {
+		t.Errorf("visitors get %q, which was not tested", got)
+	}
+	j.tg.ok(t, time.Minute, "agent", "checks", "delete", "2", "--path", j.dir)
+}
+
+// liveSettings changes the running agent, then takes the change back.
+func (j *webAgentJourney) liveSettings(t *testing.T) {
+	j.released(t)
 	before := str(j.config(t), "greeting")
 	shows := func(want string) {
 		t.Helper()

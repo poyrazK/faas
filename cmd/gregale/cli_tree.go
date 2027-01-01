@@ -567,6 +567,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent connect", "web-agents connect"},
 	{"agent questions", "web-agents questions"},
 	{"agent settings", "web-agents settings"},
+	{"agent checks", "web-agents tests"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to

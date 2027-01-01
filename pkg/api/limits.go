@@ -26727,4 +26727,14 @@ const (
 	// The caps of a new agent's AI integration unless the request names others.
 	WebAgentDailyCostDefaultMillicents = 500_000 // $5
 	WebAgentVisitorDailyTokensDefault  = 200_000
+	// Tests of an agent (decision 16). Each question costs its owner two or
+	// more model calls, so the questions and the runs are few.
+	WebAgentTestsMax          = 20
+	WebAgentTestTextMaxBytes  = 2_000 // one question, or what is expected
+	WebAgentTestAnswerMaxSize = 8_000 // what is kept of an answer
+	WebAgentTestRunsPerHour   = 20    // for an account
+	WebAgentTestRunsKept      = 30    // for an agent
+	// WebAgentTestRunTimeout ends a run whose agent reported nothing for this
+	// long. One question may take 3 minutes.
+	WebAgentTestRunTimeout = 10 * time.Minute
 )

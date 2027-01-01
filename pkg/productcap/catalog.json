@@ -7818,7 +7818,7 @@
       "id": "web-agents",
       "name": "Web agents without a CLI",
       "category": "runtime",
-      "description": "Create an AI agent for a website from its address and an Anthropic key, and change what it says and looks like without a deploy.",
+      "description": "Create an AI agent for a website from its address, change what it says and looks like without a deploy, and test a change before visitors get it.",
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/adr/20261223163000-agents-on-any-site",
@@ -7828,7 +7828,8 @@
         "/v1/web-agents"
       ],
       "cli": [
-        "web-agents settings"
+        "web-agents settings",
+        "web-agents tests"
       ]
     },
     {
