@@ -147,6 +147,22 @@ this rule meets a node not converged yet; it clears with the node. systemd's own
 make several events a minute, so silence means detection is broken: a policy
 did not load, the export file cannot be written, or someone stopped it.
 
+**Drill** (each new node, and after a change to the policies or the reader). It
+sends a real page, so tell whoever is on call first. A process under a free
+jailer uid asks for root, and the kernel refuses:
+
+```bash
+pgrep -u 29998 || sudo python3 -c '
+import os
+os.setgroups([]); os.setresgid(29998, 29998, 29998); os.setresuid(29998, 29998, 29998)
+try: os.setuid(0)
+except PermissionError: print("refused")'
+```
+
+`FaasHostSecurityCritical` with `event="tetragon_jailed_setuid_root"` fires
+within a minute, the page follows, and it resolves by itself after 15 minutes.
+On 2027-01-01 bhs-3 took 31 seconds to the alert.
+
 `FaasTetragonDown` fires when `tetragon.service` is installed but not active
 for 10 minutes: nothing reports these events on that host until it runs
 again.

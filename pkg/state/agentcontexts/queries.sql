@@ -1162,3 +1162,117 @@ DELETE FROM agent_context_embeddings e USING (
   WHERE used_at < CASE kind WHEN 'query' THEN @query_cutoff::timestamptz ELSE @file_cutoff::timestamptz END
   ORDER BY used_at LIMIT @batch FOR UPDATE SKIP LOCKED) old
 WHERE e.integration_id = old.integration_id AND e.model = old.model AND e.kind = old.kind AND e.sha256 = old.sha256;
+
+-- ADR-20261218233807 amendment 15: suggested fixes.
+
+-- name: SuggestionFailures :many
+-- The failed runs of one root version, those with a reason first, newest
+-- first. An agent run's outcome is recorded without its message, so that is
+-- read from the run.
+SELECT f.run_key, f.reason::text AS reason, count(*) OVER ()::bigint AS total, (count(*) FILTER (WHERE f.reason <> '') OVER ())::bigint AS explained
+FROM (
+  SELECT r.run_key, r.last_at, left(CASE WHEN a.id IS NOT NULL AND o.note LIKE 'agent run %' THEN coalesce(a.outcome_message, '') ELSE o.note END, 500) AS reason
+  FROM agent_context_resolutions res
+  JOIN agent_context_runs r ON r.resolution_id = res.id
+  JOIN agent_context_run_outcomes o ON o.run_id = r.id AND o.result = 'failure'
+  LEFT JOIN agent_runs a ON a.account_id = r.account_id
+    AND a.id = CASE WHEN r.run_key ~ '^agent-run:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN substr(r.run_key, 11)::uuid END
+  WHERE res.account_id = @account_id AND res.root_package_id = @package_id AND res.root_version = @version) f
+ORDER BY (f.reason <> '') DESC, f.last_at DESC, f.run_key LIMIT @lim;
+
+-- name: SuggestionNeeds :many
+-- The open needs of a package's runs, any version, by topic.
+SELECT n.topic_key, max(n.topic)::text AS topic,
+  (array_agg(n.question ORDER BY n.created_at DESC))[1:3]::text[] AS questions,
+  (array_agg(DISTINCT n.run_key))[1:20]::text[] AS run_keys
+FROM agent_context_needs n JOIN agent_context_resolutions res ON res.id = n.resolution_id
+WHERE n.account_id = @account_id AND n.status = 'open' AND res.root_package_id = @package_id
+GROUP BY n.topic_key ORDER BY count(*) DESC, n.topic_key LIMIT @lim;
+
+-- name: CapturedTurns :one
+-- How many calls of a root version a test can replay, and what one uses: the
+-- mean of the largest calls, as many as a test replays, so a test of any of
+-- them uses no more.
+SELECT count(*)::bigint AS turns,
+  ceil(coalesce(avg(c.input_tokens) FILTER (WHERE c.by_input <= @largest::bigint), 0))::bigint AS input_tokens,
+  ceil(coalesce(avg(c.output_tokens) FILTER (WHERE c.by_output <= @largest), 0))::bigint AS output_tokens,
+  ceil(coalesce(avg(c.cost_millicents) FILTER (WHERE c.by_cost <= @largest), 0))::bigint AS cost_millicents
+FROM (
+  SELECT t.input_tokens, t.output_tokens, t.cost_millicents,
+    row_number() OVER (ORDER BY t.input_tokens DESC) AS by_input,
+    row_number() OVER (ORDER BY t.output_tokens DESC) AS by_output,
+    row_number() OVER (ORDER BY t.cost_millicents DESC) AS by_cost
+  FROM agent_context_resolutions res
+  JOIN agent_context_runs r ON r.resolution_id = res.id
+  JOIN agent_context_turns t ON t.run_id = r.id
+  WHERE res.account_id = @account_id AND res.root_package_id = @package_id AND res.root_version = @version
+    AND t.content_kept AND t.created_at >= @since::timestamptz) c;
+
+-- name: CountSuggestionsSince :one
+SELECT count(*)::int FROM agent_context_suggestions WHERE account_id = @account_id AND created_at >= @since::timestamptz;
+
+-- name: OpenSuggestion :one
+SELECT EXISTS (SELECT 1 FROM agent_context_suggestions WHERE package_id = @package_id AND state IN ('pending', 'answered'))::boolean;
+
+-- name: InsertSuggestion :one
+INSERT INTO agent_context_suggestions (account_id, package_id, base_version, integration_id, model, fixes_max, test_samples, failures, questions, evidence)
+VALUES (@account_id, @package_id, @base_version, @integration_id, @model, @fixes_max, @test_samples, @failures, @questions, @evidence)
+RETURNING *;
+
+-- name: GetSuggestion :one
+SELECT * FROM agent_context_suggestions WHERE id = @id AND package_id = @package_id;
+
+-- name: SuggestionFixes :many
+SELECT * FROM agent_context_suggestion_fixes WHERE suggestion_id = @suggestion_id ORDER BY n;
+
+-- name: AnsweredSuggestions :many
+-- Requests whose fixes are in, for apid to turn into proposals.
+SELECT id FROM agent_context_suggestions WHERE state = 'answered' ORDER BY created_at LIMIT @lim;
+
+-- name: LockAnsweredSuggestion :one
+SELECT * FROM agent_context_suggestions WHERE id = @id AND state = 'answered' FOR UPDATE SKIP LOCKED;
+
+-- name: FinishSuggestion :exec
+UPDATE agent_context_suggestions SET state = 'done', evidence = '{}', drafts = '[]', finished_at = now() WHERE id = @id;
+
+-- name: InsertSuggestionFix :exec
+INSERT INTO agent_context_suggestion_fixes (suggestion_id, n, proposal_id, reason, run_keys, topics, test_state)
+VALUES (@suggestion_id, @n, @proposal_id, @reason, @run_keys, @topics, @test_state);
+
+-- name: UntestedFixes :many
+-- Fixes whose proposal is drafted and whose test has not started.
+SELECT f.suggestion_id, f.n, s.account_id, s.integration_id, s.model, s.test_samples, s.base_version, pkg.name AS package_name,
+  p.id AS proposal_id, coalesce(p.version, 0)::int AS version, p.base_version AS proposal_base,
+  coalesce(pkg.live_version, 0)::int AS live_version
+FROM agent_context_suggestion_fixes f
+JOIN agent_context_suggestions s ON s.id = f.suggestion_id
+JOIN agent_context_proposals p ON p.id = f.proposal_id AND p.status = 'ready'
+JOIN agent_context_packages pkg ON pkg.id = p.package_id
+WHERE f.test_state = 'waiting'
+ORDER BY s.created_at, f.n LIMIT @lim;
+
+-- name: SetFixTest :execrows
+UPDATE agent_context_suggestion_fixes SET test_state = @test_state, evaluation_id = sqlc.narg(evaluation_id), test_error = @test_error
+WHERE proposal_id = @proposal_id AND test_state = 'waiting';
+
+-- name: ProposalFix :one
+SELECT * FROM agent_context_suggestion_fixes WHERE proposal_id = @proposal_id;
+
+-- name: AnswerPackageNeeds :execrows
+-- AnswerNeeds for the needs of one package's runs, any version.
+UPDATE agent_context_needs n
+SET status = 'answered', answer_package = @answer_package, answer_version = @answer_version,
+    answer_path = @answer_path, answered_at = now()
+FROM agent_context_resolutions res
+WHERE res.id = n.resolution_id AND res.root_package_id = @package_id
+  AND n.account_id = @account_id AND n.topic_key = @topic_key AND n.status = 'open';
+
+-- name: MoveFix :exec
+-- A redrafted fix is a new proposal with a test of its own.
+UPDATE agent_context_suggestion_fixes f SET proposal_id = @proposal_id, evaluation_id = NULL, test_error = '',
+  test_state = CASE WHEN s.test_samples > 0 THEN 'waiting' ELSE 'skipped' END
+FROM agent_context_suggestions s WHERE s.id = f.suggestion_id AND f.proposal_id = @old_proposal_id;
+
+-- name: SweepSuggestions :execrows
+DELETE FROM agent_context_suggestions WHERE id IN (
+  SELECT s.id FROM agent_context_suggestions s WHERE s.finished_at < @cutoff::timestamptz ORDER BY s.finished_at LIMIT @batch FOR UPDATE SKIP LOCKED);
