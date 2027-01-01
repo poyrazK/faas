@@ -53,8 +53,9 @@ func exchange(t *testing.T, client net.Conn, c net.Conn, send, answer string) {
 	if _, err := io.ReadFull(c, make([]byte, len(send))); err != nil {
 		t.Fatal(err)
 	}
-	go func() { _, _ = io.WriteString(c, answer) }()
-	if _, err := io.ReadFull(client, make([]byte, len(answer))); err != nil {
+	// The write goes last: it is counted once it returns.
+	go func() { _, _ = io.ReadFull(client, make([]byte, len(answer))) }()
+	if _, err := io.WriteString(c, answer); err != nil {
 		t.Fatal(err)
 	}
 }
