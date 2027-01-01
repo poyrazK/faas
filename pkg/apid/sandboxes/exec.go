@@ -52,7 +52,7 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 	if prob := h.credentials(ctx, acct, open.Credentials, credentialCaller{By: "account:" + acct.ID, ModelChosen: true}, &a); prob != nil {
 		return sb, false, prob
 	}
-	if prob := h.execImage(ctx, acct, image, &a); prob != nil {
+	if prob := h.execImage(ctx, acct, image, open.Image != "", &a); prob != nil {
 		return sb, false, prob
 	}
 	sb, existing, err := store.CreateExecSession(ctx, a, call)
@@ -84,10 +84,16 @@ func (h *Handler) AdmitRunExecSession(ctx context.Context, acct state.Account, o
 	if prob != nil {
 		return sb, false, prob
 	}
-	if prob := h.execImage(ctx, acct, image, &a); prob != nil {
+	limit := api.AgentRunToolSessionsMax[acct.Plan.PlanIndex()]
+	if room, ok := h.Store.(RunSessionRoom); ok && image != "" {
+		// Before the image: caching one may evict another.
+		if err := room.RunToolSessionRoom(ctx, acct.ID, call, limit); err != nil {
+			return sb, false, h.runSessionOpenProblem(acct, limit, "sandbox.exec.room", err)
+		}
+	}
+	if prob := h.execImage(ctx, acct, image, open.Image != "", &a); prob != nil {
 		return sb, false, prob
 	}
-	limit := api.AgentRunToolSessionsMax[acct.Plan.PlanIndex()]
 	sb, existing, err := store.CreateRunActionSession(ctx, a, api.SandboxExecActionFileList,
 		agentstore.SandboxActionArgs{Exec: &api.SandboxExecAction{}}, call, limit)
 	if err != nil {
@@ -143,13 +149,11 @@ func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open ag
 		req.Network = &api.SandboxNetwork{Mode: open.Network}
 	}
 	body := createBody{CreateSandboxRequest: req}
-	if open.Preset == api.SandboxPresetUbuntu {
-		// The same switches and account flag as POST /v1/sandboxes
-		// (ADR-20261128180407 amendment 8). A tool call has no request, so
-		// a flag rule on the organization does not match here.
-		if prob := h.platformImage(nil, acct, &body); prob != nil {
-			return a, "", prob
-		}
+	// The same switches and account flags as POST /v1/sandboxes for ubuntu
+	// (ADR-20261128180407 amendment 8) and code-interpreter. A tool call has
+	// no request, so a flag rule on the organization does not match here.
+	if prob := h.platformImage(nil, acct, &body); prob != nil {
+		return a, "", prob
 	}
 	a, prob = h.admission(ctx, acct, body)
 	if prob == nil && body.Template != "" {
@@ -164,11 +168,21 @@ func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open ag
 	return a, body.Image, nil
 }
 
+// RunSessionRoom reports whether an agent run may open another session;
+// *agentstore.Store implements it.
+type RunSessionRoom interface {
+	RunToolSessionRoom(ctx context.Context, accountID string, call agentstore.RunToolCall, maxSessions int) error
+}
+
+var _ RunSessionRoom = (*agentstore.Store)(nil)
+
 // execImage caches the image the session boots, if it names one. It comes
-// last, as in createAdmission: caching one may evict another.
-func (h *Handler) execImage(ctx context.Context, acct state.Account, image string, a *agentstore.SandboxAdmission) *api.Problem {
+// last, as in createAdmission: caching one may evict another. An image the
+// agent chose is a public one: the account's private images are in the same
+// cache, and the agent has no credential for them.
+func (h *Handler) execImage(ctx context.Context, acct state.Account, image string, chosen bool, a *agentstore.SandboxAdmission) *api.Problem {
 	if image == "" {
 		return nil
 	}
-	return h.image(ctx, acct, api.SandboxImageSource{Image: image}, a)
+	return h.image(ctx, acct, api.SandboxImageSource{Image: image, PublicOnly: chosen}, a)
 }

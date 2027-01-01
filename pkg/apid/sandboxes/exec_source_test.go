@@ -2,6 +2,7 @@ package sandboxes_test
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -21,6 +22,7 @@ func TestExecSessionBootsItsSource(t *testing.T) {
 	for name, tc := range map[string]struct {
 		open                    agentstore.ExecOpen
 		imageOff                bool
+		flagOff                 bool
 		code                    string
 		preset, ref, job, templ string
 		ensured                 int
@@ -34,15 +36,23 @@ func TestExecSessionBootsItsSource(t *testing.T) {
 		"template, unknown":    {open: agentstore.ExecOpen{Template: "gone"}, code: api.ErrSandboxTemplateNotFound("gone").Code},
 		"preset":               {open: agentstore.ExecOpen{Preset: "codex"}, preset: "codex"},
 		"refused shape, image": {open: agentstore.ExecOpen{Image: "alpine:3", RAMMB: 1}, code: api.CodeValidation},
+		"code interpreter": {open: agentstore.ExecOpen{Preset: "code-interpreter"}, preset: api.SandboxPresetImage,
+			ref: "docker.io/library/code:1", job: jobID, ensured: 1},
+		"code interpreter, flag off": {open: agentstore.ExecOpen{Preset: "code-interpreter"}, flagOff: true, code: api.CodeSandboxUnsupported},
 	} {
 		for _, run := range []bool{false, true} {
 			t.Run(name+map[bool]string{false: ", thread", true: ", run"}[run], func(t *testing.T) {
 				f := newFixture(t)
 				f.store.templates = templates
+				f.h.CodeInterpreterImage = "code:1"
+				f.h.CapabilityOn = func(_ *http.Request, _ state.Account, _ string) bool { return !tc.flagOff }
 				ensured := 0
 				if !tc.imageOff {
 					f.h.EnsureImage = func(_ context.Context, _ state.Account, src api.SandboxImageSource) (string, string, *api.Problem) {
 						ensured++
+						if src.PublicOnly != (tc.open.Image != "") {
+							t.Errorf("image %s: public only = %v", src.Image, src.PublicOnly)
+						}
 						return jobID, "docker.io/library/" + src.Image, nil
 					}
 				}
@@ -68,5 +78,20 @@ func TestExecSessionBootsItsSource(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A run that holds all the sessions it may is refused before its image is
+// cached, which may evict another.
+func TestFullRunCachesNoImage(t *testing.T) {
+	f := newFixture(t)
+	f.h.EnsureImage = func(context.Context, state.Account, api.SandboxImageSource) (string, string, *api.Problem) {
+		t.Error("an image was cached for a refused open")
+		return "", "", nil
+	}
+	f.store.runs.err = agentstore.ErrRunToolSessionsFull
+	if _, _, p := f.h.AdmitRunExecSession(t.Context(), pro(), agentstore.ExecOpen{Image: "alpine:3"}, runCall("run-1", "call-1")); p == nil ||
+		p.Code != api.CodeAgentLimit {
+		t.Fatalf("problem = %+v", p)
 	}
 }
