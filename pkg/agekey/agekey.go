@@ -83,7 +83,10 @@ func ParseRecipient(s string) (*Recipient, error) {
 		}
 		return &Recipient{r: r, kind: Hybrid, encoded: r.String()}, nil
 	}
-	r, err := age.ParseX25519Recipient(s)
+	// Classic recipients stay readable until every seal domain has rotated to a
+	// hybrid key (ADR-20261203090749); this package is the one place allowed to
+	// name age's X25519 API.
+	r, err := age.ParseX25519Recipient(s) //nolint:staticcheck // SA1019: classic keys are still in use, see above.
 	if err != nil {
 		return nil, fmt.Errorf("agekey: parse %s recipient: %w", Classic, err)
 	}
@@ -92,7 +95,7 @@ func ParseRecipient(s string) (*Recipient, error) {
 
 // GenerateClassicIdentity returns a new X25519 identity.
 func GenerateClassicIdentity() (*Identity, error) {
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: classic keys are still issued for seal domains that have not rotated (ADR-20261203090749).
 	if err != nil {
 		return nil, fmt.Errorf("agekey: generate %s identity: %w", Classic, err)
 	}
