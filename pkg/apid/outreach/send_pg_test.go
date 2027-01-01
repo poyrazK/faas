@@ -314,6 +314,23 @@ func TestSendRetriesAndRefusalsPG(t *testing.T) {
 	}
 }
 
+// adr: 20261224150000 — §7: a message that failed because there was no key
+// has no app yet, and still waits only until the owner saves one.
+func TestSendWithoutKeyWaitsForOnePG(t *testing.T) {
+	e := newSendEnv(t)
+	e.draft(1)
+	if removed, err := e.store.DeleteCustomerOutreachKey(e.ctx, e.acct.ID, e.app); err != nil || !removed {
+		t.Fatalf("removed = %v, %v", removed, err)
+	}
+	e.send(0)
+	e.last(state.CustomerOutreachStatusFailed, state.CustomerOutreachReasonNoKey)
+	e.draft(0)
+	e.saveKey("new-key")
+	e.draft(1)
+	e.send(1)
+	e.last(state.CustomerOutreachStatusSent, "")
+}
+
 // An organization with nobody to mail is not counted as mailed.
 func TestSendToNobodyPG(t *testing.T) {
 	e := newSendEnv(t)
