@@ -141,15 +141,21 @@ type webAgentSetFlags struct {
 	sites, cleared                                                            repeatedFlag
 }
 
-func cmdWebAgentSettingsSet(args []string) int {
-	fs := newFlagSet("web-agents settings set", flag.ContinueOnError)
-	target := webAgentTargetFlags(fs)
-	f := webAgentSetFlags{name: fs.String("name", "", "the name in the chat"), greeting: fs.String("greeting", "", "the first line in the chat"),
+// newWebAgentSetFlags adds a flag for each setting.
+func newWebAgentSetFlags(fs *flag.FlagSet) *webAgentSetFlags {
+	f := &webAgentSetFlags{name: fs.String("name", "", "the name in the chat"), greeting: fs.String("greeting", "", "the first line in the chat"),
 		color: fs.String("color", "", "the chat's color, such as #1f6feb"), instructions: fs.String("instructions", "", "what the agent is told"),
 		instructionsFile: fs.String("instructions-file", "", "file holding the instructions"), model: fs.String("model", "", "a Claude model"),
 		answersFile: fs.String("answers-file", "", "JSON file holding a list of question and answer")}
 	fs.Var(&f.sites, "site", "site that may show the chat; replaces the list (repeat)")
 	fs.Var(&f.cleared, "clear", "setting to take from the agent's files again (repeat)")
+	return f
+}
+
+func cmdWebAgentSettingsSet(args []string) int {
+	fs := newFlagSet("web-agents settings set", flag.ContinueOnError)
+	target := webAgentTargetFlags(fs)
+	f := newWebAgentSetFlags(fs)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 0 {
 		return printErr("Invalid agent settings set arguments", errors.New(webAgentSettingsSetUsage))
 	}
@@ -171,7 +177,7 @@ func cmdWebAgentSettingsSet(args []string) int {
 func (f *webAgentSetFlags) change(fs *flag.FlagSet) (api.WebAgentSettingsChange, error) {
 	var change api.WebAgentSettingsChange
 	given := map[string]bool{}
-	fs.Visit(func(set *flag.Flag) { given[set.Name] = set.Name != "app" && set.Name != "path" })
+	fs.Visit(func(set *flag.Flag) { given[set.Name] = true })
 	if given["instructions"] && given["instructions-file"] {
 		return change, errors.New("pass --instructions or --instructions-file, not both")
 	}
@@ -215,10 +221,13 @@ func (f *webAgentSetFlags) change(fs *flag.FlagSet) (api.WebAgentSettingsChange,
 		any = true
 	}
 	if !any {
-		return change, errors.New(webAgentSettingsSetUsage)
+		return change, errNoWebAgentSetting
 	}
 	return change, nil
 }
+
+// errNoWebAgentSetting means no flag names a setting to change.
+var errNoWebAgentSetting = errors.New(webAgentSettingsSetUsage)
 
 func clearWebAgentSetting(change *api.WebAgentSettingsChange, name string) error {
 	empty := ""
