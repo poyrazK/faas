@@ -89,6 +89,7 @@ var ungatedGeneratedFlags = map[string]string{
 	"sandbox-ubuntu":            "ubuntu is one value of preset on the shared sandbox create route (ADR-20261128180407 amendment 8); pkg/apid/sandboxes platformImage checks the capability itself",
 	"upgrade-signals":           "adds a field and an event to Customer 360 (ADR-20261223121500); customersHost.UpgradeSignalsEnabled checks the capability itself",
 
+	"combined-budgets":           "the meters are values of one field on the shared budget routes (ADR-20270101150000); apidserver combinedBudgetProblem checks the capability itself",
 	"sandbox-private-networking": "private is one field of the shared sandbox create route (ADR-20261225075804 amendment 2); pkg/apid/sandboxes privateOff checks the capability itself",
 }
 

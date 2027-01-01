@@ -73,7 +73,11 @@ func (l *Loop) evaluateFinancialBudgetPeriod(ctx context.Context, monitor state.
 	if len(eligible) == 0 {
 		return nil
 	}
-	report, readErr := billing.ReadFinancialCosts(ctx, l.store, subject, start, now)
+	specs := make([]financial.BudgetSpec, 0, len(eligible))
+	for _, p := range eligible {
+		specs = append(specs, p.Spec)
+	}
+	report, readErr := billing.ReadFinancialBudgetCosts(ctx, l.store, subject, specs, start, now)
 	failures := []error{readErr}
 	for _, p := range eligible {
 		e := financial.BudgetEvaluation{PeriodStart: start, PeriodEnd: end, AsOf: start, EvaluatedAt: now, Reasons: []string{"cost_evaluation_unavailable"}}

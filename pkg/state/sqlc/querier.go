@@ -3104,6 +3104,18 @@ type Querier interface {
 	// ADR-1750, amendments 1 and 2: strict project and environment caps.
 	FinancialComputeScopeBookGet(ctx context.Context, db DBTX, arg FinancialComputeScopeBookGetParams) ([]byte, error)
 	FinancialComputeScopeBookPut(ctx context.Context, db DBTX, arg FinancialComputeScopeBookPutParams) error
+	// ADR-20270101150000: what the managed_postgres, models and provider_models
+	// budget meters count. Read only; budgets price the result.
+	// A subject's usage per database this month, under the same waivers as
+	// ManagedPostgresUsageForSubject.
+	FinancialDatabaseUsage(ctx context.Context, db DBTX, arg FinancialDatabaseUsageParams) ([]FinancialDatabaseUsageRow, error)
+	// How far the provider's reports reach for every ready database, or infinity
+	// when there is none to wait for.
+	// A restore copy whose usage is reported under its source has none to wait for.
+	FinancialDatabaseUsageThrough(ctx context.Context, db DBTX, subjectID pgtype.UUID) (pgtype.Timestamptz, error)
+	// The apps each of the subject's databases was bound to at any time since the
+	// period started. Unbinding an app does not hide what it used.
+	FinancialDatabaseUsers(ctx context.Context, db DBTX, arg FinancialDatabaseUsersParams) ([]FinancialDatabaseUsersRow, error)
 	FinancialEgressBaseline(ctx context.Context, db DBTX, arg FinancialEgressBaselineParams) (FinancialEgressBaselineRow, error)
 	FinancialEgressOwnerValid(ctx context.Context, db DBTX, arg FinancialEgressOwnerValidParams) (bool, error)
 	FinancialEgressOwnersReady(ctx context.Context, db DBTX, maxAgeSeconds float64) (bool, error)
@@ -3119,6 +3131,9 @@ type Querier interface {
 	// account in [start, end), shadow or live; the dual run compares them with
 	// the ledger's egress evidence.
 	FinancialLedgerDeliveredEgressBytes(ctx context.Context, db DBTX, arg FinancialLedgerDeliveredEgressBytesParams) (int64, error)
+	// AI gateway spend per calling app. A call counts for whoever pays for that
+	// app, and a call with no app for the integration's owner.
+	FinancialModelSpend(ctx context.Context, db DBTX, arg FinancialModelSpendParams) ([]FinancialModelSpendRow, error)
 	FinancialObjectStorageEstimateGet(ctx context.Context, db DBTX, arg FinancialObjectStorageEstimateGetParams) (FinancialObjectStorageEstimate, error)
 	// ADR-20261020160000: apid's newest live object-storage estimate replaces
 	// the month's row; an older observation never overwrites a newer one.

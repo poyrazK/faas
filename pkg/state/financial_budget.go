@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,6 +102,15 @@ func ValidateFinancialBudgetSpec(p financial.BudgetSpec) error {
 func validateStoredFinancialBudgetSpec(p financial.BudgetSpec) error {
 	if p.Currency == financial.LegacyBillingCurrency && !p.Enabled {
 		p.Currency = financial.BillingCurrency
+	}
+	// A later release can store a meter this one does not know
+	// (ADR-20270101150000). Only the evaluator reads meters, and it refuses an
+	// unknown one; admission must not stop the account's apps over it.
+	if unknown := func(m string) bool { return !slices.Contains(financial.BudgetMeters, m) }; slices.ContainsFunc(p.Meters, unknown) {
+		if p.Mode != "monitored" {
+			return ErrInvalidArgument
+		}
+		p.Meters = []string{"compute"}
 	}
 	return ValidateFinancialBudgetSpec(p)
 }

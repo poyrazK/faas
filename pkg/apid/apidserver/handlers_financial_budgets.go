@@ -98,6 +98,10 @@ func (s *server) createFinancialBudget(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, problem)
 		return
 	}
+	if problem := s.combinedBudgetProblem(r, acct, req.Spec); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if !validateFinancialBudgetActivation(w, r, store, acct.ID, req.Spec) {
 		return
 	}
@@ -138,6 +142,20 @@ func (s *server) updateFinancialBudget(w http.ResponseWriter, r *http.Request, a
 	if problem := orgFinancialBudgetProblem(acct, req.Spec); problem != nil {
 		api.WriteProblem(w, problem)
 		return
+	}
+	// A draft is stored and read by every daemon too, so it is refused as well.
+	// Disabling or deleting a budget that already has the meters still works.
+	if problem := s.combinedBudgetProblem(r, acct, req.Spec); problem != nil {
+		current, err := store.GetFinancialBudget(r.Context(), acct.ID, r.PathValue("id"))
+		if err != nil {
+			problem = financialBudgetProblem(err)
+		} else if !req.Spec.Enabled && financial.CombinedBudget(current.Spec) {
+			problem = nil
+		}
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 	}
 	if strictBudgetActivation(req.Spec) && !s.platformFlagEnabled(platformflags.StrictBudgets, acct) {
 		current, err := store.GetFinancialBudget(r.Context(), acct.ID, r.PathValue("id"))
@@ -229,6 +247,19 @@ func (s *server) strictBudgetReleaseProblem(acct state.Account, spec financial.B
 	}
 	return api.NewProblem(http.StatusUnprocessableEntity, "financial_budget_activation_unavailable", "Strict budgets not released",
 		"Strict compute and egress budgets are not yet available to this account. Monitored budgets and alerts are unaffected, and strict budgets that are already enabled keep enforcing.")
+}
+
+const combinedBudgetsCapability = "combined-budgets"
+
+// combinedBudgetProblem refuses the managed_postgres, models and
+// provider_models meters until combined budgets are released to the account
+// (ADR-20270101150000).
+func (s *server) combinedBudgetProblem(r *http.Request, acct state.Account, spec financial.BudgetSpec) *api.Problem {
+	if !financial.CombinedBudget(spec) || s.capGate == nil || s.capGate.Enabled(combinedBudgetsCapability, flagSubject(r, acct)) {
+		return nil
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, "financial_budget_activation_unavailable", "Combined budgets not released",
+		"Budgets that count managed PostgreSQL or AI model spend are not yet available to this account. Budgets on compute, egress and object storage are unaffected.")
 }
 
 func validateFinancialBudgetActivation(w http.ResponseWriter, r *http.Request, store state.FinancialBudgetStore, account string, spec financial.BudgetSpec) bool {

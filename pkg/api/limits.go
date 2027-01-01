@@ -23849,6 +23849,12 @@ const (
 	FinancialObjectStorageEstimateFreshness = 15 * time.Minute
 )
 
+// FinancialManagedPostgresUsageFreshness is how far behind now a ready
+// database's provider usage reports may be before a budget that counts
+// managed PostgreSQL is stale (ADR-20270101150000). Providers report whole
+// hours and publish them late.
+const FinancialManagedPostgresUsageFreshness = 6 * time.Hour
+
 // Budget alert channels (ADR-20261019193500). A delivery that keeps failing is
 // abandoned after FinancialBudgetChannelAttemptsMax claims; the account email
 // alert (ADR-566) is unaffected.

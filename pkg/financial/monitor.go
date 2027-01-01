@@ -29,6 +29,15 @@ type BudgetEvaluation struct {
 	// meter has no forecast or the evidence is incomplete or stale.
 	ProjectedMillicents *int64 `json:"projected_millicents,omitempty"`
 	ProjectionReason    string `json:"projection_reason,omitempty"`
+	// Meters splits KnownMillicents by meter when the budget selects more than
+	// one (ADR-20270101150000).
+	Meters []BudgetMeterAmount `json:"meters,omitempty"`
+}
+
+// BudgetMeterAmount is one meter's part of a budget's known spending.
+type BudgetMeterAmount struct {
+	Meter           string `json:"meter"`
+	KnownMillicents int64  `json:"known_millicents"`
 }
 
 // BudgetAlertProjection marks a projected-overrun alert (ADR-20261019193500):

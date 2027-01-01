@@ -48,7 +48,7 @@ func ProjectFinancialBudget(report api.FinancialCostsResponse, spec financial.Bu
 		scopeQuantity, scopeGross := new(big.Int), new(big.Int)
 		for _, contract := range meter.Accrued.Contracts {
 			for _, a := range contract.Allocations {
-				if spec.Scope.Matches(a.Attribution) {
+				if spec.Scope.Covers(a) {
 					scopeQuantity.Add(scopeQuantity, big.NewInt(a.Quantity))
 					scopeGross.Add(scopeGross, big.NewInt(a.GrossMillicents))
 				}

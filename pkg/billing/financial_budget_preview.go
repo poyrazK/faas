@@ -27,7 +27,7 @@ func PreviewFinancialBudget(ctx context.Context, store state.Store, account stri
 		return api.FinancialBudgetPreviewResponse{}, err
 	}
 	start := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
-	report, err := ReadFinancialCosts(ctx, store, account, start, now)
+	report, err := ReadFinancialBudgetCosts(ctx, store, account, []financial.BudgetSpec{spec}, start, now)
 	if err != nil {
 		return api.FinancialBudgetPreviewResponse{}, err
 	}
@@ -122,7 +122,7 @@ func PreviewFinancialBudget(ctx context.Context, store state.Store, account stri
 func financialBudgetAttributionComplete(scope financial.BudgetScope, costs financial.ContractCosts) bool {
 	for _, contract := range costs.Contracts {
 		for _, allocation := range contract.Allocations {
-			if allocation.Quantity > 0 && !scope.AttributionKnown(allocation.Attribution) {
+			if allocation.Quantity > 0 && !scope.CoverageKnown(allocation) {
 				return false
 			}
 		}

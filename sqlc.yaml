@@ -459,6 +459,7 @@ sql:
       - "pkg/state/event_schema_rollout_queries.sql"
       - "pkg/state/event_schema_versions_queries.sql"
       - "pkg/state/event_subscription_control_queries.sql"
+      - "pkg/state/financial_budget_costs_queries.sql"
       - "pkg/state/financial_budget_monitor_queries.sql"
       - "pkg/state/financial_budget_queries.sql"
       - "pkg/state/cost_control_safety_queries.sql"
