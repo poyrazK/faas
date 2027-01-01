@@ -270,6 +270,25 @@ export function pathMatch(pattern: string, name: string): boolean {
   return n.length === 0;
 }
 
+const segmentTests = new Map<string, (name: string) => boolean>();
+
+/**
+ * pathMatch for one valid pattern and many names without a '/'. Nearly every ignore pattern is a plain name or has one
+ * '*', which string methods match many times faster.
+ */
+function segmentTest(pattern: string): (name: string) => boolean {
+  let test = segmentTests.get(pattern);
+  if (!test) {
+    const [before, after, more] = pattern.split('*');
+    if (/[?[\\]/.test(pattern) || more !== undefined) test = (name) => pathMatch(pattern, name);
+    else if (after === undefined) test = (name) => name === pattern;
+    else test = (name) => name.length >= before!.length + after.length && name.startsWith(before!) && name.endsWith(after);
+    if (segmentTests.size >= 2 * MAX_PATTERNS) segmentTests.clear();
+    segmentTests.set(pattern, test);
+  }
+  return test;
+}
+
 function validGlob(segment: string): boolean {
   try {
     pathMatch(segment, '');
@@ -321,7 +340,7 @@ function globSegments(parts: string[], pat: string[]): boolean {
     }
     return false;
   }
-  if (parts.length === 0 || !pathMatch(pat[0]!, parts[0]!)) return false;
+  if (parts.length === 0 || !segmentTest(pat[0]!)(parts[0]!)) return false;
   return globSegments(parts.slice(1), pat.slice(1));
 }
 
@@ -377,10 +396,39 @@ export class Matcher {
     let ignored = false;
     for (const p of this.#patterns) {
       if (p.dirOnly && !isDir) continue;
-      const hit = p.anchored ? globSegments(parts, p.segments) : pathMatch(p.segments[0]!, name);
+      const hit = p.anchored ? globSegments(parts, p.segments) : segmentTest(p.segments[0]!)(name);
       if (hit) ignored = !p.negate;
     }
     return ignored;
+  }
+}
+
+/** Tells whether a path is skipped: a Matcher, or a WalkMatcher. */
+export type Ignorer = Pick<Matcher, 'ignored'>;
+
+/**
+ * Answers Matcher.ignored for many paths that come in a tree's order, as a manifest lists them: a directory's own name is
+ * tested once and not again for each path beneath it. Any order gives the right answers. The matcher must not change meanwhile.
+ */
+export class WalkMatcher {
+  /** The last path's directories tested so far, from the top; skipped says the last of them is ignored. */
+  #dirs: string[] = [];
+  #skipped = false;
+
+  constructor(readonly matcher: Matcher) {}
+
+  ignored(rel: string, isDir: boolean): boolean {
+    const parents = rel.split('/').slice(0, -1);
+    let same = 0;
+    while (same < this.#dirs.length && same < parents.length && this.#dirs[same] === parents[same]) same++;
+    if (this.#skipped && same === this.#dirs.length) return true;
+    this.#skipped = false;
+    while (same < parents.length) {
+      this.#dirs = parents.slice(0, ++same);
+      if (this.matcher.ignoredEntry(this.#dirs.join('/'), true)) return (this.#skipped = true);
+    }
+    this.#dirs = parents;
+    return this.matcher.ignoredEntry(rel, isDir);
   }
 }
 
@@ -743,7 +791,7 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
  * (never .git or a staging name), naming a file or link with a valid hash. The sandbox is not
  * trusted to have applied the patterns, so a pull never writes a path a local scan would skip.
  */
-export function syncableRemoteEntry(e: Entry, matcher: Matcher): boolean {
+export function syncableRemoteEntry(e: Entry, matcher: Ignorer): boolean {
   if (typeof e.path !== 'string' || typeof e.hash !== 'string') return false;
   if (!validPath(e.path) || !validHash(e.hash) || (e.type !== 'file' && e.type !== 'symlink')) return false;
   return !matcher.ignored(e.path, false);
