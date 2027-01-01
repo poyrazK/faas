@@ -108,10 +108,12 @@ class CreateAlertRuleRequest:
     agent_name: str | Unset = UNSET
     """agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd and agent_run_score_avg rules
     only. Watch only this hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares
-    and of the account's agents that no app declares, and agent_missed_runs reports the app's worst schedule."""
+    and of the account's agents that no app declares, and agent_missed_runs reports the app's worst schedule. An
+    agent_trace_* rule watches the agents that run outside Gregale and send traces to the account; agent_name is
+    then the name in their traces, and omitted it watches all of them."""
     agent_score_name: str | Unset = UNSET
-    """agent_run_score_avg rules only. Average only the scores of this name; omitted averages every score. The rule
-    fires on an average, from 0 to 1, of at least 5 scored runs."""
+    """agent_run_score_avg and agent_trace_score_avg rules only. Average only the scores of this name; omitted
+    averages every score. The rule fires on an average, from 0 to 1, of at least 5 scored runs or traces."""
     slo_id: UUID | Unset = UNSET
     """Required for slo_budget_burn (multi-window burn rate; 14.4 is the paging threshold) and
     slo_budget_remaining_pct (percent of the error budget left); names one of this app's SLOs. The rule window_spec

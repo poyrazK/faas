@@ -44,7 +44,7 @@ type agentSearchArgs struct {
 
 func (a agentSearchArgs) search() (api.AgentSearch, error) {
 	out := api.AgentSearch{Tool: a.Tool, Model: a.Model, Looped: a.Looped, Text: a.Text, Score: a.Score, ScoreBelow: a.ScoreBelow}
-	const maxUSD, maxSeconds = api.MaxOutboundAICostMillicents / 100_000, 365 * 24 * 3600
+	const maxUSD, maxSeconds = float64(api.MaxOutboundAICostMillicents) / 100_000, 365 * 24 * 3600
 	if !(a.MinCostUSD >= 0 && a.MinCostUSD <= maxUSD) || !(a.MinSeconds >= 0 && a.MinSeconds <= maxSeconds) {
 		return out, invalid("invalid_argument", "min_cost_usd and min_seconds must be positive and not larger than any run")
 	}
