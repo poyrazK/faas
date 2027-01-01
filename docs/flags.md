@@ -1219,6 +1219,62 @@ Up to 100 events are kept per telemetry row; they count toward the monthly
 event quota. Turning it on starts from that moment; past traffic is not
 backfilled. Preview apps are left out.
 
+### Import history from PostHog, Mixpanel or a file
+
+Bring past events with you, so your first reports are not empty. Event imports
+are released account by account; `insight import list` works before yours is.
+
+```
+gregale insight import create events.jsonl.gz --until 2026-12-20T00:00:00Z --dry-run
+gregale insight import create events.jsonl.gz --until 2026-12-20T00:00:00Z
+```
+
+The dry run shows each event's new name and count, and what is left out. It
+reads:
+
+- **PostHog** batch exports in JSON lines format.
+- **Mixpanel** raw exports. Projects created before 2023 export times in the
+  project's time zone: add `--time-zone America/New_York`.
+- **JSON lines** with `name`, `at`, and `subject`, `customer_id` or
+  `customer_ref`, plus `value` and `properties` if you have them.
+- **CSV** with an `event`, a `timestamp` and a `user_id` column. Other columns
+  become properties.
+
+Name several files to make them one import. Files may be gzipped.
+
+Set `--until` to the time your live events started. Without it, the days both
+tools were running count twice.
+
+What an import keeps:
+
+- Names become snake case (`Sign Up` is `sign_up`) and a page view is
+  `page_viewed`. Rename with `--map 'Order Completed=order'`, or pick events
+  with `--event`. The tool's own events such as `$identify` are left out.
+- The path, referrer and `utm_` properties of PostHog and Mixpanel. Add others
+  with `--property plan`; an event holds 10.
+- The user identifier becomes the event's subject. When your live events use
+  the same identifier, both are one person. `--customer-property org_id` also
+  names the customer by its external reference.
+- A whole number as the value, with `--value-property cents`.
+
+An import reaches back as far as your plan keeps events, at most 90 days. It
+has a [monthly allowance](#limits) of its own, as large as your event quota,
+and takes nothing from your live events. If it stops, run the same command
+again: it goes on where it stopped, and the same files are never imported
+twice.
+
+Imported events count in series, funnels, retention, paths and saved insights.
+They never count in experiments or cohorts, and export destinations do not get
+them.
+
+```
+gregale insight import list
+gregale insight import delete IMPORT_ID
+```
+
+`delete` removes every event of the import and gives its events back to the
+allowance. On Scale, a day that moved to the archive since stays.
+
 ### Join anonymous visitors to users
 
 A visitor often sends events before signing in, under an identifier your page
@@ -1443,7 +1499,7 @@ An environment holds at most 50 saved insights.
 Raw events leave Gregale three ways.
 Each event is one JSON object per line: `id`, `name`, `at`, `customer_id`,
 `subject_hash`, `value`, `properties`, `flags` and `source` (`app`, `server`,
-`browser` or `request`). `customer_id` is absent on an anonymous visitor's
+`browser`, `request` or `import`). `customer_id` is absent on an anonymous visitor's
 event and `subject_hash` on an event without a subject.
 
 **Download.** `gregale insight export` fetches pages of 10,000 events until the
@@ -1596,6 +1652,7 @@ destination or a saved insight there answers `402 plan_feature_gated`;
 upgrade to Hobby or higher to measure. Events over a plan's monthly quota are
 dropped and counted, never billed. Events from
 [visitors who have not signed up](#visitors-who-have-not-signed-up) take at most
-half of it. Every other limit is in the
+half of it. [Imported history](#import-history-from-posthog-mixpanel-or-a-file)
+has a monthly allowance of the same size, on top of the quota. Every other limit is in the
 [reference](flags-reference.md#limits).
 

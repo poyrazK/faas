@@ -30290,11 +30290,41 @@
       "environment_id",
       "flags",
       "id",
+      "import_id",
       "name",
       "properties",
       "source",
       "subject_hash",
       "value"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_imports",
+    "columns": [
+      "accepted",
+      "account_id",
+      "completed_at",
+      "created_at",
+      "dropped",
+      "environment_id",
+      "fingerprint",
+      "from_at",
+      "id",
+      "name",
+      "next_seq",
+      "settings",
+      "status",
+      "until_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_import_usage",
+    "columns": [
+      "accepted",
+      "account_id",
+      "month"
     ],
     "kind": "operational"
   },

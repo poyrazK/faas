@@ -41,6 +41,8 @@ type memFlagEvents struct {
 	sources *memAnalyticsSources
 	// archive is the analytics cold tier (ADR 20261208165344).
 	archive *memAnalyticsArchive
+	// imports are event history imports (ADR-20270101182500).
+	imports *memAnalyticsImports
 }
 
 type flagConversionKeyMem struct {
@@ -63,12 +65,7 @@ func (m *MemStore) flagEventsLocked() *memFlagEvents {
 	return m.flagEvents
 }
 
-// IngestFlagEvents implements FlagEventStore.
-func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (FlagEventIngestResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	fe := m.flagEventsLocked()
-	var res FlagEventIngestResult
+func (m *MemStore) memTenantEventsLocked(in FlagEventIngest, res *FlagEventIngestResult) []FlagConversionEvent {
 	kept := make([]FlagConversionEvent, 0, len(in.Events))
 	for _, e := range in.Events {
 		if in.keepsAnonymous(e) {
@@ -77,11 +74,20 @@ func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (Flag
 		}
 		t, ok := m.platformTenants[e.CustomerID]
 		if !ok || t.AccountID != in.Scope.AccountID || t.Status != "active" {
+			if e, ok := in.withoutCustomer(e); ok {
+				kept = append(kept, e)
+				continue
+			}
 			res.DroppedUnknownCustomer++
 			continue
 		}
 		kept = append(kept, e)
 	}
+	return kept
+}
+
+func (m *MemStore) memNamedEventsLocked(in FlagEventIngest, kept []FlagConversionEvent, res *FlagEventIngestResult) []FlagConversionEvent {
+	fe := m.flagEventsLocked()
 	names := fe.names[in.Scope.EnvironmentID]
 	if names == nil {
 		names = map[string]bool{}
@@ -100,6 +106,16 @@ func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (Flag
 		}
 		res.DroppedNameLimit++
 	}
+	return named
+}
+
+// IngestFlagEvents implements FlagEventStore.
+func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (FlagEventIngestResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fe := m.flagEventsLocked()
+	var res FlagEventIngestResult
+	named := m.memNamedEventsLocked(in, m.memTenantEventsLocked(in, &res), &res)
 	now := in.Now.UTC()
 	usageKey := in.Scope.AccountID + "|" + time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
 	usage := fe.usage[usageKey]

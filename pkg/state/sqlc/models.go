@@ -3459,6 +3459,7 @@ type AnalyticsEvent struct {
 	Properties    []byte
 	Flags         []byte
 	Source        string
+	ImportID      pgtype.UUID
 }
 
 type AnalyticsExportDestination struct {
@@ -3478,6 +3479,29 @@ type AnalyticsExportDestination struct {
 	LastSuccessAt      pgtype.Timestamptz
 	LastError          string
 	CreatedAt          pgtype.Timestamptz
+}
+
+type AnalyticsImport struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Fingerprint   string
+	Settings      string
+	Name          string
+	Status        string
+	FromAt        pgtype.Timestamptz
+	UntilAt       pgtype.Timestamptz
+	NextSeq       int64
+	Accepted      int64
+	Dropped       int64
+	CreatedAt     pgtype.Timestamptz
+	CompletedAt   pgtype.Timestamptz
+}
+
+type AnalyticsImportUsage struct {
+	AccountID pgtype.UUID
+	Month     pgtype.Date
+	Accepted  int64
 }
 
 type AnalyticsIngestKey struct {

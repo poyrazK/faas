@@ -179,6 +179,21 @@ func TestWebhookExportSendsSignedBatches(t *testing.T) {
 	if s := store.settled[0]; !s.Succeeded || s.CursorEventID != 5 {
 		t.Fatalf("settle = %+v; want cursor 5", s)
 	}
+
+	// ADR-20270101182500 §5: imported history is passed over, and a long run
+	// of it does not hold back the live event behind it.
+	store.rows = events(now.Add(-time.Hour), 90)
+	for i := range store.rows[:89] {
+		store.rows[i].Source = state.AnalyticsSourceImport
+	}
+	store.settled, batches = nil, nil
+	store.due = []state.AnalyticsExportDestination{{ID: "d1", Kind: state.AnalyticsExportWebhook, SecretSealed: sealed, CursorEventID: 1,
+		Config: map[string]string{"url": srv.URL, "environment": "production"}}}
+	r.PageRows = 20
+	r.Pass(context.Background())
+	if len(batches) != 1 || len(batches[0]) != 1 || store.settled[0].CursorEventID != 90 {
+		t.Fatalf("batches = %v, settle = %+v; want only the live event", batches, store.settled)
+	}
 }
 
 func keys(m map[string][]byte) []string {

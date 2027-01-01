@@ -108,7 +108,7 @@ WHERE environment_id = $1::uuid
   AND name = $2::text
   AND properties @> $3::jsonb
   AND at >= $4::timestamptz
-  AND source <> 'browser'
+  AND source NOT IN ('browser', 'import')
   AND customer_id IS NOT NULL
 GROUP BY customer_id
 HAVING count(*) >= $5::bigint
@@ -160,14 +160,14 @@ SELECT DISTINCT e.customer_id::uuid AS customer_id
 FROM analytics_events e
 WHERE e.environment_id = $1::uuid
   AND e.at >= $2::timestamptz
-  AND e.source <> 'browser'
+  AND e.source NOT IN ('browser', 'import')
   AND e.customer_id IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM analytics_events x
     WHERE x.environment_id = $1::uuid AND x.customer_id = e.customer_id
       AND x.name = $3::text AND x.properties @> $4::jsonb
       AND x.at >= $5::timestamptz
-      AND x.source <> 'browser')
+      AND x.source NOT IN ('browser', 'import'))
 ORDER BY 1
 LIMIT $6::int
 `
@@ -219,7 +219,7 @@ WHERE environment_id = $1::uuid
   AND properties @> $3::jsonb
   AND at >= $4::timestamptz AND at < $5::timestamptz
   AND customer_id = ANY($6::uuid[])
-  AND source <> 'browser'
+  AND source NOT IN ('browser', 'import')
 GROUP BY customer_id
 `
 
@@ -276,7 +276,7 @@ WHERE e.environment_id = $1::uuid
   AND e.name = $2::text
   AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
   AND e.properties @> $5::jsonb
-  AND (NOT $6::bool OR e.source <> 'browser')
+  AND (NOT $6::bool OR e.source NOT IN ('browser', 'import'))
 ORDER BY e.customer_id, e.at
 LIMIT $7::int
 `
@@ -299,7 +299,8 @@ type AnalyticsEntriesByCustomerRow struct {
 }
 
 // Each customer's first matching event in the range. exclude_browser is for
-// cohorts, which browser events never feed (ADR-20261205221000 §1).
+// cohorts, which browser and imported events never feed
+// (ADR-20261205221000 §1, ADR-20270101182500 §5).
 func (q *Queries) AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error) {
 	rows, err := db.Query(ctx, analyticsEntriesByCustomer,
 		arg.EnvironmentID,
@@ -343,7 +344,7 @@ LEFT JOIN analytics_subject_profiles sp ON $1::bool
      AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
 WHERE e.environment_id = $2::uuid
   AND e.subject_hash IS NOT NULL
-  AND ($1::bool OR e.source <> 'browser')
+  AND ($1::bool OR e.source NOT IN ('browser', 'import'))
   AND e.name = $3::text
   AND e.at >= $4::timestamptz AND e.at < $5::timestamptz
   AND e.properties @> $6::jsonb
@@ -375,7 +376,8 @@ type AnalyticsEntriesBySubjectRow struct {
 // anonymous identifier's events belong to the user it links to
 // (ADR-20261220100138 §2), and the user's current profile comes back with
 // the entry; profile_filter keeps users whose profile holds every given
-// value (§4). Without resolve (experiments) browser events are left out.
+// value (§4). Without resolve (experiments) browser and imported
+// events are left out.
 func (q *Queries) AnalyticsEntriesBySubject(ctx context.Context, db DBTX, arg AnalyticsEntriesBySubjectParams) ([]AnalyticsEntriesBySubjectRow, error) {
 	rows, err := db.Query(ctx, analyticsEntriesBySubject,
 		arg.Resolve,
@@ -1076,7 +1078,7 @@ JOIN analytics_events e ON e.customer_id = u.customer_id AND e.at > u.after_at A
 WHERE e.environment_id = $4::uuid
   AND e.name = $5::text
   AND e.properties @> $6::jsonb
-  AND (NOT $7::bool OR e.source <> 'browser')
+  AND (NOT $7::bool OR e.source NOT IN ('browser', 'import'))
 GROUP BY u.customer_id
 `
 
@@ -1097,7 +1099,8 @@ type AnalyticsNextStepCustomersRow struct {
 
 // Each customer's first matching event after its previous step and by its
 // deadline. The arrays are parallel. exclude_browser is for experiments and
-// cohorts, which browser events never feed (ADR-20261205221000 §1).
+// cohorts, which browser and imported events never feed
+// (ADR-20261205221000 §1, ADR-20270101182500 §5).
 func (q *Queries) AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error) {
 	rows, err := db.Query(ctx, analyticsNextStepCustomers,
 		arg.CustomerIds,
@@ -1142,7 +1145,7 @@ FROM members m
 JOIN analytics_events e ON e.environment_id = $1::uuid AND e.subject_hash = m.member
      AND e.at > m.after_at AND e.at <= m.deadline
 WHERE e.name = $2::text
-  AND ($3::bool OR e.source <> 'browser')
+  AND ($3::bool OR e.source NOT IN ('browser', 'import'))
   AND e.properties @> $4::jsonb
   AND ($5::jsonb = '{}'::jsonb OR EXISTS (
       SELECT 1 FROM analytics_subject_profiles sp
@@ -1399,7 +1402,7 @@ JOIN analytics_events e ON e.environment_id = $1::uuid AND e.subject_hash = u.me
      AND e.at < u.cohort + make_interval(secs => $2::float8 * ($3::int + 1))
 CROSS JOIN LATERAL (SELECT floor(extract(epoch FROM e.at - u.cohort) / $2::float8)::int AS k) p
 WHERE e.name = $4::text
-  AND ($5::bool OR e.source <> 'browser')
+  AND ($5::bool OR e.source NOT IN ('browser', 'import'))
   AND e.properties @> $6::jsonb
   AND ($7::jsonb = '{}'::jsonb OR EXISTS (
       SELECT 1 FROM analytics_subject_profiles sp
@@ -1534,7 +1537,7 @@ FROM members m
 JOIN analytics_events e ON e.environment_id = $2::uuid AND e.subject_hash = m.member
 WHERE e.at >= $3::timestamptz AND e.at < $4::timestamptz
   AND e.flags->>$1::text IS NOT NULL
-  AND ($5::bool OR e.source <> 'browser')
+  AND ($5::bool OR e.source NOT IN ('browser', 'import'))
 ORDER BY m.unit, e.at
 `
 

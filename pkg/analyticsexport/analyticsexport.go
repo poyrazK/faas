@@ -37,6 +37,9 @@ const (
 	retryAfter = 30 * time.Minute
 	// webhookBatchesPerRun bounds the webhook batches one run sends.
 	webhookBatchesPerRun = 20
+	// webhookPagesPerRun bounds the pages one webhook run reads: most of an
+	// import's pages hold nothing to send.
+	webhookPagesPerRun = 100
 	// daySettle waits after midnight UTC so late events land in the day's
 	// file.
 	daySettle = 15 * time.Minute
@@ -144,25 +147,57 @@ func (r *Runner) deliverWebhook(ctx context.Context, d state.AnalyticsExportDest
 	dispatcher := webhookout.NewDispatcher(webhookout.DispatcherOptions{MaxAttempts: 3, HTTPClient: r.HTTPClient, HeaderSet: webhookout.HeaderSetWebhook, Logger: r.Log})
 	target := webhookout.Target{URL: d.Config["url"], Signer: webhookout.NewSigner(secret)}
 	settle.NextAttemptAt = now.Add(Interval)
-	for range webhookBatchesPerRun {
+	limit := r.batchRows()
+	for sent, read := 0, 0; sent < webhookBatchesPerRun && read < webhookPagesPerRun; read++ {
 		rows, err := r.Store.ExportAnalyticsEvents(ctx, state.AnalyticsExportQuery{EnvironmentID: d.EnvironmentID,
-			From: time.Unix(0, 0).UTC(), Until: now, AfterID: settle.CursorEventID, Limit: r.batchRows()})
+			From: time.Unix(0, 0).UTC(), Until: now, AfterID: settle.CursorEventID, Limit: limit})
 		if err != nil || len(rows) == 0 {
 			return err
 		}
-		last := rows[len(rows)-1].ID
-		res := dispatcher.Dispatch(ctx, target, webhookout.Event{ID: d.ID + "-" + strconv.FormatInt(last, 10), OccurredAt: now,
-			Rule: "analytics.events", RuleName: "analytics.events", Payload: map[string]any{"environment": d.Config["environment"], "events": rows}})
-		if res.Err != nil {
-			return fmt.Errorf("webhook answered %d: %w", res.StatusCode, res.Err)
+		batch, last, more := r.webhookBatch(rows, limit)
+		if len(batch) > 0 {
+			res := dispatcher.Dispatch(ctx, target, webhookout.Event{ID: d.ID + "-" + strconv.FormatInt(last, 10), OccurredAt: now,
+				Rule: "analytics.events", RuleName: "analytics.events", Payload: map[string]any{"environment": d.Config["environment"], "events": batch}})
+			if res.Err != nil {
+				return fmt.Errorf("webhook answered %d: %w", res.StatusCode, res.Err)
+			}
+			sent++
 		}
 		settle.CursorEventID = last
-		if len(rows) < r.batchRows() {
+		if !more {
 			return nil
+		}
+		// A page with imported history reads further ahead, so a long import
+		// does not hold back the live events written during it.
+		if limit = r.batchRows(); len(batch) < min(len(rows), limit) {
+			limit = r.pageRows()
 		}
 	}
 	settle.NextAttemptAt = now // more waiting: run again on the next pass
 	return nil
+}
+
+// webhookBatch is the live events of a page to send next, the ID the cursor
+// moves to, and whether events after it may wait.
+func (r *Runner) webhookBatch(rows []state.AnalyticsExportRow, limit int) (batch []state.AnalyticsExportRow, last int64, more bool) {
+	batch = live(rows)
+	if len(batch) > r.batchRows() {
+		batch = batch[:r.batchRows()]
+		return batch, batch[len(batch)-1].ID, true
+	}
+	return batch, rows[len(rows)-1].ID, len(rows) == limit
+}
+
+// live leaves out imported history: it came from another tool, and a
+// destination gets only what happened here (ADR-20270101182500 §5).
+func live(rows []state.AnalyticsExportRow) []state.AnalyticsExportRow {
+	out := make([]state.AnalyticsExportRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Source != state.AnalyticsSourceImport {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 // deliverBucket writes the next complete UTC day as gzipped NDJSON files.
@@ -217,7 +252,7 @@ func (r *Runner) writeDay(ctx context.Context, d state.AnalyticsExportDestinatio
 		if err != nil {
 			return err
 		}
-		for _, row := range page {
+		for _, row := range live(page) {
 			if err := enc.Encode(row); err != nil {
 				return err
 			}

@@ -20,6 +20,9 @@ const (
 	AnalyticsSourceServer  = "server"
 	AnalyticsSourceBrowser = "browser"
 	AnalyticsSourceRequest = "request"
+	// AnalyticsSourceImport marks history imported from another tool
+	// (ADR-20270101182500). It feeds reports only.
+	AnalyticsSourceImport = "import"
 )
 
 // Ingest key kinds (ADR 20261205221000 §1).
@@ -515,10 +518,17 @@ func truncateExportError(s string) string {
 }
 
 // foldsConversions reports whether a batch also counts as experiment
-// conversions: browser events are analytics only, and request events
-// already reach experiments as request telemetry.
+// conversions: browser and imported events are analytics only, and request
+// events already reach experiments as request telemetry.
 func (in FlagEventIngest) foldsConversions() bool {
-	return in.Source != AnalyticsSourceBrowser && in.Source != AnalyticsSourceRequest
+	return in.Source != AnalyticsSourceBrowser && in.Source != AnalyticsSourceRequest && in.Source != AnalyticsSourceImport
+}
+
+// withoutCustomer is an imported event whose customer is not one of the
+// account's, kept under its subject alone; false when it has none.
+func (in FlagEventIngest) withoutCustomer(e FlagConversionEvent) (FlagConversionEvent, bool) {
+	e.CustomerID = ""
+	return e, in.Source == AnalyticsSourceImport && e.Subject != ""
 }
 
 // keepsAnonymous reports whether an event without a customer is stored: an

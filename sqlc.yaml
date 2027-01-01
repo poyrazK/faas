@@ -683,6 +683,7 @@ sql:
       - "pkg/state/analytics_dashboard_queries.sql"
       - "pkg/state/funnel_release_review_queries.sql"
       - "pkg/state/analytics_source_queries.sql"
+      - "pkg/state/analytics_import_queries.sql"
       - "pkg/state/analytics_cohort_queries.sql"
       - "pkg/state/analytics_archive_queries.sql"
       - "pkg/state/analytics_identity_queries.sql"

@@ -24,12 +24,17 @@ type memAnalyticsEvent struct {
 	at                                   time.Time
 	value                                int64
 	properties, flags                    map[string]string
-	source                               string
+	source, importID                     string
+}
+
+// reportsOnly: browser and imported events never feed experiments or cohorts.
+func (e memAnalyticsEvent) reportsOnly() bool {
+	return e.source == AnalyticsSourceBrowser || e.source == AnalyticsSourceImport
 }
 
 func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
-	if e.source == AnalyticsSourceBrowser && (kind == AnalyticsUnitExposureSubject || kind == AnalyticsUnitExposureCustomer) {
-		return AnalyticsUnitRef{}, false // browser events never feed experiments or cohorts
+	if e.reportsOnly() && (kind == AnalyticsUnitExposureSubject || kind == AnalyticsUnitExposureCustomer) {
+		return AnalyticsUnitRef{}, false
 	}
 	if subject, _ := analyticsSubjectUnit(kind); subject {
 		return AnalyticsUnitRef{SubjectHash: e.subjectHash}, e.subjectHash != nil
@@ -115,7 +120,7 @@ func (m *MemStore) memAddAnalyticsLocked(in FlagEventIngest, events []FlagConver
 		fe.analyticsSeq++
 		fe.analytics = append(fe.analytics, memAnalyticsEvent{id: fe.analyticsSeq, accountID: in.Scope.AccountID, environmentID: in.Scope.EnvironmentID,
 			customerID: e.CustomerID, subjectHash: subject, name: e.Name, at: e.At.UTC(), value: e.Value, properties: props, flags: flags,
-			source: in.analyticsSource()})
+			source: in.analyticsSource(), importID: in.ImportID})
 	}
 }
 

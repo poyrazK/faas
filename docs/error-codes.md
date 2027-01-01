@@ -124,6 +124,36 @@ HTTP 409 Conflict · Export destination limit reached
 
 See [Flags reference](flags-reference.md).
 
+### `analytics_import_closed`
+
+HTTP 409 Conflict · Import closed
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_import_exists`
+
+HTTP 409 Conflict · Files already imported
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_import_limit`
+
+HTTP 409 Conflict · Import limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_import_out_of_order`
+
+HTTP 409 Conflict · Import batch out of order
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_import_quota_exceeded`
+
+HTTP 402 Payment Required · Import allowance used up
+
+See [Flags reference](flags-reference.md).
+
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached

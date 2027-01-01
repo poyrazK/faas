@@ -3995,6 +3995,20 @@ const (
 	AnalyticsSweepBatch = 10_000
 )
 
+// Event history imports (ADR-20270101182500). The monthly allowance is per
+// plan: Plan.AnalyticsImportEventsPerMonth.
+const (
+	// AnalyticsImportBatchMaxEvents and AnalyticsImportBatchMaxBytes bound
+	// one batch of an import.
+	AnalyticsImportBatchMaxEvents = 1000
+	AnalyticsImportBatchMaxBytes  = 4 << 20
+	// AnalyticsImportsMaxPerEnvironment bounds the imports an environment
+	// lists. An import is forgotten once all its events are past retention.
+	AnalyticsImportsMaxPerEnvironment = 100
+	// AnalyticsImportNameMax bounds an import's display name.
+	AnalyticsImportNameMax = 128
+)
+
 // Analytics cold tier (ADR 20261208165344). A plan whose
 // AnalyticsRetentionDays exceeds AnalyticsHotDays keeps older days as sealed
 // objects in the archive bucket and day summaries in Postgres.
@@ -17687,6 +17701,13 @@ func (p Plan) FlagEventsPerMonth() int64 {
 // anonymous visitors' events may take (ADR-20261220100138 §3).
 func (p Plan) AnonymousEventsPerMonth() int64 {
 	return p.FlagEventsPerMonth() * AnalyticsAnonymousEventsQuotaPercent / 100
+}
+
+// AnalyticsImportEventsPerMonth returns the past events the account may
+// import a month, on top of its live events (ADR-20270101182500 §4): as many
+// as its monthly event quota.
+func (p Plan) AnalyticsImportEventsPerMonth() int64 {
+	return p.FlagEventsPerMonth()
 }
 
 // DebugTelemetryFairSharePressure is the fraction of an account's telemetry

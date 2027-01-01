@@ -1945,6 +1945,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/projects/{slug}/environments/{environment}/insights/requests":          "ProjectInsightRequests",
 	// Event sources and export (ADR 20261205221000).
 	"POST /v1/projects/{slug}/environments/{environment}/insights/event-names":                  "RegisterProjectInsightEventNames",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/imports":                       "ListProjectInsightImports",
+	"POST /v1/projects/{slug}/environments/{environment}/insights/imports":                      "StartProjectInsightImport",
+	"POST /v1/projects/{slug}/environments/{environment}/insights/imports/{id}/batches":         "AddProjectInsightImportBatch",
+	"DELETE /v1/projects/{slug}/environments/{environment}/insights/imports/{id}":               "DeleteProjectInsightImport",
 	"GET /v1/projects/{slug}/environments/{environment}/insights/keys":                          "ListProjectAnalyticsIngestKeys",
 	"POST /v1/projects/{slug}/environments/{environment}/insights/keys":                         "CreateProjectAnalyticsIngestKey",
 	"DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}":                  "RevokeProjectAnalyticsIngestKey",

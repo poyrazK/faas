@@ -173,7 +173,8 @@ ORDER BY 1, 2 DESC, 3;
 
 -- name: AnalyticsEntriesByCustomer :many
 -- Each customer's first matching event in the range. exclude_browser is for
--- cohorts, which browser events never feed (ADR-20261205221000 §1).
+-- cohorts, which browser and imported events never feed
+-- (ADR-20261205221000 §1, ADR-20270101182500 §5).
 SELECT DISTINCT ON (e.customer_id) e.customer_id, e.at, e.properties, e.flags
 FROM analytics_events e
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
@@ -181,7 +182,7 @@ WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
-  AND (NOT sqlc.arg(exclude_browser)::bool OR e.source <> 'browser')
+  AND (NOT sqlc.arg(exclude_browser)::bool OR e.source NOT IN ('browser', 'import'))
 ORDER BY e.customer_id, e.at
 LIMIT sqlc.arg(max_rows)::int;
 
@@ -269,7 +270,8 @@ WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(na
 -- anonymous identifier's events belong to the user it links to
 -- (ADR-20261220100138 §2), and the user's current profile comes back with
 -- the entry; profile_filter keeps users whose profile holds every given
--- value (§4). Without resolve (experiments) browser events are left out.
+-- value (§4). Without resolve (experiments) browser and imported
+-- events are left out.
 SELECT DISTINCT ON (COALESCE(l.subject_hash, e.subject_hash)) COALESCE(l.subject_hash, e.subject_hash)::bytea AS subject_hash,
        e.at, e.properties, e.flags, COALESCE(sp.properties, '{}'::jsonb)::jsonb AS profile
 FROM analytics_events e
@@ -279,7 +281,7 @@ LEFT JOIN analytics_subject_profiles sp ON sqlc.arg(resolve)::bool
      AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.subject_hash IS NOT NULL
-  AND (sqlc.arg(resolve)::bool OR e.source <> 'browser')
+  AND (sqlc.arg(resolve)::bool OR e.source NOT IN ('browser', 'import'))
   AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
@@ -356,7 +358,8 @@ WHERE c.environment_id = sqlc.arg(environment_id)::uuid AND c.id = sqlc.arg(coho
 -- name: AnalyticsNextStepCustomers :many
 -- Each customer's first matching event after its previous step and by its
 -- deadline. The arrays are parallel. exclude_browser is for experiments and
--- cohorts, which browser events never feed (ADR-20261205221000 §1).
+-- cohorts, which browser and imported events never feed
+-- (ADR-20261205221000 §1, ADR-20270101182500 §5).
 SELECT u.customer_id::uuid AS customer_id, min(e.at)::timestamptz AS at
 FROM (
     SELECT unnest(sqlc.arg(customer_ids)::uuid[]) AS customer_id, unnest(sqlc.arg(after_ats)::timestamptz[]) AS after_at,
@@ -366,7 +369,7 @@ JOIN analytics_events e ON e.customer_id = u.customer_id AND e.at > u.after_at A
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.name = sqlc.arg(name)::text
   AND e.properties @> sqlc.arg(filter)::jsonb
-  AND (NOT sqlc.arg(exclude_browser)::bool OR e.source <> 'browser')
+  AND (NOT sqlc.arg(exclude_browser)::bool OR e.source NOT IN ('browser', 'import'))
 GROUP BY u.customer_id;
 
 -- name: AnalyticsFirstCustomerEventsAfter :many
@@ -406,7 +409,7 @@ FROM members m
 JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND e.subject_hash = m.member
      AND e.at > m.after_at AND e.at <= m.deadline
 WHERE e.name = sqlc.arg(name)::text
-  AND (sqlc.arg(resolve)::bool OR e.source <> 'browser')
+  AND (sqlc.arg(resolve)::bool OR e.source NOT IN ('browser', 'import'))
   AND e.properties @> sqlc.arg(filter)::jsonb
   AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR EXISTS (
       SELECT 1 FROM analytics_subject_profiles sp
@@ -440,7 +443,7 @@ FROM members m
 JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND e.subject_hash = m.member
 WHERE e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.flags->>sqlc.arg(flag)::text IS NOT NULL
-  AND (sqlc.arg(resolve)::bool OR e.source <> 'browser')
+  AND (sqlc.arg(resolve)::bool OR e.source NOT IN ('browser', 'import'))
 ORDER BY m.unit, e.at;
 
 -- name: AnalyticsReturnsCustomers :many
@@ -483,7 +486,7 @@ JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND
      AND e.at < u.cohort + make_interval(secs => sqlc.arg(period_seconds)::float8 * (sqlc.arg(periods)::int + 1))
 CROSS JOIN LATERAL (SELECT floor(extract(epoch FROM e.at - u.cohort) / sqlc.arg(period_seconds)::float8)::int AS k) p
 WHERE e.name = sqlc.arg(name)::text
-  AND (sqlc.arg(resolve)::bool OR e.source <> 'browser')
+  AND (sqlc.arg(resolve)::bool OR e.source NOT IN ('browser', 'import'))
   AND e.properties @> sqlc.arg(filter)::jsonb
   AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR EXISTS (
       SELECT 1 FROM analytics_subject_profiles sp
@@ -504,7 +507,7 @@ WHERE environment_id = sqlc.arg(environment_id)::uuid
   AND properties @> sqlc.arg(filter)::jsonb
   AND at >= sqlc.arg(from_at)::timestamptz AND at < sqlc.arg(until_at)::timestamptz
   AND customer_id = ANY(sqlc.arg(customer_ids)::uuid[])
-  AND source <> 'browser'
+  AND source NOT IN ('browser', 'import')
 GROUP BY customer_id;
 
 -- name: AnalyticsCohortDid :many
@@ -517,7 +520,7 @@ WHERE environment_id = sqlc.arg(environment_id)::uuid
   AND name = sqlc.arg(name)::text
   AND properties @> sqlc.arg(filter)::jsonb
   AND at >= sqlc.arg(since_at)::timestamptz
-  AND source <> 'browser'
+  AND source NOT IN ('browser', 'import')
   AND customer_id IS NOT NULL
 GROUP BY customer_id
 HAVING count(*) >= sqlc.arg(min_count)::bigint
@@ -532,14 +535,14 @@ SELECT DISTINCT e.customer_id::uuid AS customer_id
 FROM analytics_events e
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.at >= sqlc.arg(active_since)::timestamptz
-  AND e.source <> 'browser'
+  AND e.source NOT IN ('browser', 'import')
   AND e.customer_id IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM analytics_events x
     WHERE x.environment_id = sqlc.arg(environment_id)::uuid AND x.customer_id = e.customer_id
       AND x.name = sqlc.arg(name)::text AND x.properties @> sqlc.arg(filter)::jsonb
       AND x.at >= sqlc.arg(since_at)::timestamptz
-      AND x.source <> 'browser')
+      AND x.source NOT IN ('browser', 'import'))
 ORDER BY 1
 LIMIT sqlc.arg(max_rows)::int;
 

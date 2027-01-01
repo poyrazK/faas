@@ -51,6 +51,8 @@ type FlagEventIngest struct {
 	// app). Browser events are product analytics only: they never reach
 	// experiments or rollout metrics (ADR 20261205221000 §1).
 	Source string
+	// ImportID is the history import the events belong to, or empty.
+	ImportID string
 }
 
 // FlagEventIngestResult says what happened to each event of a batch.
@@ -168,6 +170,10 @@ func activeTenantEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, acct pg
 		}
 		if id := uuidToPgtype(e.CustomerID); id.Valid && active[pgUUIDString(id)] {
 			e.CustomerID = pgUUIDString(id)
+			out = append(out, e)
+			continue
+		}
+		if e, ok := in.withoutCustomer(e); ok {
 			out = append(out, e)
 			continue
 		}

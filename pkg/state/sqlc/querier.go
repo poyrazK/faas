@@ -102,6 +102,9 @@ type Querier interface {
 	ActiveTCPListenerByPublicPort(ctx context.Context, db DBTX, publicPort int32) (AppTcpListener, error)
 	// Spend only grows: a change that lowers cost records nothing.
 	AddAgentBudgetSpend(ctx context.Context, db DBTX, arg AddAgentBudgetSpendParams) error
+	// Takes events from the account's monthly import allowance; no row means
+	// they do not fit.
+	AddAnalyticsImportUsage(ctx context.Context, db DBTX, arg AddAnalyticsImportUsageParams) (int64, error)
 	// Registers a profile key while the environment holds fewer than max_keys.
 	AddAnalyticsProfileKey(ctx context.Context, db DBTX, arg AddAnalyticsProfileKeyParams) (int64, error)
 	// Registers a property key while the environment holds fewer than max_keys.
@@ -162,6 +165,7 @@ type Querier interface {
 	AdmitTrafficRetry(ctx context.Context, db DBTX, arg AdmitTrafficRetryParams) (int64, error)
 	AdoptProjectEnvironmentCloneCheckpointSnapshot(ctx context.Context, db DBTX, arg AdoptProjectEnvironmentCloneCheckpointSnapshotParams) (ProjectEnvironmentClonePostgresSnapshot, error)
 	AdoptProjectEnvironmentClonePostgresSnapshotRestore(ctx context.Context, db DBTX, arg AdoptProjectEnvironmentClonePostgresSnapshotRestoreParams) (ProjectEnvironmentClonePostgresSnapshotRestore, error)
+	AdvanceAnalyticsImport(ctx context.Context, db DBTX, arg AdvanceAnalyticsImportParams) (AnalyticsImport, error)
 	AdvanceAnalyticsRequestCursor(ctx context.Context, db DBTX, arg AdvanceAnalyticsRequestCursorParams) error
 	AdvanceAppScalingRevision(ctx context.Context, db DBTX, arg AdvanceAppScalingRevisionParams) (int64, error)
 	AdvanceCustomerOperationWorkflowAttempt(ctx context.Context, db DBTX, arg AdvanceCustomerOperationWorkflowAttemptParams) (int64, error)
@@ -294,13 +298,15 @@ type Querier interface {
 	// One event's day summaries in [from_day, until_day).
 	AnalyticsDailySeries(ctx context.Context, db DBTX, arg AnalyticsDailySeriesParams) ([]AnalyticsDailySeriesRow, error)
 	// Each customer's first matching event in the range. exclude_browser is for
-	// cohorts, which browser events never feed (ADR-20261205221000 §1).
+	// cohorts, which browser and imported events never feed
+	// (ADR-20261205221000 §1, ADR-20270101182500 §5).
 	AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error)
 	// Each subject's first matching event in the range. With resolve, an
 	// anonymous identifier's events belong to the user it links to
 	// (ADR-20261220100138 §2), and the user's current profile comes back with
 	// the entry; profile_filter keeps users whose profile holds every given
-	// value (§4). Without resolve (experiments) browser events are left out.
+	// value (§4). Without resolve (experiments) browser and imported
+	// events are left out.
 	AnalyticsEntriesBySubject(ctx context.Context, db DBTX, arg AnalyticsEntriesBySubjectParams) ([]AnalyticsEntriesBySubjectRow, error)
 	// Read both sides from one snapshot. The row limit applies independently to each cohort.
 	AnalyticsEntriesFromLiveCohorts(ctx context.Context, db DBTX, arg AnalyticsEntriesFromLiveCohortsParams) ([]AnalyticsEntriesFromLiveCohortsRow, error)
@@ -335,10 +341,13 @@ type Querier interface {
 	// At most one event per account. The arrays pair account IDs with their
 	// completed funnel step timestamps.
 	AnalyticsFirstCustomerEventsAfter(ctx context.Context, db DBTX, arg AnalyticsFirstCustomerEventsAfterParams) ([]AnalyticsFirstCustomerEventsAfterRow, error)
+	AnalyticsImportByFingerprint(ctx context.Context, db DBTX, arg AnalyticsImportByFingerprintParams) (AnalyticsImport, error)
+	AnalyticsImportUsage(ctx context.Context, db DBTX, arg AnalyticsImportUsageParams) (int64, error)
 	AnalyticsIngestKeyByHash(ctx context.Context, db DBTX, keyHash []byte) (AnalyticsIngestKeyByHashRow, error)
 	// Each customer's first matching event after its previous step and by its
 	// deadline. The arrays are parallel. exclude_browser is for experiments and
-	// cohorts, which browser events never feed (ADR-20261205221000 §1).
+	// cohorts, which browser and imported events never feed
+	// (ADR-20261205221000 §1, ADR-20270101182500 §5).
 	AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error)
 	// With resolve, a unit's events include those of its linked anonymous
 	// identifiers (ADR-20261220100138 §2). Without it (experiments) browser
@@ -1559,6 +1568,9 @@ type Querier interface {
 	CreateAnalyticsCohort(ctx context.Context, db DBTX, arg CreateAnalyticsCohortParams) (AnalyticsCohort, error)
 	CreateAnalyticsDashboard(ctx context.Context, db DBTX, arg CreateAnalyticsDashboardParams) (AnalyticsDashboard, error)
 	CreateAnalyticsExportDestination(ctx context.Context, db DBTX, arg CreateAnalyticsExportDestinationParams) (CreateAnalyticsExportDestinationRow, error)
+	// Starts an import unless its fingerprint is known or the environment holds
+	// max_imports imports.
+	CreateAnalyticsImport(ctx context.Context, db DBTX, arg CreateAnalyticsImportParams) (int64, error)
 	// ADR 20261205221000: analytics event sources and export.
 	// Inserts the key unless the environment already holds max_keys active keys;
 	// no row means the limit was reached.
@@ -1893,6 +1905,8 @@ type Querier interface {
 	// retention in known_plans.
 	DeleteAnalyticsEventsOutsidePlans(ctx context.Context, db DBTX, arg DeleteAnalyticsEventsOutsidePlansParams) (int64, error)
 	DeleteAnalyticsExportDestination(ctx context.Context, db DBTX, arg DeleteAnalyticsExportDestinationParams) (int64, error)
+	DeleteAnalyticsImport(ctx context.Context, db DBTX, id pgtype.UUID) error
+	DeleteAnalyticsImportEvents(ctx context.Context, db DBTX, arg DeleteAnalyticsImportEventsParams) (int64, error)
 	// Deletes up to max_rows links of accounts on a plan without analytics
 	// retention in known_plans.
 	DeleteAnalyticsSubjectLinksOutsidePlans(ctx context.Context, db DBTX, arg DeleteAnalyticsSubjectLinksOutsidePlansParams) (int64, error)
@@ -5314,6 +5328,7 @@ type Querier interface {
 	ListAnalyticsCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsCohort, error)
 	ListAnalyticsDashboards(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsDashboard, error)
 	ListAnalyticsExportDestinations(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsExportDestinationsRow, error)
+	ListAnalyticsImports(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsImport, error)
 	ListAnalyticsIngestKeys(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsIngestKeysRow, error)
 	// The newest failed boots a firing boot_failures rule counted, for the
 	// notification (ADR-045 amendment 1).
@@ -6453,6 +6468,7 @@ type Querier interface {
 	// count as computed when they hold members or their last refresh succeeded,
 	// so turning events on takes their current members as the baseline.
 	LockAnalyticsCohortEvents(ctx context.Context, db DBTX, id pgtype.UUID) (LockAnalyticsCohortEventsRow, error)
+	LockAnalyticsImport(ctx context.Context, db DBTX, arg LockAnalyticsImportParams) (AnalyticsImport, error)
 	// Product analytics identity (ADR-20261220100138 §1).
 	// Serializes identifies per environment so the one-level rule holds under
 	// concurrent batches.
@@ -7188,6 +7204,7 @@ type Querier interface {
 	MarkAgentApprovalChannelsNotified(ctx context.Context, db DBTX, approvalID pgtype.UUID) error
 	// Only once: a record already undone is left as it is.
 	MarkAgentUndoRecordUndone(ctx context.Context, db DBTX, arg MarkAgentUndoRecordUndoneParams) (int64, error)
+	MarkAnalyticsImportDeleting(ctx context.Context, db DBTX, id pgtype.UUID) error
 	MarkAppForkRunning(ctx context.Context, db DBTX, arg MarkAppForkRunningParams) (AppFork, error)
 	MarkCheckedRollbackReady(ctx context.Context, db DBTX, targetID pgtype.UUID) error
 	MarkClaimedTriggerRecordDeadLetter(ctx context.Context, db DBTX, arg MarkClaimedTriggerRecordDeadLetterParams) (int64, error)
@@ -8474,6 +8491,9 @@ type Querier interface {
 	PruneAccountCustomerOperationStreams(ctx context.Context, db DBTX, arg PruneAccountCustomerOperationStreamsParams) error
 	// Requests of the key that expired a week ago or more.
 	PruneAgentApprovals(ctx context.Context, db DBTX, keyID pgtype.UUID) error
+	// ADR-20270101182500: analytics event history imports.
+	// Forgets imports whose events are all past the plan's retention.
+	PruneAnalyticsImports(ctx context.Context, db DBTX, arg PruneAnalyticsImportsParams) error
 	// Keeps the newest revisions and every watching guard's base revision.
 	PruneAppConfigRevisions(ctx context.Context, db DBTX, arg PruneAppConfigRevisionsParams) error
 	PruneAppHealthHistory(ctx context.Context, db DBTX, arg PruneAppHealthHistoryParams) error
@@ -10650,6 +10670,7 @@ type Querier interface {
 	RetryReleaseNotesSend(ctx context.Context, db DBTX, arg RetryReleaseNotesSendParams) (int64, error)
 	RetryReleaseVisualCheck(ctx context.Context, db DBTX, arg RetryReleaseVisualCheckParams) (int64, error)
 	RetryStorageObjectDeletion(ctx context.Context, db DBTX, arg RetryStorageObjectDeletionParams) (int64, error)
+	ReturnAnalyticsImportUsage(ctx context.Context, db DBTX, arg ReturnAnalyticsImportUsageParams) error
 	ReverseAccountInvoiceCreditConsumption(ctx context.Context, db DBTX, arg ReverseAccountInvoiceCreditConsumptionParams) (int64, error)
 	// Operator revert of the last confirmed email change (ADR 20261110100000).
 	// Applies only while the account still has the address that change moved it
