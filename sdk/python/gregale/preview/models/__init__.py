@@ -5162,6 +5162,7 @@ from .open_api_contract_break_method import OpenAPIContractBreakMethod
 from .open_api_contract_diff_response import OpenAPIContractDiffResponse
 from .open_api_contract_diff_response_source import OpenAPIContractDiffResponseSource
 from .open_api_contract_unknown import OpenAPIContractUnknown
+from .open_release_revert_request import OpenReleaseRevertRequest
 from .operation_accepted_response import OperationAcceptedResponse
 from .operation_approval_request import OperationApprovalRequest
 from .operation_approval_request_decision import OperationApprovalRequestDecision
@@ -7517,6 +7518,14 @@ from .release_approval_status_state import ReleaseApprovalStatusState
 from .release_automation import ReleaseAutomation
 from .release_automation_mode import ReleaseAutomationMode
 from .release_automation_rollout import ReleaseAutomationRollout
+from .release_cause import ReleaseCause
+from .release_cause_evidence import ReleaseCauseEvidence
+from .release_cause_evidence_kind import ReleaseCauseEvidenceKind
+from .release_cause_failure import ReleaseCauseFailure
+from .release_cause_failure_kind import ReleaseCauseFailureKind
+from .release_cause_status import ReleaseCauseStatus
+from .release_cause_suspect import ReleaseCauseSuspect
+from .release_cause_suspect_confidence import ReleaseCauseSuspectConfidence
 from .release_comparison_evidence import ReleaseComparisonEvidence
 from .release_database_ref import ReleaseDatabaseRef
 from .release_diff import ReleaseDiff
@@ -7796,6 +7805,7 @@ from .release_retention_capture import ReleaseRetentionCapture
 from .release_retention_capture_follow_up_days import ReleaseRetentionCaptureFollowUpDays
 from .release_retention_capture_status import ReleaseRetentionCaptureStatus
 from .release_retention_target import ReleaseRetentionTarget
+from .release_revert import ReleaseRevert
 from .release_staging_evidence import ReleaseStagingEvidence
 from .release_timeline import ReleaseTimeline
 from .release_timeline_event import ReleaseTimelineEvent
@@ -14620,6 +14630,7 @@ __all__ = (
     "OpenAPIContractDiffResponse",
     "OpenAPIContractDiffResponseSource",
     "OpenAPIContractUnknown",
+    "OpenReleaseRevertRequest",
     "OperationAcceptedResponse",
     "OperationApprovalRequest",
     "OperationApprovalRequestDecision",
@@ -16779,6 +16790,14 @@ __all__ = (
     "ReleaseAutomation",
     "ReleaseAutomationMode",
     "ReleaseAutomationRollout",
+    "ReleaseCause",
+    "ReleaseCauseEvidence",
+    "ReleaseCauseEvidenceKind",
+    "ReleaseCauseFailure",
+    "ReleaseCauseFailureKind",
+    "ReleaseCauseStatus",
+    "ReleaseCauseSuspect",
+    "ReleaseCauseSuspectConfidence",
     "ReleaseComparisonEvidence",
     "ReleaseDatabaseRef",
     "ReleaseDiff",
@@ -17028,6 +17047,7 @@ __all__ = (
     "ReleaseRetentionCaptureFollowUpDays",
     "ReleaseRetentionCaptureStatus",
     "ReleaseRetentionTarget",
+    "ReleaseRevert",
     "ReleaseStagingEvidence",
     "ReleaseTimeline",
     "ReleaseTimelineEvent",

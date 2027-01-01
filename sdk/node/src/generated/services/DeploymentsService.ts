@@ -96,6 +96,7 @@ import type { ListReleaseGatesResponse } from '../models/ListReleaseGatesRespons
 import type { MigrationCheck } from '../models/MigrationCheck.js';
 import type { MigrationDatabaseSwitch } from '../models/MigrationDatabaseSwitch.js';
 import type { MigrationDatabaseSwitchList } from '../models/MigrationDatabaseSwitchList.js';
+import type { OpenReleaseRevertRequest } from '../models/OpenReleaseRevertRequest.js';
 import type { PostgresRestoreSwitchStatus } from '../models/PostgresRestoreSwitchStatus.js';
 import type { PostgresRestoreSwitchVerification } from '../models/PostgresRestoreSwitchVerification.js';
 import type { PreparedCachePromotionRequest } from '../models/PreparedCachePromotionRequest.js';
@@ -124,6 +125,7 @@ import type { RegressionRollbackVerificationRequest } from '../models/Regression
 import type { ReleaseApprovalPolicy } from '../models/ReleaseApprovalPolicy.js';
 import type { ReleaseApprovalStatus } from '../models/ReleaseApprovalStatus.js';
 import type { ReleaseAutomation } from '../models/ReleaseAutomation.js';
+import type { ReleaseCause } from '../models/ReleaseCause.js';
 import type { ReleaseDiff } from '../models/ReleaseDiff.js';
 import type { ReleaseDiffActivationPage } from '../models/ReleaseDiffActivationPage.js';
 import type { ReleaseEfficiencyResponse } from '../models/ReleaseEfficiencyResponse.js';
@@ -156,6 +158,7 @@ import type { ReleaseNotesSummary } from '../models/ReleaseNotesSummary.js';
 import type { ReleaseOutcomeCheck } from '../models/ReleaseOutcomeCheck.js';
 import type { ReleaseRebuildLookup } from '../models/ReleaseRebuildLookup.js';
 import type { ReleaseReport } from '../models/ReleaseReport.js';
+import type { ReleaseRevert } from '../models/ReleaseRevert.js';
 import type { ReleaseTimeline } from '../models/ReleaseTimeline.js';
 import type { RepairSubmissionApply } from '../models/RepairSubmissionApply.js';
 import type { RepairSubmissionReport } from '../models/RepairSubmissionReport.js';
@@ -5766,6 +5769,89 @@ export class DeploymentsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+      },
+    });
+  }
+  /**
+   * Find the change that broke a release.
+   * Compares the errors and routes that got worse since the release before it with the files each pull request or commit changed. The status is likely only when the evidence singles out one change. Commits need the project's GitHub repository to be connected; otherwise the status is unavailable and note says why.
+   * @returns ReleaseCause The failures and the suspected changes.
+   * @throws ApiError
+   */
+  public static getReleaseCause({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<ReleaseCause> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/release-cause',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Open a draft pull request that undoes one change of a release.
+   * Puts the files the change touched back to their earlier versions, on a new branch from the project's production branch. Refused when later commits changed the same files. Nothing is merged. Asking again returns the same pull request.
+   * @returns ReleaseRevert The draft pull request.
+   * @throws ApiError
+   */
+  public static openReleaseRevert({
+    id,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    requestBody: OpenReleaseRevertRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<ReleaseRevert> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/release-cause/revert',
+      path: {
+        'id': id,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `The change cannot be undone by itself, or GitHub refused.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        502: `GitHub could not be reached.`,
       },
     });
   }
