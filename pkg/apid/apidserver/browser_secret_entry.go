@@ -52,6 +52,9 @@ type secretEntryTicket struct {
 	// carries (bug hunt 2026-10-28 H54). Empty for a browser session.
 	KeyID        string `json:",omitempty"`
 	KeyAccountID string `json:",omitempty"`
+	// IntegrationID makes the value the key of this outbound integration,
+	// which the app cannot read, instead of a secret of the app.
+	IntegrationID string `json:",omitempty"`
 }
 
 func (t secretEntryTicket) actorID() string {
@@ -126,7 +129,7 @@ func (s *server) requestSecretEntry(w http.ResponseWriter, r *http.Request, acct
 		}
 	}
 	_, key, _, _ := middleware.PrincipalFrom(r)
-	response, err := s.mintSecretEntry(r.Context(), acct, actorAccount(r, acct), key, app, scope, input, nil)
+	response, err := s.mintSecretEntry(r.Context(), acct, actorAccount(r, acct), key, app, scope, input, secretEntryTarget{})
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not start secret entry"))
 		return
@@ -151,7 +154,14 @@ func secretEntryScope(input api.SecretEntryRequest) (string, *api.Problem) {
 	return input.Scope, nil
 }
 
-func (s *server) mintSecretEntry(ctx context.Context, acct, actor state.Account, key *state.APIKey, app state.App, scope string, input api.SecretEntryRequest, preview *firstGitPreviewSecretSource) (api.SecretEntryResponse, error) {
+// secretEntryTarget says where a value goes when it is not simply a secret of
+// the app: one of a first Git preview, or an outbound integration's key.
+type secretEntryTarget struct {
+	preview       *firstGitPreviewSecretSource
+	integrationID string
+}
+
+func (s *server) mintSecretEntry(ctx context.Context, acct, actor state.Account, key *state.APIKey, app state.App, scope string, input api.SecretEntryRequest, target secretEntryTarget) (api.SecretEntryResponse, error) {
 	entropy := make([]byte, 32)
 	if _, err := rand.Read(entropy); err != nil {
 		return api.SecretEntryResponse{}, err
@@ -159,10 +169,11 @@ func (s *server) mintSecretEntry(ctx context.Context, acct, actor state.Account,
 	code := base64.RawURLEncoding.EncodeToString(entropy)
 	hash := secretEntryCodeHash(code)
 	expires := time.Now().UTC().Add(secretEntryTTL)
+	preview := target.preview
 	if preview != nil && preview.ReviewExpires.Before(expires) {
 		expires = preview.ReviewExpires
 	}
-	ticket := secretEntryTicket{Purpose: secretEntryPurpose, ExchangeHash: hex.EncodeToString(hash), AccountID: acct.ID, ActorID: actor.ID, AppID: app.ID, App: app.Slug, Scope: scope, Key: input.Key, Reason: input.Reason, ExpiresAt: expires, FirstGitPreview: preview}
+	ticket := secretEntryTicket{Purpose: secretEntryPurpose, ExchangeHash: hex.EncodeToString(hash), AccountID: acct.ID, ActorID: actor.ID, AppID: app.ID, App: app.Slug, Scope: scope, Key: input.Key, Reason: input.Reason, ExpiresAt: expires, FirstGitPreview: preview, IntegrationID: target.integrationID}
 	if key != nil {
 		ticket.KeyID, ticket.KeyAccountID = key.ID, key.AccountID
 	}
