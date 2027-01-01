@@ -140,7 +140,7 @@ func (h *Handler) startTest(r *http.Request, acct state.Account, app state.App, 
 	}
 	// The run goes on without it: it only tells why a call was not taken.
 	if err := h.Store.SetRunInvocation(context.WithoutCancel(ctx), app.ID, run.ID, invocation.ID); err != nil {
-		h.Failed(ctx, "record test run invocation", err)
+		_ = h.Failed(ctx, "record test run invocation", err)
 	}
 	return run, nil
 }
