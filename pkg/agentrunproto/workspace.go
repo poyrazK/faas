@@ -42,6 +42,12 @@ const (
 // maxWorkspaceHomePaths bounds a request's session paths.
 const maxWorkspaceHomePaths = 8
 
+// ReturnKeptOutputsEnv is "1" for a run that continues one that did not
+// succeed: it also returns the files in output/ that it leaves as they were,
+// because they were never delivered. It is not a request field, which a guest
+// from before it would refuse.
+const ReturnKeptOutputsEnv = "GREGALE_RETURN_KEPT_OUTPUTS"
+
 // Reasons a run's workspace was not kept.
 const (
 	WorkspaceTooLarge = "too_large"
