@@ -3644,6 +3644,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"ChooseAgentRunWinnerRequest":   "ChooseHostedAgentRunWinnerRequest",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
+		"AgentRunSetup":                 "HostedAgentRunSetup",
 		"AgentRunWorkspace":             "HostedAgentRunWorkspace",
 		"AgentRunCheckpoints":           "HostedAgentRunCheckpoints",
 		"AgentRunEvent":                 "HostedAgentRunEvent",
