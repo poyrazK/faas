@@ -420,6 +420,9 @@ type Result struct {
 	// SaveWorkspace is set by a guest handler: Serve calls it after the
 	// handler returns, streams the archive it writes, and fills Workspace.
 	SaveWorkspace func(io.Writer) (session bool, err error) `json:"-"`
+	// SavedFromCheckout: SaveWorkspace writes only what changed since the
+	// checkout.
+	SavedFromCheckout bool `json:"-"`
 }
 
 // Validate checks a result against the request it answers.
@@ -633,6 +636,7 @@ func Serve(ctx context.Context, conn net.Conn, handler Handler) error {
 		if result.Workspace, err = sendWorkspace(ctx, w, *req.KeepWorkspace, result.SaveWorkspace); err != nil {
 			return err
 		}
+		result.Workspace.FromCheckout = result.SavedFromCheckout && result.Workspace.Reason == ""
 	}
 	if err := result.Validate(req); err != nil {
 		_ = w.writeError(ctx, "invalid_result", "")

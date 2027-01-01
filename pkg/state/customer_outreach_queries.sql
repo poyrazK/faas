@@ -63,7 +63,8 @@ FOR NO KEY UPDATE;
 -- one of the same trigger since trigger_since. Of a message being sent it is
 -- not yet known whether it arrives, so it counts. message_id is left out.
 -- failed_recent is one of the same trigger that failed since failed_since,
--- unless its app has a newer key.
+-- unless its app has a newer key. One that failed before its app was known
+-- (no_key) waits for a newer key of any of the account's apps.
 SELECT EXISTS (SELECT 1 FROM customer_outreach_opt_outs o WHERE o.tenant_id = sqlc.arg(tenant_id)::uuid)::boolean AS opted_out,
        EXISTS (SELECT 1 FROM customer_outreach_messages m
                WHERE m.tenant_id = sqlc.arg(tenant_id)::uuid AND m.finished_at IS NULL
@@ -83,7 +84,8 @@ SELECT EXISTS (SELECT 1 FROM customer_outreach_opt_outs o WHERE o.tenant_id = sq
                  AND m.trigger = sqlc.arg(trigger)::text
                  AND m.status = 'failed' AND m.finished_at > sqlc.arg(failed_since)::timestamptz
                  AND NOT EXISTS (SELECT 1 FROM customer_outreach_keys k
-                                 WHERE k.app_id = m.app_id AND k.updated_at > m.finished_at))::boolean AS failed_recent;
+                                 WHERE k.account_id = m.account_id AND (m.app_id IS NULL OR k.app_id = m.app_id)
+                                   AND k.updated_at > m.finished_at))::boolean AS failed_recent;
 
 -- name: InsertCustomerOutreachMessage :one
 INSERT INTO customer_outreach_messages (account_id, tenant_id, trigger, status, plan_id, cause_at, created_at, expires_at, next_attempt_at)
@@ -129,17 +131,20 @@ WHERE id = sqlc.arg(id) AND account_id = sqlc.arg(account_id) AND status = 'draf
 RETURNING *;
 
 -- name: GetCustomerOutreachMessage :one
-SELECT * FROM customer_outreach_messages WHERE id = sqlc.arg(id) AND account_id = sqlc.arg(account_id);
+SELECT sqlc.embed(m), t.name AS tenant_name FROM customer_outreach_messages m
+JOIN platform_tenants t ON t.id = m.tenant_id
+WHERE m.id = sqlc.arg(id) AND m.account_id = sqlc.arg(account_id);
 
 -- name: ListCustomerOutreachMessages :many
 -- Newest first, of one tenant or status when given, after the cursor.
-SELECT * FROM customer_outreach_messages
-WHERE account_id = sqlc.arg(account_id)
-  AND (sqlc.narg(tenant_id)::uuid IS NULL OR tenant_id = sqlc.narg(tenant_id)::uuid)
-  AND (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
+SELECT sqlc.embed(m), t.name AS tenant_name FROM customer_outreach_messages m
+JOIN platform_tenants t ON t.id = m.tenant_id
+WHERE m.account_id = sqlc.arg(account_id)
+  AND (sqlc.narg(tenant_id)::uuid IS NULL OR m.tenant_id = sqlc.narg(tenant_id)::uuid)
+  AND (sqlc.narg(status)::text IS NULL OR m.status = sqlc.narg(status)::text)
   AND (sqlc.narg(before_at)::timestamptz IS NULL
-       OR (created_at, id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
-ORDER BY created_at DESC, id DESC
+       OR (m.created_at, m.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+ORDER BY m.created_at DESC, m.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: ListCustomerOutreachDueAccounts :many

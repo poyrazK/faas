@@ -42,6 +42,12 @@ const (
 // maxWorkspaceHomePaths bounds a request's session paths.
 const maxWorkspaceHomePaths = 8
 
+// ReturnKeptOutputsEnv is "1" for a run that continues one that did not
+// succeed: it also returns the files in output/ that it leaves as they were,
+// because they were never delivered. It is not a request field, which a guest
+// from before it would refuse.
+const ReturnKeptOutputsEnv = "GREGALE_RETURN_KEPT_OUTPUTS"
+
 // Reasons a run's workspace was not kept.
 const (
 	WorkspaceTooLarge = "too_large"
@@ -87,8 +93,11 @@ type Workspace struct {
 	SHA256 string `json:"sha256,omitempty"`
 	Bytes  int64  `json:"bytes,omitempty"`
 	// Session: the archive holds harness session files.
-	Session bool   `json:"session,omitempty"`
-	Reason  string `json:"reason,omitempty"`
+	Session bool `json:"session,omitempty"`
+	// FromCheckout: the archive holds only what changed since the run's
+	// checkout was unpacked.
+	FromCheckout bool   `json:"from_checkout,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 func (s Workspace) validate(k *KeepWorkspace) error {
@@ -274,7 +283,8 @@ func (d *deadlineReader) Read(p []byte) (int, error) {
 // the image ships there and the earlier run deleted stays deleted. Writes stay
 // inside each directory (os.Root); entry count and unpacked bytes are bounded
 // by c. It stops at deadline. With c.Layers the archive is that many, each
-// applied over the ones before it (ADR-20261224211500).
+// applied over the ones before it (ADR-20261224211500). With c.CheckoutBytes
+// the checkout stays: it was just unpacked, and the archives change it.
 func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout, deadline time.Time) error {
 	in := bufio.NewReader(&deadlineReader{archive, deadline})
 	gz, err := gzip.NewReader(in)
@@ -282,7 +292,11 @@ func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout
 		return fmt.Errorf("agentrunproto: workspace is not gzip: %w", err)
 	}
 	defer func() { _ = gz.Close() }()
-	for _, dir := range []string{dirs.Work, dirs.Repo} {
+	replaced := []string{dirs.Work, dirs.Repo}
+	if c.CheckoutBytes > 0 {
+		replaced = replaced[:1]
+	}
+	for _, dir := range replaced {
 		if err := emptyDir(dir); err != nil {
 			return fmt.Errorf("agentrunproto: empty %s: %w", dir, err)
 		}
@@ -305,6 +319,9 @@ func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout
 	if layers != max(c.Layers, 1) {
 		return fmt.Errorf("%w: the drive does not hold %d archives", ErrInputDrive, max(c.Layers, 1))
 	}
+	if c.CheckoutBytes > 0 && !x.overCheckout {
+		return fmt.Errorf("%w: the archives do not start from the checkout", ErrInputDrive)
+	}
 	return x.finish()
 }
 
@@ -321,6 +338,13 @@ func (x *workspaceReader) layer(archive io.Reader) error {
 		}
 		if err != nil {
 			return fmt.Errorf("agentrunproto: read workspace: %w", err)
+		}
+		if hdr.PAXRecords[checkoutRecord] != "" {
+			if x.limits.CheckoutBytes == 0 {
+				return fmt.Errorf("%w: the archive needs the checkout it starts from", ErrInputDrive)
+			}
+			x.overCheckout = true
+			continue
 		}
 		if hdr.PAXRecords[removedRecord] != "" {
 			removed++
@@ -370,6 +394,8 @@ type workspaceReader struct {
 	roots  map[string]*os.Root
 	limits Checkout
 	bytes  int64
+	// overCheckout: an archive said it changes the checkout.
+	overCheckout bool
 	// made are the directories to finish last, by archive path: writing into
 	// one changes its time, and its mode may forbid writes.
 	made map[string]madeDir
@@ -574,6 +600,14 @@ func (s *workspaceStream) flush() error {
 // image of its own.
 func WorkspaceImageKey(accountID, runID string) string {
 	return InputKeyPrefix + "workspaces/" + accountID + "/" + runID + ".img"
+}
+
+// WorkspaceChangesKey is the storage key of a kept workspace that holds only
+// what changed since the run's commit. It is next to the run's checkpoints, and
+// like them not under InputKeyPrefix: the image made from it, at
+// WorkspaceImageKey, is.
+func WorkspaceChangesKey(accountID, runID string) string {
+	return "agents/checkpoints/" + accountID + "/" + runID + "/workspace.tar.gz"
 }
 
 // ValidWorkspaceKey reports whether key names one of the account's kept
