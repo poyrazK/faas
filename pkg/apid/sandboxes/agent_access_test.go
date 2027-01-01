@@ -44,6 +44,7 @@ func TestSandboxAgentAccessAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.h.Briefing, f.h.SelfService = !tc.off, !tc.off
+			f.h.CodeInterpreterImage = "ghcr.io/onebox-faas/sandbox-code-interpreter@sha256:" + strings.Repeat("ab", 32)
 			status, problem, _ := f.createAs(tc.key, tc.body)
 			if status != tc.status || tc.code != "" && problem.Code != tc.code {
 				t.Fatalf("got %d %+v", status, problem)
