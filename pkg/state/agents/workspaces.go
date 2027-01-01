@@ -52,6 +52,9 @@ type Continuation struct {
 	// ChangesKey is the archive of those changes, while no input image was made
 	// of it. Key is then empty, and SHA256 and Bytes are the archive's.
 	ChangesKey string
+	// FromUnsuccessful: the earlier run did not succeed, so nothing it left
+	// in output/ was delivered.
+	FromUnsuccessful bool
 	// Rewind is set for a run that goes back to a step. Key, SHA256 and
 	// Bytes are then the step's input image, empty until one is made.
 	Rewind *Rewind
@@ -189,9 +192,14 @@ func (s *Store) continuation(ctx context.Context, tx pgx.Tx, runID string) (*Con
 		return nil, fmt.Errorf("read the continued run: %w", err)
 	}
 	if row.FromStep.Valid {
-		return s.rewind(ctx, tx, row.AccountID, row.FromRunID, int(row.FromStep.Int32))
+		c, err := s.rewind(ctx, tx, row.AccountID, row.FromRunID, int(row.FromStep.Int32))
+		if err != nil {
+			return nil, err
+		}
+		c.FromUnsuccessful = row.FromUnsuccessful
+		return c, nil
 	}
-	c := &Continuation{FromRunID: row.FromRunID, Key: row.StorageKey, SHA256: row.Sha256, Bytes: row.SizeBytes, Session: row.HasSession,
+	c := &Continuation{FromRunID: row.FromRunID, FromUnsuccessful: row.FromUnsuccessful, Key: row.StorageKey, SHA256: row.Sha256, Bytes: row.SizeBytes, Session: row.HasSession,
 		Checkout: checkoutArchive(row.CheckoutSha256, row.CheckoutBytes)}
 	switch {
 	case c.Checkout == nil:

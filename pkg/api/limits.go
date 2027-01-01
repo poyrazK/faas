@@ -4368,10 +4368,18 @@ const (
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
 	OutboundAIUnknownModelOutputReserveTokens int64 = 32_768
 	OutboundAIReserveBytesPerToken            int64 = 4
-	// OutboundAIAnswerBytesPerToken estimates the output tokens of an answer
-	// whose stream was cut before its usage (ADR-20261231150000). English
-	// prose has about four bytes a token, code and other scripts fewer.
-	OutboundAIAnswerBytesPerToken int64 = 3
+	// These estimate the output tokens of an answer whose stream was cut
+	// before its usage (ADR-20261231150000 am. 1), in bytes per 100 tokens of
+	// English letters and spaces, of digits and symbols, and of non-ASCII
+	// text. Claude also bills tokens around each tool call. Measured on billed
+	// Claude answers and with OpenAI's public tokenizers.
+	OutboundAIAnswerLetterBytesPer100Tokens       int64 = 500
+	OutboundAIAnswerSymbolBytesPer100Tokens       int64 = 150
+	OutboundAIAnswerWideBytesPer100Tokens         int64 = 300
+	OutboundAIClaudeAnswerLetterBytesPer100Tokens int64 = 300
+	OutboundAIClaudeAnswerSymbolBytesPer100Tokens int64 = 150
+	OutboundAIClaudeAnswerWideBytesPer100Tokens   int64 = 200
+	OutboundAIClaudeAnswerTokensPerToolCall       int64 = 100
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
@@ -26706,4 +26714,14 @@ const (
 	// The caps of a new agent's AI integration unless the request names others.
 	WebAgentDailyCostDefaultMillicents = 500_000 // $5
 	WebAgentVisitorDailyTokensDefault  = 200_000
+	// Tests of an agent (decision 16). Each question costs its owner two or
+	// more model calls, so the questions and the runs are few.
+	WebAgentTestsMax          = 20
+	WebAgentTestTextMaxBytes  = 2_000 // one question, or what is expected
+	WebAgentTestAnswerMaxSize = 8_000 // what is kept of an answer
+	WebAgentTestRunsPerHour   = 20    // for an account
+	WebAgentTestRunsKept      = 30    // for an agent
+	// WebAgentTestRunTimeout ends a run whose agent reported nothing for this
+	// long. One question may take 3 minutes.
+	WebAgentTestRunTimeout = 10 * time.Minute
 )

@@ -116,7 +116,7 @@ func TestContinueRun(t *testing.T) {
 		t.Errorf("continued an expired run: %v", err)
 	}
 	claim := finish(&agents.SavedWorkspace{Reason: "too_large"})
-	if c := claim.Continue; c == nil || *c != (agents.Continuation{FromRunID: run.ID, Key: "k/" + run.ID, SHA256: digest, Bytes: 42, Session: true}) {
+	if c := claim.Continue; c == nil || *c != (agents.Continuation{FromRunID: run.ID, FromUnsuccessful: true, Key: "k/" + run.ID, SHA256: digest, Bytes: 42, Session: true}) {
 		t.Fatalf("claimed continuation %+v", c)
 	}
 	if got, err := s.Run(ctx, account, second.ID); err != nil || got.Workspace == nil || got.Workspace.Kept || got.Workspace.Reason != "too_large" {

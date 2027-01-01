@@ -22,8 +22,7 @@ streamed before the caller left:
 ## Decision
 
 1. **A cut stream settles at the answer received.** Output is estimated at one
-   token per `api.OutboundAIAnswerBytesPerToken` (3) bytes of text and tool
-   arguments, or one per stream event if that is more, and never above the
+   token per 3 bytes of text and tool arguments (amendment 1: by provider), or one per stream event if that is more, and never above the
    reservation's output. Input is the provider's count when the stream sent
    one, or else the reservation's.
 2. **It settles at the reserved output when the stream does not show
@@ -59,3 +58,31 @@ which count as they are.
   random characters can be underestimated.
 - A cut Claude call that thought now costs its `max_tokens`, where it used to
   cost almost nothing. Lower `max_tokens` lowers it.
+
+## Amendment 1 (2027-01-01): measured rates
+
+Decision 1 used 3 bytes a token for everything. Measured before release, on
+billed Claude answers without thinking and with OpenAI's public tokenizers:
+
+- Letters, digits and symbols, and non-ASCII text differ most. OpenAI has about
+  5 bytes a token of English letters but 1.5 of digits and symbols, so JSON,
+  tables and hex came out at half or less at a flat rate.
+- Claude has about 3 bytes a token of letters and bills 70 to 100 tokens around
+  each tool call, so a stream cut after a finished tool call was charged about
+  half.
+
+The estimate counts the three kinds of bytes separately, with the rates in
+`pkg/api/limits.go`, and adds 100 tokens a tool call for Claude. OpenAI's rates
+apply only to models with an OpenAI name on OpenAI's formats; every other model,
+also behind an OpenAI-compatible API, uses Claude's higher rates, and settles at
+the reserved output while a Responses tool call is still being written. One
+token per stream event stays the minimum.
+
+On a random sample of about 30,000 billed Claude answers, partly the same ones
+the rates were chosen on, the estimate came to 0.97 to 1.04 times the billed output in total, per model and
+kind of answer. Against OpenAI's tokenizers it came to 0.99 to 1.02. A single
+answer can be a third off.
+
+Not measured: Haiku, Claude in other scripts, and streams that were really cut.
+In samples of other scripts, OpenAI's current tokenizer has more bytes a token
+than the 3 used; its older one (GPT-4) has up to a third fewer for some.

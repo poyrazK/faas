@@ -60,6 +60,11 @@ faas_agentd_run_workspaces: false
 # node's schedd, vmmd and agent guest run a release with it. What was kept while
 # it was on needs such a node for as long as it is kept.
 faas_agentd_save_since_checkout: false
+# ADR-20261224211500: keeps the files before each model call of a run whose
+# version asks for it, so a new run can go back there. Needs run_workspaces.
+# Turn on only after every outboundd, schedd, vmmd and agent guest runs a
+# release with run checkpoints, and before the agent_run_checkpoints flag.
+faas_agentd_run_checkpoints: false
 
 # The S3 gateway's https origin for bucket deliveries; empty fails them.
 faas_agentd_s3_endpoint: ""
