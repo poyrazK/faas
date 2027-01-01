@@ -409,6 +409,13 @@ func (c *Client) SuggestAgentContextFixes(ctx context.Context, name string, req 
 	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "suggestions"), req, &out)
 }
 
+// PreviewAgentContextFixes answers what SuggestAgentContextFixes would read
+// and the most it should cost. It starts nothing.
+func (c *Client) PreviewAgentContextFixes(ctx context.Context, name string, req AgentContextSuggestionRequest) (AgentContextSuggestion, error) {
+	var out AgentContextSuggestion
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "suggestions", "preview"), req, &out)
+}
+
 // GetAgentContextSuggestion returns a request for fixes and its proposals.
 func (c *Client) GetAgentContextSuggestion(ctx context.Context, name, id string) (AgentContextSuggestion, error) {
 	var out AgentContextSuggestion

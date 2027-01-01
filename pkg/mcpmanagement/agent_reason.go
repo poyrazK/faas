@@ -27,6 +27,8 @@ func (m *management) withPlanReason(ctx context.Context, args any) context.Conte
 		reason = p.Reason
 	} else if p := m.environmentPlans[id]; p != nil {
 		reason = p.Reason
+	} else if p := m.reviewedPlans[id]; p != nil {
+		reason = p.Reason
 	}
 	m.mu.Unlock()
 	if reason == "" {

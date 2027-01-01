@@ -122,6 +122,15 @@ func (m *Middleware) RequireAgentApprovalForPlanUpgrade(w http.ResponseWriter, r
 	return m.gateAgentRequest(w, r, acct, *key, agentapproval.PlanUpgradeRule)
 }
 
+// RequireAgentApprovalForContextPush gates an agent's push of a context
+// package version that goes live at once (ADR-20261218233807 amendment 17).
+func (m *Middleware) RequireAgentApprovalForContextPush(w http.ResponseWriter, r *http.Request, acct state.Account, key *state.APIKey) bool {
+	if key == nil || !ProjectLimitable(*key) {
+		return false
+	}
+	return m.gateAgentRequest(w, r, acct, *key, agentapproval.ContextLiveRule)
+}
+
 // productionApp reports whether an app serves production: previews and
 // developer environments name their parent app.
 func productionApp(app state.App) bool {

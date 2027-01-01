@@ -28,7 +28,7 @@ func defaultTarget(path string) Target {
 // moves or exposes traffic, sends data out of the account, mints a
 // credential nor destroys anything. Every other unlisted write asks.
 func Safe(key string) bool {
-	if safe[key] {
+	if safe[key] || safeRouteOnly[key] {
 		return true
 	}
 	_, path, _ := strings.Cut(key, " ")
@@ -256,4 +256,20 @@ var safe = map[string]bool{
 	// own RLS and the agent's scope decide what they return
 	// (ADR-20261129150000). Writes and deletes stay gated.
 	"POST /v1/apps/{}/data-api/mcp/read": true,
+}
+
+// safeRouteOnly are safe writes api/openapi.yaml does not carry yet, listed
+// as registered. Agent context packages: searches, what an agent says about
+// its own run, and drafts, which reach no agent until a person lets them
+// live. A push that goes live asks in its handler (ContextLiveRule).
+var safeRouteOnly = map[string]bool{
+	"POST /v1/agent-context-packages/{}/versions":             true,
+	"POST /v1/agent-context-packages/{}/versions/{}/resolve":  true,
+	"POST /v1/agent-context-packages/{}/versions/{}/search":   true,
+	"POST /v1/agent-context-resolutions/{}/search":            true,
+	"POST /v1/agent-context-runs/{}/outcome":                  true,
+	"POST /v1/agent-context-runs/{}/needs":                    true,
+	"POST /v1/agent-context-needs/answer":                     true,
+	"POST /v1/agent-context-packages/{}/proposals":            true,
+	"POST /v1/agent-context-packages/{}/proposals/{}/discard": true,
 }

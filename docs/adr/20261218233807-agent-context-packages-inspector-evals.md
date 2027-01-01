@@ -533,6 +533,19 @@ Every file under `instructions/` is in every call, so a package either pays for 
 - **Import.** Rules of Claude Code, Cursor and Copilot that name paths or a description go to `rules/` instead of `knowledge/rules/`. Those of a subdirectory stay in `knowledge/rules/`, because their header does not name it. A package that follows a branch gets that with its next version.
 - **Bounds.** At most 100 rules of 32 KB each and 256 KB together per resolution; the others are read on demand. A call gets at most 64 KB of them besides the 128 KB of pinned text. Rules of a package and those it requires count together, and the list says how many were left out. Matching looks at 2,000 file names each of users and tool calls and does a fixed amount of work, so the load of the gateway does not decide which rules a call gets. The work counts the lengths of glob and path. A glob has at most 512 characters, and expanding a header's braces takes at most 256 steps; a push says when conditions are left out. The gateway keeps at most 64 MB of rendered versions and the rules of 8,192 runs. A process compares the vectors of at most 4 packages at once.
 
+## Amendment 17 (2027-01-02): improving a package over MCP
+
+An agent could read a package and say what is missing, but the work after that needed the CLI. The owner decided on 2027-01-02 that an assistant can do all of it over MCP, except that going live needs a person's approval.
+
+- **Reads** (`sandbox` toolset): `gregale_get_context_usage`, `gregale_list_context_proposals`, `gregale_get_context_proposal` (with unified diffs, at most 20 files and 48 KiB, and its evaluations) and `gregale_get_context_suggestion`.
+- **Drafts** (`sandbox`, write connections): `gregale_propose_context_change` writes a correction, or with `topic` the answer to an open need; `gregale_discard_context_proposal` discards a proposal. Drafts reach no agent, so they need no review.
+- **Plans** (`release`): `gregale_plan_context_change` with `suggest_fixes`, `test`, `redraft`, `promote`, `pull_request` or `rollback`, applied with `gregale_apply_reviewed_change`. The review holds the estimate or the diff. A rollback names both versions, and is refused when the live version changed after the review.
+- **Approval is enforced by apid, not by the tools.** Connections ask by default only for billing (ADR-20261104140058), so a category would not be enough. For agent keys and MCP connections, promote, set live, roll back, set a canary and follow a branch ask whatever the connection chose (`ContextLiveRule`). So does a push with `live=true`, in its handler, because the query tells it from a draft. This covers the CLI with an agent key too. A person's own key and session are unchanged.
+- **Not asked:** searches, resolutions, needs, outcomes and drafts. They asked before on a connection that chose the `production` category, because no table named them. What spends on a model still asks there.
+- **Estimate.** `POST …/suggestions/preview` is the dry run as its own route, so that planning does not ask for the approval of spending.
+- **Account-wide.** A connection limited to some apps or environments, or made for an organization, cannot change packages: they reach every agent that uses them.
+- **Left out:** bindings, canaries, suites and git settings have no tools. Binding a package to an app or agent asks only under `production`.
+
 ## Resolved questions
 
 Owner, 2026-12-18:
