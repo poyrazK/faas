@@ -177,3 +177,30 @@ tests:
       - eval_time: 10m
         alertname: FaasAgentProxyDown
         exp_alerts: []
+
+  # ADR-20270101150000 §4: a list a day old alerts; one refreshed does not,
+  # and neither does a proxy with no list, which has no series.
+  - name: a stale malware list
+    interval: 30m
+    input_series:
+      - series: agent_egress_malware_list_updated_timestamp_seconds{job="agentproxyd",gateway="bhs-2.faas"}
+        values: 0x60
+      - series: agent_egress_malware_list_updated_timestamp_seconds{job="agentproxyd",gateway="bhs-3.faas"}
+        values: 0+1800x60
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: FaasAgentEgressMalwareListStale
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: FaasAgentEgressMalwareListStale
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: agentproxyd
+              family: egress_gateways
+              job: agentproxyd
+              gateway: bhs-2.faas
+            exp_annotations:
+              summary: The malicious package list on bhs-2.faas is over a day old
+              description: "Sandbox package rules on bhs-2.faas still use their last list (none, if it never loaded), so malware reported since then is let through. Read journalctl -u faas-malware-list.service on the node, and start that unit to try again. If it succeeds and the alert stays, the proxy cannot read the file: look for malware list not read in journalctl --namespace=agentproxyd."
+              runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md

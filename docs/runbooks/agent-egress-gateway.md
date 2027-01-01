@@ -231,6 +231,12 @@ The alerts below are in `faas.rules.yml` (group `faas_egress_gateways`).
   `sum by (outcome) (rate(agent_egress_connections_total[5m]))`.
 - **`FaasAgentEgressUnregisteredRefusals` (warn).** See the first entry
   below.
+- **`FaasAgentEgressMalwareListStale` (warn).** The list behind the sandbox
+  package rules (ADR-20270101150000) is over a day old, or never loaded.
+  Rules still run on the last list. On the node: `journalctl -u
+  faas-malware-list.service`, then `systemctl start faas-malware-list.service`
+  to try again. If that works and the alert stays, the proxy cannot read the
+  file: look for `malware list not read` in its journal.
 
 - **Agent sessions cannot reach any site, `unregistered` refusals rise.**
   vmmd's registrations are not arriving. On the node, look in vmmd's journal
@@ -245,3 +251,9 @@ The alerts below are in `faas.rules.yml` (group `faas_egress_gateways`).
   is down; agents fail closed, never around the proxy. `systemctl status
   faas-agentproxyd` and `journalctl --namespace=agentproxyd -u
   faas-agentproxyd` show why.
+- **A customer says a package install is refused.** Search the connection log
+  for `agent_egress_package` with the session's `sandbox_id`: `action` is
+  `blocked`, `hidden` (left out of an index, which stops nothing by itself) or
+  `reported`, with the `reason` and, for malware, the `advisory`
+  (`https://osv.dev/vulnerability/<advisory>`). `reason=busy` means the
+  gateway's memory for package indexes was taken; the install can be retried.

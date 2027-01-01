@@ -42,17 +42,17 @@ var feedEcosystems = map[Ecosystem]string{NPM: "npm", PyPI: "PyPI"}
 
 var malID = regexp.MustCompile(`^MAL-[0-9]{4}-[0-9]{1,9}$`)
 
-// Feed keeps the malware list current and on disk. A failed refresh leaves
-// the last good list in use.
+// Feed keeps the malware list on disk current. It runs apart from the
+// gateway's proxy, which only reads the finished file (ListFile): the first
+// refresh unpacks a large archive.
 type Feed struct {
 	BaseURL string
-	// Path is where the list is kept between restarts.
+	// Path is the list.
 	Path   string
 	Client *http.Client
 	Now    func() time.Time
 
-	current atomic.Pointer[List]
-	known   map[string]Advisory // owned by Load and Refresh's one caller
+	known map[string]Advisory
 }
 
 type feedHeader struct {
@@ -61,68 +61,99 @@ type feedHeader struct {
 	Count   int       `json:"count"`
 }
 
-// List is the current list, or nil before one is loaded.
-func (f *Feed) List() *List { return f.current.Load() }
-
-// Load reads the list kept on disk. A missing file is not an error.
-func (f *Feed) Load() error {
-	file, err := os.Open(f.Path) //nolint:forbidigo // the daemon's own state file, from its configuration
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+// readList gives each report in the file at path to use. A missing file is
+// os.ErrNotExist.
+func readList(path string, use func(Advisory)) (feedHeader, error) {
+	file, err := os.Open(path) //nolint:forbidigo // the daemon's own state file, from its configuration
 	if err != nil {
-		return err
+		return feedHeader{}, err
 	}
 	defer func() { _ = file.Close() }()
 	gz, err := gzip.NewReader(bufio.NewReader(file))
 	if err != nil {
-		return fmt.Errorf("packagefirewall: malware list: %w", err)
+		return feedHeader{}, fmt.Errorf("packagefirewall: malware list: %w", err)
 	}
 	dec := json.NewDecoder(gz)
 	var h feedHeader
-	if err := dec.Decode(&h); err != nil || h.Version != 1 {
-		return fmt.Errorf("packagefirewall: malware list: unknown file (version %d): %w", h.Version, errors.Join(err))
+	if err := dec.Decode(&h); err != nil {
+		return feedHeader{}, fmt.Errorf("packagefirewall: malware list: %w", err)
 	}
-	known := make(map[string]Advisory, h.Count)
-	for dec.More() {
+	if h.Version != 1 {
+		return feedHeader{}, fmt.Errorf("packagefirewall: malware list: unknown version %d", h.Version)
+	}
+	n := 0
+	for {
 		var a Advisory
-		if err := dec.Decode(&a); err != nil {
-			return fmt.Errorf("packagefirewall: malware list: %w", err)
+		err := dec.Decode(&a)
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		known[a.ID] = a
+		if err != nil {
+			return feedHeader{}, fmt.Errorf("packagefirewall: malware list: %w", err)
+		}
+		n++
+		use(a)
 	}
-	if len(known) != h.Count {
-		return fmt.Errorf("packagefirewall: malware list: %d of %d reports", len(known), h.Count)
+	if n != h.Count {
+		return feedHeader{}, fmt.Errorf("packagefirewall: malware list: %d of %d reports", n, h.Count)
 	}
-	f.use(known, h.Updated)
-	return nil
+	return h, nil
 }
 
-func (f *Feed) use(known map[string]Advisory, updated time.Time) {
-	f.known = known
-	f.current.Store(NewList(slices.Collect(maps.Values(known)), updated))
+// ListFile is the list as a running proxy reads it.
+type ListFile struct {
+	Path string
+
+	current atomic.Pointer[List]
+	read    time.Time // the file's modification time when last read
 }
 
-// Refresh brings the list up to date with the source. It must not run twice
-// at once.
-func (f *Feed) Refresh(ctx context.Context) error {
+// List is the current list, or nil before one is loaded.
+func (f *ListFile) List() *List { return f.current.Load() }
+
+// Reload reads the file if it changed. On an error, a missing file included,
+// the last list stays. It must not run twice at once.
+func (f *ListFile) Reload() (changed bool, err error) {
+	fi, err := os.Stat(f.Path) //nolint:forbidigo // the daemon's own state file, from its configuration
+	if err != nil {
+		return false, err
+	}
+	if fi.ModTime().Equal(f.read) {
+		return false, nil
+	}
+	l := &List{pkgs: map[string][]listed{}}
+	h, err := readList(f.Path, l.add)
+	if err != nil {
+		return false, err
+	}
+	l.Updated = h.Updated
+	f.current.Store(l)
+	f.read = fi.ModTime()
+	return true, nil
+}
+
+// Refresh brings the list up to date with the source and reports how many
+// malware reports it holds. An error leaves the file as it was.
+func (f *Feed) Refresh(ctx context.Context) (int, error) {
 	now := time.Now
 	if f.Now != nil {
 		now = f.Now
 	}
+	f.known = map[string]Advisory{}
+	if _, err := readList(f.Path, func(a Advisory) { f.known[a.ID] = a }); err != nil {
+		// A damaged list is made again from nothing.
+		clear(f.known)
+	}
 	started, next := now(), map[string]Advisory{}
 	for _, eco := range []Ecosystem{NPM, PyPI} {
 		if err := f.refresh(ctx, eco, next); err != nil {
-			return fmt.Errorf("packagefirewall: refresh %s malware reports: %w", eco, err)
+			return 0, fmt.Errorf("packagefirewall: refresh %s malware reports: %w", eco, err)
 		}
 	}
 	if len(next) == 0 || float64(len(next)) < feedKeepMin*float64(len(f.known)) {
-		return fmt.Errorf("packagefirewall: the source has %d malware reports, the list %d; keeping the list", len(next), len(f.known))
+		return 0, fmt.Errorf("packagefirewall: the source has %d malware reports, the list %d; keeping the list", len(next), len(f.known))
 	}
-	// A list that cannot be kept on disk is still better than an old one.
-	err := f.save(next, started)
-	f.use(next, started)
-	return err
+	return len(next), f.save(next, started)
 }
 
 // refresh adds eco's current reports to next, fetching only changed ones.

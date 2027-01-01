@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -67,11 +68,11 @@ func ask(t *testing.T, f *Firewall, rawURL, accept string, header map[string]str
 func newTest(t *testing.T, p Policy) (*Firewall, *[]Event) {
 	t.Helper()
 	var hits []Event
-	f, err := New(p, testList, func() time.Time { return clock }, func(e Event) { hits = append(hits, e) })
+	f, err := New(p, func() time.Time { return clock })
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f, &hits
+	return f.With(Env{List: testList(), OnHit: func(e Event) { hits = append(hits, e) }}), &hits
 }
 
 const (
@@ -375,43 +376,123 @@ func TestFeed(t *testing.T) {
 	defer srv.Close()
 	path := filepath.Join(t.TempDir(), "malware.list")
 	f := &Feed{BaseURL: srv.URL, Path: path, Now: func() time.Time { return clock }}
-	if err := f.Load(); err != nil || f.List() != nil {
+	file := &ListFile{Path: path}
+	if _, err := file.Reload(); !errors.Is(err, os.ErrNotExist) || file.List() != nil {
 		t.Fatalf("no file: %v", err)
 	}
-	if err := f.Refresh(context.Background()); err != nil {
-		t.Fatal(err)
+	if n, err := f.Refresh(context.Background()); err != nil || n != feedChangesMax+1 {
+		t.Fatal(n, err)
 	}
-	if _, ok := f.List().find(NPM, "bad7", "1.0.0"); !ok || !slices.Contains(src.gets, "all.zip") {
-		t.Fatalf("first refresh: %d packages, %v", f.List().Len(), src.gets)
+	reload := func(want bool) {
+		t.Helper()
+		if changed, err := file.Reload(); err != nil || changed != want {
+			t.Fatalf("reload: %t %v", changed, err)
+		}
+	}
+	reload(true)
+	reload(false)
+	if _, ok := file.List().find(NPM, "bad7", "1.0.0"); !ok || !slices.Contains(src.gets, "all.zip") || !file.List().Updated.Equal(clock) {
+		t.Fatalf("first refresh: %d packages, updated %s, %v", file.List().Len(), file.List().Updated, src.gets)
 	}
 
 	// Later, only what changed is fetched; a withdrawn report goes.
 	src.gets = nil
 	src.put("MAL-2027-1", "fresh", "2027-01-02T00:00:00Z", "")
 	src.put("MAL-2026-7", "bad7", "2027-01-02T00:00:00Z", `,"withdrawn":"2027-01-02T00:00:00Z"`)
-	again := &Feed{BaseURL: srv.URL, Path: path, Now: func() time.Time { return clock.Add(time.Hour) }}
-	if err := again.Load(); err != nil {
+	if _, err := f.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !again.List().Updated.Equal(clock) {
-		t.Errorf("loaded list updated %s", again.List().Updated)
-	}
-	if err := again.Refresh(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	_, fresh := again.List().find(NPM, "fresh", "")
-	_, withdrawn := again.List().find(NPM, "bad7", "")
+	reload(true)
+	_, fresh := file.List().find(NPM, "fresh", "")
+	_, withdrawn := file.List().find(NPM, "bad7", "")
 	if !fresh || withdrawn || slices.Contains(src.gets, "all.zip") || len(src.gets) != 4 {
 		t.Errorf("fresh %t, withdrawn %t, gets %v", fresh, withdrawn, src.gets)
 	}
 
-	// A source that lost its reports does not empty the list.
+	// A source that lost its reports does not empty the list, and a damaged
+	// file does not take the last one from a running proxy.
 	src.changed = map[string]string{"MAL-2026-1": "2026-01-01T00:00:00Z"}
-	if err := again.Refresh(context.Background()); err == nil || again.List().Len() < feedChangesMax {
-		t.Errorf("a broken source was taken: %v", err)
+	if _, err := f.Refresh(context.Background()); err == nil {
+		t.Error("a broken source was taken")
+	}
+	reload(false)
+	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Reload(); err == nil || file.List().Len() < feedChangesMax {
+		t.Errorf("a damaged file was taken: %v", err)
 	}
 	left, err := os.ReadDir(filepath.Dir(path))
 	if err != nil || len(left) != 1 {
 		t.Errorf("files left: %v %v", left, err)
 	}
+}
+
+func TestBudget(t *testing.T) {
+	b := NewBudget(400<<10, 200<<10)
+	f, _ := newTest(t, Policy{Malware: Off, MinAgeDays: 3})
+	f = f.With(Env{Budget: b, Account: "a"})
+	get := func(ctx context.Context, body string) *http.Response {
+		req := httptest.NewRequest(http.MethodGet, npmHost+"/good", nil).WithContext(ctx)
+		check, _ := f.Request(req, "registry.npmjs.org")
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}
+		check(resp)
+		return resp
+	}
+	held := get(t.Context(), npmDoc)
+	if b.Used() == 0 {
+		t.Error("an index being sent holds nothing")
+	}
+	_ = held.Body.Close()
+	_ = held.Body.Close()
+	if b.Used() != 0 {
+		t.Errorf("%d bytes held after the body closed", b.Used())
+	}
+	// One account cannot take all of it; what it had is given back.
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if resp := get(ctx, strings.Repeat(" ", 300<<10)); resp.StatusCode == http.StatusOK || b.Used() != 0 {
+		t.Errorf("status %d, %d bytes held", resp.StatusCode, b.Used())
+	}
+	h := &hold{b: b, account: "b"}
+	if err := h.grow(t.Context(), 200<<10); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestBusyIsWorthARetry(t *testing.T) {
+	rec := httptest.NewRecorder()
+	refusal(Event{Ecosystem: NPM, Package: "x", Reason: ReasonBusy}).Write(rec)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("%d %v", rec.Code, rec.Header())
+	}
+}
+
+func FuzzMembers(f *testing.F) {
+	f.Add(`{"a":1,"b\u0041":[1,{"x":"}"}],"c":{"d":"\\\""}, "e" : null }`)
+	f.Add(`{}`)
+	f.Add(npmDoc)
+	f.Fuzz(func(t *testing.T, s string) {
+		raw := []byte(s)
+		want := map[string]json.RawMessage{}
+		if !json.Valid(raw) || json.Unmarshal(raw, &want) != nil || want == nil {
+			return
+		}
+		got, err := members(raw, span{0, len(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := map[string]string{}
+		for _, m := range got {
+			last[m.key] = string(m.value.of(raw))
+		}
+		if len(last) != len(want) {
+			t.Fatalf("%q: %d members, want %d", s, len(last), len(want))
+		}
+		for k, v := range want {
+			if last[k] != string(v) {
+				t.Errorf("%q: %q is %q, want %q", s, k, last[k], v)
+			}
+		}
+	})
 }

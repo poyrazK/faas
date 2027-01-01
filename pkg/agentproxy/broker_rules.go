@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/packagefirewall"
 )
 
 // CodeRequestNotAllowed is the problem code of a refused request.
@@ -38,9 +39,10 @@ type brokerDecision struct {
 }
 
 // Guards reports whether requests to host are checked, by rules or for
-// forwarding, so it must not be reached over plain HTTP.
+// forwarding or by package rules, so it must not be reached over plain HTTP.
 func (b *Broker) Guards(host string) bool {
-	return b != nil && slices.ContainsFunc(b.credentialsFor(host), BrokerCredential.guards)
+	return b != nil && (slices.ContainsFunc(b.credentialsFor(host), BrokerCredential.guards) ||
+		b.packages.Blocks() && packagefirewall.Guards(host))
 }
 
 func (c BrokerCredential) guards() bool {

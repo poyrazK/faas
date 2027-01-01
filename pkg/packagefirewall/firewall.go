@@ -25,6 +25,8 @@ const (
 	ReasonUnclear Reason = "unclear"
 	// ReasonUnreadable is an index the firewall could not read.
 	ReasonUnreadable Reason = "unreadable"
+	// ReasonBusy is an index there was no memory for; it is worth a retry.
+	ReasonBusy Reason = "busy"
 )
 
 // Event is one refusal, or in Report mode what would have been one.
@@ -42,25 +44,39 @@ type Event struct {
 	Hidden bool
 }
 
-// publishedMax bounds the publish times one firewall remembers.
-const publishedMax = 50_000
+// publishedMax bounds the publish times one firewall remembers, some 2 MB.
+// A lost one only means the file's own date decides.
+const publishedMax = 20_000
+
+// Env is what the gateway lends a VM's firewall for one request.
+type Env struct {
+	// List is the current malware list, or nil before the first is loaded.
+	List *List
+	// OnHit, when set, is told of each refusal.
+	OnHit func(Event)
+	// Budget, when set, bounds the memory indexes take for Account and in
+	// all.
+	Budget  *Budget
+	Account string
+}
 
 // Firewall applies one VM's policy. It is safe for concurrent use.
 type Firewall struct {
 	policy *compiled
-	list   func() *List
 	now    func() time.Time
-	onHit  func(Event)
-
-	mu sync.Mutex
-	// published are times the VM's own index requests showed: npm versions
-	// by name@version, PyPI files by file name.
-	published map[string]time.Time
+	seen   *published
+	env    Env
 }
 
-// New is a firewall for policy. list returns the current malware list, or
-// nil before the first one is loaded; onHit may be nil.
-func New(policy Policy, list func() *List, now func() time.Time, onHit func(Event)) (*Firewall, error) {
+// published are publish times the VM's own index requests showed: npm
+// versions by name@version, PyPI files by file name.
+type published struct {
+	mu sync.Mutex
+	at map[string]time.Time
+}
+
+// New is a firewall for policy.
+func New(policy Policy, now func() time.Time) (*Firewall, error) {
 	c, err := policy.compile()
 	if err != nil {
 		return nil, err
@@ -68,13 +84,20 @@ func New(policy Policy, list func() *List, now func() time.Time, onHit func(Even
 	if now == nil {
 		now = time.Now
 	}
-	if list == nil {
-		list = func() *List { return nil }
+	return &Firewall{policy: c, now: now, seen: &published{at: map[string]time.Time{}}}, nil
+}
+
+// With is f with env; what f has learned is shared.
+func (f *Firewall) With(env Env) *Firewall {
+	c := *f
+	c.env = env
+	return &c
+}
+
+func (f *Firewall) onHit(e Event) {
+	if f.env.OnHit != nil {
+		f.env.OnHit(e)
 	}
-	if onHit == nil {
-		onHit = func(Event) {}
-	}
-	return &Firewall{policy: c, list: list, now: now, onHit: onHit, published: map[string]time.Time{}}, nil
 }
 
 // Active reports whether the policy checks anything.
@@ -82,9 +105,9 @@ func (f *Firewall) Active() bool {
 	return f != nil && (f.policy.malware != Off || f.policy.minAge > 0 || len(f.policy.deny) > 0)
 }
 
-// blocks reports whether the policy can refuse anything.
-func (f *Firewall) blocks() bool {
-	return f.policy.malware == Block || f.policy.minAge > 0 || len(f.policy.deny) > 0
+// Blocks reports whether the policy can refuse anything.
+func (f *Firewall) Blocks() bool {
+	return f != nil && (f.policy.malware == Block || f.policy.minAge > 0 || len(f.policy.deny) > 0)
 }
 
 // Refusal is the answer a package manager gets instead of a package.
@@ -93,22 +116,36 @@ type Refusal struct {
 	Detail string
 }
 
+func (r *Refusal) status() int {
+	if r.Event.Reason == ReasonBusy {
+		return http.StatusServiceUnavailable // package managers retry it
+	}
+	return http.StatusForbidden
+}
+
 func (r *Refusal) body() []byte {
 	// npm prints the "error" member after the status.
 	b, _ := json.Marshal(map[string]any{
-		"type": "about:blank", "title": "Package blocked", "status": http.StatusForbidden,
+		"type": "about:blank", "title": "Package blocked", "status": r.status(),
 		"code": CodeBlocked, "detail": r.Detail, "error": r.Detail,
 	})
 	return append(b, '\n')
 }
 
+func (r *Refusal) header(h http.Header) {
+	h.Set("Content-Type", "application/problem+json")
+	h.Set("Cache-Control", "no-store")
+	if r.Event.Reason == ReasonBusy {
+		h.Set("Retry-After", "5")
+	}
+}
+
 // Write answers w with the refusal.
 func (r *Refusal) Write(w http.ResponseWriter) {
 	b := r.body()
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.Header().Set("Cache-Control", "no-store")
+	r.header(w.Header())
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-	w.WriteHeader(http.StatusForbidden)
+	w.WriteHeader(r.status())
 	_, _ = w.Write(b)
 }
 
@@ -131,6 +168,8 @@ func refusal(e Event) *Refusal {
 		why = "the package it belongs to cannot be told from the request"
 	case ReasonUnreadable:
 		why = "its list of versions could not be read to apply the package rules"
+	case ReasonBusy:
+		why = "too many package indexes are being checked at once; try again"
 	}
 	e.Blocked = true
 	return &Refusal{Event: e, Detail: "Gregale blocked " + what + ": " + why}
@@ -143,7 +182,7 @@ func (f *Firewall) named(eco Ecosystem, name, version string) (Event, bool) {
 		return Event{Ecosystem: eco, Package: name, Version: version, Reason: ReasonDenied, Blocked: true}, true
 	}
 	if f.policy.malware != Off {
-		if id, ok := f.list().find(eco, name, version); ok {
+		if id, ok := f.env.List.find(eco, name, version); ok {
 			return Event{Ecosystem: eco, Package: name, Version: version, Reason: ReasonMalware, Advisory: id,
 				Blocked: f.policy.malware == Block}, true
 		}
@@ -179,7 +218,7 @@ func (f *Firewall) Request(req *http.Request, host string) (check func(*http.Res
 	switch t.kind {
 	case unclear:
 		e := Event{Ecosystem: t.eco, Package: clip(t.file), Reason: ReasonUnclear}
-		if !f.blocks() {
+		if !f.Blocks() {
 			f.onHit(e)
 			return nil, nil
 		}
@@ -210,7 +249,7 @@ func (f *Firewall) refuse(e Event) *Refusal {
 // blocksVersions reports whether a version of the package may be refused by
 // name: then its index or manifest must be read.
 func (f *Firewall) blocksVersions(eco Ecosystem, name string) bool {
-	return len(f.policy.deny[pkgKey(eco, name)]) > 0 || f.policy.malware == Block && f.list().names(eco, name)
+	return len(f.policy.deny[pkgKey(eco, name)]) > 0 || f.policy.malware == Block && f.env.List.names(eco, name)
 }
 
 // index hides refused versions from a package's index. Report mode leaves
@@ -291,27 +330,27 @@ func (f *Firewall) download(req *http.Request, t target) (func(*http.Response), 
 }
 
 func (f *Firewall) publishedAt(t target) time.Time {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.seen.mu.Lock()
+	defer f.seen.mu.Unlock()
 	if t.eco == PyPI {
-		return f.published[t.file]
+		return f.seen.at[t.file]
 	}
 	r := t.readings[0]
-	return f.published[r.name+"@"+r.version]
+	return f.seen.at[r.name+"@"+r.version]
 }
 
 // remember keeps the times an index gave for the downloads that follow.
 func (f *Firewall) remember(times map[string]time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.published)+len(times) > publishedMax {
-		clear(f.published)
+	f.seen.mu.Lock()
+	defer f.seen.mu.Unlock()
+	if len(f.seen.at)+len(times) > publishedMax {
+		clear(f.seen.at)
 	}
 	for k, at := range times {
-		if len(f.published) >= publishedMax {
+		if len(f.seen.at) >= publishedMax {
 			return
 		}
-		f.published[k] = at
+		f.seen.at[k] = at
 	}
 }
 

@@ -61,23 +61,27 @@ type List struct {
 func NewList(advisories []Advisory, updated time.Time) *List {
 	l := &List{pkgs: make(map[string][]listed, len(advisories)), Updated: updated}
 	for _, a := range advisories {
-		for _, p := range a.Packages {
-			e := listed{id: a.ID, all: p.All, ranges: p.Ranges}
-			if len(p.Versions) > 0 {
-				e.versions = make(map[string]bool, len(p.Versions))
-				for _, v := range p.Versions {
-					e.versions[normalizeVersion(p.Ecosystem, v)] = true
-				}
-			}
-			name := p.Name
-			if p.Ecosystem == PyPI {
-				name = normalizePyPIName(name)
-			}
-			k := pkgKey(p.Ecosystem, name)
-			l.pkgs[k] = append(l.pkgs[k], e)
-		}
+		l.add(a)
 	}
 	return l
+}
+
+func (l *List) add(a Advisory) {
+	for _, p := range a.Packages {
+		e := listed{id: a.ID, all: p.All, ranges: p.Ranges}
+		if len(p.Versions) > 0 {
+			e.versions = make(map[string]bool, len(p.Versions))
+			for _, v := range p.Versions {
+				e.versions[normalizeVersion(p.Ecosystem, v)] = true
+			}
+		}
+		name := p.Name
+		if p.Ecosystem == PyPI {
+			name = normalizePyPIName(name)
+		}
+		k := pkgKey(p.Ecosystem, name)
+		l.pkgs[k] = append(l.pkgs[k], e)
+	}
 }
 
 // Len is how many packages the list names.

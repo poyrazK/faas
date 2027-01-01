@@ -42,19 +42,20 @@ An agent in a sandbox installs packages nobody looked at. Most attacks on npm an
 ### 4. The malware list
 
 - The source is OpenSSF's malicious-packages (Apache-2.0) as OSV exports it: on 2027-01-01 about 226,500 npm and 12,400 PyPI reports. Nothing about a customer's installs is sent to anyone.
-- Each gateway keeps the list on disk. A refresh reads OSV's index of changes and fetches only changed reports; the first one reads the archive (226 MB for npm).
-- A failed refresh keeps the last good list, and so does a source that has lost more than half of its reports. An alert fires when the list is over 24 hours old.
+- A timer on each gateway's host (`faas-malware-list.timer`, every half hour) keeps the list in a file, apart from `agentproxyd`: the first run unpacks a large archive, and the proxy's 1 GiB is every session's web egress. The proxy reads the file when it changes. A refresh reads OSV's index of changes and fetches only changed reports; the first one reads the archive (226 MB for npm).
+- A failed refresh keeps the last good list, and so does a source that has lost more than half of its reports. `FaasAgentEgressMalwareListStale` fires when the list is over 24 hours old.
 - Before the first list is loaded, malware rules match nothing. `deny` and the age rule do not depend on the list.
 
 ### 5. Every session, not only those with credentials
 
 - Seeing package names needs TLS to be terminated, so each `web` and `registries` session needs a session CA its guest trusts, limited to the registry hosts. Today only a session with credentials has one. The policy travels in the same sealed set, so forks, live updates and trust in the guest work as they do for credentials.
-- A node that does not know the policy must refuse the set rather than drop the rules: the marker of ADR-20261224200000 §7, with a feature of its own.
+- A node that does not know the policy must refuse the set rather than drop the rules: a marker as in ADR-20261224200000 §7, with a feature of its own (`package_rules`). The gateway also answers whether it took them, and vmmd fails closed if it did not.
+- The policy is part of the broker spec, so a changed policy cuts the session's open connections to the registries, and a hand-off passes it on. Port 80 to the registries is closed when a rule can refuse anything.
 
 ### 6. Rollout
 
-1. The rules and the list sync, as a package nothing calls.
-2. `agentproxyd`: policy in the registration, the list's refresh, metrics and a log line per refusal.
+1. The rules and the list sync, as a package nothing calls. **Built.**
+2. `agentproxyd`: policy in the registration, the list's refresh, metrics and a log line per refusal. **Built**, with the timer off behind `faas_agentproxyd_malware_list`; no session has a policy yet.
 3. apid, agentd and vmmd: `packages` on sandbox create and as an account default, the CA for every session, CLI, SDKs and MCP. Behind a switch.
 4. `malware: report` for every account. Look at every match for false ones, and at installs that fail on TLS.
 5. `malware: block` for every account, announced first.
@@ -65,7 +66,8 @@ An agent in a sandbox installs packages nobody looked at. Most attacks on npm an
 - It stops malware that has been reported, and with the age rule most that has not been yet. It does not inspect what a package contains.
 - **Ways round it:** a git dependency, a URL to another host, another registry or mirror, `curl | sh`. A customer who wants the rule to hold closes those hosts with the session's network policy. The `registries` mode leaves GitHub open.
 - A client that pins certificates or brings its own trust store fails on the five hosts. That is why report mode comes first: it terminates TLS too, and shows this before anything is blocked.
-- The gateway holds an index in memory while it filters it: at most 128 MiB each and 8 at a time.
+- The gateway holds an index in memory while it filters and sends it, without copying it: at most 64 MiB each, 256 MiB in all and 128 MiB for one account. An index that finds no room in 10 seconds is a 503, which package managers retry. One that a slow client has not read in two minutes is dropped.
+- Turning the list on for a node changes its proxy's unit, which restarts the proxy and cuts open agent connections once.
 - The gateway sees the registry requests, tokens for private packages included, of sessions it only passed through before. They are not logged, and the cache of step 6 must never hold a response to a request with credentials.
 
 ## Verification

@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/packagefirewall"
 )
 
 // Broker limits are pkg/api/limits.go's (ADR-20261208174206 §1, §5).
@@ -84,6 +85,13 @@ func RequestRulesMarker() BrokerCredential {
 	return BrokerCredential{Requires: api.SandboxRequestRulesFeature}
 }
 
+// PackageRulesFeature is what a spec with package rules requires.
+const PackageRulesFeature = "package_rules"
+
+// PackageRulesMarker is the marker of a spec with package rules: a proxy
+// from before them refuses the spec rather than drop them.
+func PackageRulesMarker() BrokerCredential { return BrokerCredential{Requires: PackageRulesFeature} }
+
 // BrokerSpec is the broker half of a registration: the session's CA and
 // its credentials. It travels only inside the agent tunnel and lives only
 // in memory.
@@ -91,10 +99,14 @@ type BrokerSpec struct {
 	CACertPEM   string             `json:"ca_cert_pem"`
 	CAKeyPEM    string             `json:"ca_key_pem"`
 	Credentials []BrokerCredential `json:"credentials"`
+	// Packages are the session's package rules (ADR-20270101150000), with
+	// PackageRulesMarker among the markers Credentials starts with. They
+	// need no credential.
+	Packages *packagefirewall.Policy `json:"packages,omitempty"`
 }
 
 // brokered is how many credentials the gateway must answer that it brokers:
-// all but the marker, which is not one.
+// all but the markers, which are none.
 func (s *BrokerSpec) brokered() int {
 	n := 0
 	for _, c := range s.Credentials {
@@ -110,6 +122,8 @@ type Broker struct {
 	ca    *x509.Certificate
 	caKey crypto.Signer
 	creds []BrokerCredential
+	// packages are the session's package rules, or nil.
+	packages *packagefirewall.Firewall
 
 	now func() time.Time
 
@@ -148,14 +162,19 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	if now == nil {
 		now = time.Now
 	}
-	specCreds, marked := spec.Credentials, false
-	if len(specCreds) > 0 && specCreds[0].Requires != "" {
-		if specCreds[0].Requires != api.SandboxRequestRulesFeature {
-			return nil, fmt.Errorf("%w: it needs %q, which this proxy does not know", ErrBadBroker, specCreds[0].Requires)
+	specCreds, marks := spec.Credentials, map[string]bool{}
+	for len(specCreds) > 0 && specCreds[0].Requires != "" {
+		need := specCreds[0].Requires
+		if need != api.SandboxRequestRulesFeature && need != PackageRulesFeature || marks[need] {
+			return nil, fmt.Errorf("%w: it needs %q, which this proxy does not know or already has", ErrBadBroker, need)
 		}
-		specCreds, marked = specCreds[1:], true
+		specCreds, marks[need] = specCreds[1:], true
 	}
-	if len(specCreds) == 0 || len(specCreds) > BrokerCredentialsMax {
+	marked := marks[api.SandboxRequestRulesFeature]
+	if marks[PackageRulesFeature] != (spec.Packages != nil) {
+		return nil, fmt.Errorf("%w: package rules and their marker go together", ErrBadBroker)
+	}
+	if len(specCreds) == 0 && (spec.Packages == nil || marked) || len(specCreds) > BrokerCredentialsMax {
 		return nil, fmt.Errorf("%w: 1 to %d credentials", ErrBadBroker, BrokerCredentialsMax)
 	}
 	seen := map[string]bool{}
@@ -211,11 +230,15 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	if !now().Before(ca.NotAfter) {
 		return nil, ErrBrokerCAExpired
 	}
+	packages, err := newPackageRules(spec.Packages, ca, now)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw), sent: spec}, nil
+	return &Broker{ca: ca, caKey: key, creds: creds, packages: packages, now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw), sent: spec}, nil
 }
 
 // checkRequestRules checks c's use, rules and forward URL.
@@ -292,9 +315,11 @@ func (b *Broker) credentialsFor(host string) []BrokerCredential {
 	return out
 }
 
-// Brokers reports whether any credential may go to host: only then is a
-// connection to it terminated.
-func (b *Broker) Brokers(host string) bool { return b != nil && len(b.credentialsFor(host)) > 0 }
+// Brokers reports whether any credential may go to host, or package rules
+// read it: only then is a connection to it terminated.
+func (b *Broker) Brokers(host string) bool {
+	return b != nil && (len(b.credentialsFor(host)) > 0 || b.packages.Active() && packagefirewall.Guards(host))
+}
 
 // leaf is host's certificate from the session's CA, cached until an hour
 // before it expires.

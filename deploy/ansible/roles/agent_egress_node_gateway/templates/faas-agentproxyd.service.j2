@@ -38,6 +38,10 @@ Environment=AGENTPROXYD_ADDRESSES6={{ faas_agent_egress_node_uplink_gateway6 | r
 Environment=AGENTPROXYD_HTTP_LISTEN6=[{{ faas_agent_egress_gateway_address6 }}]:{{ faas_agentproxyd_http_port }}
 Environment=AGENTPROXYD_TLS_LISTEN6=[{{ faas_agent_egress_gateway_address6 }}]:{{ faas_agentproxyd_tls_port }}
 {% endif %}
+{% if faas_agentproxyd_malware_list | default(false) | bool %}
+# ADR-20270101150000 §4: in the environment for the same reason as IPv6.
+Environment=AGENTPROXYD_MALWARE_LIST=/var/lib/faas-malware-list/malware.list
+{% endif %}
 ExecStart=/opt/faas/current/bin/agentproxyd \
   -tunnel-cidr {{ faas_agent_egress_tunnel_cidr }} \
   -node-prefix {{ faas_agent_egress_node_prefix }} \

@@ -51,6 +51,8 @@ type RegistrationResponse struct {
 	Upstream string `json:"upstream,omitempty"`
 	// Brokered is how many credentials the registration brokers.
 	Brokered int `json:"brokered,omitempty"`
+	// Packages is whether the registration has package rules.
+	Packages bool `json:"packages,omitempty"`
 	// Egress is the dedicated address the registration leaves from.
 	Egress string `json:"egress,omitempty"`
 }
@@ -135,7 +137,7 @@ func Handler(reg *Registry, traffic *Traffic) http.Handler {
 			resp.Upstream = stored.Upstream.Display()
 		}
 		if stored.Broker != nil {
-			resp.Brokered = len(stored.Broker.creds)
+			resp.Brokered, resp.Packages = len(stored.Broker.creds), stored.Broker.packages != nil
 		}
 		if stored.Egress.IsValid() {
 			resp.Egress = stored.Egress.String()

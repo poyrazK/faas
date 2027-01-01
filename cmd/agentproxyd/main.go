@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/origdst"
+	"github.com/onebox-faas/faas/pkg/packagefirewall"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -42,6 +43,9 @@ type config struct {
 	registrationListen string
 	metricsListen      string
 	blocklist          string
+	// malwareList is the file the package rules read known malware from;
+	// empty is none (malware.go).
+	malwareList string
 	// runtimeDir is the unit's private RuntimeDirectory; without one the
 	// daemon does not hand off (handoff.go).
 	runtimeDir string
@@ -78,7 +82,7 @@ func parseFlags(args []string) (config, error) {
 		return config{}, err
 	}
 	cfg := config{nodePrefix: *nodePrefix, httpListen: *httpListen, tlsListen: *tlsListen, registrationListen: *registration,
-		metricsListen: *metrics, blocklist: *blocklist, httpListen6: *httpListen6, tlsListen6: *tlsListen6,
+		metricsListen: *metrics, blocklist: *blocklist, malwareList: os.Getenv(envMalwareList), httpListen6: *httpListen6, tlsListen6: *tlsListen6,
 		runtimeDir: os.Getenv("RUNTIME_DIRECTORY")}
 	var err error
 	if cfg.tunnel, err = netip.ParsePrefix(*tunnel); err != nil || !cfg.tunnel.Addr().Is4() {
@@ -112,6 +116,9 @@ func main() {
 		return
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if len(os.Args) == 3 && strings.TrimLeft(os.Args[1], "-") == "refresh-malware-list" {
+		os.Exit(refreshMalwareList(os.Args[2], log))
+	}
 	cfg, err := parseFlags(os.Args[1:])
 	if err != nil {
 		log.Error("agentproxyd: config", "err", err)
@@ -144,7 +151,9 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 	traffic := agentproxy.NewTraffic(trafficKeep, nil)
 	p := &agentproxy.Proxy{Registry: registry, Blocklist: blocklist, Addresses: cfg.addresses, Addresses6: cfg.addresses6,
 		OriginalDestination: origdst.TCP, Dial: dialFrom, PeekTimeout: time.Duration(api.AgentEgressPeekTimeoutSec) * time.Second,
-		ConnLog: log, Traffic: traffic, Metrics: agentproxy.NewMetrics(reg, registry)}
+		ConnLog: log, Traffic: traffic, Metrics: agentproxy.NewMetrics(reg, registry),
+		Malware:       followMalwareList(ctx, cfg.malwareList, reg, log),
+		PackageMemory: packagefirewall.NewBudget(packageMemoryMax, packageMemoryPerAccount)}
 	p.Configure(agentproxy.Caps{PerVM: api.AgentEgressConnsPerVM, PerAccountDomain: api.AgentEgressConnsPerAccountDomain,
 		PerDomainFleet: api.AgentEgressConnsPerDomainFleet})
 
