@@ -803,7 +803,9 @@ skips while the feature is switched off (`FAAS_SANDBOX_JOB_PULL_REQUESTS`).
 `TestSandboxJobTriggers` (full tier, same fixture and switch) covers the other
 events: `push`, `matrix` (two jobs, one set up to fail), `schedule` (a slot two
 minutes away) and `pipeline_on_pull_request` (two stages, one Check; the second
-reads the event, which needs the release after rc.425). Re-run and a
+reads the event, which needs the release after rc.425), and `secrets` (a job and
+the last stage of a pipeline get a stored secret on a push; needs
+`FAAS_SANDBOX_JOB_TRIGGER_SECRETS`). Re-run and a
 fork were checked by hand on 2026-12-26: Re-run needs GitHub's own button, and a
 fork needs a second account.
 
