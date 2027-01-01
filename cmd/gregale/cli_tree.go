@@ -169,6 +169,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// words, so its verbs sit under `project preview secret`.
 	{"project preview secret", "projects preview-secrets"},
 	{"project", "projects"},
+	{"build cache", "build-cache"},
 	{"build", "build"},
 	{"github", "github"},
 	{"github connect", "connect github"},
