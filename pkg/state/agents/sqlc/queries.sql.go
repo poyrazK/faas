@@ -15855,6 +15855,43 @@ func (q *Queries) DueSandboxRunningBillingNotices(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const endActionsOfEndedSandboxSessions = `-- name: EndActionsOfEndedSandboxSessions :many
+WITH ended AS (
+  UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
+    delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
+   FROM sandbox_sessions sb
+   WHERE a.state <> 'done' AND sb.id=a.session_id AND sb.state IN ('closed','expired','failed')
+   RETURNING a.id, a.session_id, a.endpoint_id
+),
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
+SELECT DISTINCT session_id::text AS session_id FROM ended WHERE endpoint_id IS NOT NULL
+`
+
+// Ends the actions a session left open when it ended without its agentd: a
+// queued one whose image cannot be had, that expired or was closed, and one
+// whose VM was lost. Nothing else ends them, and an action still open is
+// never delivered, so the agent's call would wait for good. It answers the
+// sessions with an action apid delivers into a thread.
+func (q *Queries) EndActionsOfEndedSandboxSessions(ctx context.Context, db DBTX) ([]string, error) {
+	rows, err := db.Query(ctx, endActionsOfEndedSandboxSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const endAgentDeliveryAttempt = `-- name: EndAgentDeliveryAttempt :one
 UPDATE agent_deliveries SET state=$1::text,
   next_attempt_at=now()+make_interval(secs => $2::float8),
@@ -19768,20 +19805,23 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 
 const getAgentRunContinuation = `-- name: GetAgentRunContinuation :one
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
+  (f.state <> 'succeeded')::boolean AS from_unsuccessful
  FROM agent_run_continuations c
+ JOIN agent_runs f ON f.id=c.from_run_id
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=$1::text::uuid
 `
 
 type GetAgentRunContinuationRow struct {
-	FromRunID  string
-	AccountID  string
-	FromStep   pgtype.Int4
-	StorageKey string
-	Sha256     string
-	SizeBytes  int64
-	HasSession bool
+	FromRunID        string
+	AccountID        string
+	FromStep         pgtype.Int4
+	StorageKey       string
+	Sha256           string
+	SizeBytes        int64
+	HasSession       bool
+	FromUnsuccessful bool
 }
 
 // The run a claimed run continues and that run's workspace, whatever its
@@ -19797,6 +19837,7 @@ func (q *Queries) GetAgentRunContinuation(ctx context.Context, db DBTX, runID st
 		&i.Sha256,
 		&i.SizeBytes,
 		&i.HasSession,
+		&i.FromUnsuccessful,
 	)
 	return i, err
 }
