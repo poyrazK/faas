@@ -17,7 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const cutText = "word word word word word word " // 30 bytes, 10 tokens by the estimate
+const cutText = "word word word word word word " // 30 bytes: 12 tokens of Claude's text, 8 of OpenAI's
 
 func cutEvents(events ...string) string {
 	return "data: " + strings.Join(events, "\n\ndata: ") + "\n\n"
@@ -37,7 +37,7 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 		input, output                             int64 // input 0: the estimate from the request
 	}{
 		{"Claude", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
-			start + repeatEvent(claude, 50), 125, 500},
+			start + repeatEvent(claude, 50), 125, 556},
 		{"Claude past its ceiling", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":300`,
 			start + repeatEvent(claude, 50), 125, 300},
 		{"Claude that thought", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
@@ -45,11 +45,11 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 		{"Claude before any text", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
 			start, 125, 32000},
 		{"gpt-4o", api.OutboundAIProviderOpenAI, "/v1/chat/completions", "gpt-4o", `"n":1`,
-			repeatEvent(chat("gpt-4o"), 50), 0, 500},
+			repeatEvent(chat("gpt-4o"), 50), 0, 375},
 		{"a background response", api.OutboundAIProviderOpenAI, "/v1/responses", "gpt-4o", `"background":true,"max_output_tokens":9000`,
 			repeatEvent(`{"type":"response.output_text.delta","delta":"`+cutText+`"}`, 50), 0, 9000},
 		{"a response", api.OutboundAIProviderOpenAI, "/v1/responses", "gpt-4o", `"max_output_tokens":9000`,
-			repeatEvent(`{"type":"response.output_text.delta","delta":"`+cutText+`"}`, 50), 0, 500},
+			repeatEvent(`{"type":"response.output_text.delta","delta":"`+cutText+`"}`, 50), 0, 375},
 		{"a model that may think", api.OutboundAIProviderOpenAI, "/v1/chat/completions", "gpt-5", `"max_completion_tokens":9000`,
 			repeatEvent(chat("gpt-5"), 50), 0, 9000},
 	} {
@@ -123,26 +123,26 @@ func TestCutAIUsage(t *testing.T) {
 		{"Claude finished", aiFormatAnthropic, []string{claudeStart, claudeText, `{"type":"message_delta","delta":{},"usage":{"output_tokens":9}}`}, false, -1},
 		{"Claude tool call", aiFormatAnthropic, []string{claudeStart, `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"run"}}`,
 			`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"` + cutText + `"}}`,
-			`{"type":"content_block_stop","index":0}`}, false, 11},
+			`{"type":"content_block_stop","index":0}`}, false, 115},
 		{"Claude still writing a tool call", aiFormatAnthropic, []string{claudeStart, claudeText,
 			`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"write_file"}}`}, false, reserved},
 		{"Bedrock converse tool call", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"t","name":"run"}}}`,
-			`{"contentBlockIndex":0,"delta":{"toolUse":{"input":"` + cutText + `"}}}`, `{"contentBlockIndex":0}`}, false, 11},
+			`{"contentBlockIndex":0,"delta":{"toolUse":{"input":"` + cutText + `"}}}`, `{"contentBlockIndex":0}`}, false, 115},
 		{"Bedrock converse still writing a tool call", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"t","name":"run"}}}`}, false, -1},
 		{"Bedrock invoke exception at once", aiFormatBedrockInvoke, append(awsChunk(claudeStart), "exception"), true, 1},
-		{"Bedrock converse exception", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"delta":{"text":"` + cutText + `"}}`, "exception"}, true, 10},
+		{"Bedrock converse exception", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"delta":{"text":"` + cutText + `"}}`, "exception"}, true, 12},
 		{"another Bedrock model's exception", aiFormatBedrockInvoke, append(awsChunk(`{"generation":"text"}`), "exception"), true, -1},
-		{"Responses error", aiFormatOpenAI, []string{responsesText, `{"type":"error","code":"server_error","message":"failed","param":null}`}, true, 10},
+		{"Responses error", aiFormatOpenAI, []string{responsesText, `{"type":"error","code":"server_error","message":"failed","param":null}`}, true, 8},
 		{"older function call, then an error", aiFormatOpenAI, []string{`{"model":"gpt-4o","choices":[{"delta":{"function_call":{"arguments":"` + cutText + `"}}}]}`, `{"error":{}}`}, true, 10},
 		{"Gemini error without usage", aiFormatGemini, []string{`{"candidates":[{"content":{"parts":[{"text":"x"}]}}]}`, `{"error":{"code":500}}`}, true, -1},
 		{"Claude web search", aiFormatAnthropic, []string{claudeStart, `{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","name":"web_search"}}`, claudeText}, false, reserved},
 		{"Claude overloaded at once", aiFormatAnthropic, []string{claudeStart, `{"type":"error","error":{"type":"overloaded_error"}}`}, true, 1},
-		{"Claude closed without usage", aiFormatAnthropic, []string{claudeStart, claudeText}, true, 10},
-		{"Bedrock invoke", aiFormatBedrockInvoke, awsChunk(claudeStart, claudeText, claudeText), false, 20},
-		{"Bedrock converse", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"delta":{"text":"` + cutText + `"}}`}, false, 10},
+		{"Claude closed without usage", aiFormatAnthropic, []string{claudeStart, claudeText}, true, 12},
+		{"Bedrock invoke", aiFormatBedrockInvoke, awsChunk(claudeStart, claudeText, claudeText), false, 23},
+		{"Bedrock converse", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"delta":{"text":"` + cutText + `"}}`}, false, 12},
 		{"Bedrock converse that thought", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"x"}}}`, `{"contentBlockIndex":1,"delta":{"text":"x"}}`}, false, -1},
 		{"Responses", aiFormatOpenAI, []string{`{"type":"response.created","response":{"model":"gpt-5","usage":null,"error":null}}`,
-			`{"type":"response.output_item.added","item":{"type":"message"}}`, responsesText, responsesText}, false, 20},
+			`{"type":"response.output_item.added","item":{"type":"message"}}`, responsesText, responsesText}, false, 15},
 		{"Responses that thought", aiFormatOpenAI, []string{`{"type":"response.output_item.added","item":{"type":"reasoning"}}`, responsesText}, false, -1},
 		{"one token an event", aiFormatOpenAI, []string{`{"model":"gpt-4o","choices":[{"delta":{"content":"a"}}]}`, `{"model":"gpt-4o","choices":[{"delta":{"content":"b"}}]}`}, false, 2},
 		{"whole answer without usage", aiFormatOpenAI, []string{`{"model":"gpt-4o","choices":[{"delta":{"content":"a"}}]}`, `[DONE]`}, false, -1},

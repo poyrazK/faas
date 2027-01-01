@@ -18,9 +18,12 @@ import (
 
 // aiAnswerSeen is how much of a streamed answer arrived.
 type aiAnswerSeen struct {
-	// bytes is the generated text and tool arguments, and pieces the stream
-	// events they came in: some providers send one token in each.
-	bytes, pieces int64
+	// text and args are the bytes of generated text and of tool names and
+	// arguments, and pieces the stream events they came in: some providers
+	// send one token in each.
+	text, args, pieces int64
+	// tools counts Claude's tool calls.
+	tools int64
 	// hidden marks an answer whose stream does not show everything billed:
 	// thinking, which is hidden or summarized, tools the provider runs, whose
 	// results it bills as input, and audio.
@@ -35,20 +38,32 @@ type aiAnswerSeen struct {
 	ended, failed bool
 }
 
-func (a *aiAnswerSeen) add(texts ...string) {
-	var n int64
-	for _, text := range texts {
-		n += int64(len(text))
+// add counts one stream event's text, and its tool names and arguments.
+func (a *aiAnswerSeen) add(text string, args ...string) {
+	before := a.text + a.args
+	a.text += int64(len(text))
+	for _, arg := range args {
+		a.args += int64(len(arg))
 	}
-	if n > 0 {
-		a.bytes += n
+	if a.text+a.args > before {
 		a.pieces++
 	}
 }
 
-// outputTokens estimates the tokens of the answer received.
-func (a *aiAnswerSeen) outputTokens() int64 {
-	return max((a.bytes+api.OutboundAIAnswerBytesPerToken-1)/api.OutboundAIAnswerBytesPerToken, a.pieces)
+// outputTokens estimates the tokens of the answer received. Every format but
+// OpenAI's uses Claude's numbers, which are higher.
+func (a *aiAnswerSeen) outputTokens(format aiWireFormat) int64 {
+	if format == aiFormatOpenAI {
+		return max(tokensOfBytes(a.text, api.OutboundAIAnswerTextBytesPer100Tokens)+
+			tokensOfBytes(a.args, api.OutboundAIAnswerToolBytesPer100Tokens), a.pieces)
+	}
+	return max(tokensOfBytes(a.text, api.OutboundAIClaudeAnswerTextBytesPer100Tokens)+
+		tokensOfBytes(a.args, api.OutboundAIClaudeAnswerToolBytesPer100Tokens)+
+		a.tools*api.OutboundAIClaudeAnswerTokensPerToolCall, a.pieces)
+}
+
+func tokensOfBytes(n, per100Tokens int64) int64 {
+	return (n*100 + per100Tokens - 1) / per100Tokens
 }
 
 // anthropicStream reports a format whose stream can carry Anthropic events.
@@ -120,7 +135,10 @@ func (a *aiAnswerSeen) noteAnthropic(envelope *aiEnvelope) {
 		switch block.Type {
 		case "text", "tool_use":
 			a.toolOpen = block.Type == "tool_use"
-			a.add(block.Name, block.Text)
+			if a.toolOpen {
+				a.tools++
+			}
+			a.add(block.Text, block.Name)
 		default:
 			a.hidden = true
 		}
@@ -148,7 +166,10 @@ func (a *aiAnswerSeen) noteConverse(envelope *aiEnvelope) {
 		}
 		_ = json.Unmarshal(envelope.Start, &start)
 		a.toolOpen = start.ToolUse.Name != ""
-		a.add(start.ToolUse.Name)
+		if a.toolOpen {
+			a.tools++
+		}
+		a.add("", start.ToolUse.Name)
 		return
 	}
 	if len(envelope.Delta) == 0 {
@@ -177,11 +198,10 @@ func (a *aiAnswerSeen) noteResponses(envelope *aiEnvelope) {
 		default:
 			a.hidden = true
 		}
-	case "response.output_text.delta", "response.refusal.delta",
-		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
-		var text string
-		_ = json.Unmarshal(envelope.Delta, &text)
-		a.add(text)
+	case "response.output_text.delta", "response.refusal.delta":
+		a.add(jsonString(envelope.Delta))
+	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+		a.add("", jsonString(envelope.Delta))
 	}
 }
 
@@ -205,12 +225,11 @@ func (a *aiAnswerSeen) noteChat(envelope *aiEnvelope) {
 	}
 	_ = json.Unmarshal(envelope.Choices, &choices)
 	for _, choice := range choices {
-		texts := []string{choice.Text, choice.Delta.Content, choice.Delta.Refusal,
-			choice.Delta.Function.Name, choice.Delta.Function.Arguments}
+		args := []string{choice.Delta.Function.Name, choice.Delta.Function.Arguments}
 		for _, call := range choice.Delta.ToolCalls {
-			texts = append(texts, call.Function.Name, call.Function.Arguments)
+			args = append(args, call.Function.Name, call.Function.Arguments)
 		}
-		a.add(texts...)
+		a.add(choice.Text+choice.Delta.Content+choice.Delta.Refusal, args...)
 		a.hidden = a.hidden || len(choice.Delta.Audio) > 0 && !bytes.Equal(choice.Delta.Audio, []byte("null"))
 	}
 }
@@ -247,7 +266,7 @@ func (o *aiUsageObserver) cutAIUsage(settlement aiSettlement, usage AIUsage) (AI
 		return usage, false // A whole answer without usage (ADR-996).
 	}
 	hidden := a.hidden || a.toolOpen || settlement.outlivesCaller || (o.format == aiFormatOpenAI && !o.responsesStream && chatModelMayThink(o.model))
-	if hidden || (a.bytes == 0 && (!a.failed || !o.readsText())) {
+	if hidden || (a.text+a.args == 0 && (!a.failed || !o.readsText())) {
 		if !o.raw.seen {
 			return usage, false
 		}
@@ -261,6 +280,6 @@ func (o *aiUsageObserver) cutAIUsage(settlement aiSettlement, usage AIUsage) (AI
 	if o.chatSearch {
 		usage.WebSearches = max(usage.WebSearches, reserve.WebSearches, 1) // It searches before it answers.
 	}
-	usage.OutputTokens = max(usage.OutputTokens, min(a.outputTokens(), reserve.OutputTokens))
+	usage.OutputTokens = max(usage.OutputTokens, min(a.outputTokens(o.format), reserve.OutputTokens))
 	return usage, true
 }

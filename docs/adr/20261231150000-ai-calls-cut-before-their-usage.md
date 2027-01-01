@@ -22,8 +22,7 @@ streamed before the caller left:
 ## Decision
 
 1. **A cut stream settles at the answer received.** Output is estimated at one
-   token per `api.OutboundAIAnswerBytesPerToken` (3) bytes of text and tool
-   arguments, or one per stream event if that is more, and never above the
+   token per 3 bytes of text and tool arguments (amendment 1: by provider), or one per stream event if that is more, and never above the
    reservation's output. Input is the provider's count when the stream sent
    one, or else the reservation's.
 2. **It settles at the reserved output when the stream does not show
@@ -59,3 +58,26 @@ which count as they are.
   random characters can be underestimated.
 - A cut Claude call that thought now costs its `max_tokens`, where it used to
   cost almost nothing. Lower `max_tokens` lowers it.
+
+## Amendment 1 (2027-01-01): measured rates
+
+Decision 1 used 3 bytes a token for everything. Checked before release:
+
+- **Claude**, on about 30,000 billed answers without thinking (Opus 5.5 and
+  5.6, Fable 5.2): text has 2.7 to 2.8 bytes a token. A tool call bills about
+  100 tokens plus one per 2.2 to 2.5 bytes of arguments, so the old rule charged
+  about half for a stream cut after a finished tool call.
+- **OpenAI**, with its public tokenizer on the same answers: 4.1 bytes a token
+  of text and 3.1 of tool arguments, so the old rule charged a third too much
+  for text.
+
+The estimate now uses 2.7 bytes of text, 2.25 bytes of tool arguments and 100
+tokens a tool call for Claude, and 4 and 3 bytes for OpenAI's formats. The
+other Bedrock Converse models use Claude's rates. One token per stream event
+stays the minimum, which covers scripts with fewer bytes a token on providers
+that send a token an event. The numbers are in `pkg/api/limits.go`.
+
+Against about 120,000 billed answers in older logs, the estimate came to
+0.98 to 1.09 times the billed output in total, per model and kind of answer;
+the old rule came to 0.58 to 0.94. Not measured: Haiku, answers in other
+scripts, and streams that were really cut.

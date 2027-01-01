@@ -4368,10 +4368,16 @@ const (
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
 	OutboundAIUnknownModelOutputReserveTokens int64 = 32_768
 	OutboundAIReserveBytesPerToken            int64 = 4
-	// OutboundAIAnswerBytesPerToken estimates the output tokens of an answer
-	// whose stream was cut before its usage (ADR-20261231150000). English
-	// prose has about four bytes a token, code and other scripts fewer.
-	OutboundAIAnswerBytesPerToken int64 = 3
+	// These estimate the output tokens of an answer whose stream was cut
+	// before its usage (ADR-20261231150000 am. 1), in bytes per 100 tokens of
+	// text and of tool arguments. Claude also bills about 100 tokens around
+	// each tool call. Measured on billed Claude answers and with OpenAI's
+	// public tokenizer.
+	OutboundAIAnswerTextBytesPer100Tokens       int64 = 400
+	OutboundAIAnswerToolBytesPer100Tokens       int64 = 300
+	OutboundAIClaudeAnswerTextBytesPer100Tokens int64 = 270
+	OutboundAIClaudeAnswerToolBytesPer100Tokens int64 = 225
+	OutboundAIClaudeAnswerTokensPerToolCall     int64 = 100
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
