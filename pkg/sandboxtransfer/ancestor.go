@@ -308,11 +308,17 @@ func below(p, dir string) (string, bool) {
 // A file written between the two is at worst reported as a conflict later.
 func MarkFork(ctx context.Context, client *api.Client, id, token string, maxEntries int) error {
 	all := End{SandboxID: id, Token: token, Dir: "."}
+	// The fork waits for this, and each request is a round trip: those that
+	// do not need one another's answer run at once.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	older := make(chan []wsync.Record, 1)
+	go func() { older <- readRecords(ctx, client, all, wsync.ForkRecordDir, maxEntries, nil) }()
 	t, _, err := readSource(ctx, client, all, maxEntries)
 	if err != nil {
 		return err
 	}
-	points := append([]wsync.Record{newRecord(id, t.files, emptyDirs(t.dirs))}, readRecords(ctx, client, all, wsync.ForkRecordDir, maxEntries, nil)...)
+	points := append([]wsync.Record{newRecord(id, t.files, emptyDirs(t.dirs))}, <-older...)
 	return writeRecords(ctx, client, all, wsync.ForkRecordDir, wsync.KeepForkPoints(points))
 }
 
@@ -402,8 +408,12 @@ func writeRecords(ctx context.Context, client *api.Client, end End, dir string, 
 	if err != nil {
 		return err
 	}
-	return errors.Join(writeRecordFile(ctx, client, end, dir, wsync.RecordIgnoreFile, []byte(wsync.RecordIgnore)),
-		writeRecordFile(ctx, client, end, dir, wsync.RecordFile, data))
+	ignore := make(chan error, 1)
+	go func() {
+		ignore <- writeRecordFile(ctx, client, end, dir, wsync.RecordIgnoreFile, []byte(wsync.RecordIgnore))
+	}()
+	err = writeRecordFile(ctx, client, end, dir, wsync.RecordFile, data)
+	return errors.Join(<-ignore, err)
 }
 
 func writeRecordFile(ctx context.Context, client *api.Client, end End, dir, name string, data []byte) error {

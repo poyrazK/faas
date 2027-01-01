@@ -29,7 +29,7 @@ if HAVE_KERNEL:
 
 
 @unittest.skipUnless(HAVE_KERNEL, "needs ipykernel, jupyter_client and matplotlib")
-class DriverTest(unittest.TestCase):
+class DriverBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.dir = tempfile.mkdtemp()
@@ -53,6 +53,9 @@ class DriverTest(unittest.TestCase):
     def run_code(self, code: str, **extra: Any) -> List[Dict[str, Any]]:
         return self.call({"op": "run", "code": code, "timeout_ms": 30_000, **extra})
 
+
+@unittest.skipUnless(HAVE_KERNEL, "needs ipykernel, jupyter_client and matplotlib")
+class DriverTest(DriverBase):
     def test_state_output_results_and_errors(self) -> None:
         self.run_code("x = 40")
         events = self.run_code("import sys\nprint('hi')\nprint('warn', file=sys.stderr)\nx + 2")
@@ -212,6 +215,123 @@ int(table["units"].sum())
         self.assertIn("at most 1", events[0]["message"])
         pids = [f for f in os.listdir(os.path.dirname(self.sock)) if f.endswith(".pid")]
         self.assertIn("kernel-default.pid", pids)
+
+
+def have_kernel(name: str) -> bool:
+    if not HAVE_KERNEL:
+        return False
+    from jupyter_client.kernelspec import KernelSpecManager
+
+    return name in KernelSpecManager().find_kernel_specs()
+
+
+class LanguageTest(DriverBase):
+    """adr: 20270101094500 — JavaScript, TypeScript and Bash contexts."""
+
+    def value(self, events: List[Dict[str, Any]]) -> Any:
+        found = [e["data"].get("text/plain") for e in events if e["type"] == "result" and e["is_main_result"]]
+        self.assertEqual(len(found), 1, events)
+        return found[0]
+
+    def stdout(self, events: List[Dict[str, Any]]) -> str:
+        return "".join(e["text"] for e in events if e["type"] == "stdout")
+
+    def errors(self, events: List[Dict[str, Any]]) -> List[str]:
+        return [e["name"] for e in events if e["type"] == "error"]
+
+
+@unittest.skipUnless(have_kernel("deno"), "needs Deno's kernel")
+class DenoTest(LanguageTest):
+    def js(self, code: str, **extra: Any) -> List[Dict[str, Any]]:
+        return self.run_code(code, context="defaultjs", **extra)
+
+    def test_state_types_and_errors(self) -> None:
+        self.js("let total = 40; const add = (n) => total + n")
+        self.assertEqual(self.value(self.js("const n: number = 2; add(n)")), "42")
+        events = self.js("console.log('hi'); console.error('warn')")
+        self.assertEqual(self.stdout(events), "hi\n")
+        self.assertIn({"type": "stderr", "text": "warn\n"}, events)
+        self.assertIn("TypeError", self.errors(self.js("null.x")))
+
+    def test_node_modules_await_and_json(self) -> None:
+        self.assertIn("a/b", self.value(self.js("require('path').join('a', 'b')")))
+        self.assertEqual(self.value(self.js("await new Promise((r) => setTimeout(() => r(7), 20))")), "7")
+
+    def test_every_value_arrives(self) -> None:
+        for i in range(60):
+            self.assertEqual(self.value(self.js(f"{i} + 0")), str(i))
+
+    def test_a_run_past_its_timeout_resets_the_context(self) -> None:
+        self.js("var kept = 1")
+        started = time.monotonic()
+        events = self.js("while (true) {}", timeout_ms=1_000)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertTrue(events[-1]["timed_out"])
+        self.assertEqual(self.errors(events), ["ContextReset"])
+        self.assertEqual(self.value(self.js("typeof kept")).strip("'\""), "undefined")
+
+    def test_env_follows_the_request(self) -> None:
+        get = "Deno.env.get('GREGALE_DRIVER_TEST') ?? 'none'"
+        self.assertIn("one", self.value(self.js(get, env={"GREGALE_DRIVER_TEST": "one"})))
+        self.assertIn("none", self.value(self.js(get, env={})))
+
+    def test_a_kernel_listens_on_loopback_alone(self) -> None:
+        self.js("1")
+        with open(os.path.join(os.path.dirname(self.sock), "kernel-defaultjs.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        self.assertEqual(info["ip"], "127.0.0.1")
+        self.assertTrue(info["key"])
+        self.assertEqual(os.stat(f.name).st_mode & 0o077, 0)
+
+
+@unittest.skipUnless(have_kernel("bash"), "needs bash_kernel")
+class BashTest(LanguageTest):
+    def sh(self, code: str, **extra: Any) -> List[Dict[str, Any]]:
+        return self.run_code(code, context="defaultbash", **extra)
+
+    def test_state_and_exit_codes(self) -> None:
+        self.sh("word=hello; cd /tmp")
+        self.assertEqual(self.stdout(self.sh('echo "$word $PWD"')).strip(), "hello /tmp")
+        events = self.sh("false")
+        self.assertEqual(self.errors(events), ["ExitCode"])
+        self.assertEqual([e["value"] for e in events if e["type"] == "error"], ["1"])
+
+    def test_a_run_past_its_timeout_is_interrupted(self) -> None:
+        self.sh("kept=1")
+        self.assertTrue(self.sh("sleep 60", timeout_ms=1_000)[-1]["timed_out"])
+        self.assertEqual(self.stdout(self.sh("echo $kept")).strip(), "1")
+
+    def test_env_follows_the_request(self) -> None:
+        value = "it's $HOME; " + "x" * 5000
+        get = 'printf %s "${GREGALE_DRIVER_TEST-none}"'
+        self.assertEqual(self.stdout(self.sh(get, env={"GREGALE_DRIVER_TEST": value})).rstrip("\n"), value)
+        self.assertEqual(self.stdout(self.sh(get, env={})).rstrip("\n"), "none")
+
+    def test_a_new_shell_has_the_session_env_only(self) -> None:
+        get = 'printf "%s %s" "${GREGALE_KEPT-none}" "${GREGALE_ONCE-none}"'
+        kept = {"GREGALE_KEPT": "1"}
+        self.sh("true", env={**kept, "GREGALE_ONCE": "x"})
+        self.assertEqual(self.stdout(self.sh(get, env=kept)).strip(), "1 none")
+        self.sh("exit 0", env=kept)
+        self.assertEqual(self.stdout(self.sh(get, env=kept)).strip(), "1 none")
+        self.sh("set -e; false", env=kept)
+        self.assertEqual(self.stdout(self.sh(get, env=kept)).strip(), "1 none")
+        # What a cell exports itself stays while the session's is the same.
+        self.sh("export GREGALE_KEPT=2", env=kept)
+        self.assertEqual(self.stdout(self.sh(get, env=kept)).strip(), "2 none")
+
+    def test_a_first_run_env_is_gone_from_a_new_shell(self) -> None:
+        cid = self.call({"op": "create", "language": "bash", "env": {"GREGALE_ONCE": "x"}})[0]["id"]
+        self.addCleanup(self.call, {"op": "remove", "context": cid})
+        self.run_code("exit 0", context=cid, env={})
+        events = self.run_code('echo "${GREGALE_ONCE-none}"', context=cid, env={})
+        self.assertEqual(self.stdout(events).strip(), "none")
+
+    def test_read_only_names_do_not_stop_a_run(self) -> None:
+        self.assertEqual(self.stdout(self.sh("echo ran", env={"UID": "7"})).strip(), "ran")
+        self.sh("readonly GREGALE_RO", env={"GREGALE_RO": "1"})
+        self.assertEqual(self.stdout(self.sh("set -e; echo ran", env={})).strip(), "ran")
+        self.assertEqual(self.stdout(self.sh("echo $GREGALE_RO; set +e", env={"GREGALE_RO": "2"})).strip(), "1")
 
 
 if __name__ == "__main__":

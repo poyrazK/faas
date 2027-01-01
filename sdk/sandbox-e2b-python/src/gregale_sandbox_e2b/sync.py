@@ -124,6 +124,7 @@ def _read_manifest(conn: Connection, ask: Dict[str, Any], matcher: wsync.Matcher
         res.close()
     entries: List[wsync.Entry] = []
     dirs: wsync.Dirs = {}
+    kept = wsync.WalkMatcher(matcher)
     end: Optional[Dict[str, Any]] = None
     for line in text.split("\n"):
         if not line.strip():
@@ -132,11 +133,11 @@ def _read_manifest(conn: Connection, ask: Dict[str, Any], matcher: wsync.Matcher
         if "end" in d:
             end = d["end"]
         elif d.get("type") == "dir":
-            if syncable_remote_dir(d.get("path"), matcher):
+            if syncable_remote_dir(d.get("path"), kept):
                 dirs[d["path"]] = d.get("size", 0) > 0
         else:
             e = wsync.Entry.from_json(d)
-            if wsync.syncable_remote_entry(e, matcher):
+            if wsync.syncable_remote_entry(e, kept):
                 entries.append(e)
     if end is None:
         raise ValueError("the sandbox manifest was cut short; sync again")
@@ -285,12 +286,14 @@ def sync_workspace(
         if found:
             record, inherited = found
     record = record or wsync.Agreed()
-    agreed, agreed_dirs, git_head = record.base, record.dirs, record.git_head
+    agreed, git_head, sending = record.base, record.git_head, record.sending
+    agreed_dirs = sending.landed(agreed, record.dirs, all_remote, remote_dirs)
+    bases_from = wsync.record_name(wsync.base_path(state_dir, inherited, local, rel)) if inherited else record.bases_from
     wsync.recall_exec_from(all_local, agreed, all_remote, kept_exec(state_dir, local))
     tree = tree_of(all_local, local_dirs)
     if state:
         state.tree, state.matcher = tree, matcher
-    bases = Bases(state_file, Bases(wsync.base_path(state_dir, inherited, local, rel)) if inherited else None)
+    bases = Bases(state_file, Bases(os.path.join(state_dir, bases_from + ".json")) if bases_from else None)
     unreadable = wsync.Unreadable(skipped)
     held_files = unreadable.hold(agreed, all_local, all_remote)
     for o in picked or []:
@@ -355,7 +358,7 @@ def sync_workspace(
         if result.pulled.written + result.pulled.deleted == 0:
             return
         entries = sorted(wsync.next_base(dataclasses.replace(plan, push=[]), b, here, remote_idx).values(), key=lambda e: e.path)
-        wsync.save_base(state_file, conn.sandbox_id, local, rel, entries, agreed_dirs, git_head)
+        wsync.save_base(state_file, conn.sandbox_id, local, rel, entries, agreed_dirs, git_head, sending, bases_from)
 
     if plan.pull or plan.keep_both:
         written = [op for op in plan.pull if op.kind == "put"]
@@ -428,6 +431,11 @@ def sync_workspace(
 
     push_dirs = dirs.push_ops()
     if plan.push or push_dirs:
+        # Saved before the push, so that one whose answer is lost is known for
+        # this sync's own.
+        sending = sending.plus(plan, [p for _, p in push_dirs])
+        sent = sorted(wsync.next_base(dataclasses.replace(plan, push=[]), base, local_idx, remote_idx).values(), key=lambda e: e.path)
+        wsync.save_base(state_file, conn.sandbox_id, local, rel, sent, agreed_dirs, git_head, sending, bases_from)
         try:
             try:
                 result.pushed = _push(conn, rel, local, plan.push, push_dirs, remote_idx)
@@ -444,7 +452,7 @@ def sync_workspace(
 
     result.applied = True
     nxt = sorted(wsync.next_base(plan, base, local_idx, remote_idx).values(), key=lambda e: e.path)
-    wsync.save_base(state_file, conn.sandbox_id, local, rel, nxt, dirs.base, git_head)
+    wsync.save_base(state_file, conn.sandbox_id, local, rel, nxt, dirs.base, git_head, bases_from=None if merges else bases_from)
     if merges:
         bases.keep(local, nxt)
     return result

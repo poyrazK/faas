@@ -10,6 +10,7 @@ UTF-8 byte order Go sorts by.
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import io
@@ -393,6 +394,20 @@ def path_match(pattern: str, name: str) -> bool:
     return not n
 
 
+@functools.lru_cache(maxsize=2 * MAX_PATTERNS)
+def _segment_test(pattern: str) -> Callable[[str], bool]:
+    """path_match for one valid pattern and many names without a '/'. Nearly
+    every ignore pattern is a plain name or has one '*', which str's own
+    methods match many times faster."""
+    if any(c in pattern for c in "?[\\") or pattern.count("*") > 1:
+        return functools.partial(path_match, pattern)
+    before, star, after = pattern.partition("*")
+    if not star:
+        return pattern.__eq__
+    least = len(before) + len(after)
+    return lambda name: len(name) >= least and name.startswith(before) and name.endswith(after)
+
+
 def _valid_glob(segment: str) -> bool:
     try:
         path_match(segment, "")
@@ -446,7 +461,7 @@ def _glob_segments(parts: List[str], pat: List[str]) -> bool:
         if not rest:
             return len(parts) > 0
         return any(_glob_segments(parts[skip:], rest) for skip in range(len(parts) + 1))
-    if not parts or not path_match(pat[0], parts[0]):
+    if not parts or not _segment_test(pat[0])(parts[0]):
         return False
     return _glob_segments(parts[1:], pat[1:])
 
@@ -497,10 +512,41 @@ class Matcher:
         for p in self._patterns:
             if p.dir_only and not is_dir:
                 continue
-            hit = _glob_segments(parts, p.segments) if p.anchored else path_match(p.segments[0], name)
+            hit = _glob_segments(parts, p.segments) if p.anchored else _segment_test(p.segments[0])(name)
             if hit:
                 ignored = not p.negate
         return ignored
+
+
+class WalkMatcher:
+    """Answers Matcher.ignored for many paths that come in a tree's order, as
+    a manifest lists them: a directory's own name is tested once and not again
+    for each path beneath it. Any order gives the right answers. The matcher
+    must not change meanwhile."""
+
+    def __init__(self, matcher: Matcher) -> None:
+        self._matcher = matcher
+        #: The last path's directories tested so far, from the top;
+        #: _skipped says the last of them is ignored.
+        self._dirs: List[str] = []
+        self._skipped = False
+
+    def ignored(self, rel: str, is_dir: bool) -> bool:
+        parents = rel.split("/")[:-1]
+        same = 0
+        while same < len(self._dirs) and same < len(parents) and self._dirs[same] == parents[same]:
+            same += 1
+        if self._skipped and same == len(self._dirs):
+            return True
+        self._skipped = False
+        while same < len(parents):
+            same += 1
+            self._dirs = parents[:same]
+            if self._matcher.ignored_entry("/".join(self._dirs), True):
+                self._skipped = True
+                return True
+        self._dirs = parents
+        return self._matcher.ignored_entry(rel, is_dir)
 
 
 def _escape_glob(p: str) -> str:
@@ -658,7 +704,7 @@ def _hash_file(path: str) -> str:
     return h.hexdigest()
 
 
-def syncable_remote_entry(e: "Entry", matcher: "Matcher") -> bool:
+def syncable_remote_entry(e: "Entry", matcher: Union[Matcher, WalkMatcher]) -> bool:
     """Whether an entry the sandbox's manifest lists may be planned on: a valid
     path the matcher keeps (never .git or a staging name), naming a file or
     link with a valid hash. The sandbox is not trusted to have applied the
@@ -1622,6 +1668,44 @@ def base_path(state_dir: str, sandbox_id: str, local: str, rel: str) -> str:
 
 
 @dataclass
+class Sending:
+    """What syncs pushed since the last one known to have ended well, kept in
+    the record from before each push starts. A push whose answer is lost may
+    still have been applied, or be applied later; without this the next sync
+    would take its own files for changes made in the sandbox."""
+
+    #: A path may be here more than once, with each version sent.
+    puts: List[Entry] = field(default_factory=list)
+    deletes: List[str] = field(default_factory=list)
+    #: The empty directories made or removed.
+    dirs: List[str] = field(default_factory=list)
+
+    def plus(self, plan: SyncPlan, dirs: Iterable[str]) -> "Sending":
+        """This and what a sync is about to push."""
+        puts = {(e.path, version(e)): e for e in self.puts}
+        for op in plan.push:
+            if op.entry is not None:
+                puts.setdefault((op.path, version(op.entry)), op.entry)
+        deletes = {*self.deletes, *(op.path for op in plan.push if op.entry is None)}
+        return Sending(list(puts.values()), sorted(deletes), sorted({*self.dirs, *dirs}))
+
+    def landed(self, base: Index, base_dirs: List[str], remote: Index, remote_dirs: Optional[Dirs]) -> List[str]:
+        """Puts into base what the sandbox holds of it; what did not arrive,
+        or changed there afterwards, keeps its old base. Answers base_dirs
+        with its directories as the sandbox has them now; remote_dirs is None
+        when it lists none."""
+        for e in self.puts:
+            if e.path in remote and version(remote[e.path]) == version(e):
+                base[e.path] = e
+        for p in self.deletes:
+            if p not in remote:
+                base.pop(p, None)
+        if remote_dirs is None:
+            return base_dirs
+        return sorted({d for d in base_dirs if d not in self.dirs} | {d for d in self.dirs if d in remote_dirs})
+
+
+@dataclass
 class Agreed:
     """The record of a sync."""
 
@@ -1630,6 +1714,17 @@ class Agreed:
     git_head: Optional[str] = None
     #: When it was saved, in Unix milliseconds.
     synced_at: int = 0
+    #: What was pushed since the last sync known to have ended well.
+    sending: Sending = field(default_factory=Sending)
+    #: Names the record whose kept contents (Bases) this one's entries still
+    #: need: the session's source, until a sync ended well and kept its own.
+    bases_from: Optional[str] = None
+
+
+def record_name(file: Optional[str]) -> Optional[str]:
+    """The name of the record at file, for another to say it needs the
+    contents beside it; None for none."""
+    return os.path.basename(file).removesuffix(".json") if file else None
 
 
 def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Optional[Agreed]:
@@ -1640,12 +1735,24 @@ def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Optional[Agre
         if b.get("version") != 1 or b.get("sandbox_id") != sandbox_id or b.get("local") != local or b.get("remote") != rel:
             return None
         entries = new_index(Entry.from_json(e) for e in b.get("entries") or [])
-        return Agreed(entries, list(b.get("dirs") or []), b.get("git_head") or None, int(b.get("synced_at_ms") or 0))
+        s = b.get("sending") or {}
+        sending = Sending([Entry.from_json(e) for e in s.get("puts") or []], list(s.get("deletes") or []), list(s.get("dirs") or []))
+        return Agreed(entries, list(b.get("dirs") or []), b.get("git_head") or None, int(b.get("synced_at_ms") or 0), sending, record_name(b.get("bases_from")))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], dirs: List[str], git_head: Optional[str]) -> None:
+def save_base(
+    file: str,
+    sandbox_id: str,
+    local: str,
+    rel: str,
+    entries: List[Entry],
+    dirs: List[str],
+    git_head: Optional[str],
+    sending: Optional[Sending] = None,
+    bases_from: Optional[str] = None,
+) -> None:
     """Saves the pair's record. local_id, by which the CLI knows a directory
     that was moved, is kept from the one before."""
     d = os.path.dirname(file)
@@ -1655,6 +1762,10 @@ def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[En
         body["dirs"] = dirs
     if git_head:
         body["git_head"] = git_head
+    if sending is not None:
+        body["sending"] = {"puts": [e.to_json() for e in sending.puts], "deletes": sending.deletes, "dirs": sending.dirs}
+    if bases_from:
+        body["bases_from"] = bases_from
     try:
         with open(file, "rb") as old:
             local_id = json.loads(old.read()).get("local_id")

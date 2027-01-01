@@ -28027,6 +28027,8 @@
       "files_mode",
       "finished_at",
       "goal",
+      "goal_problem",
+      "goal_reached",
       "help_asked_at",
       "help_reason",
       "id",
