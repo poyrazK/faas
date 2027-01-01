@@ -896,6 +896,134 @@ func (q *Queries) AddSandboxJobDefinitionDraft(ctx context.Context, db DBTX, arg
 	return err
 }
 
+const addSandboxPrivateCalls = `-- name: AddSandboxPrivateCalls :execrows
+INSERT INTO sandbox_private_calls (sandbox_id, minute, direction, kind, peer_id, peer, environment, port, result, calls,
+       responses_2xx, responses_3xx, responses_4xx, responses_5xx, bytes_up, bytes_down, expires_at)
+SELECT s.id, x.minute, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.result, x.calls,
+       x.r2, x.r3, x.r4, x.r5, x.bytes_up, x.bytes_down, x.minute + make_interval(days => r.days)
+  FROM (SELECT unnest($1::text[])::uuid AS sandbox_id, unnest($2::timestamptz[]) AS minute,
+               unnest($3::text[]) AS direction, unnest($4::text[]) AS kind,
+               unnest($5::text[]) AS peer_id, unnest($6::text[]) AS peer,
+               unnest($7::text[]) AS environment, unnest($8::integer[]) AS port,
+               unnest($9::text[]) AS result, unnest($10::bigint[]) AS calls,
+               unnest($11::bigint[]) AS r2, unnest($12::bigint[]) AS r3,
+               unnest($13::bigint[]) AS r4, unnest($14::bigint[]) AS r5,
+               unnest($15::bigint[]) AS bytes_up, unnest($16::bigint[]) AS bytes_down) x
+  JOIN sandbox_sessions s ON s.id = x.sandbox_id
+  JOIN accounts a ON a.id = s.account_id
+  JOIN (SELECT unnest($17::text[]) AS plan, unnest($18::integer[]) AS days) r ON r.plan = a.plan
+ ORDER BY s.id, x.minute, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.result
+ON CONFLICT ON CONSTRAINT sandbox_private_calls_group_key DO UPDATE
+   SET calls = sandbox_private_calls.calls + EXCLUDED.calls,
+       responses_2xx = sandbox_private_calls.responses_2xx + EXCLUDED.responses_2xx,
+       responses_3xx = sandbox_private_calls.responses_3xx + EXCLUDED.responses_3xx,
+       responses_4xx = sandbox_private_calls.responses_4xx + EXCLUDED.responses_4xx,
+       responses_5xx = sandbox_private_calls.responses_5xx + EXCLUDED.responses_5xx,
+       bytes_up = sandbox_private_calls.bytes_up + EXCLUDED.bytes_up,
+       bytes_down = sandbox_private_calls.bytes_down + EXCLUDED.bytes_down
+`
+
+type AddSandboxPrivateCallsParams struct {
+	SandboxIds    []string
+	Minutes       []pgtype.Timestamptz
+	Directions    []string
+	Kinds         []string
+	PeerIds       []string
+	Peers         []string
+	Environments  []string
+	Ports         []int32
+	Results       []string
+	Calls         []int64
+	Responses2xx  []int64
+	Responses3xx  []int64
+	Responses4xx  []int64
+	Responses5xx  []int64
+	BytesUp       []int64
+	BytesDown     []int64
+	Plans         []string
+	RetentionDays []int32
+}
+
+// Adds groups of private calls to their sessions' histories
+// (ADR-20270101075000 §3); a group already there is added to. Rows go in
+// key order, so two gateways that add to the same ones cannot deadlock.
+func (q *Queries) AddSandboxPrivateCalls(ctx context.Context, db DBTX, arg AddSandboxPrivateCallsParams) (int64, error) {
+	result, err := db.Exec(ctx, addSandboxPrivateCalls,
+		arg.SandboxIds,
+		arg.Minutes,
+		arg.Directions,
+		arg.Kinds,
+		arg.PeerIds,
+		arg.Peers,
+		arg.Environments,
+		arg.Ports,
+		arg.Results,
+		arg.Calls,
+		arg.Responses2xx,
+		arg.Responses3xx,
+		arg.Responses4xx,
+		arg.Responses5xx,
+		arg.BytesUp,
+		arg.BytesDown,
+		arg.Plans,
+		arg.RetentionDays,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const addSandboxPrivateRefusals = `-- name: AddSandboxPrivateRefusals :execrows
+INSERT INTO sandbox_private_refusals (sandbox_id, refused_at, direction, kind, peer_id, peer, environment, port, reason, attempts, expires_at)
+SELECT s.id, x.refused_at, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.reason, x.attempts, x.refused_at + make_interval(days => r.days)
+  FROM (SELECT unnest($1::text[])::uuid AS sandbox_id, unnest($2::timestamptz[]) AS refused_at,
+               unnest($3::text[]) AS direction, unnest($4::text[]) AS kind,
+               unnest($5::text[]) AS peer_id, unnest($6::text[]) AS peer,
+               unnest($7::text[]) AS environment, unnest($8::integer[]) AS port,
+               unnest($9::text[]) AS reason, unnest($10::bigint[]) AS attempts) x
+  JOIN sandbox_sessions s ON s.id = x.sandbox_id
+  JOIN accounts a ON a.id = s.account_id
+  JOIN (SELECT unnest($11::text[]) AS plan, unnest($12::integer[]) AS days) r ON r.plan = a.plan
+ ORDER BY x.refused_at, s.id
+`
+
+type AddSandboxPrivateRefusalsParams struct {
+	SandboxIds    []string
+	RefusedAt     []pgtype.Timestamptz
+	Directions    []string
+	Kinds         []string
+	PeerIds       []string
+	Peers         []string
+	Environments  []string
+	Ports         []int32
+	Reasons       []string
+	Attempts      []int64
+	Plans         []string
+	RetentionDays []int32
+}
+
+func (q *Queries) AddSandboxPrivateRefusals(ctx context.Context, db DBTX, arg AddSandboxPrivateRefusalsParams) (int64, error) {
+	result, err := db.Exec(ctx, addSandboxPrivateRefusals,
+		arg.SandboxIds,
+		arg.RefusedAt,
+		arg.Directions,
+		arg.Kinds,
+		arg.PeerIds,
+		arg.Peers,
+		arg.Environments,
+		arg.Ports,
+		arg.Reasons,
+		arg.Attempts,
+		arg.Plans,
+		arg.RetentionDays,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addSandboxToolCharge = `-- name: AddSandboxToolCharge :execrows
 INSERT INTO sandbox_tool_charges (account_id, grantee_kind, grantee_id, period_start, tool_name, version_n,
   price_millicents, calls, grantee_label)
@@ -12553,6 +12681,36 @@ func (q *Queries) CountSandboxPreviewDomains(ctx context.Context, db DBTX, accou
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countSandboxPrivateRefusals = `-- name: CountSandboxPrivateRefusals :many
+SELECT sandbox_id::text AS sandbox_id, count(*)::integer AS kept FROM sandbox_private_refusals
+ WHERE sandbox_id = ANY ($1::text[]::uuid[]) GROUP BY sandbox_id
+`
+
+type CountSandboxPrivateRefusalsRow struct {
+	SandboxID string
+	Kept      int32
+}
+
+func (q *Queries) CountSandboxPrivateRefusals(ctx context.Context, db DBTX, sandboxIds []string) ([]CountSandboxPrivateRefusalsRow, error) {
+	rows, err := db.Query(ctx, countSandboxPrivateRefusals, sandboxIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountSandboxPrivateRefusalsRow{}
+	for rows.Next() {
+		var i CountSandboxPrivateRefusalsRow
+		if err := rows.Scan(&i.SandboxID, &i.Kept); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countSandboxSessionDomains = `-- name: CountSandboxSessionDomains :one
@@ -29367,6 +29525,150 @@ func (q *Queries) ListAgentTraces(ctx context.Context, db DBTX, arg ListAgentTra
 	return items, nil
 }
 
+const listAppSandboxCalls = `-- name: ListAppSandboxCalls :many
+SELECT c.id, c.sandbox_id::text AS sandbox_id, c.minute, c.direction, c.kind, c.peer_id, c.peer, ''::text AS member, c.environment, c.port,
+       c.result, c.calls, c.responses_2xx, c.responses_3xx, c.responses_4xx, c.responses_5xx, c.bytes_up, c.bytes_down
+  FROM sandbox_private_calls c
+ WHERE c.kind = 'app' AND c.peer_id=$1::text AND c.expires_at > now()
+   AND ($2::timestamptz IS NULL OR (c.minute, c.id) < ($2::timestamptz, $3::bigint))
+ ORDER BY c.minute DESC, c.id DESC LIMIT $4::integer
+`
+
+type ListAppSandboxCallsParams struct {
+	AppID        string
+	BeforeMinute pgtype.Timestamptz
+	BeforeID     int64
+	MaxRows      int32
+}
+
+type ListAppSandboxCallsRow struct {
+	ID           int64
+	SandboxID    string
+	Minute       pgtype.Timestamptz
+	Direction    string
+	Kind         string
+	PeerID       string
+	Peer         string
+	Member       string
+	Environment  string
+	Port         int32
+	Result       string
+	Calls        int64
+	Responses2xx int64
+	Responses3xx int64
+	Responses4xx int64
+	Responses5xx int64
+	BytesUp      int64
+	BytesDown    int64
+}
+
+// A page of the private calls between an app and sandbox sessions, newest
+// minute first. The caller has checked who may read the app.
+func (q *Queries) ListAppSandboxCalls(ctx context.Context, db DBTX, arg ListAppSandboxCallsParams) ([]ListAppSandboxCallsRow, error) {
+	rows, err := db.Query(ctx, listAppSandboxCalls,
+		arg.AppID,
+		arg.BeforeMinute,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAppSandboxCallsRow{}
+	for rows.Next() {
+		var i ListAppSandboxCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SandboxID,
+			&i.Minute,
+			&i.Direction,
+			&i.Kind,
+			&i.PeerID,
+			&i.Peer,
+			&i.Member,
+			&i.Environment,
+			&i.Port,
+			&i.Result,
+			&i.Calls,
+			&i.Responses2xx,
+			&i.Responses3xx,
+			&i.Responses4xx,
+			&i.Responses5xx,
+			&i.BytesUp,
+			&i.BytesDown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAppSandboxRefusals = `-- name: ListAppSandboxRefusals :many
+SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, r.environment, r.port, r.reason, r.attempts
+  FROM sandbox_private_refusals r
+ WHERE r.kind = 'app' AND r.peer_id=$1::text AND r.expires_at > now()
+   AND ($2::bigint = 0 OR r.id < $2::bigint)
+ ORDER BY r.id DESC LIMIT $3::integer
+`
+
+type ListAppSandboxRefusalsParams struct {
+	AppID    string
+	BeforeID int64
+	MaxRows  int32
+}
+
+type ListAppSandboxRefusalsRow struct {
+	ID          int64
+	SandboxID   string
+	RefusedAt   pgtype.Timestamptz
+	Direction   string
+	Kind        string
+	PeerID      string
+	Peer        string
+	Environment string
+	Port        int32
+	Reason      string
+	Attempts    int64
+}
+
+// A page of the refused private calls between an app and sandbox sessions.
+func (q *Queries) ListAppSandboxRefusals(ctx context.Context, db DBTX, arg ListAppSandboxRefusalsParams) ([]ListAppSandboxRefusalsRow, error) {
+	rows, err := db.Query(ctx, listAppSandboxRefusals, arg.AppID, arg.BeforeID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAppSandboxRefusalsRow{}
+	for rows.Next() {
+		var i ListAppSandboxRefusalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SandboxID,
+			&i.RefusedAt,
+			&i.Direction,
+			&i.Kind,
+			&i.PeerID,
+			&i.Peer,
+			&i.Environment,
+			&i.Port,
+			&i.Reason,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAppVolumes = `-- name: ListAppVolumes :many
 SELECT a.volume_id::text AS volume_id, v.name, a.mount_path, coalesce(a.version_id::text, '')::text AS version_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
@@ -32819,6 +33121,159 @@ func (q *Queries) ListSandboxPreviewNameDomains(ctx context.Context, db DBTX) ([
 			return nil, err
 		}
 		items = append(items, domain)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxPrivateCalls = `-- name: ListSandboxPrivateCalls :many
+SELECT c.id, c.sandbox_id::text AS sandbox_id, c.minute, c.direction, c.kind, c.peer_id, c.peer, coalesce(m.name, '')::text AS member, c.environment, c.port,
+       c.result, c.calls, c.responses_2xx, c.responses_3xx, c.responses_4xx, c.responses_5xx, c.bytes_up, c.bytes_down
+  FROM sandbox_private_calls c JOIN sandbox_sessions s ON s.id = c.sandbox_id
+  LEFT JOIN sandbox_private_members m ON c.kind = 'sandbox' AND c.peer = '' AND m.sandbox_id::text = c.peer_id AND m.account_id = s.account_id
+ WHERE c.sandbox_id=$1::text::uuid AND s.account_id=$2::text::uuid AND c.expires_at > now()
+   AND ($3::timestamptz IS NULL OR (c.minute, c.id) < ($3::timestamptz, $4::bigint))
+ ORDER BY c.minute DESC, c.id DESC LIMIT $5::integer
+`
+
+type ListSandboxPrivateCallsParams struct {
+	SessionID    string
+	AccountID    string
+	BeforeMinute pgtype.Timestamptz
+	BeforeID     int64
+	MaxRows      int32
+}
+
+type ListSandboxPrivateCallsRow struct {
+	ID           int64
+	SandboxID    string
+	Minute       pgtype.Timestamptz
+	Direction    string
+	Kind         string
+	PeerID       string
+	Peer         string
+	Member       string
+	Environment  string
+	Port         int32
+	Result       string
+	Calls        int64
+	Responses2xx int64
+	Responses3xx int64
+	Responses4xx int64
+	Responses5xx int64
+	BytesUp      int64
+	BytesDown    int64
+}
+
+// A page of a session's private calls for its account, newest minute first.
+// Another session of its group is named by the name it has there.
+func (q *Queries) ListSandboxPrivateCalls(ctx context.Context, db DBTX, arg ListSandboxPrivateCallsParams) ([]ListSandboxPrivateCallsRow, error) {
+	rows, err := db.Query(ctx, listSandboxPrivateCalls,
+		arg.SessionID,
+		arg.AccountID,
+		arg.BeforeMinute,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxPrivateCallsRow{}
+	for rows.Next() {
+		var i ListSandboxPrivateCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SandboxID,
+			&i.Minute,
+			&i.Direction,
+			&i.Kind,
+			&i.PeerID,
+			&i.Peer,
+			&i.Member,
+			&i.Environment,
+			&i.Port,
+			&i.Result,
+			&i.Calls,
+			&i.Responses2xx,
+			&i.Responses3xx,
+			&i.Responses4xx,
+			&i.Responses5xx,
+			&i.BytesUp,
+			&i.BytesDown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxPrivateRefusals = `-- name: ListSandboxPrivateRefusals :many
+SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, r.environment, r.port, r.reason, r.attempts
+  FROM sandbox_private_refusals r JOIN sandbox_sessions s ON s.id = r.sandbox_id
+ WHERE r.sandbox_id=$1::text::uuid AND s.account_id=$2::text::uuid AND r.expires_at > now()
+   AND ($3::bigint = 0 OR r.id < $3::bigint)
+ ORDER BY r.id DESC LIMIT $4::integer
+`
+
+type ListSandboxPrivateRefusalsParams struct {
+	SessionID string
+	AccountID string
+	BeforeID  int64
+	MaxRows   int32
+}
+
+type ListSandboxPrivateRefusalsRow struct {
+	ID          int64
+	SandboxID   string
+	RefusedAt   pgtype.Timestamptz
+	Direction   string
+	Kind        string
+	PeerID      string
+	Peer        string
+	Environment string
+	Port        int32
+	Reason      string
+	Attempts    int64
+}
+
+// A page of a session's refused private calls for its account, newest first.
+func (q *Queries) ListSandboxPrivateRefusals(ctx context.Context, db DBTX, arg ListSandboxPrivateRefusalsParams) ([]ListSandboxPrivateRefusalsRow, error) {
+	rows, err := db.Query(ctx, listSandboxPrivateRefusals,
+		arg.SessionID,
+		arg.AccountID,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxPrivateRefusalsRow{}
+	for rows.Next() {
+		var i ListSandboxPrivateRefusalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SandboxID,
+			&i.RefusedAt,
+			&i.Direction,
+			&i.Kind,
+			&i.PeerID,
+			&i.Peer,
+			&i.Environment,
+			&i.Port,
+			&i.Reason,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -38886,6 +39341,32 @@ DELETE FROM sandbox_pipeline_daily_usage WHERE ctid IN (
 func (q *Queries) PruneSandboxPipelineDailyUsage(ctx context.Context, db DBTX) error {
 	_, err := db.Exec(ctx, pruneSandboxPipelineDailyUsage)
 	return err
+}
+
+const pruneSandboxPrivateCalls = `-- name: PruneSandboxPrivateCalls :execrows
+DELETE FROM sandbox_private_calls WHERE id IN (
+  SELECT id FROM sandbox_private_calls WHERE expires_at <= now() ORDER BY expires_at LIMIT $1::integer FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) PruneSandboxPrivateCalls(ctx context.Context, db DBTX, maxRows int32) (int64, error) {
+	result, err := db.Exec(ctx, pruneSandboxPrivateCalls, maxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneSandboxPrivateRefusals = `-- name: PruneSandboxPrivateRefusals :execrows
+DELETE FROM sandbox_private_refusals WHERE id IN (
+  SELECT id FROM sandbox_private_refusals WHERE expires_at <= now() ORDER BY expires_at LIMIT $1::integer FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) PruneSandboxPrivateRefusals(ctx context.Context, db DBTX, maxRows int32) (int64, error) {
+	result, err := db.Exec(ctx, pruneSandboxPrivateRefusals, maxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const pruneSandboxToolCalls = `-- name: PruneSandboxToolCalls :execrows
