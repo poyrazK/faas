@@ -10486,6 +10486,11 @@ type Querier interface {
 	RescheduleProjectBackupScheduleFirstRunOverdueWebhook(ctx context.Context, db DBTX, arg RescheduleProjectBackupScheduleFirstRunOverdueWebhookParams) error
 	RescheduleProjectBackupScheduleFirstRunWebhook(ctx context.Context, db DBTX, arg RescheduleProjectBackupScheduleFirstRunWebhookParams) error
 	RescheduleProjectBackupScheduleRecoveryWebhook(ctx context.Context, db DBTX, arg RescheduleProjectBackupScheduleRecoveryWebhookParams) error
+	// Unfinished records the broker should have handed over again by
+	// overdue_before and has not (ADR-20261231200000): they go on from storage.
+	// One it hands over later is settled without running again. A record of a work
+	// policy may wait for its lane, so it is left alone.
+	RescueOverdueTriggerRecords(ctx context.Context, db DBTX, arg RescueOverdueTriggerRecordsParams) (int64, error)
 	ReserveAccountCreditConsumption(ctx context.Context, db DBTX, arg ReserveAccountCreditConsumptionParams) (pgtype.UUID, error)
 	// Cost-control review 2026-11-19 (N9): adds millicents only while the total
 	// stays within limit, in one statement, so two concurrent requests cannot
