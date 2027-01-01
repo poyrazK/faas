@@ -243,6 +243,8 @@ var toolsetOf = map[string]string{
 	"gregale_get_release_review":          ToolsetRelease,
 	startPreviewTestTool:                  ToolsetRelease,
 	getPreviewTestTool:                    ToolsetRelease,
+	listPreviewCommentsTool:               ToolsetRelease,
+	updatePreviewCommentsTool:             ToolsetRelease,
 	"gregale_plan_environment_promotion":  ToolsetRelease,
 	"gregale_apply_environment_promotion": ToolsetRelease,
 	"gregale_get_environment_promotion":   ToolsetRelease,

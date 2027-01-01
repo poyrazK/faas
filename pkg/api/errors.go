@@ -1226,6 +1226,14 @@ const (
 	CodePreviewNotServing = "preview_not_serving"
 	// CodePreviewTestActive means the pull request's preview is being tested.
 	CodePreviewTestActive = "preview_test_active"
+	// CodePreviewCommentsClosed means reviewers' browsers cannot open the
+	// preview.
+	CodePreviewCommentsClosed = "preview_comments_closed"
+	// CodePreviewCommentLinkInvalid means a comment link ended.
+	CodePreviewCommentLinkInvalid = "preview_comment_link_invalid"
+	// CodePreviewCommentsFull means a link or pull request has all the
+	// comments it may have.
+	CodePreviewCommentsFull = "preview_comments_full"
 	// CodeMigrationRisks means the app blocks risky SQL migrations and the
 	// source brings one (ADR-20261227090000).
 	CodeMigrationRisks = "migration_risks_found"

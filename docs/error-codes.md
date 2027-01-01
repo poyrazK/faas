@@ -4086,6 +4086,24 @@ HTTP 409 Conflict · Browser workflow is ineligible for retry
 
 HTTP 409 Conflict · Browser access unavailable; Preview browser access unavailable
 
+### `preview_comment_link_invalid`
+
+HTTP 403 Forbidden · This comment link does not work
+
+See [Comment on preview pages](preview-comments.md).
+
+### `preview_comments_closed`
+
+HTTP 409 Conflict · Reviewers cannot open this preview
+
+See [Comment on preview pages](preview-comments.md).
+
+### `preview_comments_full`
+
+HTTP 409 Conflict · Too many comments
+
+See [Comment on preview pages](preview-comments.md).
+
 ### `preview_configuration_retry_conflict`
 
 HTTP 409 Conflict · Preview configuration retry unavailable

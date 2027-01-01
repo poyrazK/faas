@@ -12,6 +12,10 @@ import (
 const (
 	AccessPath = "/.well-known/gregale/preview-browser"
 	CookieName = "__Host-gregale-preview"
+	// CommentsPath is where reviewers comment on a preview, and
+	// CommentCookieName holds their link (ADR-20270101170000).
+	CommentsPath      = "/.well-known/gregale/preview-comments"
+	CommentCookieName = "__Host-gregale-comment"
 )
 
 // BrowserCheckGrantTTL is the validity window for CI browser-check access.

@@ -18780,6 +18780,49 @@ type PreviewBrowserRetry struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type PreviewComment struct {
+	ID            pgtype.UUID
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	DeploymentID  pgtype.UUID
+	LinkID        pgtype.UUID
+	PrNumber      int32
+	CommitSha     string
+	Page          string
+	Selector      string
+	ElementText   string
+	X             int32
+	Y             int32
+	ViewportWidth int32
+	Body          string
+	Author        string
+	External      bool
+	State         string
+	ResolvedBy    string
+	ResolvedAt    pgtype.Timestamptz
+	GithubDue     bool
+	GithubUrl     string
+	Attempts      int64
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	ChangedAt     pgtype.Timestamptz
+}
+
+type PreviewCommentLink struct {
+	ID           pgtype.UUID
+	AppID        pgtype.UUID
+	AccountID    pgtype.UUID
+	PreviewAppID pgtype.UUID
+	DeploymentID pgtype.UUID
+	PrNumber     int32
+	TokenDigest  string
+	External     bool
+	Author       string
+	CreatedBy    string
+	CreatedAt    pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type PreviewTest struct {
 	ID            pgtype.UUID
 	AppID         pgtype.UUID

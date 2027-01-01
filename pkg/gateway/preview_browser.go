@@ -27,7 +27,11 @@ func (h *Handler) WithPreviewBrowserAccess(authorize PreviewBrowserGrantAuthoriz
 // Keep the platform cookie out of policy header snapshots and guest traffic.
 // Even a malformed or duplicate cookie is removed before forwarding.
 func takePreviewBrowserCookie(r *http.Request) (string, bool) {
-	if !strings.Contains(r.Header.Get("Cookie"), previewaccess.CookieName) {
+	return takePlatformCookie(r, previewaccess.CookieName)
+}
+
+func takePlatformCookie(r *http.Request, cookie string) (string, bool) {
+	if !strings.Contains(r.Header.Get("Cookie"), cookie) {
 		if len(r.Header.Values("Cookie")) <= 1 {
 			return "", false
 		}
@@ -39,7 +43,7 @@ func takePreviewBrowserCookie(r *http.Request) (string, bool) {
 		for _, part := range strings.Split(line, ";") {
 			part = strings.TrimSpace(part)
 			name, v, _ := strings.Cut(part, "=")
-			if strings.TrimSpace(name) == previewaccess.CookieName {
+			if strings.TrimSpace(name) == cookie {
 				value = strings.TrimSpace(v)
 				count++
 			} else if part != "" {
@@ -65,7 +69,8 @@ func isPreviewBrowserSetCookie(name, value string) bool {
 		return false
 	}
 	cookie, _, _ := strings.Cut(strings.TrimSpace(value), "=")
-	return strings.TrimSpace(cookie) == previewaccess.CookieName
+	cookie = strings.TrimSpace(cookie)
+	return cookie == previewaccess.CookieName || cookie == previewaccess.CommentCookieName
 }
 
 func previewBrowserHost(r *http.Request, app App) bool {
@@ -85,6 +90,12 @@ func (h *Handler) checkPreviewBrowserGrant(w http.ResponseWriter, r *http.Reques
 		return time.Time{}, false
 	}
 	expires, err := h.previewBrowserAuthorize(r.Context(), app.ID, app.PinnedDeploymentID, digest, time.Now().UTC())
+	if errors.Is(err, state.ErrNotFound) && h.previewComments != nil {
+		// A comment link opens the preview too (ADR-20270101170000).
+		var link state.PreviewCommentLink
+		link, err = h.previewComments.AuthorizePreviewCommentLink(r.Context(), app.ID, app.PinnedDeploymentID, digest, time.Now().UTC())
+		expires = link.ExpiresAt
+	}
 	if errors.Is(err, state.ErrNotFound) || err == nil && !expires.After(time.Now()) {
 		api.WriteProblem(w, previewBrowserDenied())
 		return time.Time{}, false

@@ -151,6 +151,11 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/deployments/{id}/release-notes/summary":  authz.OrgActionReadApp,
 	"POST /v1/deployments/{id}/release-notes/summary": authz.OrgActionDeployApp,
 
+	"POST /v1/apps/{slug}/preview-comment-links":                   authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/preview-comment-links/external":          authz.OrgActionConfigureApp,
+	"DELETE /v1/apps/{slug}/preview-comment-links":                 authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/preview-comments":                         authz.OrgActionReadApp,
+	"PATCH /v1/apps/{slug}/preview-comments/{id}":                  authz.OrgActionDeployApp,
 	"GET /v1/apps/{slug}/preview-tester":                           authz.OrgActionReadApp,
 	"PUT /v1/apps/{slug}/preview-tester":                           authz.OrgActionConfigureApp,
 	"DELETE /v1/apps/{slug}/preview-tester":                        authz.OrgActionConfigureApp,

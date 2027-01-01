@@ -26765,3 +26765,25 @@ const (
 	// long. One question may take 3 minutes.
 	WebAgentTestRunTimeout = 10 * time.Minute
 )
+
+// Comments on preview pages (ADR-20270101170000). Anyone with a shared link
+// can write them, so a link and a pull request hold a bounded number.
+const (
+	PreviewCommentMaxChars           = 2000
+	PreviewCommentAuthorMaxChars     = 80
+	PreviewCommentsPerLinkMax        = 50
+	PreviewCommentsPerPullRequestMax = 200
+	PreviewCommentListMax            = 200
+	// PreviewCommentLinkDays is how long a link works while its release
+	// serves.
+	PreviewCommentLinkDays     = 7
+	PreviewCommentIntervalSecs = 5
+	PreviewCommentBatch        = 16
+	PreviewCommentLeaseSecs    = 90
+	PreviewCommentRetrySecs    = 60
+	// PreviewCommentGitHubHours is how long writing a comment on the pull
+	// request is tried.
+	PreviewCommentGitHubHours = 24
+	// PreviewCommentRetentionDays is how long a comment is kept.
+	PreviewCommentRetentionDays = 180
+)

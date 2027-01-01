@@ -369,6 +369,8 @@ type MemStore struct {
 	visualChecks                               map[string]VisualCheck
 	previewTesters                             map[string]PreviewTester
 	previewTests                               map[string]*memPreviewTest
+	previewCommentLinks                        map[string]PreviewCommentLink
+	previewComments                            map[string]*memPreviewComment
 	releaseVisualChecks                        map[string]*memReleaseVisualCheck
 	releaseNotesDeliveries                     map[string]ReleaseNotesDelivery
 	releaseNotesSends                          map[string]*memReleaseNotesSend

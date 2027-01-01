@@ -24,6 +24,7 @@ func TestAgentWorkflowDiscoveryRanking(t *testing.T) {
 		{"did the fix work after rollback?", "gregale_verify_incident_recovery"},
 		{"compare releases", releaseDiffTool},
 		{"have an agent test the pull request preview", startPreviewTestTool},
+		{"read reviewers' comments on the preview page", listPreviewCommentsTool},
 		{"is my image ready to deploy?", "gregale_preflight"},
 		{"follow rollout progress", "gregale_watch_rollout"},
 		{"show PostgreSQL tables and columns", "gregale_get_postgres_schema"},

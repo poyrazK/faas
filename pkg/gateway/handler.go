@@ -43,6 +43,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/sched"
+	"github.com/onebox-faas/faas/pkg/state"
 	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/trafficdeadline"
 	"github.com/onebox-faas/faas/pkg/trafficrevocation"
@@ -1045,6 +1046,7 @@ type Handler struct {
 	devBridgeAuthorize          func(*http.Request) *api.Problem
 	previewBrowserAuthorize     PreviewBrowserGrantAuthorizer
 	previewBrowserRecordFailure PreviewBrowserFailureRecorder
+	previewComments             state.PreviewCommentGate
 	devBridgeForward            func(http.ResponseWriter, *http.Request, App) bool
 	backend                     Backend
 	declaredRoutes              DeclaredRouteMatcher
@@ -6485,7 +6487,9 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del(routeprobe.ServingRequestHeader)
 	browserToken, browserCookie := takePreviewBrowserCookie(r)
 	browserRedeem := r.URL.Path == previewaccess.AccessPath
-	browserTraffic := browserCookie || browserRedeem
+	commentToken, commentCookie := takePlatformCookie(r, previewaccess.CommentCookieName)
+	commentPage := isPreviewCommentsPath(r.URL.Path)
+	browserTraffic := browserCookie || browserRedeem || commentPage
 	if browserTraffic {
 		setPreviewBrowserHeaders(w.Header())
 	}
@@ -6532,7 +6536,7 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request) {
 
 	// Status-class capture (used for metrics + slog). Doesn't buffer the body
 	// or alter the headers — strictly observability.
-	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r, cacheCheck: check, previewBrowserTraffic: browserTraffic}
+	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r, cacheCheck: check, previewBrowserTraffic: browserTraffic, previewCommentFrame: previewCommentFrame(r, commentCookie)}
 	rec.trafficResponseContext = func() context.Context { return r.Context() }
 	rec.trafficResponseLongLived = func(code int) bool {
 		return (code == http.StatusSwitchingProtocols && isUpgradeRequest(r)) ||
@@ -6977,6 +6981,14 @@ haveApp:
 			api.WriteProblem(w, previewBrowserDenied())
 		} else {
 			h.redeemPreviewBrowserAccess(w, r, app)
+		}
+		return
+	}
+	if commentPage {
+		if sidecarName != "" || !ok || lookedApp.ID != app.ID || lookedApp.PinnedDeploymentID != app.PinnedDeploymentID {
+			api.WriteProblem(w, api.ErrPreviewCommentLinkInvalid())
+		} else {
+			h.servePreviewComments(w, r, app, commentToken)
 		}
 		return
 	}
@@ -9996,6 +10008,7 @@ type statusRecorder struct {
 	deploymentSmoke            bool
 	servingProbe               bool
 	previewBrowserTraffic      bool
+	previewCommentFrame        bool
 	previewBrowserDeploymentID string
 	previewBrowserFailure      func(int)
 	// sharedCachePrivate is set when an access control decided the request
@@ -10186,6 +10199,10 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 	}
 	if s.previewBrowserTraffic {
 		setPreviewBrowserHeaders(s.Header())
+	}
+	if s.previewCommentFrame {
+		allowPreviewCommentFrame(s.Header())
+		markSharedCachePrivate(s.Header())
 	}
 	if s.sharedCachePrivate || !declaresCachePolicy(s.Header()) {
 		markSharedCachePrivate(s.Header())

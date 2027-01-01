@@ -5602,6 +5602,28 @@
       ]
     },
     {
+      "id": "preview-comments",
+      "name": "Comments on preview pages",
+      "category": "delivery",
+      "description": "Reviewers point at a part of a pull request's preview and write a note, which goes on the pull request with the page and the element.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/preview-comments",
+      "acceptance_test": "pkg/apid/apidserver/preview_comments_test.go::TestPreviewCommentsAPI",
+      "routes": [
+        "/v1/apps/{}/preview-comments",
+        "/v1/apps/{}/preview-comment-links"
+      ],
+      "cli": [
+        "preview comments"
+      ]
+    },
+    {
       "id": "preview-databases",
       "name": "PR preview databases",
       "category": "data",

@@ -30,6 +30,7 @@ type contractTestStore interface {
 	state.ReleaseNotesStore
 	state.VisualCheckStore
 	state.PreviewTesterStore
+	state.PreviewCommentStore
 	state.ReleaseNotesDeliveryStore
 	state.MigrationCheckStore
 	state.OldTabReleaseStore
