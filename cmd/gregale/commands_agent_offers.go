@@ -224,7 +224,7 @@ func agentOfferSet(ctx context.Context, c *Client, f *agentOfferFlags) (any, err
 		req = api.AgentOfferRequest{Title: current.Title, Description: current.Description, Version: current.Version, Pricing: current.Pricing,
 			ModelKey: current.ModelKey, InputSchema: current.InputSchema, CustomerStart: current.CustomerStart,
 			TrialRuns: current.TrialRuns, Connections: current.Connections, Files: current.Files, Chat: current.Chat,
-			ChatPricing: current.ChatPricing, ChatMessagesMax: current.ChatMessagesMax}
+			ChatPricing: current.ChatPricing, ChatMessagesMax: current.ChatMessagesMax, ChatPerson: current.ChatPerson}
 	case errors.As(err, &problem) && problem.Problem.Code == api.CodeAgentOfferNotFound:
 	default:
 		return nil, err
@@ -274,6 +274,11 @@ func applyAgentOfferFlags(req api.AgentOfferRequest, f *agentOfferFlags) (api.Ag
 		req.ChatMessagesMax = f.chatMessagesMax
 	} else if req.ChatPricing != api.AgentChatPerConversation {
 		req.ChatMessagesMax = 0
+	}
+	if f.set["chat-person"] {
+		req.ChatPerson = f.chatPerson
+	} else if !req.Chat {
+		req.ChatPerson = false
 	}
 	if f.set["connect"] {
 		req.Connections = f.connect

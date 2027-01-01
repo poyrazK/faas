@@ -112,7 +112,7 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 			Pricing: customerPricing(a), ModelKey: a.ModelKey, CanStart: a.CanStart,
 			IncludedRunsPerMonth: a.IncludedRunsPerMonth, IncludedRunsUsed: a.IncludedRunsUsed, MaxRunsPerDay: a.MaxRunsPerDay, MaxConcurrent: a.MaxConcurrent,
 			TrialRunsLeft: a.TrialRunsLeft, Files: cmp.Or(a.Files, api.AgentOfferFilesNone), Chat: a.Chat && s.Host.ChatOn(acct),
-			ChatPricing: cmp.Or(a.ChatPricing, api.AgentChatPerMessage), ChatMessagesMax: a.ChatMessagesMax}
+			ChatPricing: cmp.Or(a.ChatPricing, api.AgentChatPerMessage), ChatMessagesMax: a.ChatMessagesMax, ChatPerson: a.ChatPerson}
 		if a.InputSchema != "" {
 			item.InputSchema = json.RawMessage(a.InputSchema)
 		}

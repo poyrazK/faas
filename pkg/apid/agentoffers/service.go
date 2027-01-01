@@ -179,7 +179,7 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 		"compute_millicents_per_gb_hour": offer.ComputeMillicentsPerGBHour, "charge_failed_runs": offer.ChargeFailedRuns,
 		"charge_failed_checks": offer.ChargesFailedChecks(), "model_key": offer.ModelKey,
 		"trial_runs": offer.TrialRuns, "files": offer.Files, "chat": offer.Chat,
-		"chat_pricing": offer.ChatPricing, "chat_messages_max": offer.ChatMessagesMax})
+		"chat_pricing": offer.ChatPricing, "chat_messages_max": offer.ChatMessagesMax, "chat_person": offer.ChatPerson})
 	out := offerJSON(offer)
 	out.Warnings = append(priceWarnings(offer, version, acct.Plan), warnings...)
 	httpkit.WriteJSON(w, http.StatusOK, out)
@@ -248,6 +248,10 @@ func offerWays(body api.AgentOfferRequest, spec *agentstore.OfferSpec) *api.Prob
 	if spec.Chat && !body.CustomerStart {
 		return api.ErrValidation("chat needs customer_start: each message a customer sends starts a run")
 	}
+	if body.ChatPerson && !spec.Chat {
+		return api.ErrValidation("chat_person needs chat: a person takes over a conversation")
+	}
+	spec.ChatPerson = body.ChatPerson
 	return offerChatPricing(body, spec)
 }
 
@@ -679,7 +683,7 @@ func offerJSON(o agentstore.Offer) api.AgentOffer {
 	out := api.AgentOffer{Agent: o.AgentName, Title: o.Title, Description: o.Description,
 		Pricing: pricingJSON(o.OfferSpec), MaxRunMillicents: o.MaxRunMillicents, ModelKey: o.ModelKey,
 		CustomerStart: o.CustomerStart, TrialRuns: o.TrialRuns, Files: cmp.Or(o.Files, api.AgentOfferFilesNone), Chat: o.Chat,
-		ChatPricing: cmp.Or(o.ChatPricing, api.AgentChatPerMessage), ChatMessagesMax: o.ChatMessagesMax, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
+		ChatPricing: cmp.Or(o.ChatPricing, api.AgentChatPerMessage), ChatMessagesMax: o.ChatMessagesMax, ChatPerson: o.ChatPerson, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
 	if o.Version != 0 {
 		version := o.Version
 		out.Version = &version

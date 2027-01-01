@@ -72,6 +72,11 @@ type Conversation struct {
 	MessagesMax   int
 	// MessagesSent are the user messages that got a run or still may.
 	MessagesSent int
+	// PersonOn: a person of the seller's may take the conversation over, and
+	// InboxStaffed: somebody reads the inbox. Person is the newest takeover.
+	PersonOn     bool
+	InboxStaffed bool
+	Person       Takeover
 	// BudgetMillicents is what the model calls of all turns may cost
 	// together, 0 for no limit, and SpentMillicents what they have cost.
 	BudgetMillicents int64
@@ -96,6 +101,7 @@ type Conversation struct {
 type Message struct {
 	Seq            int64
 	Role           string
+	Author         string // the person who wrote it, for RolePerson
 	Content        string
 	Truncated      bool
 	RunID          string
@@ -116,6 +122,8 @@ type Message struct {
 // State is the message's state as the API names it.
 func (m Message) State() string {
 	switch {
+	case m.Role == RolePerson || m.ErrorCode == errorToPerson:
+		return api.AgentMessageDone
 	case m.ErrorCode == StateCancelled || m.RunState == StateCancelled:
 		return api.AgentMessageCancelled
 	case m.ErrorCode != "":
@@ -373,6 +381,9 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return 0, false, fmt.Errorf("find deduped message: %w", err)
 		}
+	}
+	if seq, ok, err := s.sendToPerson(ctx, tx, accountID, c, m); err != nil || ok {
+		return seq, false, err
 	}
 	var last replacedMessage
 	if m.Replaces != 0 {
@@ -637,6 +648,8 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title,
 		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, savingFiles: row.SavingFiles, versionFixed: row.VersionFixed,
 		BudgetMillicents: row.AiBudgetMillicents, SpentMillicents: row.AiSpentMillicents}
+	c.PersonOn, c.InboxStaffed = row.PersonOn, row.InboxStaffed
+	c.Person = Takeover{State: row.PersonState, AskedBy: row.PersonAskedBy, Name: row.PersonName, Email: row.PersonEmail, EndedBy: row.PersonEndedBy, AskedAt: row.PersonAskedAt.Time}
 	c.lastTurn.exhausted, c.lastTurn.budget, c.lastTurn.spent = row.LastTurnExhausted, row.LastTurnBudgetMillicents, row.LastTurnSpentMillicents
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
 		c.RunID, c.WaitsApproval = row.LastRunID, row.WaitsApproval
@@ -709,7 +722,7 @@ func (s *Store) messages(ctx context.Context, db sqlc.DBTX, params sqlc.ListAgen
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Message{Seq: r.Seq, Role: r.Role, Content: r.Content, Truncated: r.Truncated, RunID: r.RunID, RunState: r.RunState,
+		out = append(out, Message{Seq: r.Seq, Role: r.Role, Author: r.Author, Content: r.Content, Truncated: r.Truncated, RunID: r.RunID, RunState: r.RunState,
 			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, Replaces: r.Replaces, CreatedAt: r.CreatedAt.Time,
 			Question: questionFrom(r.Question), Files: files})
 	}
@@ -884,7 +897,7 @@ func (s *Store) AdvanceConversations(ctx context.Context) error {
 func (s *Store) advance(ctx context.Context, accountID, id string) error {
 	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		c, err := s.conversation(ctx, tx, accountID, id)
-		if errors.Is(err, ErrConversationNotFound) || err == nil && (c.RunID != "" || c.savingFiles) {
+		if errors.Is(err, ErrConversationNotFound) || err == nil && (c.RunID != "" || c.savingFiles || c.Person.State == TakeoverJoined) {
 			return nil
 		}
 		if err != nil {

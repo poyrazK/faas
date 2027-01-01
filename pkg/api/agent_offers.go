@@ -135,6 +135,8 @@ type AgentOfferRequest struct {
 	// messages of the customer's.
 	ChatPricing     string `json:"chat_pricing,omitempty"`
 	ChatMessagesMax int    `json:"chat_messages_max,omitempty"`
+	// ChatPerson lets a person of the seller's take over a conversation.
+	ChatPerson bool `json:"chat_person,omitempty"`
 }
 
 // AgentOfferConnection is one provider account an offered agent needs, and
@@ -171,6 +173,7 @@ type AgentOffer struct {
 	Chat             bool                   `json:"chat"`
 	ChatPricing      string                 `json:"chat_pricing"`
 	ChatMessagesMax  int                    `json:"chat_messages_max,omitempty"`
+	ChatPerson       bool                   `json:"chat_person,omitempty"`
 	// ManagedVersion is the released agent version whose gregale.yaml sets
 	// the offer; absent for an offer made through the API.
 	ManagedVersion *int                `json:"managed_version,omitempty"`

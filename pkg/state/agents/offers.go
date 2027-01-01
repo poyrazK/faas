@@ -96,6 +96,10 @@ type OfferSpec struct {
 	// ChatMessagesMax messages. The latter is 0 otherwise.
 	ChatPricing     string
 	ChatMessagesMax int
+	// ChatPerson lets a person of the seller's take over a conversation
+	// (agent chat takeovers). Left out when off, so a version's offer from
+	// before keeps its digest.
+	ChatPerson bool `json:",omitempty"`
 }
 
 // ChargesFailedChecks is whether a run whose outcome checks failed is charged
@@ -223,7 +227,7 @@ func (s *Store) putOffer(ctx context.Context, tx pgx.Tx, accountID string, agent
 			ComputeMillicentsPerGbHour: spec.ComputeMillicentsPerGBHour, ChargeFailedRuns: spec.ChargeFailedRuns, ChargeFailedChecks: pgtype.Bool{Bool: spec.FailedChecks == FailedChecksCharged, Valid: spec.FailedChecks != FailedChecksUnsaid}, ModelKey: spec.ModelKey,
 			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart,
 			TrialRuns: int32(spec.TrialRuns), Connections: optJSON(spec.Connections), Files: spec.Files, Chat: spec.Chat,
-			ChatPricing: spec.ChatPricing, ChatMessagesMax: optInt(spec.ChatMessagesMax)}); err != nil { //nolint:gosec // G115: at most api.AgentOfferTrialRunsMax.
+			ChatPricing: spec.ChatPricing, ChatMessagesMax: optInt(spec.ChatMessagesMax), ChatPerson: spec.ChatPerson}); err != nil { //nolint:gosec // G115: at most api.AgentOfferTrialRunsMax.
 			return fmt.Errorf("save agent offer revision: %w", err)
 		}
 		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)
@@ -501,6 +505,6 @@ func offerFrom(row sqlc.GetAgentOfferRow) Offer {
 		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, AIMarkupBasisPoints: int64(row.AiMarkupBasisPoints),
 		ComputeMillicentsPerGBHour: row.ComputeMillicentsPerGbHour, ChargeFailedRuns: row.ChargeFailedRuns, FailedChecks: failedChecksFrom(row.ChargeFailedChecks), ModelKey: row.ModelKey,
 		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart, TrialRuns: int(row.TrialRuns), Connections: string(row.Connections),
-		Files: row.Files, Chat: row.Chat, ChatPricing: row.ChatPricing, ChatMessagesMax: int(row.ChatMessagesMax)}, ManagedVersion: int(row.ManagedVersion),
+		Files: row.Files, Chat: row.Chat, ChatPricing: row.ChatPricing, ChatMessagesMax: int(row.ChatMessagesMax), ChatPerson: row.ChatPerson}, ManagedVersion: int(row.ManagedVersion),
 		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}
 }

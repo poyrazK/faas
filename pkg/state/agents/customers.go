@@ -391,7 +391,7 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, FailedChecks: failedChecksFrom(r.ChargeFailedChecks),
 			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart,
 			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat,
-			ChatPricing: r.ChatPricing, ChatMessagesMax: int(r.ChatMessagesMax)}})
+			ChatPricing: r.ChatPricing, ChatMessagesMax: int(r.ChatMessagesMax), ChatPerson: r.ChatPerson}})
 	}
 	if err := s.fillMaxRun(ctx, accountID, offers...); err != nil {
 		return nil, err

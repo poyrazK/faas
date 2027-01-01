@@ -169,6 +169,25 @@ type AgentCard struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentChatTakeover struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	ConversationID pgtype.UUID
+	State          string
+	AskedBy        string
+	Reason         string
+	AskedAt        pgtype.Timestamptz
+	JoinedAt       pgtype.Timestamptz
+	JoinedName     string
+	JoinedEmail    string
+	AnsweredAt     pgtype.Timestamptz
+	AnswerDueAt    pgtype.Timestamptz
+	EndedAt        pgtype.Timestamptz
+	EndedBy        pgtype.Text
+	NoticeDueAt    pgtype.Timestamptz
+	NoticeAttempts int32
+}
+
 type AgentContext struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -236,6 +255,7 @@ type AgentConversationMessage struct {
 	Question       []byte
 	Replaces       pgtype.Int8
 	ReplacedBy     pgtype.Int8
+	Author         pgtype.Text
 }
 
 type AgentConversationToken struct {
@@ -537,6 +557,23 @@ type AgentImage struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	LastUsedAt   pgtype.Timestamptz
+}
+
+type AgentInboxPerson struct {
+	AccountID pgtype.UUID
+	Email     string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type AgentInboxSession struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Email         string
+	LinkSha256    pgtype.Text
+	SessionSha256 pgtype.Text
+	ExpiresAt     pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type AgentListing struct {
@@ -989,6 +1026,7 @@ type AgentOfferRevision struct {
 	Chat                       bool
 	ChatPricing                string
 	ChatMessagesMax            pgtype.Int4
+	ChatPerson                 bool
 	CreatedAt                  pgtype.Timestamptz
 }
 

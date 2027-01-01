@@ -34,9 +34,11 @@ type AgentOfferConfig struct {
 	Chat         bool                          `yaml:"chat,omitempty"`
 	// ChatPricing is message, or conversation to charge PriceUSD once for up
 	// to ChatMessagesMax messages.
-	ChatPricing     string                  `yaml:"chat_pricing,omitempty"`
-	ChatMessagesMax int                     `yaml:"chat_messages_max,omitempty"`
-	Connections     []AgentOfferConnections `yaml:"connections,omitempty"`
+	ChatPricing     string `yaml:"chat_pricing,omitempty"`
+	ChatMessagesMax int    `yaml:"chat_messages_max,omitempty"`
+	// ChatPerson lets a person of the seller's take over a conversation.
+	ChatPerson  bool                    `yaml:"chat_person,omitempty"`
+	Connections []AgentOfferConnections `yaml:"connections,omitempty"`
 }
 
 // AgentOfferUsageConfig prices what a run uses. ChargeFailedRuns has no
@@ -72,7 +74,7 @@ var (
 func (o *AgentOfferConfig) Request() (api.AgentOfferRequest, error) {
 	out := api.AgentOfferRequest{Title: o.Title, Description: o.Description, ModelKey: o.ModelKey, InputSchema: json.RawMessage(o.InputSchema),
 		CustomerStart: o.Start, TrialRuns: o.TrialRuns, Files: o.Files, Chat: o.Chat,
-		ChatPricing: o.ChatPricing, ChatMessagesMax: o.ChatMessagesMax}
+		ChatPricing: o.ChatPricing, ChatMessagesMax: o.ChatMessagesMax, ChatPerson: o.ChatPerson}
 	for _, c := range o.Connections {
 		out.Connections = append(out.Connections, api.AgentOfferConnection{Provider: c.Provider, Scopes: c.Scopes})
 	}

@@ -1931,10 +1931,15 @@ func (q *Queries) AgentConversationFileUse(ctx context.Context, db DBTX, arg Age
 }
 
 const agentConversationHistory = `-- name: AgentConversationHistory :many
-SELECT m.role, m.content, m.truncated, m.question
- FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id
- WHERE u.conversation_id=$1::text::uuid AND u.role='user' AND u.seq > $2::bigint AND u.replaced_by IS NULL
- ORDER BY u.seq DESC, m.role LIMIT $3::integer
+SELECT h.role, h.content, h.truncated, h.question FROM (
+  SELECT m.role, m.content, m.truncated, m.question, u.seq AS turn_seq
+   FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id
+   WHERE u.conversation_id=$1::text::uuid AND u.role='user' AND u.seq > $2::bigint AND u.replaced_by IS NULL
+  UNION ALL
+  SELECT m.role, m.content, m.truncated, m.question, m.seq FROM agent_conversation_messages m
+   WHERE m.conversation_id=$1::text::uuid AND m.seq > $2::bigint AND m.replaced_by IS NULL
+    AND (m.role='person' OR m.error_code='to_person')
+ ) h ORDER BY h.turn_seq DESC, h.role LIMIT $3::integer
 `
 
 type AgentConversationHistoryParams struct {
@@ -1950,8 +1955,9 @@ type AgentConversationHistoryRow struct {
 	Question  []byte
 }
 
-// The turns that ran after a turn, newest first: each reply, then the
-// message it answers.
+// What was said after a turn, newest first: each turn that ran, its reply
+// before the message it answers, and what the customer and a person of the
+// seller's wrote to each other.
 func (q *Queries) AgentConversationHistory(ctx context.Context, db DBTX, arg AgentConversationHistoryParams) ([]AgentConversationHistoryRow, error) {
 	rows, err := db.Query(ctx, agentConversationHistory, arg.ConversationID, arg.AfterSeq, arg.MaxRows)
 	if err != nil {
@@ -6661,6 +6667,25 @@ func (q *Queries) AnswerAgentA2ATask(ctx context.Context, db DBTX, arg AnswerAge
 	return i, err
 }
 
+const answerAsPerson = `-- name: AnswerAsPerson :one
+UPDATE agent_chat_takeovers k SET answered_at=coalesce(k.answered_at, now()), answer_due_at=NULL
+ FROM (SELECT p.id, p.answered_at FROM agent_chat_takeovers p WHERE p.conversation_id=$1::text::uuid AND p.state='joined' FOR UPDATE) old
+ WHERE k.id=old.id RETURNING k.id::text AS id, (old.answered_at IS NULL)::boolean AS first
+`
+
+type AnswerAsPersonRow struct {
+	ID    string
+	First bool
+}
+
+// first is true for the person's first message of the takeover.
+func (q *Queries) AnswerAsPerson(ctx context.Context, db DBTX, conversationID string) (AnswerAsPersonRow, error) {
+	row := db.QueryRow(ctx, answerAsPerson, conversationID)
+	var i AnswerAsPersonRow
+	err := row.Scan(&i.ID, &i.First)
+	return i, err
+}
+
 const appendAgentRunOutputEvent = `-- name: AppendAgentRunOutputEvent :execrows
 
 WITH held AS MATERIALIZED (
@@ -6958,6 +6983,30 @@ func (q *Queries) AskAgentA2AOutbound(ctx context.Context, db DBTX, arg AskAgent
 		&i.A2aAncestors,
 	)
 	return i, err
+}
+
+const askForPerson = `-- name: AskForPerson :exec
+INSERT INTO agent_chat_takeovers (account_id,conversation_id,asked_by,reason,notice_due_at)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,now())
+ ON CONFLICT (conversation_id) WHERE state<>'ended' DO NOTHING
+`
+
+type AskForPersonParams struct {
+	AccountID      string
+	ConversationID string
+	AskedBy        string
+	Reason         string
+}
+
+// The sweep announces it at once.
+func (q *Queries) AskForPerson(ctx context.Context, db DBTX, arg AskForPersonParams) error {
+	_, err := db.Exec(ctx, askForPerson,
+		arg.AccountID,
+		arg.ConversationID,
+		arg.AskedBy,
+		arg.Reason,
+	)
+	return err
 }
 
 const attachAgentConversationFiles = `-- name: AttachAgentConversationFiles :exec
@@ -9211,6 +9260,73 @@ func (q *Queries) ClaimBrowserRunSchedule(ctx context.Context, db DBTX, arg Clai
 		&i.LateSeconds,
 	)
 	return i, err
+}
+
+const claimChatNotices = `-- name: ClaimChatNotices :many
+UPDATE agent_chat_takeovers k SET notice_attempts=k.notice_attempts+1, notice_due_at=now()+make_interval(mins=>2*(k.notice_attempts+1))
+ FROM agent_conversations c JOIN agents a ON a.id=c.agent_id JOIN platform_tenants t ON t.id=c.tenant_id
+ WHERE c.id=k.conversation_id AND k.id IN (SELECT d.id FROM agent_chat_takeovers d WHERE d.notice_due_at<=now() AND d.state<>'ended'
+   ORDER BY d.notice_due_at LIMIT $1::integer FOR UPDATE SKIP LOCKED)
+ RETURNING k.id::text AS id, k.account_id::text AS account_id, k.conversation_id::text AS conversation_id, k.state, k.asked_by, k.reason, k.asked_at, k.notice_attempts,
+  a.name AS agent_name, t.id::text AS tenant_id, t.name AS tenant_name, (c.visitor OR false)::boolean AS visitor, (c.deleted_at IS NOT NULL)::boolean AS deleted,
+  coalesce((SELECT v.title FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision WHERE o.agent_id=a.id), a.name)::text AS title,
+  (SELECT count(*) FROM agent_chat_takeovers n WHERE n.account_id=k.account_id AND n.notice_attempts>0 AND n.id<>k.id
+    AND n.asked_at>=date_trunc('day', now(), 'UTC'))::integer AS told_today
+`
+
+type ClaimChatNoticesRow struct {
+	ID             string
+	AccountID      string
+	ConversationID string
+	State          string
+	AskedBy        string
+	Reason         string
+	AskedAt        pgtype.Timestamptz
+	NoticeAttempts int32
+	AgentName      string
+	TenantID       string
+	TenantName     string
+	Visitor        bool
+	Deleted        bool
+	Title          string
+	ToldToday      int32
+}
+
+// Takeovers nobody was told of. The attempt itself is the lease.
+func (q *Queries) ClaimChatNotices(ctx context.Context, db DBTX, maxRows int32) ([]ClaimChatNoticesRow, error) {
+	rows, err := db.Query(ctx, claimChatNotices, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimChatNoticesRow{}
+	for rows.Next() {
+		var i ClaimChatNoticesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.ConversationID,
+			&i.State,
+			&i.AskedBy,
+			&i.Reason,
+			&i.AskedAt,
+			&i.NoticeAttempts,
+			&i.AgentName,
+			&i.TenantID,
+			&i.TenantName,
+			&i.Visitor,
+			&i.Deleted,
+			&i.Title,
+			&i.ToldToday,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const claimDetachedSandboxSession = `-- name: ClaimDetachedSandboxSession :one
@@ -13821,6 +13937,16 @@ func (q *Queries) DeleteExpiredAgentGitHubSubscriptions(ctx context.Context, db 
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredInboxSessions = `-- name: DeleteExpiredInboxSessions :exec
+DELETE FROM agent_inbox_sessions WHERE id IN (
+ SELECT e.id FROM agent_inbox_sessions e WHERE e.expires_at<=now() ORDER BY e.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) DeleteExpiredInboxSessions(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, deleteExpiredInboxSessions)
+	return err
+}
+
 const deleteExpiredPageSessions = `-- name: DeleteExpiredPageSessions :exec
 DELETE FROM agent_page_sessions WHERE id IN (
  SELECT e.id FROM agent_page_sessions e WHERE e.expires_at<=now() ORDER BY e.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)
@@ -13828,6 +13954,15 @@ DELETE FROM agent_page_sessions WHERE id IN (
 
 func (q *Queries) DeleteExpiredPageSessions(ctx context.Context, db DBTX) error {
 	_, err := db.Exec(ctx, deleteExpiredPageSessions)
+	return err
+}
+
+const deleteInboxSession = `-- name: DeleteInboxSession :exec
+DELETE FROM agent_inbox_sessions WHERE session_sha256=$1::text
+`
+
+func (q *Queries) DeleteInboxSession(ctx context.Context, db DBTX, sessionSha256 string) error {
+	_, err := db.Exec(ctx, deleteInboxSession, sessionSha256)
 	return err
 }
 
@@ -15070,6 +15205,24 @@ func (q *Queries) EndAgentRunOutcomeCheckTry(ctx context.Context, db DBTX, arg E
 	return run_id, err
 }
 
+const endChatTakeover = `-- name: EndChatTakeover :execrows
+UPDATE agent_chat_takeovers SET state='ended', ended_at=now(), ended_by=$1::text, answer_due_at=NULL, notice_due_at=NULL
+ WHERE conversation_id=$2::text::uuid AND state<>'ended'
+`
+
+type EndChatTakeoverParams struct {
+	EndedBy        string
+	ConversationID string
+}
+
+func (q *Queries) EndChatTakeover(ctx context.Context, db DBTX, arg EndChatTakeoverParams) (int64, error) {
+	result, err := db.Exec(ctx, endChatTakeover, arg.EndedBy, arg.ConversationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const endHeldSandboxDesktopRun = `-- name: EndHeldSandboxDesktopRun :one
 UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
   answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
@@ -15129,6 +15282,40 @@ func (q *Queries) EndOpenSandboxActions(ctx context.Context, db DBTX, arg EndOpe
 	var to_deliver int32
 	err := row.Scan(&to_deliver)
 	return to_deliver, err
+}
+
+const endOverdueChatTakeovers = `-- name: EndOverdueChatTakeovers :many
+UPDATE agent_chat_takeovers k SET state='ended', ended_at=now(), ended_by='timeout', answer_due_at=NULL, notice_due_at=NULL
+ WHERE k.id IN (SELECT d.id FROM agent_chat_takeovers d WHERE (d.state='joined' AND d.answer_due_at<=now())
+   OR (d.state='waiting' AND d.asked_at<=now()-make_interval(secs=>$1::integer)) LIMIT $2::integer FOR UPDATE SKIP LOCKED)
+  AND (k.state='waiting' OR k.answer_due_at<=now())
+ RETURNING k.conversation_id::text AS conversation_id
+`
+
+type EndOverdueChatTakeoversParams struct {
+	WaitSeconds int32
+	MaxRows     int32
+}
+
+// Nobody came, or the person who did left the customer waiting.
+func (q *Queries) EndOverdueChatTakeovers(ctx context.Context, db DBTX, arg EndOverdueChatTakeoversParams) ([]string, error) {
+	rows, err := db.Query(ctx, endOverdueChatTakeovers, arg.WaitSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var conversation_id string
+		if err := rows.Scan(&conversation_id); err != nil {
+			return nil, err
+		}
+		items = append(items, conversation_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const endPausedSandboxSessions = `-- name: EndPausedSandboxSessions :many
@@ -18195,8 +18382,15 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
   coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
   EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
-    AND w.created_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files
+    AND w.created_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files,
+  EXISTS (SELECT 1 FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision
+    WHERE o.agent_id=c.agent_id AND o.state='active' AND v.chat_person AND c.customer_started)::boolean AS person_on,
+  EXISTS (SELECT 1 FROM agent_inbox_people ip WHERE ip.account_id=c.account_id)::boolean AS inbox_staffed,
+  coalesce(k.state, '')::text AS person_state, coalesce(k.asked_by, '')::text AS person_asked_by, coalesce(k.joined_name, '')::text AS person_name,
+  coalesce(k.joined_email, '')::text AS person_email, coalesce(k.ended_by, '')::text AS person_ended_by, k.asked_at AS person_asked_at
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
+ LEFT JOIN LATERAL (SELECT t.state, t.asked_by, t.joined_name, t.joined_email, t.ended_by, t.asked_at FROM agent_chat_takeovers t
+   WHERE t.conversation_id=c.id ORDER BY (t.state<>'ended') DESC, t.asked_at DESC LIMIT 1) k ON true
  LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.id=$2::text::uuid AND c.account_id=$3::text::uuid
@@ -18242,6 +18436,14 @@ type GetAgentConversationRow struct {
 	LastTurnBudgetMillicents int64
 	LastTurnSpentMillicents  int64
 	SavingFiles              bool
+	PersonOn                 bool
+	InboxStaffed             bool
+	PersonState              string
+	PersonAskedBy            string
+	PersonName               string
+	PersonEmail              string
+	PersonEndedBy            string
+	PersonAskedAt            pgtype.Timestamptz
 }
 
 // Turns run one at a time, so only the newest message with a run can have
@@ -18282,6 +18484,14 @@ func (q *Queries) GetAgentConversation(ctx context.Context, db DBTX, arg GetAgen
 		&i.LastTurnBudgetMillicents,
 		&i.LastTurnSpentMillicents,
 		&i.SavingFiles,
+		&i.PersonOn,
+		&i.InboxStaffed,
+		&i.PersonState,
+		&i.PersonAskedBy,
+		&i.PersonName,
+		&i.PersonEmail,
+		&i.PersonEndedBy,
+		&i.PersonAskedAt,
 	)
 	return i, err
 }
@@ -18415,7 +18625,7 @@ func (q *Queries) GetAgentCustomerStanding(ctx context.Context, db DBTX, arg Get
 
 const getAgentOffer = `-- name: GetAgentOffer :one
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_person,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=coalesce($1::integer, o.latest_revision)
  WHERE o.agent_id=$2::text::uuid AND o.account_id=$3::text::uuid
 `
@@ -18447,6 +18657,7 @@ type GetAgentOfferRow struct {
 	Connections                []byte
 	Files                      string
 	Chat                       bool
+	ChatPerson                 bool
 	ChatPricing                string
 	ChatMessagesMax            int32
 	ManagedVersion             int32
@@ -18480,6 +18691,7 @@ func (q *Queries) GetAgentOffer(ctx context.Context, db DBTX, arg GetAgentOfferP
 		&i.Connections,
 		&i.Files,
 		&i.Chat,
+		&i.ChatPerson,
 		&i.ChatPricing,
 		&i.ChatMessagesMax,
 		&i.ManagedVersion,
@@ -19840,6 +20052,61 @@ func (q *Queries) GetExpiredAgentConversation(ctx context.Context, db DBTX, conv
 		&i.AgentID,
 		&i.AgentName,
 		&i.TenantID,
+	)
+	return i, err
+}
+
+const getInboxSession = `-- name: GetInboxSession :one
+SELECT s.id::text AS id, s.account_id::text AS account_id, s.email, p.name, s.expires_at FROM agent_inbox_sessions s
+  JOIN agent_inbox_people p ON p.account_id=s.account_id AND p.email=s.email
+ WHERE s.session_sha256=$1::text AND s.expires_at>now()
+`
+
+type GetInboxSessionRow struct {
+	ID        string
+	AccountID string
+	Email     string
+	Name      string
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetInboxSession(ctx context.Context, db DBTX, sessionSha256 string) (GetInboxSessionRow, error) {
+	row := db.QueryRow(ctx, getInboxSession, sessionSha256)
+	var i GetInboxSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Email,
+		&i.Name,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const getOpenChatTakeover = `-- name: GetOpenChatTakeover :one
+
+SELECT id::text AS id, state, asked_by, joined_name, joined_email FROM agent_chat_takeovers
+ WHERE conversation_id=$1::text::uuid AND state<>'ended' FOR UPDATE
+`
+
+type GetOpenChatTakeoverRow struct {
+	ID          string
+	State       string
+	AskedBy     string
+	JoinedName  string
+	JoinedEmail string
+}
+
+// ADR-20270101104445: a person of the seller's takes over a customer's chat.
+func (q *Queries) GetOpenChatTakeover(ctx context.Context, db DBTX, conversationID string) (GetOpenChatTakeoverRow, error) {
+	row := db.QueryRow(ctx, getOpenChatTakeover, conversationID)
+	var i GetOpenChatTakeoverRow
+	err := row.Scan(
+		&i.ID,
+		&i.State,
+		&i.AskedBy,
+		&i.JoinedName,
+		&i.JoinedEmail,
 	)
 	return i, err
 }
@@ -24014,12 +24281,12 @@ func (q *Queries) InsertAgentMissionWork(ctx context.Context, db DBTX, arg Inser
 
 const insertAgentOfferRevision = `-- name: InsertAgentOfferRevision :exec
 INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,
-  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,charge_failed_checks,model_key,input_schema,customer_start,trial_runs,connections,files,chat,chat_pricing,chat_messages_max)
+  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,charge_failed_checks,model_key,input_schema,customer_start,trial_runs,connections,files,chat,chat_pricing,chat_messages_max,chat_person)
  VALUES ($1::text::uuid,$2::integer,$3::text,$4::text,
   $5::integer,$6::text,$7::bigint,
   $8::integer,$9::bigint,$10::boolean,$11::boolean,$12::text,
   $13::json,$14::boolean,$15::integer,$16::json,$17::text,$18::boolean,
-  $19::text,$20::integer)
+  $19::text,$20::integer,$21::boolean)
 `
 
 type InsertAgentOfferRevisionParams struct {
@@ -24043,6 +24310,7 @@ type InsertAgentOfferRevisionParams struct {
 	Chat                       bool
 	ChatPricing                string
 	ChatMessagesMax            pgtype.Int4
+	ChatPerson                 bool
 }
 
 func (q *Queries) InsertAgentOfferRevision(ctx context.Context, db DBTX, arg InsertAgentOfferRevisionParams) error {
@@ -24067,6 +24335,7 @@ func (q *Queries) InsertAgentOfferRevision(ctx context.Context, db DBTX, arg Ins
 		arg.Chat,
 		arg.ChatPricing,
 		arg.ChatMessagesMax,
+		arg.ChatPerson,
 	)
 	return err
 }
@@ -25208,6 +25477,32 @@ func (q *Queries) InsertFailureExplanation(ctx context.Context, db DBTX, arg Ins
 	return err
 }
 
+const insertInboxLink = `-- name: InsertInboxLink :execrows
+INSERT INTO agent_inbox_sessions (account_id,email,link_sha256,expires_at)
+ SELECT p.account_id, p.email, $1::text, now()+make_interval(secs=>$2::integer) FROM agent_inbox_people p
+  WHERE p.account_id=$3::text::uuid AND p.email=$4::text
+`
+
+type InsertInboxLinkParams struct {
+	LinkSha256 string
+	TtlSec     int32
+	AccountID  string
+	Email      string
+}
+
+func (q *Queries) InsertInboxLink(ctx context.Context, db DBTX, arg InsertInboxLinkParams) (int64, error) {
+	result, err := db.Exec(ctx, insertInboxLink,
+		arg.LinkSha256,
+		arg.TtlSec,
+		arg.AccountID,
+		arg.Email,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertJobVolume = `-- name: InsertJobVolume :exec
 INSERT INTO job_volume_attachments (job_id, volume_id, account_id, mode, version_id, mount_path, position)
  VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text,
@@ -25332,6 +25627,30 @@ func (q *Queries) InsertPageSession(ctx context.Context, db DBTX, arg InsertPage
 		arg.SessionSha256,
 		arg.Site,
 		arg.TtlSec,
+	)
+	return err
+}
+
+const insertPersonMessage = `-- name: InsertPersonMessage :exec
+INSERT INTO agent_conversation_messages (conversation_id,seq,role,content,author,dedupe_key,untrusted)
+ VALUES ($1::text::uuid,$2::bigint,'person',$3::text,$4::text,$5::text,false)
+`
+
+type InsertPersonMessageParams struct {
+	ConversationID string
+	Seq            int64
+	Content        string
+	Author         string
+	DedupeKey      pgtype.Text
+}
+
+func (q *Queries) InsertPersonMessage(ctx context.Context, db DBTX, arg InsertPersonMessageParams) error {
+	_, err := db.Exec(ctx, insertPersonMessage,
+		arg.ConversationID,
+		arg.Seq,
+		arg.Content,
+		arg.Author,
+		arg.DedupeKey,
 	)
 	return err
 }
@@ -27121,6 +27440,32 @@ func (q *Queries) IsCrossAccountHandoff(ctx context.Context, db DBTX, arg IsCros
 	return exists, err
 }
 
+const joinChatTakeover = `-- name: JoinChatTakeover :exec
+INSERT INTO agent_chat_takeovers (account_id,conversation_id,asked_by,state,joined_at,joined_name,joined_email)
+ VALUES ($1::text::uuid,$2::text::uuid,'seller','joined',now(),$3::text,$4::text)
+ ON CONFLICT (conversation_id) WHERE state<>'ended' DO UPDATE SET state='joined', joined_at=now(), joined_name=excluded.joined_name,
+  joined_email=excluded.joined_email, notice_due_at=CASE WHEN agent_chat_takeovers.notice_attempts=0 THEN agent_chat_takeovers.notice_due_at END
+`
+
+type JoinChatTakeoverParams struct {
+	AccountID      string
+	ConversationID string
+	JoinedName     string
+	JoinedEmail    string
+}
+
+// Who joins without being asked opens the takeover. A joined chat needs no
+// email any more.
+func (q *Queries) JoinChatTakeover(ctx context.Context, db DBTX, arg JoinChatTakeoverParams) error {
+	_, err := db.Exec(ctx, joinChatTakeover,
+		arg.AccountID,
+		arg.ConversationID,
+		arg.JoinedName,
+		arg.JoinedEmail,
+	)
+	return err
+}
+
 const judgeAgentRunFanoutCandidate = `-- name: JudgeAgentRunFanoutCandidate :exec
 UPDATE agent_run_fanout_members SET verdict=$1::text, reason=$2::text
  WHERE run_id=$3::text::uuid AND verdict IS NULL
@@ -27893,7 +28238,7 @@ func (q *Queries) ListAgentArtifacts(ctx context.Context, db DBTX, arg ListAgent
 
 const listAgentConversationMessages = `-- name: ListAgentConversationMessages :many
 SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text AS run_id, coalesce(m.error_code, '')::text AS error_code,
-  m.created_at, coalesce(r.state, '')::text AS run_state, coalesce(r.outcome_code, '')::text AS outcome_code,
+  m.created_at, coalesce(r.state, '')::text AS run_state, coalesce(r.outcome_code, '')::text AS outcome_code, coalesce(m.author, '')::text AS author,
   coalesce(r.outcome_message, '')::text AS outcome_message, coalesce(u.seq, 0)::bigint AS reply_to, m.question,
   coalesce(m.replaces, 0)::bigint AS replaces,
   coalesce(CASE WHEN m.role='assistant' THEN (SELECT o.files FROM agent_run_outputs o WHERE o.run_id=m.run_id)
@@ -27924,6 +28269,7 @@ type ListAgentConversationMessagesRow struct {
 	CreatedAt      pgtype.Timestamptz
 	RunState       string
 	OutcomeCode    string
+	Author         string
 	OutcomeMessage string
 	ReplyTo        int64
 	Question       []byte
@@ -27958,6 +28304,7 @@ func (q *Queries) ListAgentConversationMessages(ctx context.Context, db DBTX, ar
 			&i.CreatedAt,
 			&i.RunState,
 			&i.OutcomeCode,
+			&i.Author,
 			&i.OutcomeMessage,
 			&i.ReplyTo,
 			&i.Question,
@@ -27997,8 +28344,15 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
   coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
   EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
-    AND w.created_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files
+    AND w.created_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files,
+  EXISTS (SELECT 1 FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision
+    WHERE o.agent_id=c.agent_id AND o.state='active' AND v.chat_person AND c.customer_started)::boolean AS person_on,
+  EXISTS (SELECT 1 FROM agent_inbox_people ip WHERE ip.account_id=c.account_id)::boolean AS inbox_staffed,
+  coalesce(k.state, '')::text AS person_state, coalesce(k.asked_by, '')::text AS person_asked_by, coalesce(k.joined_name, '')::text AS person_name,
+  coalesce(k.joined_email, '')::text AS person_email, coalesce(k.ended_by, '')::text AS person_ended_by, k.asked_at AS person_asked_at
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
+ LEFT JOIN LATERAL (SELECT t.state, t.asked_by, t.joined_name, t.joined_email, t.ended_by, t.asked_at FROM agent_chat_takeovers t
+   WHERE t.conversation_id=c.id ORDER BY (t.state<>'ended') DESC, t.asked_at DESC LIMIT 1) k ON true
  LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.account_id=$2::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
@@ -28054,6 +28408,14 @@ type ListAgentConversationsRow struct {
 	LastTurnBudgetMillicents int64
 	LastTurnSpentMillicents  int64
 	SavingFiles              bool
+	PersonOn                 bool
+	InboxStaffed             bool
+	PersonState              string
+	PersonAskedBy            string
+	PersonName               string
+	PersonEmail              string
+	PersonEndedBy            string
+	PersonAskedAt            pgtype.Timestamptz
 }
 
 // Newest first, keyset-paged on (created_at, id).
@@ -28108,6 +28470,14 @@ func (q *Queries) ListAgentConversations(ctx context.Context, db DBTX, arg ListA
 			&i.LastTurnBudgetMillicents,
 			&i.LastTurnSpentMillicents,
 			&i.SavingFiles,
+			&i.PersonOn,
+			&i.InboxStaffed,
+			&i.PersonState,
+			&i.PersonAskedBy,
+			&i.PersonName,
+			&i.PersonEmail,
+			&i.PersonEndedBy,
+			&i.PersonAskedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -28386,7 +28756,7 @@ func (q *Queries) ListAgentModelIntegrations(ctx context.Context, db DBTX, arg L
 
 const listAgentOffers = `-- name: ListAgentOffers :many
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_person,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.account_id=$1::text::uuid AND o.state='active' AND a.state='active'
  ORDER BY a.name
@@ -28413,6 +28783,7 @@ type ListAgentOffersRow struct {
 	Connections                []byte
 	Files                      string
 	Chat                       bool
+	ChatPerson                 bool
 	ChatPricing                string
 	ChatMessagesMax            int32
 	ManagedVersion             int32
@@ -28450,6 +28821,7 @@ func (q *Queries) ListAgentOffers(ctx context.Context, db DBTX, accountID string
 			&i.Connections,
 			&i.Files,
 			&i.Chat,
+			&i.ChatPerson,
 			&i.ChatPricing,
 			&i.ChatMessagesMax,
 			&i.ManagedVersion,
@@ -30221,7 +30593,7 @@ func (q *Queries) ListCustomerAgentRuns(ctx context.Context, db DBTX, arg ListCu
 const listCustomerAgents = `-- name: ListCustomerAgents :many
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
   r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs, r.charge_failed_checks,
-  r.model_key, r.input_schema, r.customer_start, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,
+  r.model_key, r.input_schema, r.customer_start, r.trial_runs, r.connections, r.files, r.chat, r.chat_person, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,
   p.included_runs_per_month, p.max_runs_per_day, p.max_concurrent,
   (SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=$1::text::uuid AND c.agent_id=a.id AND c.reason='included'
     AND c.finished_at>=date_trunc('month', now(), 'UTC'))::bigint AS included_used,
@@ -30259,6 +30631,7 @@ type ListCustomerAgentsRow struct {
 	Connections                []byte
 	Files                      string
 	Chat                       bool
+	ChatPerson                 bool
 	ChatPricing                string
 	ChatMessagesMax            int32
 	IncludedRunsPerMonth       int64
@@ -30297,6 +30670,7 @@ func (q *Queries) ListCustomerAgents(ctx context.Context, db DBTX, arg ListCusto
 			&i.Connections,
 			&i.Files,
 			&i.Chat,
+			&i.ChatPerson,
 			&i.ChatPricing,
 			&i.ChatMessagesMax,
 			&i.IncludedRunsPerMonth,
@@ -30972,6 +31346,145 @@ func (q *Queries) ListFreeQuotaSuspendedAccountsWithRunningSandboxSessions(ctx c
 	return items, nil
 }
 
+const listInboxChats = `-- name: ListInboxChats :many
+SELECT c.id::text AS id, a.name AS agent_name, v.title, t.name AS tenant_name, t.id::text AS tenant_id, c.visitor, c.last_message_at, c.created_at,
+  coalesce(k.state, '')::text AS state, coalesce(k.asked_by, '')::text AS asked_by, coalesce(k.reason, '')::text AS reason, k.asked_at,
+  coalesce(k.joined_name, '')::text AS joined_name, coalesce(k.joined_email, '')::text AS joined_email, k.answer_due_at
+ FROM agent_conversations c JOIN agents a ON a.id=c.agent_id JOIN agent_offers o ON o.agent_id=a.id AND o.state='active'
+  JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision JOIN platform_tenants t ON t.id=c.tenant_id
+  LEFT JOIN agent_chat_takeovers k ON k.conversation_id=c.id AND k.state<>'ended'
+ WHERE c.account_id=$1::text::uuid AND c.customer_started AND c.deleted_at IS NULL AND c.expires_at>now() AND v.chat_person
+  AND (k.id IS NOT NULL OR NOT $2::boolean)
+ ORDER BY (CASE k.state WHEN 'waiting' THEN 0 WHEN 'joined' THEN 1 ELSE 2 END), k.asked_at, c.last_message_at DESC NULLS LAST, c.id LIMIT $3::integer
+`
+
+type ListInboxChatsParams struct {
+	AccountID string
+	OpenOnly  bool
+	MaxRows   int32
+}
+
+type ListInboxChatsRow struct {
+	ID            string
+	AgentName     string
+	Title         string
+	TenantName    string
+	TenantID      string
+	Visitor       bool
+	LastMessageAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	State         string
+	AskedBy       string
+	Reason        string
+	AskedAt       pgtype.Timestamptz
+	JoinedName    string
+	JoinedEmail   string
+	AnswerDueAt   pgtype.Timestamptz
+}
+
+// Customers' chats a person can take over, those that wait first, then the
+// newest. open_only leaves out the ones nobody asked about.
+func (q *Queries) ListInboxChats(ctx context.Context, db DBTX, arg ListInboxChatsParams) ([]ListInboxChatsRow, error) {
+	rows, err := db.Query(ctx, listInboxChats, arg.AccountID, arg.OpenOnly, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInboxChatsRow{}
+	for rows.Next() {
+		var i ListInboxChatsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentName,
+			&i.Title,
+			&i.TenantName,
+			&i.TenantID,
+			&i.Visitor,
+			&i.LastMessageAt,
+			&i.CreatedAt,
+			&i.State,
+			&i.AskedBy,
+			&i.Reason,
+			&i.AskedAt,
+			&i.JoinedName,
+			&i.JoinedEmail,
+			&i.AnswerDueAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxPeople = `-- name: ListInboxPeople :many
+SELECT email, name, created_at FROM agent_inbox_people WHERE account_id=$1::text::uuid ORDER BY name, email
+`
+
+type ListInboxPeopleRow struct {
+	Email     string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListInboxPeople(ctx context.Context, db DBTX, accountID string) ([]ListInboxPeopleRow, error) {
+	rows, err := db.Query(ctx, listInboxPeople, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInboxPeopleRow{}
+	for rows.Next() {
+		var i ListInboxPeopleRow
+		if err := rows.Scan(&i.Email, &i.Name, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxesOfEmail = `-- name: ListInboxesOfEmail :many
+SELECT p.account_id::text AS account_id, p.name FROM agent_inbox_people p JOIN accounts a ON a.id=p.account_id
+ WHERE p.email=$1::text ORDER BY p.account_id LIMIT $2::integer
+`
+
+type ListInboxesOfEmailParams struct {
+	Email   string
+	MaxRows int32
+}
+
+type ListInboxesOfEmailRow struct {
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) ListInboxesOfEmail(ctx context.Context, db DBTX, arg ListInboxesOfEmailParams) ([]ListInboxesOfEmailRow, error) {
+	rows, err := db.Query(ctx, listInboxesOfEmail, arg.Email, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInboxesOfEmailRow{}
+	for rows.Next() {
+		var i ListInboxesOfEmailRow
+		if err := rows.Scan(&i.AccountID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueRuns = `-- name: ListIssueRuns :many
 SELECT l.run_id::text AS run_id, l.issue_id::text AS issue_id, coalesce(l.deployment_id::text,'')::text AS deployment_id, r.state, r.inputs,
   r.outcome_code, r.outcome_message, r.checkout_commit, r.checkout_repository, r.checkout_installation_id, r.queued_at, r.running_at, r.finished_at,
@@ -31481,7 +31994,7 @@ func (q *Queries) ListPromptFixes(ctx context.Context, db DBTX, arg ListPromptFi
 const listPublicAgents = `-- name: ListPublicAgents :many
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
   r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs, r.charge_failed_checks,
-  r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
+  r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_person, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
  FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
   JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE p.account_id=$1::text::uuid AND p.plan_id=$2::text::uuid
@@ -31510,6 +32023,7 @@ type ListPublicAgentsRow struct {
 	Connections                []byte
 	Files                      string
 	Chat                       bool
+	ChatPerson                 bool
 	ChatPricing                string
 	ChatMessagesMax            int32
 }
@@ -31541,6 +32055,7 @@ func (q *Queries) ListPublicAgents(ctx context.Context, db DBTX, arg ListPublicA
 			&i.Connections,
 			&i.Files,
 			&i.Chat,
+			&i.ChatPerson,
 			&i.ChatPricing,
 			&i.ChatMessagesMax,
 		); err != nil {
@@ -38248,6 +38763,27 @@ func (q *Queries) OpenAgentMissionTeams(ctx context.Context, db DBTX, arg OpenAg
 	return items, nil
 }
 
+const openInboxLink = `-- name: OpenInboxLink :execrows
+UPDATE agent_inbox_sessions SET link_sha256=NULL, session_sha256=$1::text,
+  expires_at=now()+make_interval(secs=>$2::integer)
+ WHERE link_sha256=$3::text AND expires_at>now()
+`
+
+type OpenInboxLinkParams struct {
+	SessionSha256 string
+	TtlSec        int32
+	LinkSha256    string
+}
+
+// The link becomes the session in one statement, so it works once.
+func (q *Queries) OpenInboxLink(ctx context.Context, db DBTX, arg OpenInboxLinkParams) (int64, error) {
+	result, err := db.Exec(ctx, openInboxLink, arg.SessionSha256, arg.TtlSec, arg.LinkSha256)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const openPageLink = `-- name: OpenPageLink :execrows
 UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=$1::text, site=$2::text,
   expires_at=now()+make_interval(secs=>$3::integer)
@@ -39482,6 +40018,22 @@ func (q *Queries) PutCustomerEmail(ctx context.Context, db DBTX, arg PutCustomer
 		arg.TtlSec,
 		arg.StopToken,
 	)
+	return err
+}
+
+const putInboxPerson = `-- name: PutInboxPerson :exec
+INSERT INTO agent_inbox_people (account_id,email,name) VALUES ($1::text::uuid,$2::text,$3::text)
+ ON CONFLICT (account_id,email) DO UPDATE SET name=excluded.name
+`
+
+type PutInboxPersonParams struct {
+	AccountID string
+	Email     string
+	Name      string
+}
+
+func (q *Queries) PutInboxPerson(ctx context.Context, db DBTX, arg PutInboxPersonParams) error {
+	_, err := db.Exec(ctx, putInboxPerson, arg.AccountID, arg.Email, arg.Name)
 	return err
 }
 
@@ -42342,6 +42894,21 @@ func (q *Queries) RemoveCustomerEmail(ctx context.Context, db DBTX, arg RemoveCu
 	return result.RowsAffected(), nil
 }
 
+const removeOtherInboxPeople = `-- name: RemoveOtherInboxPeople :exec
+DELETE FROM agent_inbox_people WHERE account_id=$1::text::uuid AND email<>ALL($2::text[])
+`
+
+type RemoveOtherInboxPeopleParams struct {
+	AccountID string
+	Emails    []string
+}
+
+// Their links and browsers end with them.
+func (q *Queries) RemoveOtherInboxPeople(ctx context.Context, db DBTX, arg RemoveOtherInboxPeopleParams) error {
+	_, err := db.Exec(ctx, removeOtherInboxPeople, arg.AccountID, arg.Emails)
+	return err
+}
+
 const renewAgentMissionTask = `-- name: RenewAgentMissionTask :one
 UPDATE agent_mission_tasks SET lease_until = $1, updated_at = $2::timestamptz
  WHERE mission_id = $3 AND number = $4 AND state = 'claimed'
@@ -42699,6 +43266,7 @@ SELECT m.content, m.untrusted, (SELECT count(*) FROM agent_conversation_files f
  WHERE m.conversation_id=$1::text::uuid AND m.seq=$2::bigint AND m.role='user' AND m.replaced_by IS NULL
  AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages l WHERE l.conversation_id=m.conversation_id AND l.role='user'
   AND l.seq > m.seq AND l.run_id IS NOT NULL)
+ AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages p WHERE p.conversation_id=m.conversation_id AND p.role='person' AND p.seq > m.seq)
 `
 
 type ReplaceableAgentConversationMessageParams struct {
@@ -47930,6 +48498,22 @@ func (q *Queries) ScheduleSandboxInfrastructureRetry(ctx context.Context, db DBT
 	return result.RowsAffected(), nil
 }
 
+const sendConversationMessageToPerson = `-- name: SendConversationMessageToPerson :exec
+UPDATE agent_conversation_messages SET error_code='to_person'
+ WHERE conversation_id=$1::text::uuid AND seq=$2::bigint AND run_id IS NULL
+`
+
+type SendConversationMessageToPersonParams struct {
+	ConversationID string
+	Seq            int64
+}
+
+// The reason it has no run: nothing queues, starts, counts or charges it.
+func (q *Queries) SendConversationMessageToPerson(ctx context.Context, db DBTX, arg SendConversationMessageToPersonParams) error {
+	_, err := db.Exec(ctx, sendConversationMessageToPerson, arg.ConversationID, arg.Seq)
+	return err
+}
+
 const serializeAgentLocks = `-- name: SerializeAgentLocks :exec
 SELECT pg_advisory_xact_lock(hashtextextended('agent-locks:' || $1::text, 0))
 `
@@ -48765,6 +49349,15 @@ func (q *Queries) SettleCapturedEmailDeliveries(ctx context.Context, db DBTX) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const settleChatNotice = `-- name: SettleChatNotice :exec
+UPDATE agent_chat_takeovers SET notice_due_at=NULL WHERE id=$1::text::uuid
+`
+
+func (q *Queries) SettleChatNotice(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, settleChatNotice, id)
+	return err
 }
 
 const settleSandboxPipelineAttempt = `-- name: SettleSandboxPipelineAttempt :exec
@@ -51375,6 +51968,26 @@ type WaitAgentTestParams struct {
 func (q *Queries) WaitAgentTest(ctx context.Context, db DBTX, arg WaitAgentTestParams) error {
 	_, err := db.Exec(ctx, waitAgentTest, arg.DelaySeconds, arg.ID)
 	return err
+}
+
+const waitForPerson = `-- name: WaitForPerson :execrows
+UPDATE agent_chat_takeovers SET answer_due_at=coalesce(answer_due_at, now()+make_interval(secs=>$1::integer))
+ WHERE conversation_id=$2::text::uuid AND state='joined'
+`
+
+type WaitForPersonParams struct {
+	IdleSeconds    int32
+	ConversationID string
+}
+
+// A customer's message waits for the person who has the chat. The first one
+// not answered decides when the agent takes the chat back.
+func (q *Queries) WaitForPerson(ctx context.Context, db DBTX, arg WaitForPersonParams) (int64, error) {
+	result, err := db.Exec(ctx, waitForPerson, arg.IdleSeconds, arg.ConversationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const waitPromptFix = `-- name: WaitPromptFix :exec

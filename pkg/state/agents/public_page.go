@@ -395,7 +395,7 @@ func (s *Store) PublicAgents(ctx context.Context, accountID, planID string) ([]O
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
 			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, FailedChecks: failedChecksFrom(r.ChargeFailedChecks), ModelKey: r.ModelKey, CustomerStart: true,
 			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat, ChatPricing: r.ChatPricing,
-			ChatMessagesMax: int(r.ChatMessagesMax)}})
+			ChatMessagesMax: int(r.ChatMessagesMax), ChatPerson: r.ChatPerson}})
 	}
 	if err := s.fillMaxRun(ctx, accountID, offers...); err != nil {
 		return nil, err

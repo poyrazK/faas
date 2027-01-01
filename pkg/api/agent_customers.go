@@ -66,6 +66,8 @@ type CustomerAgent struct {
 	// for up to ChatMessagesMax messages.
 	ChatPricing     string `json:"chat_pricing"`
 	ChatMessagesMax int    `json:"chat_messages_max,omitempty"`
+	// ChatPerson: the customer can ask for a person in a conversation.
+	ChatPerson bool `json:"chat_person,omitempty"`
 }
 
 // CustomerAgentPricing is what a run costs the customer, in USD millicents.

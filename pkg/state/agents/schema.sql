@@ -2831,6 +2831,7 @@ CREATE TABLE agent_offer_revisions (
  chat boolean NOT NULL DEFAULT false,
  chat_pricing text NOT NULL DEFAULT 'message',
  chat_messages_max integer,
+ chat_person boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE platform_tenant_model_keys (
@@ -3182,6 +3183,7 @@ CREATE TABLE agent_conversation_messages (
  question jsonb,
  replaces bigint,
  replaced_by bigint,
+ author text,
  PRIMARY KEY (conversation_id, seq)
 );
 CREATE TABLE agent_run_continuations (
@@ -3639,3 +3641,39 @@ CREATE TABLE agent_trace_span_contents (
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
 );
+-- ADR-20270101104445 (migration 20270101104445100).
+CREATE TABLE agent_inbox_people (
+ account_id uuid NOT NULL,
+ email text NOT NULL,
+ name text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, email)
+);
+CREATE TABLE agent_inbox_sessions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ email text NOT NULL,
+ link_sha256 text UNIQUE,
+ session_sha256 text UNIQUE,
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_chat_takeovers (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ conversation_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'waiting',
+ asked_by text NOT NULL,
+ reason text NOT NULL DEFAULT '',
+ asked_at timestamptz NOT NULL DEFAULT now(),
+ joined_at timestamptz,
+ joined_name text NOT NULL DEFAULT '',
+ joined_email text NOT NULL DEFAULT '',
+ answered_at timestamptz,
+ answer_due_at timestamptz,
+ ended_at timestamptz,
+ ended_by text,
+ notice_due_at timestamptz,
+ notice_attempts integer NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX agent_chat_takeovers_open_idx ON agent_chat_takeovers (conversation_id) WHERE state <> 'ended';

@@ -13595,6 +13595,25 @@ const (
 	AgentSignupsPerDayDefault = 50
 	AgentSignupsPerDayMax     = 1000
 
+	// ADR-20270101104445: a person takes over a customer's chat.
+	// AgentInboxPeopleMax people answer for a seller, and one address answers
+	// for at most AgentInboxesPerEmailMax sellers. A link to the inbox lives
+	// AgentInboxLinkTTLSec and becomes a session of AgentInboxSessionTTLSec.
+	// Past AgentInboxNoticesPerDay takeovers a UTC day a seller gets no more
+	// emails. A chat waits AgentTakeoverWaitSec for somebody to join, and the
+	// agent takes it back when a message waited AgentTakeoverIdleSec for the
+	// person who did. AgentTakeoverReasonMaxBytes bounds why it was asked.
+	AgentInboxPeopleMax         = 10
+	AgentInboxesPerEmailMax     = 10
+	AgentInboxLinkTTLSec        = 3600
+	AgentInboxSessionTTLSec     = 8 * 3600
+	AgentInboxNoticesPerDay     = 200
+	AgentInboxNoticeAttemptsMax = 5
+	AgentInboxChatsMax          = 100
+	AgentTakeoverWaitSec        = 24 * 3600
+	AgentTakeoverIdleSec        = 30 * 60
+	AgentTakeoverReasonMaxBytes = 500
+
 	// ADR-20261231165000: the widget on a seller's sites. AgentWidgetSitesMax
 	// bounds the origins of one seller. A visitor who has not signed in may
 	// send up to AgentVisitorMessagesMax messages of AgentVisitorMessageMaxBytes,

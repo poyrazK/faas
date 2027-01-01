@@ -19,6 +19,9 @@ const (
 	AgentCustomerLimitWebhookEvent = "agent_customer_limit.reached"
 	// AgentChargeDisputedWebhookEvent: a customer disputed what a run cost it.
 	AgentChargeDisputedWebhookEvent = "agent_charge.disputed"
+	// AgentChatPersonRequestedWebhookEvent: a customer's chat asks for a
+	// person, once per takeover.
+	AgentChatPersonRequestedWebhookEvent = "agent_chat.person_requested"
 )
 
 // Events a receiver of one tenant hears: the seller's receivers for the

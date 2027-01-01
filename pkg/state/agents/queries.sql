@@ -10091,13 +10091,13 @@ UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
 -- The agent's offer, withdrawn or not, at its latest revision or the one
 -- named (ADR-20261222164500 §1).
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_person,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=coalesce(sqlc.narg(revision)::integer, o.latest_revision)
  WHERE o.agent_id=sqlc.arg(agent_id)::text::uuid AND o.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListAgentOffers :many
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_person,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active'
  ORDER BY a.name;
@@ -10124,12 +10124,12 @@ INSERT INTO agent_offers (agent_id,account_id,managed_version)
 
 -- name: InsertAgentOfferRevision :exec
 INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,
-  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,charge_failed_checks,model_key,input_schema,customer_start,trial_runs,connections,files,chat,chat_pricing,chat_messages_max)
+  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,charge_failed_checks,model_key,input_schema,customer_start,trial_runs,connections,files,chat,chat_pricing,chat_messages_max,chat_person)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(revision)::integer,sqlc.arg(title)::text,sqlc.arg(description)::text,
   sqlc.narg(agent_version)::integer,sqlc.arg(pricing_model)::text,sqlc.arg(price_millicents)::bigint,
   sqlc.arg(ai_markup_basis_points)::integer,sqlc.arg(compute_millicents_per_gb_hour)::bigint,sqlc.arg(charge_failed_runs)::boolean,sqlc.narg(charge_failed_checks)::boolean,sqlc.arg(model_key)::text,
   sqlc.narg(input_schema)::json,sqlc.arg(customer_start)::boolean,sqlc.arg(trial_runs)::integer,sqlc.narg(connections)::json,sqlc.arg(files)::text,sqlc.arg(chat)::boolean,
-  sqlc.arg(chat_pricing)::text,sqlc.narg(chat_messages_max)::integer);
+  sqlc.arg(chat_pricing)::text,sqlc.narg(chat_messages_max)::integer,sqlc.arg(chat_person)::boolean);
 
 -- name: WithdrawAgentOffer :execrows
 UPDATE agent_offers SET state='withdrawn', updated_at=now()
@@ -10481,7 +10481,7 @@ INSERT INTO agent_customer_settings (account_id,tenant_id,starts_paused,monthly_
 -- month's included runs it used.
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
   r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs, r.charge_failed_checks,
-  r.model_key, r.input_schema, r.customer_start, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,
+  r.model_key, r.input_schema, r.customer_start, r.trial_runs, r.connections, r.files, r.chat, r.chat_person, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,
   p.included_runs_per_month, p.max_runs_per_day, p.max_concurrent,
   (SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=sqlc.arg(tenant_id)::text::uuid AND c.agent_id=a.id AND c.reason='included'
     AND c.finished_at>=date_trunc('month', now(), 'UTC'))::bigint AS included_used,
@@ -12028,8 +12028,15 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
   coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
   EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
-    AND w.created_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files
+    AND w.created_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files,
+  EXISTS (SELECT 1 FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision
+    WHERE o.agent_id=c.agent_id AND o.state='active' AND v.chat_person AND c.customer_started)::boolean AS person_on,
+  EXISTS (SELECT 1 FROM agent_inbox_people ip WHERE ip.account_id=c.account_id)::boolean AS inbox_staffed,
+  coalesce(k.state, '')::text AS person_state, coalesce(k.asked_by, '')::text AS person_asked_by, coalesce(k.joined_name, '')::text AS person_name,
+  coalesce(k.joined_email, '')::text AS person_email, coalesce(k.ended_by, '')::text AS person_ended_by, k.asked_at AS person_asked_at
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
+ LEFT JOIN LATERAL (SELECT t.state, t.asked_by, t.joined_name, t.joined_email, t.ended_by, t.asked_at FROM agent_chat_takeovers t
+   WHERE t.conversation_id=c.id ORDER BY (t.state<>'ended') DESC, t.asked_at DESC LIMIT 1) k ON true
  LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
@@ -12059,8 +12066,15 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
   coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
   EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
-    AND w.created_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files
+    AND w.created_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files,
+  EXISTS (SELECT 1 FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision
+    WHERE o.agent_id=c.agent_id AND o.state='active' AND v.chat_person AND c.customer_started)::boolean AS person_on,
+  EXISTS (SELECT 1 FROM agent_inbox_people ip WHERE ip.account_id=c.account_id)::boolean AS inbox_staffed,
+  coalesce(k.state, '')::text AS person_state, coalesce(k.asked_by, '')::text AS person_asked_by, coalesce(k.joined_name, '')::text AS person_name,
+  coalesce(k.joined_email, '')::text AS person_email, coalesce(k.ended_by, '')::text AS person_ended_by, k.asked_at AS person_asked_at
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
+ LEFT JOIN LATERAL (SELECT t.state, t.asked_by, t.joined_name, t.joined_email, t.ended_by, t.asked_at FROM agent_chat_takeovers t
+   WHERE t.conversation_id=c.id ORDER BY (t.state<>'ended') DESC, t.asked_at DESC LIMIT 1) k ON true
  LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
@@ -12093,7 +12107,8 @@ SELECT m.content, m.untrusted, (SELECT count(*) FROM agent_conversation_files f
  FROM agent_conversation_messages m
  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.seq=sqlc.arg(seq)::bigint AND m.role='user' AND m.replaced_by IS NULL
  AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages l WHERE l.conversation_id=m.conversation_id AND l.role='user'
-  AND l.seq > m.seq AND l.run_id IS NOT NULL);
+  AND l.seq > m.seq AND l.run_id IS NOT NULL)
+ AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages p WHERE p.conversation_id=m.conversation_id AND p.role='person' AND p.seq > m.seq);
 
 -- name: ReplaceAgentConversationMessages :one
 -- Takes a user's message and those after it out of the conversation, with the
@@ -12222,7 +12237,7 @@ SELECT (c.next_seq-1)::bigint AS last_seq, coalesce(t.run_id::text, '')::text AS
 -- user sent, or the output files of the reply's run. Messages that were
 -- replaced are read only by their own seq.
 SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text AS run_id, coalesce(m.error_code, '')::text AS error_code,
-  m.created_at, coalesce(r.state, '')::text AS run_state, coalesce(r.outcome_code, '')::text AS outcome_code,
+  m.created_at, coalesce(r.state, '')::text AS run_state, coalesce(r.outcome_code, '')::text AS outcome_code, coalesce(m.author, '')::text AS author,
   coalesce(r.outcome_message, '')::text AS outcome_message, coalesce(u.seq, 0)::bigint AS reply_to, m.question,
   coalesce(m.replaces, 0)::bigint AS replaces,
   coalesce(CASE WHEN m.role='assistant' THEN (SELECT o.files FROM agent_run_outputs o WHERE o.run_id=m.run_id)
@@ -12391,12 +12406,18 @@ SELECT m.run_id::text AS run_id, m.seq, w.has_session, (SELECT r.agent_version F
  ORDER BY m.seq DESC LIMIT 1;
 
 -- name: AgentConversationHistory :many
--- The turns that ran after a turn, newest first: each reply, then the
--- message it answers.
-SELECT m.role, m.content, m.truncated, m.question
- FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id
- WHERE u.conversation_id=sqlc.arg(conversation_id)::text::uuid AND u.role='user' AND u.seq > sqlc.arg(after_seq)::bigint AND u.replaced_by IS NULL
- ORDER BY u.seq DESC, m.role LIMIT sqlc.arg(max_rows)::integer;
+-- What was said after a turn, newest first: each turn that ran, its reply
+-- before the message it answers, and what the customer and a person of the
+-- seller's wrote to each other.
+SELECT h.role, h.content, h.truncated, h.question FROM (
+  SELECT m.role, m.content, m.truncated, m.question, u.seq AS turn_seq
+   FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id
+   WHERE u.conversation_id=sqlc.arg(conversation_id)::text::uuid AND u.role='user' AND u.seq > sqlc.arg(after_seq)::bigint AND u.replaced_by IS NULL
+  UNION ALL
+  SELECT m.role, m.content, m.truncated, m.question, m.seq FROM agent_conversation_messages m
+   WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.seq > sqlc.arg(after_seq)::bigint AND m.replaced_by IS NULL
+    AND (m.role='person' OR m.error_code='to_person')
+ ) h ORDER BY h.turn_seq DESC, h.role LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ListWaitingAgentConversations :many
 -- Conversations with a message waiting and no turn in progress.
@@ -13100,7 +13121,7 @@ UPDATE platform_tenants SET external_ref=sqlc.arg(stripe_customer)::text,updated
 -- the seller's own names stay out.
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
   r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs, r.charge_failed_checks,
-  r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
+  r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_person, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
  FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
   JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.plan_id=sqlc.arg(plan_id)::text::uuid
@@ -13544,3 +13565,122 @@ SELECT s.id::text AS id, s.account_id::text AS account_id
 UPDATE sandbox_sessions SET network_policy_revision=sqlc.arg(policy_revision)::bigint, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
    AND network_revision=sqlc.arg(expected_revision)::bigint AND network_policy_id=sqlc.arg(policy_id)::text::uuid;
+
+-- ADR-20270101104445: a person of the seller's takes over a customer's chat.
+
+-- name: GetOpenChatTakeover :one
+SELECT id::text AS id, state, asked_by, joined_name, joined_email FROM agent_chat_takeovers
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND state<>'ended' FOR UPDATE;
+
+-- name: AskForPerson :exec
+-- The sweep announces it at once.
+INSERT INTO agent_chat_takeovers (account_id,conversation_id,asked_by,reason,notice_due_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(conversation_id)::text::uuid,sqlc.arg(asked_by)::text,sqlc.arg(reason)::text,now())
+ ON CONFLICT (conversation_id) WHERE state<>'ended' DO NOTHING;
+
+-- name: JoinChatTakeover :exec
+-- Who joins without being asked opens the takeover. A joined chat needs no
+-- email any more.
+INSERT INTO agent_chat_takeovers (account_id,conversation_id,asked_by,state,joined_at,joined_name,joined_email)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(conversation_id)::text::uuid,'seller','joined',now(),sqlc.arg(joined_name)::text,sqlc.arg(joined_email)::text)
+ ON CONFLICT (conversation_id) WHERE state<>'ended' DO UPDATE SET state='joined', joined_at=now(), joined_name=excluded.joined_name,
+  joined_email=excluded.joined_email, notice_due_at=CASE WHEN agent_chat_takeovers.notice_attempts=0 THEN agent_chat_takeovers.notice_due_at END;
+
+-- name: WaitForPerson :execrows
+-- A customer's message waits for the person who has the chat. The first one
+-- not answered decides when the agent takes the chat back.
+UPDATE agent_chat_takeovers SET answer_due_at=coalesce(answer_due_at, now()+make_interval(secs=>sqlc.arg(idle_seconds)::integer))
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND state='joined';
+
+-- name: AnswerAsPerson :one
+-- first is true for the person's first message of the takeover.
+UPDATE agent_chat_takeovers k SET answered_at=coalesce(k.answered_at, now()), answer_due_at=NULL
+ FROM (SELECT p.id, p.answered_at FROM agent_chat_takeovers p WHERE p.conversation_id=sqlc.arg(conversation_id)::text::uuid AND p.state='joined' FOR UPDATE) old
+ WHERE k.id=old.id RETURNING k.id::text AS id, (old.answered_at IS NULL)::boolean AS first;
+
+-- name: InsertPersonMessage :exec
+INSERT INTO agent_conversation_messages (conversation_id,seq,role,content,author,dedupe_key,untrusted)
+ VALUES (sqlc.arg(conversation_id)::text::uuid,sqlc.arg(seq)::bigint,'person',sqlc.arg(content)::text,sqlc.arg(author)::text,sqlc.narg(dedupe_key)::text,false);
+
+-- name: SendConversationMessageToPerson :exec
+-- The reason it has no run: nothing queues, starts, counts or charges it.
+UPDATE agent_conversation_messages SET error_code='to_person'
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND seq=sqlc.arg(seq)::bigint AND run_id IS NULL;
+
+-- name: EndChatTakeover :execrows
+UPDATE agent_chat_takeovers SET state='ended', ended_at=now(), ended_by=sqlc.arg(ended_by)::text, answer_due_at=NULL, notice_due_at=NULL
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND state<>'ended';
+
+-- name: EndOverdueChatTakeovers :many
+-- Nobody came, or the person who did left the customer waiting.
+UPDATE agent_chat_takeovers k SET state='ended', ended_at=now(), ended_by='timeout', answer_due_at=NULL, notice_due_at=NULL
+ WHERE k.id IN (SELECT d.id FROM agent_chat_takeovers d WHERE (d.state='joined' AND d.answer_due_at<=now())
+   OR (d.state='waiting' AND d.asked_at<=now()-make_interval(secs=>sqlc.arg(wait_seconds)::integer)) LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+  AND (k.state='waiting' OR k.answer_due_at<=now())
+ RETURNING k.conversation_id::text AS conversation_id;
+
+-- name: ClaimChatNotices :many
+-- Takeovers nobody was told of. The attempt itself is the lease.
+UPDATE agent_chat_takeovers k SET notice_attempts=k.notice_attempts+1, notice_due_at=now()+make_interval(mins=>2*(k.notice_attempts+1))
+ FROM agent_conversations c JOIN agents a ON a.id=c.agent_id JOIN platform_tenants t ON t.id=c.tenant_id
+ WHERE c.id=k.conversation_id AND k.id IN (SELECT d.id FROM agent_chat_takeovers d WHERE d.notice_due_at<=now() AND d.state<>'ended'
+   ORDER BY d.notice_due_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+ RETURNING k.id::text AS id, k.account_id::text AS account_id, k.conversation_id::text AS conversation_id, k.state, k.asked_by, k.reason, k.asked_at, k.notice_attempts,
+  a.name AS agent_name, t.id::text AS tenant_id, t.name AS tenant_name, (c.visitor OR false)::boolean AS visitor, (c.deleted_at IS NOT NULL)::boolean AS deleted,
+  coalesce((SELECT v.title FROM agent_offers o JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision WHERE o.agent_id=a.id), a.name)::text AS title,
+  (SELECT count(*) FROM agent_chat_takeovers n WHERE n.account_id=k.account_id AND n.notice_attempts>0 AND n.id<>k.id
+    AND n.asked_at>=date_trunc('day', now(), 'UTC'))::integer AS told_today;
+
+-- name: SettleChatNotice :exec
+UPDATE agent_chat_takeovers SET notice_due_at=NULL WHERE id=sqlc.arg(id)::text::uuid;
+
+-- name: ListInboxChats :many
+-- Customers' chats a person can take over, those that wait first, then the
+-- newest. open_only leaves out the ones nobody asked about.
+SELECT c.id::text AS id, a.name AS agent_name, v.title, t.name AS tenant_name, t.id::text AS tenant_id, c.visitor, c.last_message_at, c.created_at,
+  coalesce(k.state, '')::text AS state, coalesce(k.asked_by, '')::text AS asked_by, coalesce(k.reason, '')::text AS reason, k.asked_at,
+  coalesce(k.joined_name, '')::text AS joined_name, coalesce(k.joined_email, '')::text AS joined_email, k.answer_due_at
+ FROM agent_conversations c JOIN agents a ON a.id=c.agent_id JOIN agent_offers o ON o.agent_id=a.id AND o.state='active'
+  JOIN agent_offer_revisions v ON v.agent_id=o.agent_id AND v.revision=o.latest_revision JOIN platform_tenants t ON t.id=c.tenant_id
+  LEFT JOIN agent_chat_takeovers k ON k.conversation_id=c.id AND k.state<>'ended'
+ WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.customer_started AND c.deleted_at IS NULL AND c.expires_at>now() AND v.chat_person
+  AND (k.id IS NOT NULL OR NOT sqlc.arg(open_only)::boolean)
+ ORDER BY (CASE k.state WHEN 'waiting' THEN 0 WHEN 'joined' THEN 1 ELSE 2 END), k.asked_at, c.last_message_at DESC NULLS LAST, c.id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListInboxPeople :many
+SELECT email, name, created_at FROM agent_inbox_people WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY name, email;
+
+-- name: RemoveOtherInboxPeople :exec
+-- Their links and browsers end with them.
+DELETE FROM agent_inbox_people WHERE account_id=sqlc.arg(account_id)::text::uuid AND email<>ALL(sqlc.arg(emails)::text[]);
+
+-- name: PutInboxPerson :exec
+INSERT INTO agent_inbox_people (account_id,email,name) VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(email)::text,sqlc.arg(name)::text)
+ ON CONFLICT (account_id,email) DO UPDATE SET name=excluded.name;
+
+-- name: ListInboxesOfEmail :many
+SELECT p.account_id::text AS account_id, p.name FROM agent_inbox_people p JOIN accounts a ON a.id=p.account_id
+ WHERE p.email=sqlc.arg(email)::text ORDER BY p.account_id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: InsertInboxLink :execrows
+INSERT INTO agent_inbox_sessions (account_id,email,link_sha256,expires_at)
+ SELECT p.account_id, p.email, sqlc.arg(link_sha256)::text, now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer) FROM agent_inbox_people p
+  WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.email=sqlc.arg(email)::text;
+
+-- name: OpenInboxLink :execrows
+-- The link becomes the session in one statement, so it works once.
+UPDATE agent_inbox_sessions SET link_sha256=NULL, session_sha256=sqlc.arg(session_sha256)::text,
+  expires_at=now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer)
+ WHERE link_sha256=sqlc.arg(link_sha256)::text AND expires_at>now();
+
+-- name: GetInboxSession :one
+SELECT s.id::text AS id, s.account_id::text AS account_id, s.email, p.name, s.expires_at FROM agent_inbox_sessions s
+  JOIN agent_inbox_people p ON p.account_id=s.account_id AND p.email=s.email
+ WHERE s.session_sha256=sqlc.arg(session_sha256)::text AND s.expires_at>now();
+
+-- name: DeleteInboxSession :exec
+DELETE FROM agent_inbox_sessions WHERE session_sha256=sqlc.arg(session_sha256)::text;
+
+-- name: DeleteExpiredInboxSessions :exec
+DELETE FROM agent_inbox_sessions WHERE id IN (
+ SELECT e.id FROM agent_inbox_sessions e WHERE e.expires_at<=now() ORDER BY e.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED);
