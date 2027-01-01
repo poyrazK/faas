@@ -68,8 +68,8 @@ func messagesResponse(content string, stop string) string {
 func TestSandboxDesktopRunWorker(t *testing.T) {
 	answers := []string{
 		messagesResponse(`[{"type":"thinking","thinking":"","signature":"s1"},{"type":"tool_use","id":"t1","name":"screenshot","toolset_name":"computer","input":{}}]`, "tool_use"),
-		messagesResponse(`[{"type":"text","text":"Exported 42 rows to leads.csv."}]`, "end_turn"),
-		messagesResponse(`[{"type":"text","text":"42 rows"}]`, "end_turn"),
+		messagesResponse(`[{"type":"text","text":"GOAL: not reached - 3 leads have no email\nExported 42 rows to leads.csv."}]`, "end_turn"),
+		messagesResponse(`[{"type":"text","text":"GOAL: reached\n42 rows"}]`, "end_turn"),
 		messagesResponse(`[{"type":"text","text":"{\"rows\": 42}"}]`, "end_turn"),
 		messagesResponse(`[]`, "refusal"),
 		`{"id":"resp_1","object":"response","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"e1"},` +
@@ -179,13 +179,15 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 	if !strings.Contains(first, "/workspace/outputs") || strings.Contains(bodies[1], "/workspace/outputs") {
 		t.Fatalf("the output folder is in the wrong requests: %s\n%s", first, bodies[1])
 	}
-	if o := store.outcomes["answers"]; o.Answer == nil || *o.Answer != "Exported 42 rows to leads.csv." || o.ErrorCode != "" {
+	if o := store.outcomes["answers"]; o.Answer == nil || *o.Answer != "Exported 42 rows to leads.csv." || o.ErrorCode != "" ||
+		o.GoalReached == nil || *o.GoalReached || o.GoalProblem != "3 leads have no email" {
 		t.Fatalf("answers = %+v", o)
 	}
 	if !strings.Contains(bodies[1], `"toolset_name":"computer"`) || !strings.Contains(bodies[1], `"data":"AAAA"`) {
 		t.Fatalf("the step's screenshot did not go back: %s", bodies[1])
 	}
-	if o := store.outcomes["schema"]; string(o.Data) != `{"rows":42}` || o.Usage.Calls != 2 || o.Answer != nil {
+	if o := store.outcomes["schema"]; string(o.Data) != `{"rows":42}` || o.Usage.Calls != 2 || o.Answer != nil ||
+		o.GoalReached == nil || !*o.GoalReached { // The second answer has no line: the first one's stays.
 		t.Fatalf("schema = %+v", o)
 	}
 	if !strings.Contains(bodies[3], "does not match the schema") {

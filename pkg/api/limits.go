@@ -14109,7 +14109,9 @@ var (
 	SandboxDesktopRunWaitMaxSec      = 30
 	SandboxDesktopRunHelpPollSec     = 15
 	SandboxDesktopRunNoteMaxChars    = 2_000
-	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
+	// The reason a run gives for a goal it did not reach.
+	SandboxDesktopRunGoalProblemMaxChars = 500
+	SandboxDesktopRunAnswerMaxBytes      = 64 << 10
 	// ADR-20261215080439 amendment 8: a one-call run keeps at most
 	// SandboxDesktopRunFilesMax files of its output folder, with paths of at
 	// most SandboxDesktopRunFileNameMaxBytes, for
