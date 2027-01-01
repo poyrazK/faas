@@ -1526,6 +1526,7 @@ from .create_project_environment_qualification_request_workload_config_hashes im
 from .create_project_environment_request import CreateProjectEnvironmentRequest
 from .create_project_migration_request import CreateProjectMigrationRequest
 from .create_project_migration_request_build_dependencies import CreateProjectMigrationRequestBuildDependencies
+from .create_project_request import CreateProjectRequest
 from .create_queue_binding_canary_request import CreateQueueBindingCanaryRequest
 from .create_queue_binding_request import CreateQueueBindingRequest
 from .create_queue_binding_request_mode import CreateQueueBindingRequestMode
@@ -3415,6 +3416,7 @@ from .insight_event_account import InsightEventAccount
 from .insight_event_accounts_page import InsightEventAccountsPage
 from .insight_event_accounts_request import InsightEventAccountsRequest
 from .insight_event_accounts_request_where import InsightEventAccountsRequestWhere
+from .insight_event_names_registered import InsightEventNamesRegistered
 from .insight_event_path_account import InsightEventPathAccount
 from .insight_event_path_accounts_page import InsightEventPathAccountsPage
 from .insight_event_path_accounts_request import InsightEventPathAccountsRequest
@@ -7504,6 +7506,7 @@ from .refresh_automatic_route_check_response_202_status import RefreshAutomaticR
 from .refund_account_invoice_body import RefundAccountInvoiceBody
 from .register_event_schema_request import RegisterEventSchemaRequest
 from .register_event_schema_response import RegisterEventSchemaResponse
+from .register_insight_event_names_request import RegisterInsightEventNamesRequest
 from .register_managed_realtime_push_device_response_200 import RegisterManagedRealtimePushDeviceResponse200
 from .register_scenario_test_request import RegisterScenarioTestRequest
 from .register_scenario_test_request_action_evidence_version import RegisterScenarioTestRequestActionEvidenceVersion
@@ -11138,6 +11141,7 @@ __all__ = (
     "CreateProjectEnvironmentRequest",
     "CreateProjectMigrationRequest",
     "CreateProjectMigrationRequestBuildDependencies",
+    "CreateProjectRequest",
     "CreateQueueBindingCanaryRequest",
     "CreateQueueBindingRequest",
     "CreateQueueBindingRequestMode",
@@ -12970,6 +12974,7 @@ __all__ = (
     "InsightEventAccountsPage",
     "InsightEventAccountsRequest",
     "InsightEventAccountsRequestWhere",
+    "InsightEventNamesRegistered",
     "InsightEventPathAccount",
     "InsightEventPathAccountsPage",
     "InsightEventPathAccountsRequest",
@@ -16791,6 +16796,7 @@ __all__ = (
     "RefundAccountInvoiceBody",
     "RegisterEventSchemaRequest",
     "RegisterEventSchemaResponse",
+    "RegisterInsightEventNamesRequest",
     "RegisterManagedRealtimePushDeviceResponse200",
     "RegisterScenarioTestRequest",
     "RegisterScenarioTestRequestActionEvidenceVersion",

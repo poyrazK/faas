@@ -160,7 +160,7 @@ func projectReleaseImage(app state.App, w reposcan.Workload, names map[string]st
 	if !slices.Equal(imageManifest.ProjectImageCommand, app.Manifest.ProjectImageCommand) {
 		return "", fmt.Errorf("atomic release image workload %q cannot change its image command", w.Name)
 	}
-	for _, field := range diffFieldsChanged(app, w, resolveStartCommand(w), names) {
+	for _, field := range diffFieldsChanged(app, w, startCommandFor(app, w), names) {
 		if field != "image" && field != "source" {
 			return "", fmt.Errorf("atomic release image workload %q cannot change %s", w.Name, field)
 		}
