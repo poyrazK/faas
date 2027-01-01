@@ -340,7 +340,7 @@ type runSandboxCodeArgs struct {
 	SandboxID      string `json:"sandbox_id" jsonschema:"Session started with preset code-interpreter"`
 	Code           string `json:"code" jsonschema:"Code to run as one cell; variables persist in its context"`
 	Context        string `json:"context,omitempty" jsonschema:"Code context ID; default the session's default context"`
-	Language       string `json:"language,omitempty" jsonschema:"python (default), javascript, typescript or bash; without a context the cell goes to that language's default one"`
+	Language       string `json:"language,omitempty" jsonschema:"python (default), javascript, typescript or bash; the cell goes to that language's default context. Not with context, which has its own language"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"1 to 60; default 30"`
 }
 

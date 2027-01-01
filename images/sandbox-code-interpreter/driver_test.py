@@ -307,6 +307,32 @@ class BashTest(LanguageTest):
         self.assertEqual(self.stdout(self.sh(get, env={"GREGALE_DRIVER_TEST": value})).rstrip("\n"), value)
         self.assertEqual(self.stdout(self.sh(get, env={})).rstrip("\n"), "none")
 
+    def test_a_new_shell_has_the_session_env_only(self) -> None:
+        get = 'printf "%s %s" "${GREGALE_KEPT-none}" "${GREGALE_ONCE-none}"'
+        kept = {"GREGALE_KEPT": "1"}
+        self.sh("true", env={**kept, "GREGALE_ONCE": "x"})
+        self.assertEqual(self.stdout(self.sh(get, env=kept)).strip(), "1 none")
+        self.sh("exit 0", env=kept)
+        self.assertEqual(self.stdout(self.sh(get, env=kept)).strip(), "1 none")
+        self.sh("set -e; false", env=kept)
+        self.assertEqual(self.stdout(self.sh(get, env=kept)).strip(), "1 none")
+        # What a cell exports itself stays while the session's is the same.
+        self.sh("export GREGALE_KEPT=2", env=kept)
+        self.assertEqual(self.stdout(self.sh(get, env=kept)).strip(), "2 none")
+
+    def test_a_first_run_env_is_gone_from_a_new_shell(self) -> None:
+        cid = self.call({"op": "create", "language": "bash", "env": {"GREGALE_ONCE": "x"}})[0]["id"]
+        self.addCleanup(self.call, {"op": "remove", "context": cid})
+        self.run_code("exit 0", context=cid, env={})
+        events = self.run_code('echo "${GREGALE_ONCE-none}"', context=cid, env={})
+        self.assertEqual(self.stdout(events).strip(), "none")
+
+    def test_read_only_names_do_not_stop_a_run(self) -> None:
+        self.assertEqual(self.stdout(self.sh("echo ran", env={"UID": "7"})).strip(), "ran")
+        self.sh("readonly GREGALE_RO", env={"GREGALE_RO": "1"})
+        self.assertEqual(self.stdout(self.sh("set -e; echo ran", env={})).strip(), "ran")
+        self.assertEqual(self.stdout(self.sh("echo $GREGALE_RO; set +e", env={"GREGALE_RO": "2"})).strip(), "1")
+
 
 if __name__ == "__main__":
     unittest.main()

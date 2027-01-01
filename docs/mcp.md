@@ -1700,7 +1700,8 @@ writes and a Hobby, Pro or Scale plan.
 
 `gregale_run_sandbox_code` runs Python cells, or with `language` JavaScript,
 TypeScript or Bash ones, in a `code-interpreter` session; variables persist
-between calls. Large results such as images are
+between calls. Give `language` or `context`, not both: a context has its own
+language. Large results such as images are
 left out of the answer: save them to a file and read the file.
 
 The session's token stays in the MCP server and is never returned. Command

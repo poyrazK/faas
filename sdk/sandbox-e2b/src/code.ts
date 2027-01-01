@@ -4,6 +4,7 @@
 // its own kernel, so variables and imports persist between runs.
 
 import { type Connection } from './connection.js';
+import { InvalidArgumentError } from './errors.js';
 
 /** A rich output of a run: a display, or the run's value (isMainResult). */
 export class Result {
@@ -132,6 +133,7 @@ export class CodeInterpreter {
   }
 
   async runCode(code: string, opts: RunCodeOpts = {}): Promise<Execution> {
+    if (opts.context && opts.language) throw new InvalidArgumentError('runCode takes a context or a language, not both: a context has its own language');
     const body = {
       code,
       context: opts.context ? contextId(opts.context) : undefined,

@@ -25,7 +25,7 @@ This gives a caller nothing new: a session token can already run any command as 
 - **Wire.** `Request.Filesystem`, set by the gateway. A guest or vmmd from before it refuses the field, which the gateway answers as 422 `sandbox_unsupported`; no older guest can take the path for a workspace one.
 - **Refusals.** The new code `sandbox_permission_denied` (403) is the kernel's. A device, FIFO or socket is `sandbox_unsupported`. A rename between filesystems is `sandbox_unsupported` too; the E2B clients then run `mv`.
 - **Answers.** Paths outside are absolute, and entries carry `owner` and `group`.
-- **`/home/user`** is a link to the session user's home, `/home/app`, made at boot unless the image has its own.
+- **`/home/user`** is a link to the session user's home, `/home/app`, made at boot unless the image has its own. A named volume mounted at `/home/user` gets a directory of its own instead, so it never covers the home; so do volumes under both paths.
 - **Still inside `/workspace` only:** file watches, file links, range reads, search, edit, sync and snapshots.
 
 ### 2. Output is waited for
@@ -34,9 +34,9 @@ Nothing changes on the server: `GET …/exec/{handle}` already takes `wait_for=o
 
 ### 3. JavaScript, TypeScript and Bash
 
-`language` is `python` (default), `javascript` (`js`), `typescript` (`ts`) or `bash`, on a run and on a new context. A run without a context goes to its language's default context. Each context is still one Jupyter kernel and counts against `SandboxCodeContextsMax`.
+`language` is `python` (default), `javascript` (`js`), `typescript` (`ts`) or `bash`, on a run and on a new context. A run without a context goes to its language's default context; a run that names both is refused, because a context has its own language. Each context is still one Jupyter kernel and counts against `SandboxCodeContextsMax`.
 
-- **Bash** is `bash_kernel`, over IPC sockets like Python. It merges stderr into stdout. A failed command is an error named `ExitCode` whose value is the code.
+- **Bash** is `bash_kernel`, over IPC sockets like Python. It merges stderr into stdout. A failed command is an error named `ExitCode` whose value is the code. `exit` ends the shell and the next run gets a new one with the session's environment. A variable the shell holds read-only, such as `UID`, keeps its value.
 - **JavaScript and TypeScript** are Deno's kernel, which takes both, so they share a default context. `require` is defined for code written for Node. What differs from the other kernels:
   - It speaks TCP only. It listens on loopback ports and ignores a message not signed with the key in its private connection file.
   - It cannot be interrupted. A run past its timeout restarts the kernel, and the run says so with a `ContextReset` error: its variables are lost.

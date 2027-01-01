@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -23,6 +25,41 @@ type namedVolume struct {
 	drive     int
 	mountPath string
 	readOnly  bool
+}
+
+// volumesTakeE2BHome reports whether /home/user must be a directory of its
+// own rather than the link to the user's home: a volume mounts at it, or
+// volumes mount under both paths, where one would hide the other.
+func volumesTakeE2BHome(vols []namedVolume) bool {
+	var linked, home bool
+	for _, v := range vols {
+		if v.mountPath == sandboxE2BHome {
+			return true
+		}
+		linked = linked || strings.HasPrefix(v.mountPath, sandboxE2BHome+"/")
+		home = home || v.mountPath == sandboxHome || strings.HasPrefix(v.mountPath, sandboxHome+"/")
+	}
+	return linked && home
+}
+
+// linkE2BHome makes link point to home: E2B's sandboxes have the user's home
+// at /home/user, and code written for them names it (ADR-20270101094500). An
+// image's own directory there stays. Without want it removes the link an
+// image saved from a session brings, so a volume does not mount through it.
+func linkE2BHome(link, home string, want bool) error {
+	if want {
+		//nolint:forbidigo // a fixed guest path guest-init owns
+		if err := os.Symlink(home, link); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		return nil
+	}
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if target, err := os.Readlink(link); err != nil || target != home {
+		return nil
+	}
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	return os.Remove(link)
 }
 
 // parseNamedVolumes reads the named volumes from a kernel command line;

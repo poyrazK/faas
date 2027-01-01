@@ -287,7 +287,8 @@ export class Filesystem {
           await this.getInfo(path, opts);
           return true;
         } catch (err) {
-          if (err instanceof NotFoundError) return false;
+          // As a shell's test: what the user may not see is not there.
+          if (err instanceof NotFoundError || ['sandbox_permission_denied', 'sandbox_not_a_directory'].includes(problemCode(err) ?? '')) return false;
           throw err;
         }
       },
@@ -302,7 +303,7 @@ export class Filesystem {
 
   /** Creates a directory and its parents; false when it already existed. */
   async makeDir(path: string, opts: FilesystemRequestOpts = {}): Promise<boolean> {
-    if (await this.exists(path, opts)) return false;
+    const existed = await this.exists(path, opts);
     const call = `files.makeDir(${path})`;
     const t = this.#target(path, opts, call);
     await this.#reach<unknown>(
@@ -310,7 +311,8 @@ export class Filesystem {
       () => this.#conn.call('POST', '/files:mkdir', { json: { path: t.path, parents: true, run_as: t.runAs }, signal: opts.signal }),
       () => this.#shell(`mkdir -p ${quote(t.path)}`, t, opts, call),
     );
-    return true;
+    // Asked for an existing path too: one that is a file is refused.
+    return !existed;
   }
 
   /** Moves a file or directory; one that changes filesystem is copied, as mv does. */

@@ -269,6 +269,8 @@ class FakeGregale {
         this.files.set(rel, new Uint8Array(init.body as Uint8Array));
         return json(200, { bytes: 1 });
       case 'GET /files:stat':
+        if (rel === '/root/.config') return json(403, { code: 'sandbox_permission_denied', status: 403, detail: 'permission denied' });
+        if (rel === '/etc/passwd/x') return json(400, { code: 'sandbox_not_a_directory', status: 400, detail: 'not a directory' });
         return this.files.has(rel)
           ? json(200, { path: rel, type: 'file', size: this.files.get(rel)!.length, mode: 0o644, mtime_unix_ms: 0, ...(rel.startsWith('/') ? { owner: 'root', group: 'app' } : {}) })
           : json(404, { code: 'sandbox_entry_not_found', status: 404 });
@@ -285,6 +287,7 @@ class FakeGregale {
         return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
       }
       case 'POST /files:mkdir':
+        if (this.files.has(JSON.parse(text).path)) return json(400, { code: 'sandbox_not_a_directory', status: 400, detail: 'not a directory' });
         return json(200, {});
       case 'POST /files:rename': {
         const { from, to } = JSON.parse(text);
@@ -502,6 +505,10 @@ test('files outside /workspace use the files API too, and commands on an old ses
     [['/tmp/big', 'big', 'root']],
   );
   assert.equal(await sbx.files.exists('/workspace/../tmp/big'), true);
+  assert.equal(await sbx.files.exists('/root/.config'), false);
+  assert.equal(await sbx.files.exists('/etc/passwd/x'), false);
+  assert.equal(await sbx.files.makeDir('/tmp/new'), true);
+  await assert.rejects(sbx.files.makeDir('/tmp/big'), /not a directory/);
   assert.equal((await sbx.files.rename('/tmp/big', '/tmp/big2')).path, '/tmp/big2');
   await sbx.files.remove('/tmp/big2');
   assert.equal(fake.execs.length, 0);
@@ -707,6 +714,7 @@ test('runCode answers results, logs, errors and the value; contexts are managed'
   assert.deepEqual(fake.code.slice(-2), [{ POST: '/code/contexts/abc123/restart' }, { DELETE: '/code/contexts/abc123' }]);
   await sbx.runCode('echo $A', { language: 'bash', envs: { A: '1' } });
   assert.deepEqual(fake.code.at(-1), { code: 'echo $A', language: 'bash', envs: { A: '1' } });
+  await assert.rejects(sbx.runCode('1', { language: 'bash', context: 'abc123' }), InvalidArgumentError);
 });
 
 test('background commands take stdin and its end', async () => {

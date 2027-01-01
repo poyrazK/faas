@@ -16,11 +16,14 @@ import (
 // session booted from an image with the driver, the code-interpreter
 // preset; any other session answers 422 sandbox_unsupported.
 
+// codeLanguage is a kernel's language and the default context it has.
+type codeLanguage struct{ name, context string }
+
 // codeLanguages are the languages a code context can run, by every name a
 // caller may use: the driver's name, and the default context a run without
 // one goes to. JavaScript and TypeScript share a kernel, so they share a
 // default context too. The empty ID is the driver's own default, Python's.
-var codeLanguages = map[string]struct{ name, context string }{
+var codeLanguages = map[string]codeLanguage{
 	"":           {"", ""},
 	"python":     {"python", ""},
 	"javascript": {"javascript", "defaultjs"},
@@ -33,6 +36,20 @@ var codeLanguages = map[string]struct{ name, context string }{
 // codeLanguageProblem refuses a language no kernel runs.
 func codeLanguageProblem() *api.Problem {
 	return api.ErrSandboxUnsupported("language", "code contexts run python, javascript, typescript and bash")
+}
+
+// runLanguage is the language a run asks for. A context has its own, so a
+// run names one or the other: code must never run in a language it was not
+// written for.
+func runLanguage(body codeRunBody) (codeLanguage, *api.Problem) {
+	if body.Context != "" && body.Language != "" {
+		return codeLanguage{}, api.ErrValidation("context and language cannot both be set: a context runs code in the language it was created with")
+	}
+	language, ok := codeLanguages[body.Language]
+	if !ok {
+		return codeLanguage{}, codeLanguageProblem()
+	}
+	return language, nil
 }
 
 // codeDefaultContextProblem names what a session's image lacks. Its driver
@@ -99,9 +116,9 @@ func (h *Handler) codeRun(w http.ResponseWriter, r *http.Request) {
 	if !httpkit.DecodeJSONLimit(w, r, &body, inputRequestMaxBytes) {
 		return
 	}
-	language, ok := codeLanguages[body.Language]
-	if !ok {
-		api.WriteProblem(w, codeLanguageProblem())
+	language, prob := runLanguage(body)
+	if prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	req := sandboxproto.Request{Op: sandboxproto.OpCodeRun, Code: body.Code, Context: cmp.Or(body.Context, language.context), CodeEnv: body.Envs,

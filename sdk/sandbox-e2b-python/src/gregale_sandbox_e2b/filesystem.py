@@ -270,6 +270,11 @@ class Filesystem:
                 return True
             except NotFoundException:
                 return False
+            except SandboxException as err:
+                # As a shell's test: what the user may not see is not there.
+                if problem_code(err) in ("sandbox_permission_denied", "sandbox_not_a_directory"):
+                    return False
+                raise
 
         return bool(self._reach(t.outside, api, lambda: self._shell(f"[ -e {_quote(t.path)} ] && echo yes || true", t, call, request_timeout).strip() == "yes"))
 
@@ -279,8 +284,7 @@ class Filesystem:
 
     def make_dir(self, path: str, user: Optional[str] = None, request_timeout: Optional[float] = None) -> bool:
         """Creates a directory and its parents; False when it already existed."""
-        if self.exists(path, user=user, request_timeout=request_timeout):
-            return False
+        existed = self.exists(path, user=user, request_timeout=request_timeout)
         call = f"files.make_dir({path})"
         t = self._target(path, user, call)
         self._reach(
@@ -288,7 +292,8 @@ class Filesystem:
             lambda: self._conn.call("POST", "/files:mkdir", json_body={"path": t.path, "parents": True, "run_as": t.run_as}, timeout=request_timeout).close(),
             lambda: self._shell(f"mkdir -p {_quote(t.path)}", t, call, request_timeout),
         )
-        return True
+        # Asked for an existing path too: one that is a file is refused.
+        return not existed
 
     def rename(self, old_path: str, new_path: str, user: Optional[str] = None, request_timeout: Optional[float] = None) -> EntryInfo:
         """Moves a file or directory; one that changes filesystem is copied, as mv does."""

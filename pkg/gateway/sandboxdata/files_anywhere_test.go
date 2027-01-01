@@ -70,25 +70,30 @@ func TestFilesAnywhereOnAnOlderGuest(t *testing.T) {
 }
 
 // adr: 20270101094500 — a run without a context goes to its language's
-// default one, a context named wins, and an image without the language says
+// default one, a run naming a context too is refused, and an image without the language says
 // so, streamed or not.
 func TestCodeLanguages(t *testing.T) {
 	f := newFixture(t)
 	tok := f.token(t, placed())
 	const code = "/v1/sandboxes/sbx-1/code"
 	for body, want := range map[string]string{
-		`{"code":"1"}`:                                   "",
-		`{"code":"1","language":"python"}`:               "",
-		`{"code":"1","language":"js"}`:                   "defaultjs",
-		`{"code":"1","language":"typescript"}`:           "defaultjs",
-		`{"code":"1","language":"bash"}`:                 "defaultbash",
-		`{"code":"1","language":"ts","context":"abc12"}`: "abc12",
+		`{"code":"1"}`:                         "",
+		`{"code":"1","language":"python"}`:     "",
+		`{"code":"1","language":"js"}`:         "defaultjs",
+		`{"code":"1","language":"typescript"}`: "defaultjs",
+		`{"code":"1","language":"bash"}`:       "defaultbash",
+		`{"code":"1","context":"abc12"}`:       "abc12",
 	} {
 		rec := f.do(t, http.MethodPost, code, tok, strings.NewReader(body))
 		seen := f.vmmd.requests()
 		if got := seen[len(seen)-1].Context; rec.Code != http.StatusOK || got != want {
 			t.Errorf("%s: status %d, context %q, want %q", body, rec.Code, got, want)
 		}
+	}
+	sent := len(f.vmmd.requests())
+	rec := f.do(t, http.MethodPost, code, tok, strings.NewReader(`{"code":"1","language":"bash","context":"abc12"}`))
+	if rec.Code != http.StatusBadRequest || problemCode(t, rec) != api.CodeValidation || len(f.vmmd.requests()) != sent {
+		t.Errorf("a context and a language: status %d, body %s", rec.Code, rec.Body)
 	}
 	f.do(t, http.MethodPost, code+"/contexts", tok, strings.NewReader(`{"language":"ts"}`))
 	seen := f.vmmd.requests()

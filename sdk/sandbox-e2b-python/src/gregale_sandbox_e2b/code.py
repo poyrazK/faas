@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .connection import Connection
-from .errors import SandboxException
+from .errors import InvalidArgumentException, SandboxException
 
 _FIELDS = {
     "text/plain": "text",
@@ -146,6 +146,8 @@ class CodeInterpreter:
         JavaScript and TypeScript share theirs. envs are this run's own
         environment variables, over the session's.
         """
+        if context is not None and language:
+            raise InvalidArgumentException("run_code takes a context or a language, not both: a context has its own language")
         body = {
             "code": code,
             "context": _context_id(context) if context is not None else None,

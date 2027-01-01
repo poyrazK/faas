@@ -333,6 +333,10 @@ class FakeGregale:
             self.files[rel] = body or b""
             return js(200, {"bytes": len(body or b"")})
         if key == "GET /files:stat":
+            if rel == "/root/.config":
+                return js(403, {"code": "sandbox_permission_denied", "status": 403, "detail": "permission denied"})
+            if rel == "/etc/passwd/x":
+                return js(400, {"code": "sandbox_not_a_directory", "status": 400, "detail": "not a directory"})
             if rel not in self.files:
                 return js(404, {"code": "sandbox_entry_not_found", "status": 404})
             return js(200, {"path": rel, "type": "file", "size": len(self.files[rel]), "mode": 0o644, "mtime_unix_ms": 0, **owned})
@@ -350,6 +354,8 @@ class FakeGregale:
         if key == "GET /files:list":
             return js(200, {"entries": [{"path": p, "type": "file", "size": 1, "mode": 0o644, "mtime_unix_ms": 0, **owned} for p in self.files if not rel.startswith("/") or p.startswith(rel + "/")]})
         if key == "POST /files:mkdir":
+            if json.loads(text)["path"] in self.files:
+                return js(400, {"code": "sandbox_not_a_directory", "status": 400, "detail": "not a directory"})
             return js(200, {})
         if key == "POST /files:rename":
             req = json.loads(text)
@@ -743,6 +749,11 @@ class ShimTest(unittest.TestCase):
         self.assertIsNone(self.fake.run_as[-1])
         self.assertEqual([(e.path, e.name, e.owner, e.group) for e in sbx.files.list("/tmp")], [("/tmp/big", "big", "root", "user")])
         self.assertTrue(sbx.files.exists("/workspace/../tmp/big"))
+        self.assertFalse(sbx.files.exists("/root/.config"))
+        self.assertFalse(sbx.files.exists("/etc/passwd/x"))
+        self.assertTrue(sbx.files.make_dir("/tmp/new"))
+        with self.assertRaisesRegex(SandboxException, "not a directory"):
+            sbx.files.make_dir("/tmp/big")
         self.assertEqual(sbx.files.rename("/tmp/big", "/tmp/big2").path, "/tmp/big2")
         sbx.files.remove("/tmp/big2")
         self.assertEqual(self.fake.execs, [])
@@ -1114,6 +1125,8 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.code[-2:], [{"POST": "/code/contexts/abc123/restart"}, {"DELETE": "/code/contexts/abc123"}])
         sbx.run_code("echo $A", language="bash", envs={"A": "1"})
         self.assertEqual(self.fake.code[-1], {"code": "echo $A", "language": "bash", "envs": {"A": "1"}})
+        with self.assertRaises(InvalidArgumentException):
+            sbx.run_code("1", language="bash", context="abc123")
 
     # adr: 20261027090013 step 14 — a result streamed as an "output" event
     # reaches on_result as it comes; the rest come once the run ends.

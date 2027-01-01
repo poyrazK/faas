@@ -152,8 +152,11 @@ class Context:
         return env
 
     def _start(self, session_env: Dict[str, str]) -> None:
-        self.km.start_kernel(cwd=self.cwd, env=self._env(session_env))
-        self.session_env = dict(session_env)
+        # bash_kernel starts a new shell from its own environment when one
+        # ends, so a run's variables must never be in it (sync_env).
+        first = {} if self.language == "bash" else session_env
+        self.km.start_kernel(cwd=self.cwd, env=self._env(first))
+        self.session_env = dict(first)
         self._connect()
 
     def _connect(self) -> None:
@@ -193,7 +196,7 @@ class Context:
         kernel; stopping the manager and starting it again does not (its
         IPC channels are gone)."""
         self.kc.stop_channels()
-        self.km.restart_kernel(now=True, env=self._env(self.session_env))
+        self.km.restart_kernel(now=True, env=self._env({} if self.language == "bash" else self.session_env))
         self._connect()
 
     def shutdown(self) -> None:
@@ -202,8 +205,10 @@ class Context:
     def sync_env(self, session_env: Dict[str, str]) -> None:
         """Give a running kernel the session's environment as it is now.
         Variables the session no longer sets go back to the driver's own
-        value, or away. Silent: nothing is echoed or kept in history."""
-        if session_env == self.session_env:
+        value, or away. Silent: nothing is echoed or kept in history. A
+        shell is asked each time: `exit` or `set -e` may have ended the one
+        that had the environment."""
+        if session_env == self.session_env and self.language != "bash":
             return
         restore = {k: os.environ.get(k) for k in self.session_env if k not in session_env}
         if not self._set_env(session_env, restore):
@@ -234,9 +239,19 @@ class Context:
 
     def _set_bash_env(self, session_env: Dict[str, str], restore: Dict[str, Optional[str]]) -> bool:
         """Through a private file: bash_kernel types its code at a terminal,
-        which is no way to give a shell long values."""
+        which is no way to give a shell long values. _gregale_env marks a
+        shell that has the environment; an unchanged one is applied only to
+        a shell without it. A name the shell holds read-only keeps its value."""
         path = os.path.join(self.runtime_dir, f"kernel-{self.id}.env")
-        lines = [f"unset {k}" if v is None else f"export {k}={shlex.quote(v)}" for k, v in {**restore, **session_env}.items() if k.isidentifier()]
+        when = "true" if session_env != self.session_env else '[ -z "${_gregale_env-}" ]'
+        lines = [f"if {when}; then", "_gregale_ro=$'\\n'$(readonly -p)$'\\n'"]
+        for k, v in {**restore, **session_env}.items():
+            if k.isidentifier():
+                # Checked, not tried: under `set -e` a refused assignment
+                # ends the shell, even before `||`.
+                change = f"unset {k}" if v is None else f"export {k}={shlex.quote(v)}"
+                lines.append(f"""[[ $_gregale_ro == *$'\\n'"declare -"+([a-zA-Z])" {k}"[=$'\\n']* ]] || {change} 2>/dev/null || :""")
+        lines += ["unset _gregale_ro", "_gregale_env=1", "fi"]
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
