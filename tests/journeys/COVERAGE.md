@@ -733,7 +733,10 @@ signature inside a VM.
 finishes ten known errands on public practice sites (search, tables, forms,
 dialogs, sign-in, a checkout up to the order) and logs the steps and tokens of
 each. It runs only with `GREGALE_E2E_BROWSER_RUN_INTEGRATION`, and fails below
-8 of 10. A run that asks for a person counts as a miss.
+8 of 10. `GREGALE_E2E_BROWSER_RUN_TASKS=hard` runs 20 longer errands instead
+(several pages, lists that load as they scroll, frames, windows, shadow DOM,
+dragging, carts) and fails below 16. A run that asks for a person counts as a
+miss.
 
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
