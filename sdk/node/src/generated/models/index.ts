@@ -832,6 +832,7 @@ export type { CreatePlatformTenantSelfConsumerRequest } from './CreatePlatformTe
 export type { CreatePlatformTenantSelfHostnameRequest } from './CreatePlatformTenantSelfHostnameRequest.js';
 export type { CreatePlatformTenantWebhookRequest } from './CreatePlatformTenantWebhookRequest.js';
 export type { CreatePostgresDatabaseTaskRequest } from './CreatePostgresDatabaseTaskRequest.js';
+export type { CreatePreviewCommentLinkRequest } from './CreatePreviewCommentLinkRequest.js';
 export type { CreatePreviewRequest } from './CreatePreviewRequest.js';
 export type { CreatePreviewTestRequest } from './CreatePreviewTestRequest.js';
 export type { CreatePrivateNetworkPeeringRequest } from './CreatePrivateNetworkPeeringRequest.js';
@@ -3526,6 +3527,10 @@ export type { PreviewBrowserSetup } from './PreviewBrowserSetup.js';
 export type { PreviewBrowserWorkload } from './PreviewBrowserWorkload.js';
 export type { PreviewBuildLogLine } from './PreviewBuildLogLine.js';
 export type { PreviewBuildLogPage } from './PreviewBuildLogPage.js';
+export type { PreviewComment } from './PreviewComment.js';
+export type { PreviewCommentLink } from './PreviewCommentLink.js';
+export type { PreviewCommentLinksRevoked } from './PreviewCommentLinksRevoked.js';
+export type { PreviewCommentList } from './PreviewCommentList.js';
 export type { PreviewConfigurationReport } from './PreviewConfigurationReport.js';
 export type { PreviewConfigurationRetryRequest } from './PreviewConfigurationRetryRequest.js';
 export type { PreviewConfigurationRetryResponse } from './PreviewConfigurationRetryResponse.js';
@@ -5080,6 +5085,7 @@ export type { UpdateNativeLinearIssueTrackerStatusRequest } from './UpdateNative
 export type { UpdateNotificationChannelRequest } from './UpdateNotificationChannelRequest.js';
 export type { UpdateOutboundBindingPolicyRequest } from './UpdateOutboundBindingPolicyRequest.js';
 export type { UpdatePlatformTenantWebhookRequest } from './UpdatePlatformTenantWebhookRequest.js';
+export type { UpdatePreviewCommentRequest } from './UpdatePreviewCommentRequest.js';
 export type { UpdatePrivateNetworkPolicyRequest } from './UpdatePrivateNetworkPolicyRequest.js';
 export type { UpdateProjectEnvironmentConfigRequest } from './UpdateProjectEnvironmentConfigRequest.js';
 export type { UpdateProjectEnvironmentEdgePolicyRequest } from './UpdateProjectEnvironmentEdgePolicyRequest.js';

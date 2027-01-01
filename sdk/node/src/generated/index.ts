@@ -838,6 +838,7 @@ export type { CreatePlatformTenantSelfConsumerRequest } from './models/CreatePla
 export type { CreatePlatformTenantSelfHostnameRequest } from './models/CreatePlatformTenantSelfHostnameRequest.js';
 export type { CreatePlatformTenantWebhookRequest } from './models/CreatePlatformTenantWebhookRequest.js';
 export type { CreatePostgresDatabaseTaskRequest } from './models/CreatePostgresDatabaseTaskRequest.js';
+export type { CreatePreviewCommentLinkRequest } from './models/CreatePreviewCommentLinkRequest.js';
 export type { CreatePreviewRequest } from './models/CreatePreviewRequest.js';
 export type { CreatePreviewTestRequest } from './models/CreatePreviewTestRequest.js';
 export type { CreatePrivateNetworkPeeringRequest } from './models/CreatePrivateNetworkPeeringRequest.js';
@@ -3532,6 +3533,10 @@ export type { PreviewBrowserSetup } from './models/PreviewBrowserSetup.js';
 export type { PreviewBrowserWorkload } from './models/PreviewBrowserWorkload.js';
 export type { PreviewBuildLogLine } from './models/PreviewBuildLogLine.js';
 export type { PreviewBuildLogPage } from './models/PreviewBuildLogPage.js';
+export type { PreviewComment } from './models/PreviewComment.js';
+export type { PreviewCommentLink } from './models/PreviewCommentLink.js';
+export type { PreviewCommentLinksRevoked } from './models/PreviewCommentLinksRevoked.js';
+export type { PreviewCommentList } from './models/PreviewCommentList.js';
 export type { PreviewConfigurationReport } from './models/PreviewConfigurationReport.js';
 export type { PreviewConfigurationRetryRequest } from './models/PreviewConfigurationRetryRequest.js';
 export type { PreviewConfigurationRetryResponse } from './models/PreviewConfigurationRetryResponse.js';
@@ -5086,6 +5091,7 @@ export type { UpdateNativeLinearIssueTrackerStatusRequest } from './models/Updat
 export type { UpdateNotificationChannelRequest } from './models/UpdateNotificationChannelRequest.js';
 export type { UpdateOutboundBindingPolicyRequest } from './models/UpdateOutboundBindingPolicyRequest.js';
 export type { UpdatePlatformTenantWebhookRequest } from './models/UpdatePlatformTenantWebhookRequest.js';
+export type { UpdatePreviewCommentRequest } from './models/UpdatePreviewCommentRequest.js';
 export type { UpdatePrivateNetworkPolicyRequest } from './models/UpdatePrivateNetworkPolicyRequest.js';
 export type { UpdateProjectEnvironmentConfigRequest } from './models/UpdateProjectEnvironmentConfigRequest.js';
 export type { UpdateProjectEnvironmentEdgePolicyRequest } from './models/UpdateProjectEnvironmentEdgePolicyRequest.js';

@@ -53,6 +53,7 @@ import type { CancelDeploymentRequest } from '../models/CancelDeploymentRequest.
 import type { ClearObsoleteReport } from '../models/ClearObsoleteReport.js';
 import type { CreateDatabaseSwitchRequest } from '../models/CreateDatabaseSwitchRequest.js';
 import type { CreateDeploymentRequest } from '../models/CreateDeploymentRequest.js';
+import type { CreatePreviewCommentLinkRequest } from '../models/CreatePreviewCommentLinkRequest.js';
 import type { CreatePreviewTestRequest } from '../models/CreatePreviewTestRequest.js';
 import type { CreateReleaseFreezeRequest } from '../models/CreateReleaseFreezeRequest.js';
 import type { CreateReleaseGateRequest } from '../models/CreateReleaseGateRequest.js';
@@ -100,6 +101,10 @@ import type { MigrationDatabaseSwitchList } from '../models/MigrationDatabaseSwi
 import type { PostgresRestoreSwitchStatus } from '../models/PostgresRestoreSwitchStatus.js';
 import type { PostgresRestoreSwitchVerification } from '../models/PostgresRestoreSwitchVerification.js';
 import type { PreparedCachePromotionRequest } from '../models/PreparedCachePromotionRequest.js';
+import type { PreviewComment } from '../models/PreviewComment.js';
+import type { PreviewCommentLink } from '../models/PreviewCommentLink.js';
+import type { PreviewCommentLinksRevoked } from '../models/PreviewCommentLinksRevoked.js';
+import type { PreviewCommentList } from '../models/PreviewCommentList.js';
 import type { PreviewReleaseLookup } from '../models/PreviewReleaseLookup.js';
 import type { PreviewTest } from '../models/PreviewTest.js';
 import type { PreviewTester } from '../models/PreviewTester.js';
@@ -188,6 +193,7 @@ import type { SourceRefDeployRequest } from '../models/SourceRefDeployRequest.js
 import type { SourceTarballDeployRequest } from '../models/SourceTarballDeployRequest.js';
 import type { UnfinishedWork } from '../models/UnfinishedWork.js';
 import type { UpdateDeploymentTrafficRequest } from '../models/UpdateDeploymentTrafficRequest.js';
+import type { UpdatePreviewCommentRequest } from '../models/UpdatePreviewCommentRequest.js';
 import type { VisualCheck } from '../models/VisualCheck.js';
 import type { VisualCheckSettings } from '../models/VisualCheckSettings.js';
 import type { WorkerRolloutObservation } from '../models/WorkerRolloutObservation.js';
@@ -5389,6 +5395,230 @@ export class DeploymentsService {
       errors: {
         400: `code: validation_failed | env_var_invalid_key`,
         401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Make a link for your own comments on a preview.
+   * Opens the newest release the pull request's preview serves. Comments appear under the caller's name. Works for 7 days while that release serves. 409 `preview_not_serving` without a ready preview, and `preview_comments_closed` when browsers cannot open it.
+   * @returns PreviewCommentLink Your link; its address is shown once.
+   * @throws ApiError
+   */
+  public static createPreviewCommentLink({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreatePreviewCommentLinkRequest,
+  }): CancelablePromise<PreviewCommentLink> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/preview-comment-links',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * End the comment links of an app's previews.
+   * Comments that were written stay.
+   * @returns PreviewCommentLinksRevoked How many links ended.
+   * @throws ApiError
+   */
+  public static revokePreviewCommentLinks({
+    slug,
+    pullRequest,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Only links of this pull request.
+     */
+    pullRequest?: number,
+  }): CancelablePromise<PreviewCommentLinksRevoked> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/preview-comment-links',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'pull_request': pullRequest,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Make a link for reviewers who have no account.
+   * Needs the admin scope. Everyone who has the link can view the preview and comment under a name they type.
+   * @returns PreviewCommentLink The link to share; its address is shown once.
+   * @throws ApiError
+   */
+  public static createExternalPreviewCommentLink({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreatePreviewCommentLinkRequest,
+  }): CancelablePromise<PreviewCommentLink> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/preview-comment-links/external',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List reviewers' comments on an app's previews.
+   * The newest 200, newest first.
+   * @returns PreviewCommentList The comments.
+   * @throws ApiError
+   */
+  public static listPreviewComments({
+    slug,
+    pullRequest,
+    state,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Only comments on this pull request.
+     */
+    pullRequest?: number,
+    /**
+     * Only comments in this state.
+     */
+    state?: 'open' | 'resolved',
+  }): CancelablePromise<PreviewCommentList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/preview-comments',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'pull_request': pullRequest,
+        'state': state,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Resolve a comment or open it again.
+   * The comment on the pull request changes too. A comment that is in the state already answers as it is.
+   * @returns PreviewComment The changed comment.
+   * @throws ApiError
+   */
+  public static updatePreviewComment({
+    slug,
+    id,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The comment's ID.
+     */
+    id: string,
+    requestBody: UpdatePreviewCommentRequest,
+  }): CancelablePromise<PreviewComment> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/apps/{slug}/preview-comments/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
