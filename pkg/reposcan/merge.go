@@ -105,6 +105,7 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		class               Class
 		command             []string
 		commandShell        bool
+		commandInferred     bool
 		dependsOn           []string
 		dependsOnConditions map[string]string
 
@@ -252,6 +253,7 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		if !b.cmdSet && len(s.command) > 0 {
 			b.command = append([]string(nil), s.command...)
 			b.commandShell = s.commandShell
+			b.commandInferred = s.commandInferred
 			b.cmdSet = true
 		}
 		// Dependency edges are additive across detectors. A Compose seed
@@ -368,6 +370,7 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 			Image:               b.image,
 			Command:             b.command,
 			CommandShell:        b.commandShell,
+			CommandInferred:     b.commandInferred,
 			ImageHealthcheck:    b.healthcheck.Clone(),
 			ReadinessCheck:      b.readinessCheck.Clone(),
 			SlugPrefix:          b.slugPrefix,
