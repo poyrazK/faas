@@ -108,11 +108,11 @@ func cmdFlagsEdit(verb string, args []string) int {
 	defaultLinkedProject(project)
 	if *project == "" || *environment == "" || len(positionals) != want {
 		// `flag list` printed "needs --project and --project" (prod hunt r43).
-		need := "--project (or a linked checkout)"
+		needs := ""
 		if extra := flagsEditVerbs[verb]; extra != "--project" {
-			need += " and " + extra
+			needs = " and " + extra
 		}
-		PrintUsage(os.Stderr, fmt.Sprintf("gregale %s needs %s", cliTreeSpellPath("flags "+verb), need), "flags")
+		PrintUsage(os.Stderr, needsProjectUsage(cliTreeSpellPath("flags "+verb), *project, needs), "flags")
 		return 1
 	}
 	client, err := authedClient()

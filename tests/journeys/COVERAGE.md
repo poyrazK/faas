@@ -765,8 +765,8 @@ for a failed call, and a call after the revoke is refused. An agent also
 publishes a tool over MCP, calls it and deletes it with
 `gregale_delete_sandbox_tool`: unconfirmed it deletes nothing, confirmed the
 tool is gone or a person is asked. Then the journey deletes the first tool. It skips where the capability is hidden or the plan has none
-(`SandboxToolsMax`); it has not run against production yet, where the switch is
-off.
+(`SandboxToolsMax`). `free-plan-journeys` runs it daily on the Hobby fixture
+and requires every step to pass but the second account's, which skips there.
 
 `TestSandboxJobs` (full tier, ADR-20261206154100) runs multi-step sandbox
 jobs from a version 1 definition (`gregale sandbox job run --file`):
