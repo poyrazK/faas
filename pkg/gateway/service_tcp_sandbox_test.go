@@ -5,8 +5,10 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/miekg/dns"
@@ -18,7 +20,9 @@ func TestServiceTCPProxySandboxes(t *testing.T) {
 	h := newTCPTestHarness(t)
 	h.targets[netip.MustParseAddr("198.19.200.9")] = ServiceTCPTarget{AppID: "old", AccountID: "acct", Plan: api.PlanPro, TCPPorts: []int{5432}}
 	h.provider.set("old", ServiceEndpoint{InstanceID: "i-old", NodeID: "node-a", Port: 8080})
-	var reached []Target
+	var reached []SandboxSessionTarget
+	var ports []int
+	var refused []string
 	var forwardErr error
 	h.proxy.cfg.Sandboxes = &ServiceTCPSandboxes{
 		Resolve: func(_ context.Context, app, deployment string, address netip.Addr) (SandboxSessionTarget, bool, error) {
@@ -30,7 +34,7 @@ func TestServiceTCPProxySandboxes(t *testing.T) {
 				return SandboxSessionTarget{SandboxID: "sbx", AccountID: "acct", NodeID: "node-b", InstanceID: "vm",
 					CallerAccountID: "acct", CallerPlan: api.PlanPro}, true, nil
 			case "198.19.128.2":
-				return SandboxSessionTarget{}, false, ErrServiceTCPTargetUnavailable
+				return SandboxSessionTarget{SandboxID: "asleep"}, false, ErrServiceTCPTargetUnavailable
 			case "198.19.128.3":
 				return SandboxSessionTarget{}, false, errors.New("database down")
 			case "198.19.0.7":
@@ -38,9 +42,12 @@ func TestServiceTCPProxySandboxes(t *testing.T) {
 			}
 			return SandboxSessionTarget{}, false, nil
 		},
-		Forward: func(_ context.Context, _ net.Conn, target Target) error {
-			reached = append(reached, target)
+		Forward: func(_ context.Context, _ net.Conn, target SandboxSessionTarget, port int) error {
+			reached, ports = append(reached, target), append(ports, port)
 			return forwardErr
+		},
+		Refused: func(target SandboxSessionTarget, port int, reason string) {
+			refused = append(refused, fmt.Sprintf("%s:%d %s", target.SandboxID, port, reason))
 		},
 	}
 	for _, tc := range []struct{ dst, outcome, reason string }{
@@ -59,8 +66,11 @@ func TestServiceTCPProxySandboxes(t *testing.T) {
 			t.Errorf("%s: %q %q, want %q %q", tc.dst, outcome, reason, tc.outcome, tc.reason)
 		}
 	}
-	if len(reached) != 2 || reached[0] != (Target{AppID: "sbx", NodeID: "node-b", InstanceID: "vm", Port: 5432}) {
-		t.Fatalf("reached %+v", reached)
+	if len(reached) != 2 || reached[0].SandboxID != "sbx" || reached[0].NodeID != "node-b" || reached[0].InstanceID != "vm" || ports[0] != 5432 {
+		t.Fatalf("reached %+v on %v", reached, ports)
+	}
+	if want := []string{"sbx:25 port", "sbx:53 port", "sbx:443 port", "asleep:5432 not_running"}; !slices.Equal(refused, want) {
+		t.Fatalf("refused %q, want %q", refused, want)
 	}
 	forwardErr = errors.New("port closed")
 	if outcome, _ := h.serve(t, "caller", "198.19.128.1:1"); outcome != "error" {
@@ -87,7 +97,7 @@ func TestServiceTCPProxySandboxesCountTowardTheCallersAccount(t *testing.T) {
 		Resolve: func(context.Context, string, string, netip.Addr) (SandboxSessionTarget, bool, error) {
 			return target, true, nil
 		},
-		Forward: func(context.Context, net.Conn, Target) error {
+		Forward: func(context.Context, net.Conn, SandboxSessionTarget, int) error {
 			if inner == "" {
 				inner = "open"
 				_, inner = h.serve(t, "caller", "198.19.128.1:80") //nolint:contextcheck // the harness dials with the test's own context.

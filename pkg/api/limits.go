@@ -26042,6 +26042,17 @@ const (
 	SandboxPrivateConnectTimeoutSec = 10
 )
 
+// The history of private calls (ADR-20270101075000): a gateway reports what
+// it carried every SandboxPrivateCallsReportSec, with at most
+// SandboxPrivateRefusalsPerReport different refusals of a session, and counts
+// a session's calls past SandboxPrivateCallGroupsPerReport groups without
+// their port. It is kept as the traffic log is.
+const (
+	SandboxPrivateCallsReportSec      = 15
+	SandboxPrivateCallGroupsPerReport = 50
+	SandboxPrivateRefusalsPerReport   = 50
+)
+
 // SandboxConnectorsMax bounds the connectors an account registers to let its
 // sandbox sessions reach services of its own network (ADR-20261226073706).
 // Free registers none.
