@@ -78,8 +78,11 @@ func newBrokerE2E(t *testing.T, kind string, cfg map[string]any, batch, attempts
 	}
 	sched.InstallPollerFactory(t, kind, func(trig sqlc.Trigger) (sched.TriggerSource, error) {
 		build := sched.NewRedisPollerWithoutEgressGuard
-		if kind == "kafka" {
+		switch kind {
+		case "kafka":
 			build = sched.NewKafkaPollerWithoutEgressGuard
+		case "nats":
+			build = sched.NewNATSPollerWithoutEgressGuard
 		}
 		src, err := build(trig)
 		if err == nil {

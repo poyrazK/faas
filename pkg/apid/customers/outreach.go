@@ -9,8 +9,8 @@ import (
 const PartOutreach = "outreach"
 
 // OutreachMessage is the owner's view of an outreach email.
-func OutreachMessage(m state.CustomerOutreachMessage, customer string) api.CustomerOutreachMessage {
-	return api.CustomerOutreachMessage{ID: m.ID, TenantID: m.TenantID, Customer: customer, Trigger: m.Trigger, Status: m.Status,
+func OutreachMessage(m state.CustomerOutreachMessage) api.CustomerOutreachMessage {
+	return api.CustomerOutreachMessage{ID: m.ID, TenantID: m.TenantID, Customer: m.CustomerName, Trigger: m.Trigger, Status: m.Status,
 		Reason: m.Reason, CauseAt: m.CauseAt, CreatedAt: m.CreatedAt, ExpiresAt: m.ExpiresAt, Attempts: m.Attempts,
 		ContactedAt: m.ContactedAt, FinishedAt: m.FinishedAt}
 }
@@ -56,7 +56,7 @@ func (g *gather) outreach() {
 		out.StoppedBy, out.StoppedAt = stop.Source, &stop.OptedOutAt
 	}
 	for _, m := range messages {
-		out.Messages = append(out.Messages, OutreachMessage(m, g.in.Tenant.Name))
+		out.Messages = append(out.Messages, OutreachMessage(m))
 	}
 	g.in.Outreach = out
 }

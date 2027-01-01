@@ -2547,6 +2547,13 @@ func (c *Client) DeleteDeploymentScopeExclusion(ctx context.Context, projectSlug
 	return c.do(ctx, "DELETE", path, nil, nil)
 }
 
+// CreateProject creates an empty project with a production environment. The
+// first deploy into it reuses it.
+func (c *Client) CreateProject(ctx context.Context, req CreateProjectRequest) (ProjectResponse, error) {
+	var out ProjectResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/projects/create", req, &out)
+}
+
 // ListProjects returns durable projects owned by the current account.
 func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummaryResponse, error) {
 	var out []ProjectSummaryResponse
