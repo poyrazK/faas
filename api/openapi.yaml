@@ -47005,7 +47005,7 @@ paths:
             example: {"integration_id": "3f0d1c9e-7a52-4f0b-9a53-5d1f6f0a2b11", "model": "my-model", "tasks": ["Put a product in the cart and check out"], "automatic": "pull_request"}
       responses:
         '200':
-          description: The saved settings.
+          description: The tester's saved settings.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PreviewTester' }
@@ -47108,7 +47108,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: The test's ID.
+        description: The ID of the test to stop.
         schema: { type: string, format: uuid }
     post:
       tags: [deployments]
@@ -47117,7 +47117,7 @@ paths:
       description: "Ends its browser run too. A test that ended answers as it is."
       responses:
         '200':
-          description: The test.
+          description: The stopped test.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PreviewTest' }
@@ -47132,7 +47132,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: The test's ID.
+        description: The ID of the test with the problem.
         schema: { type: string, format: uuid }
       - name: picture
         in: path
@@ -167759,7 +167759,7 @@ components:
         max_steps: { type: integer, minimum: 1, maximum: 100, default: 60 }
         logins: { type: array, maxItems: 5, items: { $ref: '#/components/schemas/PreviewTesterLogin' } }
     PreviewTester:
-      description: "How an agent tests the previews of an app."
+      description: "The saved settings of an agent that tests previews."
       type: object
       required: [app, enabled, tasks, automatic]
       properties:

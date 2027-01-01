@@ -19,7 +19,7 @@ T = TypeVar("T", bound="PreviewTester")
 
 @_attrs_define
 class PreviewTester:
-    """How an agent tests the previews of an app."""
+    """The saved settings of an agent that tests previews."""
 
     app: str
     enabled: bool

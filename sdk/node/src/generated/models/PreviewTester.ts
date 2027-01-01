@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { PreviewTesterLogin } from './PreviewTesterLogin.js';
 /**
- * How an agent tests the previews of an app.
+ * The saved settings of an agent that tests previews.
  */
 export type PreviewTester = {
   app: string;

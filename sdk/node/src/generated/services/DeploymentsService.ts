@@ -5436,7 +5436,7 @@ export class DeploymentsService {
   /**
    * Have an agent test an app's pull request previews.
    * Turns the tester on or replaces its settings. Needs the admin scope and a plan with browser runs. The agent uses the account's own AI integration, and its browser time counts as sandbox usage.
-   * @returns PreviewTester The saved settings.
+   * @returns PreviewTester The tester's saved settings.
    * @throws ApiError
    */
   public static setPreviewTester({
@@ -5641,7 +5641,7 @@ export class DeploymentsService {
   /**
    * Stop a test.
    * Ends its browser run too. A test that ended answers as it is.
-   * @returns PreviewTest The test.
+   * @returns PreviewTest The stopped test.
    * @throws ApiError
    */
   public static cancelPreviewTest({
@@ -5653,7 +5653,7 @@ export class DeploymentsService {
      */
     slug: string,
     /**
-     * The test's ID.
+     * The ID of the test to stop.
      */
     id: string,
   }): CancelablePromise<PreviewTest> {
@@ -5694,7 +5694,7 @@ export class DeploymentsService {
      */
     slug: string,
     /**
-     * The test's ID.
+     * The ID of the test with the problem.
      */
     id: string,
     /**
