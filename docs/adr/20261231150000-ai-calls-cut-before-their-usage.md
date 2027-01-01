@@ -94,11 +94,12 @@ applies to most Claude calls: Haiku 5.5 and Sonnet 5.6 think unless told not to,
 and Sonnet 5.6 refuses to be told. A Sonnet call cut after 3.6 seconds settled at
 its whole `max_tokens`; with a ceiling of 32,000 that is $0.32.
 
-When a Claude stream does not show everything billed, its output now settles at
-500 tokens (`api.OutboundAIClaudeMaxTokensPerSecond`) for each second since the
-request was sent, at least one second, or at the estimate of the text received if
-that is more. It stays at most the reserved output. The model is Claude when its
-name says so, on any format.
+When a Claude stream hides output (thinking, a tool call still being written, or
+nothing received yet), its output now settles at 500 tokens
+(`api.OutboundAIClaudeMaxTokensPerSecond`) for each second since the request was
+sent, at least one second, or at the estimate of the text received if that is
+more. Each answer of a call that asked for several counts. It stays at most the
+reserved output. The model is Claude when its name says so, on any format.
 
 Measured on real streams, 2027-01-01: Haiku 5.5 reached 373 tokens a second after
 its first event and 312 over the whole call, Sonnet 5.6 reached 218 and 198. In
@@ -106,5 +107,9 @@ local logs, half of the Opus 5.6 answers over 4,000 tokens ran at 145 or less. T
 rate has to stay above the fastest model, or cutting calls would again cost less
 than it should; a faster Claude model needs a new measurement.
 
-Still at the reserved output: other models, whose speeds differ by more than ten
-times between providers; a body too large to read; and background calls.
+Still at the reserved output:
+
+- a call in which a provider tool ran, or could have on Chat Completions, whose
+  streams do not say: the tool's results are billed as input and may have a fee;
+- other models, whose speeds differ by more than ten times between providers;
+- a body or an event too large to read, and background calls.

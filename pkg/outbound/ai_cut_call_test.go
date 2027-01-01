@@ -227,7 +227,7 @@ func TestCutClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
 		{"thought", "", 4 * time.Second, false, []string{start, block("thinking")}, 2000},
 		{"thought, then wrote more than the time allows", "", 2 * time.Second, false, []string{start, block("thinking"), text}, 3000},
 		{"writing a tool call", "", 4 * time.Second, false, []string{start, block("tool_use")}, 2000},
-		{"provider tool", "", 4 * time.Second, false, []string{start, block("server_tool_use")}, 2000},
+		{"provider tool, whose results are billed as input", "", 4 * time.Second, false, []string{start, block("thinking"), block("server_tool_use")}, reserved},
 		{"nothing yet", "", 1500 * time.Millisecond, false, []string{start}, 750},
 		{"cut at once", "", 0, false, []string{start}, 500},
 		{"clock stepped back", "", -time.Hour, false, []string{start}, 500},
@@ -265,5 +265,42 @@ func TestCutConverseClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
 		if cut != (want >= 0) || (cut && (usage.OutputTokens != want || usage.InputTokens != 40)) {
 			t.Fatalf("%s settled at %+v, estimated %v; want %d output tokens", model, usage, cut, want)
 		}
+	}
+}
+
+// An OpenAI-compatible API can serve Claude: several answers run at once, and
+// a provider tool has a fee of its own.
+func TestCutClaudeBehindOpenAIFormats(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	chat := `{"model":"anthropic/claude-opus-5-6","choices":[{"index":0,"delta":{"content":"a"}}]}`
+	item := func(kind string) string {
+		return `{"type":"response.output_item.added","item":{"type":"` + kind + `"}}`
+	}
+	for _, tc := range []struct {
+		name    string
+		choices int64
+		event   string
+		search  int64
+		output  int64 // -1: the whole reservation, fees included
+	}{
+		{"one answer", 1, chat, 0, 2000},
+		{"answers not counted", 0, chat, 0, 2000},
+		{"four answers", 4, chat, 0, 8000},
+		{"twenty answers", 20, chat, 0, 32000},
+		{"chat that may have searched", 1, chat, 1, -1},
+		{"reasoning", 1, item("reasoning"), 1, 2000},
+		{"file search", 1, item("file_search_call"), 0, -1},
+		{"code interpreter", 1, item("code_interpreter_call"), 0, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newAIUsageObserverFormat(aiFormatOpenAI, "text/event-stream", func() time.Time { return now })
+			_, _ = o.Write([]byte(cutEvents(tc.event)))
+			usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, requestModel: "anthropic/claude-opus-5-6",
+				started: now.Add(-4 * time.Second), choices: tc.choices,
+				reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 32000, WebSearches: tc.search}}}, o.Finish())
+			if cut != (tc.output >= 0) || (cut && (usage.OutputTokens != tc.output || usage.InputTokens != 40)) {
+				t.Fatalf("settled at %+v, estimated %v; want %d output tokens", usage, cut, tc.output)
+			}
+		})
 	}
 }

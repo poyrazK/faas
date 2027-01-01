@@ -159,6 +159,8 @@ type aiSettlement struct {
 	// outlivesCaller marks a call the provider runs to its end after the
 	// caller leaves, or whose body could not be read to tell.
 	outlivesCaller bool
+	// choices is how many answers the call asked for.
+	choices int64
 	// media and characters let a speech call settle its input characters,
 	// which the binary audio response does not report (ADR-997).
 	media      aiMediaKind
