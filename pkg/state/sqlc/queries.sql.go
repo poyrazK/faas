@@ -22023,24 +22023,28 @@ func (q *Queries) ExecutionCountExtendedActive(ctx context.Context, db DBTX, acc
 }
 
 const executionCountSince = `-- name: ExecutionCountSince :one
-SELECT count(*) FROM executions
-WHERE account_id = $1
-  AND created_at > $2::timestamptz
-  AND NOT (started_at IS NULL AND status IN ('timed_out', 'failed'))
+SELECT (count(*) - LEAST(
+    count(*) FILTER (WHERE started_at IS NULL AND status IN ('timed_out', 'failed')),
+    $1::bigint))::bigint AS counted
+FROM executions
+WHERE account_id = $2
+  AND created_at > $3::timestamptz
 `
 
 type ExecutionCountSinceParams struct {
-	AccountID pgtype.UUID
-	Since     pgtype.Timestamptz
+	UnstartedAllowance int64
+	AccountID          pgtype.UUID
+	Since              pgtype.Timestamptz
 }
 
 // ADR-20261224120000 amendments 1 and 2: the Runs an account admitted after
-// since, without those the platform ended before their code started.
+// since, without the first unstarted_allowance of those that ended before
+// their code started.
 func (q *Queries) ExecutionCountSince(ctx context.Context, db DBTX, arg ExecutionCountSinceParams) (int64, error) {
-	row := db.QueryRow(ctx, executionCountSince, arg.AccountID, arg.Since)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	row := db.QueryRow(ctx, executionCountSince, arg.UnstartedAllowance, arg.AccountID, arg.Since)
+	var counted int64
+	err := row.Scan(&counted)
+	return counted, err
 }
 
 const executionExpireQueued = `-- name: ExecutionExpireQueued :many

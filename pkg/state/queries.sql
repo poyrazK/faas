@@ -7627,11 +7627,14 @@ WHERE account_id = sqlc.arg(account_id)
 
 -- name: ExecutionCountSince :one
 -- ADR-20261224120000 amendments 1 and 2: the Runs an account admitted after
--- since, without those the platform ended before their code started.
-SELECT count(*) FROM executions
+-- since, without the first unstarted_allowance of those that ended before
+-- their code started.
+SELECT (count(*) - LEAST(
+    count(*) FILTER (WHERE started_at IS NULL AND status IN ('timed_out', 'failed')),
+    sqlc.arg(unstarted_allowance)::bigint))::bigint AS counted
+FROM executions
 WHERE account_id = sqlc.arg(account_id)
-  AND created_at > sqlc.arg(since)::timestamptz
-  AND NOT (started_at IS NULL AND status IN ('timed_out', 'failed'));
+  AND created_at > sqlc.arg(since)::timestamptz;
 
 -- name: ExecutionCountExtendedActive :one
 SELECT count(*) FROM executions WHERE account_id = sqlc.arg(account_id)

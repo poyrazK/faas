@@ -156,10 +156,13 @@ func (m *MemStore) createExecutionLocked(params CreateExecutionParams) (Executio
 			return Execution{}, ErrExecutionEnvironmentUnavailable
 		}
 	}
-	active, extended, recent := 0, 0, 0
+	active, extended, recent, unstarted := 0, 0, 0, 0
 	for _, row := range m.executions {
-		if row.AccountID == params.AccountID && row.CreatedAt.After(params.AdmittedAt.Add(-api.ExecutionRunsWindow)) && !executionEndedUnstarted(row) {
+		if row.AccountID == params.AccountID && row.CreatedAt.After(params.AdmittedAt.Add(-api.ExecutionRunsWindow)) {
 			recent++
+			if executionEndedUnstarted(row) {
+				unstarted++
+			}
 		}
 		if row.AccountID == params.AccountID && !row.Status.Terminal() {
 			active++
@@ -168,6 +171,7 @@ func (m *MemStore) createExecutionLocked(params CreateExecutionParams) (Executio
 			}
 		}
 	}
+	recent -= min(unstarted, api.ExecutionUnstartedRunsPerDay)
 	if params.Request.Limits.Class == api.ExecutionClassExtended && extended >= planLimits.MaxExtendedConcurrent {
 		return Execution{}, &ExecutionQuotaError{Limit: planLimits.MaxExtendedConcurrent, Observed: extended + 1}
 	}
@@ -445,8 +449,9 @@ func executionClaimable(row Execution, at time.Time) bool {
 		!row.CreatedAt.After(at) && row.DeadlineAt.After(at)
 }
 
-// executionEndedUnstarted mirrors ExecutionCountSince: the platform ended the
-// Run before its code started, so it does not count toward the daily limit.
+// executionEndedUnstarted mirrors ExecutionCountSince: the Run ended before its
+// code started, so up to ExecutionUnstartedRunsPerDay of them do not count
+// toward the daily limit.
 func executionEndedUnstarted(row Execution) bool {
 	return row.StartedAt == nil && (row.Status == api.ExecutionStatusTimedOut || row.Status == api.ExecutionStatusFailed)
 }

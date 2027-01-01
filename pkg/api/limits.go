@@ -13438,7 +13438,8 @@ var (
 	// ExecutionRunsWindow; 0 is no cap. Free's bounds the output its Runs leave
 	// in the control-plane database, up to 1 MiB each for a day. A Run that
 	// timed out or failed before its code started leaves none and does not
-	// count (ADR-20261224120000 amendments 1 and 2).
+	// count, up to ExecutionUnstartedRunsPerDay of them (ADR-20261224120000
+	// amendments 1 and 2).
 	ExecutionRunsPerDay = [4]int{200, 0, 0, 0}
 	// Extended Runs share the total cap and have a separate smaller live cap.
 	ExecutionExtendedConcurrentPerAccount = [4]int{0, 1, 1, 2}
@@ -25728,6 +25729,14 @@ const ExecutionFreeLiveMax = 8
 
 // ExecutionRunsWindow is the rolling window ExecutionRunsPerDay counts in.
 const ExecutionRunsWindow = 24 * time.Hour
+
+// ExecutionUnstartedRunsPerDay is how many Runs that ended before their code
+// started ExecutionRunsPerDay leaves out of its count in one window. The caller
+// picks the timeout, down to ExecutionTimeoutMinMS, so without this bound short
+// Runs that never start could be submitted in a loop all day, each leaving rows
+// in the control-plane database. A Free account admits at most
+// ExecutionRunsPerDay plus this many.
+const ExecutionUnstartedRunsPerDay = 800
 
 // ExecutionFreeSourceMaxBytes caps a Free Run's source and, separately, its
 // input at Hobby's size. The invocation ladder the paid plans reuse is 0 on Free.

@@ -5,6 +5,7 @@ package state_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,13 +82,16 @@ func TestFreeExecutionsHaveADailyCap(t *testing.T) {
 }
 
 // adr: 20261224120000 — amendment 2: a Run that timed out or failed before its
-// code started gives its place in the daily number back. One that started, or
-// that the customer cancelled, does not.
+// code started gives its place in the daily number back, up to
+// ExecutionUnstartedRunsPerDay times. One that started, or that the customer
+// cancelled, does not.
 func TestRunsThatNeverStartedDoNotCountTowardTheDailyCap(t *testing.T) {
-	for _, driver := range []string{"mem", "postgres"} {
-		t.Run(driver, func(t *testing.T) {
+	for name, pastAllowance := range map[string]bool{
+		"mem/started": false, "postgres/started": false, "mem/past_allowance": true, "postgres/past_allowance": true,
+	} {
+		t.Run(name, func(t *testing.T) {
 			var store state.Store = state.NewMemStore()
-			if driver == "postgres" {
+			if strings.HasPrefix(name, "postgres") {
 				pg, _, _ := pgStoreWithPool(t)
 				store = pg
 			}
@@ -162,17 +166,34 @@ func TestRunsThatNeverStartedDoNotCountTowardTheDailyCap(t *testing.T) {
 			fail(unstarted, claim(at), at.Add(time.Millisecond))
 			end(unstarted, api.ExecutionStatusFailed, false)
 
-			// A Run whose code started takes it.
-			at = at.Add(time.Second)
-			started := mustAdmit(at)
-			token := claim(at)
-			if _, err := store.MarkExecutionRunning(ctx, started.ID, token, at.Add(time.Millisecond)); err != nil {
-				t.Fatal(err)
+			if pastAllowance {
+				// Runs too short to start must not be free all day.
+				expire := func() {
+					t.Helper()
+					at = at.Add(time.Second)
+					mustAdmit(at)
+					at = at.Add(timeout + time.Second)
+					if _, err := store.SweepExecutions(ctx, at, 10); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for range api.ExecutionUnstartedRunsPerDay - 2 { // the two above
+					expire()
+				}
+				expire() // the first one past the allowance takes the last place
+			} else {
+				// So does a Run whose code started.
+				at = at.Add(time.Second)
+				started := mustAdmit(at)
+				token := claim(at)
+				if _, err := store.MarkExecutionRunning(ctx, started.ID, token, at.Add(time.Millisecond)); err != nil {
+					t.Fatal(err)
+				}
+				fail(started, token, at.Add(2*time.Millisecond))
+				end(started, api.ExecutionStatusFailed, true)
 			}
-			fail(started, token, at.Add(2*time.Millisecond))
-			end(started, api.ExecutionStatusFailed, true)
 			var quota *state.ExecutionDailyQuotaError
-			if _, err := admit(at.Add(time.Second)); !errors.As(err, &quota) || quota.Observed != limit+1 {
+			if _, err := admit(at.Add(time.Second)); !errors.As(err, &quota) || quota.Limit != limit || quota.Observed != limit+1 {
 				t.Fatalf("run %d = %v, want the daily limit", limit+1, err)
 			}
 		})
