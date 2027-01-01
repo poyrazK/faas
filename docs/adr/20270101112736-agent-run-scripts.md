@@ -1,6 +1,7 @@
 # ADR-20270101112736 · A good agent run becomes a script that repeats it
 
-- **Status:** proposed (owner decisions D1–D3, 2027-01-01). Nothing is built.
+- **Status:** proposed (owner decisions D1–D3, 2027-01-01). Slice 1 of §9 is
+  built, off.
 - **Date:** 2027-01-01
 - **Builds on:** ADR-20261222121500 amendment 1 (recorded content),
   ADR-20261223120000 §5 and §10 (test policy, replay), ADR-20261224190100
@@ -164,9 +165,12 @@ this decided again first.
 
 ### 9. Rollout
 
-Platform flag `agent_run_scripts`, off. `FAAS_AGENTD_RUN_SCRIPTS` on agentd
-only after every schedd, vmmd and guest-init knows the new request field: an
-older guest refuses it.
+Platform flag `agent_run_scripts`, off. Turn it on only after every agentd
+knows scripts: an older one ignores the script and has the agent do the work.
+Slice 1 needs nothing of schedd, vmmd or the guest: the script and its helper
+are input files, and its command takes the place of the harness's, as a
+fan-out's test command does. `on_failure: agent` (slice 4) adds a request field
+and gets a switch of its own.
 
 Build order, each slice off:
 
@@ -176,6 +180,25 @@ Build order, each slice off:
 3. `gregale.yaml`, export.
 4. The call ledger (§6), then `agent` and `ask`. Never before the ledger.
 5. SDK, MCP, docs, production journey.
+
+**As built in slice 1.**
+
+- `PUT`, `GET` and `DELETE /v1/agents/{agent}/scripts/{name}`, a list, and
+  `script` on a run request. `gregale agent script` and
+  `gregale agent run start --script`.
+- A script is stored as written and runs at once. Drafts and acceptance come
+  with the writer: a script someone uploads needs no second look by Gregale.
+- There is no `on_failure` yet; every script stops. A stopped run names the step
+  in `script.stopped_at_step` and the reason in its outcome. Both come from the
+  last line of the script's log, which the guest writes, so they only label.
+- `script` cannot be combined with `prompt`, `continue_from` or `fanout`, and a
+  version's own fan-out does not apply. Memory and checkpoints are off for the
+  run. A kept workspace can be continued, by an agent that starts afresh.
+- A stopped script counts as the seller's failure and is billed like one. It
+  does not count against the version in test cases and rollouts. Its successes
+  still count in `agent stats`, which does not tell them apart yet.
+- `ask` takes the model's name and checks the common part of JSON Schema.
+- Triggers and workflow steps cannot name a script yet.
 
 ## Rejected
 
