@@ -16,6 +16,10 @@ name: free-plan-journeys
 # TestSandboxFreePlan checks what Free gets of sandboxes (ADR-20261222150000):
 # a plain session works, and paid features and sandbox jobs are refused.
 #
+# TestWebAgentFreePlan checks an agent on Free (ADR-20261223163000 slice 3):
+# create, a counted call, the daily limit and what stays paid. It skips while
+# ai_gateway_free_agents is off for the Free fixture.
+#
 # TestSandboxJobs runs on the Hobby fixture (Free has no sandbox jobs): job
 # steps, the dependency cache, the FIFO queue, job secrets, pipelines and
 # templates (ADR-20261206154100).
@@ -52,8 +56,8 @@ jobs:
       matrix:
         include:
           - plan: free
-            name: Free plan limits (Next.js and Bun fit, one plain code run, sandbox jobs refused)
-            journeys: TestJSFrameworkSourceDeploys|TestRunsFreePlan|TestSandboxFreePlan
+            name: Free plan limits (Next.js and Bun fit, one plain code run, sandbox jobs refused, one agent)
+            journeys: TestJSFrameworkSourceDeploys|TestRunsFreePlan|TestSandboxFreePlan|TestWebAgentFreePlan
             sandbox_test: TestSandboxFreePlan
             sandbox_steps: plain_session paid_features_refused jobs_refused
           - plan: hobby

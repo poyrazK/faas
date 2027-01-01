@@ -353,6 +353,7 @@ func inferPython(fsys fs.FS, profile *Profile) {
 		if ok {
 			profile.StartCommand = fmt.Sprintf("uvicorn %s:%s --host 0.0.0.0 --port $PORT", module, symbol)
 			profile.StartPinned = pythonStartPinned(fsys, all, "uvicorn")
+			warnPythonServerMissing(fsys, profile, all, "FastAPI", "uvicorn")
 		} else {
 			profile.StartCommand = "uvicorn app:app --host 0.0.0.0 --port $PORT"
 			profile.Warnings = append(profile.Warnings, pythonEntrypointWarning("FastAPI", "app:app"))
@@ -371,6 +372,7 @@ func inferPython(fsys fs.FS, profile *Profile) {
 		if ok {
 			profile.StartCommand = fmt.Sprintf("gunicorn %s:%s --bind 0.0.0.0:$PORT", module, symbol)
 			profile.StartPinned = pythonStartPinned(fsys, all, "gunicorn")
+			warnPythonServerMissing(fsys, profile, all, "Flask", "gunicorn")
 		} else {
 			profile.StartCommand = "gunicorn app:app --bind 0.0.0.0:$PORT"
 			profile.Warnings = append(profile.Warnings, pythonEntrypointWarning("Flask", "app:app"))
@@ -906,6 +908,29 @@ func pythonStartPinned(fsys fs.FS, manifests, server string) bool {
 	}
 	body := readFile(fsys, script)
 	return !strings.Contains(body, "__main__") && !strings.Contains(body, ".run(")
+}
+
+// warnPythonServerMissing makes the plan say what the image will do when the
+// inferred server is not a dependency: Railpack runs the main file, which only
+// defines the application and exits, and the deploy failed without naming the
+// missing package (prod hunt r180).
+func warnPythonServerMissing(fsys fs.FS, profile *Profile, manifests, framework, server string) {
+	if pythonDependencyNamed(manifests, server) || server == "uvicorn" && fastapiServerExtra.MatchString(manifests) {
+		return
+	}
+	for _, name := range railpackPythonMainFiles {
+		if !fileExists(fsys, name) {
+			continue
+		}
+		profile.StartCommand = "python " + name
+		if body := readFile(fsys, name); strings.Contains(body, "__main__") || strings.Contains(body, ".run(") {
+			return
+		}
+		break
+	}
+	profile.Warnings = append(profile.Warnings, Warning{Code: "python_server_missing",
+		Message: fmt.Sprintf("%s needs a server to stay running and %s is not in your dependencies, so the app will exit at start. Add %s to requirements.txt (or pyproject.toml).", framework, server, server),
+		Sources: []string{"requirements.txt", "pyproject.toml"}})
 }
 
 func fileExists(fsys fs.FS, path string) bool {

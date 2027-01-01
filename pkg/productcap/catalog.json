@@ -236,6 +236,7 @@
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
+        "/v1/sandbox-network-policies",
         "/v1/sandbox-jobs",
         "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
@@ -272,6 +273,7 @@
         "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-network-policy",
         "sandbox-preview-domains",
         "sandbox-preview-policy",
         "sandbox-sdk",
@@ -6909,6 +6911,17 @@
       ]
     },
     {
+      "id": "sandbox-private-networking",
+      "name": "Sandbox private networking",
+      "category": "runtime",
+      "description": "Private calls between sandbox sessions and apps, and between sessions of a group (private.apps, private.callers and private.group on create). Needs apid's FAAS_SANDBOX_PRIVATE_* switches as well as this flag. Connectors to a customer's own network are separate.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261225075804-apps-call-sandboxes-and-shared-private-access",
+      "acceptance_test": "pkg/apid/sandboxes/private_test.go::TestSandboxPrivateNetworkingNeedsTheAccountsFlag",
+      "parent": "agents"
+    },
+    {
       "id": "sandbox-tools",
       "name": "Sandbox tools",
       "category": "runtime",
@@ -6926,6 +6939,17 @@
       "cli": [
         "sandbox-tools"
       ]
+    },
+    {
+      "id": "sandbox-ubuntu",
+      "name": "Ubuntu sandbox",
+      "category": "runtime",
+      "description": "Start a sandbox session on Ubuntu 24.04 (glibc) with the ubuntu preset, for tools that do not support Alpine Linux, such as VS Code and Cursor over SSH. Needs apid's FAAS_SANDBOX_UBUNTU_IMAGE or FAAS_SANDBOX_UBUNTU_BASE as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261128180407-sandbox-ubuntu-computer-and-ephemeral-shapes",
+      "acceptance_test": "pkg/apid/sandboxes/ubuntu_flag_test.go::TestUbuntuNeedsTheAccountsFlag",
+      "parent": "agents"
     },
     {
       "id": "saved-insights",
@@ -7696,6 +7720,28 @@
       ],
       "cli": [
         "verify"
+      ]
+    },
+    {
+      "id": "visual-checks",
+      "name": "Visual checks of releases",
+      "category": "delivery",
+      "description": "Compare pictures of your pages in each release with the one before it, and hold a release that looks different until someone accepts it.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/visual-checks",
+      "acceptance_test": "pkg/apid/apidserver/visual_check_test.go::TestVisualCheckHoldsAChangedRelease",
+      "routes": [
+        "/v1/apps/{}/visual-check",
+        "/v1/deployments/{}/visual-check"
+      ],
+      "cli": [
+        "deployment visual",
+        "deployment visual-check"
       ]
     },
     {

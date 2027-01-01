@@ -1,4 +1,4 @@
--- filename: 20261231205000200_agent_version_egress.sql
+-- filename: 20270101092000200_agent_version_egress.sql
 -- migration-compat: expand
 
 -- +goose Up

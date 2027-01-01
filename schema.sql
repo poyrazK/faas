@@ -24958,6 +24958,22 @@ END $$;
 
 
 --
+-- Name: keep_orphaned_visual_check_pictures(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.keep_orphaned_visual_check_pictures() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO visual_check_orphaned_pictures (deployment_id, account_id, pages)
+    VALUES (OLD.deployment_id, OLD.account_id, OLD.pages)
+    ON CONFLICT (deployment_id) DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: keep_private_preview_internal(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -49727,6 +49743,27 @@ CREATE TABLE public.app_verification_contracts (
 --
 
 COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.yaml contract (validated JSON) run against deployment candidates before promotion (ADR-20261122220000).';
+
+
+--
+-- Name: app_visual_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_visual_checks (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    paths text[] NOT NULL,
+    width integer NOT NULL,
+    max_difference integer NOT NULL,
+    hold_since timestamp with time zone,
+    updated_by text NOT NULL,
+    enabled_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT app_visual_checks_max_difference_check CHECK (((max_difference >= 0) AND (max_difference <= 10000))),
+    CONSTRAINT app_visual_checks_paths_check CHECK (((cardinality(paths) >= 1) AND (cardinality(paths) <= 5))),
+    CONSTRAINT app_visual_checks_updated_by_check CHECK (((length(updated_by) >= 1) AND (length(updated_by) <= 320))),
+    CONSTRAINT app_visual_checks_width_check CHECK (((width >= 320) AND (width <= 1920)))
+);
 
 
 --
@@ -79670,6 +79707,37 @@ UNION ALL
 
 
 --
+-- Name: release_visual_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_visual_checks (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    base_deployment_id uuid,
+    paths text[] NOT NULL,
+    width integer NOT NULL,
+    max_difference integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
+    pages jsonb DEFAULT '[]'::jsonb NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    accepted_at timestamp with time zone,
+    accepted_by text DEFAULT ''::text NOT NULL,
+    accept_comment text DEFAULT ''::text NOT NULL,
+    pictures_deleted_at timestamp with time zone,
+    CONSTRAINT release_visual_checks_accepted_check CHECK (((accepted_at IS NULL) = (accepted_by = ''::text))),
+    CONSTRAINT release_visual_checks_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT release_visual_checks_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
+    CONSTRAINT release_visual_checks_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'first'::text, 'unchanged'::text, 'changed'::text, 'failed'::text]))),
+    CONSTRAINT release_visual_checks_text_check CHECK (((length(detail) <= 2000) AND (length(accept_comment) <= 1000) AND (length(accepted_by) <= 320)))
+);
+
+
+--
 -- Name: request_analytics_app_gaps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83384,6 +83452,26 @@ CREATE TABLE public.sandbox_jobs (
 
 
 --
+-- Name: sandbox_mcp_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_mcp_grants (
+    sandbox_id uuid NOT NULL,
+    servers jsonb NOT NULL,
+    calls_per_day integer DEFAULT 0 NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    calls_day date DEFAULT CURRENT_DATE NOT NULL,
+    calls_count integer DEFAULT 0 NOT NULL,
+    refused_calls bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT sandbox_mcp_grants_calls_count_check CHECK ((calls_count >= 0)),
+    CONSTRAINT sandbox_mcp_grants_calls_per_day_check CHECK ((calls_per_day >= 0)),
+    CONSTRAINT sandbox_mcp_grants_refused_calls_check CHECK ((refused_calls >= 0)),
+    CONSTRAINT sandbox_mcp_grants_servers_check CHECK (((jsonb_typeof(servers) = 'array'::text) AND ((jsonb_array_length(servers) >= 1) AND (jsonb_array_length(servers) <= 32))))
+);
+
+
+--
 -- Name: sandbox_named_volume_versions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83467,6 +83555,35 @@ COMMENT ON COLUMN public.sandbox_named_volumes.private_session_id IS 'ADR-202612
 --
 
 COMMENT ON COLUMN public.sandbox_named_volumes.fork_of_volume_id IS 'ADR-20261227150000: the volume the forked session writes, which this one is a copy of.';
+
+
+--
+-- Name: sandbox_network_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_network_policies (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    allow_rules text[] DEFAULT '{}'::text[] NOT NULL,
+    deny_rules text[] DEFAULT '{}'::text[] NOT NULL,
+    enforcement text DEFAULT 'enforce'::text NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_network_policies_allow_rules_check CHECK ((cardinality(allow_rules) <= 100)),
+    CONSTRAINT sandbox_network_policies_deny_rules_check CHECK ((cardinality(deny_rules) <= 60)),
+    CONSTRAINT sandbox_network_policies_enforcement_check CHECK ((enforcement = ANY (ARRAY['enforce'::text, 'report'::text]))),
+    CONSTRAINT sandbox_network_policies_name_check CHECK (((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text) AND (name <> 'none'::text))),
+    CONSTRAINT sandbox_network_policies_revision_check CHECK ((revision > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_network_policies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_network_policies IS 'ADR-20261230143000 named egress policies for web sandbox sessions; apid is the only writer.';
 
 
 --
@@ -84207,6 +84324,11 @@ CREATE TABLE public.sandbox_sessions (
     paused_retention_sec bigint,
     egress_report_allow text[],
     egress_report_deny text[],
+    network_policy_id uuid,
+    network_policy_revision bigint DEFAULT 0 NOT NULL,
+    own_egress_allow text[],
+    own_egress_deny text[],
+    own_egress_report boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -84457,6 +84579,20 @@ COMMENT ON COLUMN public.sandbox_sessions.record_key_sealed IS 'ADR-202612010815
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.paused_retention_sec IS 'ADR-20261227171500: seconds a persistent session stays paused before it ends; NULL is the plan''s.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_policy_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_policy_id IS 'ADR-20261230143000 the named network policy the session uses; egress_allow and egress_deny are computed from it.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.own_egress_allow; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.own_egress_allow IS 'ADR-20261230143000 the allow rules the session gave itself, kept to compute its policy again when the named one changes.';
 
 
 --
@@ -88193,6 +88329,18 @@ COMMENT ON TABLE public.usage_statement_invoice_exports IS 'One draft provider i
 --
 
 COMMENT ON COLUMN public.usage_statement_invoice_exports.payment_status IS 'Stripe invoice status last read by apid (ADR-1302); NULL until the first sync.';
+
+
+--
+-- Name: visual_check_orphaned_pictures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.visual_check_orphaned_pictures (
+    deployment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    pages jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
 
 
 --
@@ -92787,6 +92935,14 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: app_visual_checks app_visual_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_pkey PRIMARY KEY (app_id);
 
 
 --
@@ -106454,6 +106610,14 @@ ALTER TABLE ONLY public.release_secret_key_retirements
 
 
 --
+-- Name: release_visual_checks release_visual_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: request_analytics_app_gaps request_analytics_app_gaps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107862,6 +108026,14 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 
 --
+-- Name: sandbox_mcp_grants sandbox_mcp_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_mcp_grants
+    ADD CONSTRAINT sandbox_mcp_grants_pkey PRIMARY KEY (sandbox_id);
+
+
+--
 -- Name: sandbox_named_volume_versions sandbox_named_volume_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107875,6 +108047,22 @@ ALTER TABLE ONLY public.sandbox_named_volume_versions
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_account_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_account_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_pkey PRIMARY KEY (id);
 
 
 --
@@ -109859,6 +110047,14 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.usage_statement_invoice_exports
     ADD CONSTRAINT usage_statement_invoice_exports_statement_uniq UNIQUE (source_kind, statement_id);
+
+
+--
+-- Name: visual_check_orphaned_pictures visual_check_orphaned_pictures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visual_check_orphaned_pictures
+    ADD CONSTRAINT visual_check_orphaned_pictures_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -114012,6 +114208,13 @@ CREATE UNIQUE INDEX app_udp_listeners_public_port_uniq ON public.app_udp_listene
 --
 
 CREATE INDEX app_verification_contracts_account_idx ON public.app_verification_contracts USING btree (account_id);
+
+
+--
+-- Name: app_visual_checks_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_visual_checks_account_idx ON public.app_visual_checks USING btree (account_id);
 
 
 --
@@ -124992,6 +125195,41 @@ CREATE INDEX release_recovery_closeouts_validation_to_send ON public.release_rec
 --
 
 CREATE INDEX release_recovery_retention_captures_due ON public.release_recovery_retention_captures USING btree (next_check_at, cohort_id, fix_activation_id, segment_index, follow_up_days) WHERE (next_check_at IS NOT NULL);
+
+
+--
+-- Name: release_visual_checks_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_account_idx ON public.release_visual_checks USING btree (account_id);
+
+
+--
+-- Name: release_visual_checks_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_app_idx ON public.release_visual_checks USING btree (app_id, created_at DESC);
+
+
+--
+-- Name: release_visual_checks_base_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_base_idx ON public.release_visual_checks USING btree (base_deployment_id) WHERE (base_deployment_id IS NOT NULL);
+
+
+--
+-- Name: release_visual_checks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_due_idx ON public.release_visual_checks USING btree (next_attempt_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: release_visual_checks_pictures_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_visual_checks_pictures_idx ON public.release_visual_checks USING btree (finished_at) WHERE ((finished_at IS NOT NULL) AND (pictures_deleted_at IS NULL));
 
 
 --
@@ -136188,6 +136426,13 @@ CREATE TRIGGER release_secret_suppression_presence AFTER INSERT OR DELETE OR UPD
 
 
 --
+-- Name: release_visual_checks release_visual_checks_orphaned_pictures; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_visual_checks_orphaned_pictures AFTER DELETE ON public.release_visual_checks FOR EACH ROW WHEN (((old.pictures_deleted_at IS NULL) AND (old.pages <> '[]'::jsonb))) EXECUTE FUNCTION public.keep_orphaned_visual_check_pictures();
+
+
+--
 -- Name: object_storage_multipart_uploads replication_multipart_destination_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -142861,6 +143106,22 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_visual_checks app_visual_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_visual_checks app_visual_checks_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_visual_checks
+    ADD CONSTRAINT app_visual_checks_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -158544,6 +158805,38 @@ ALTER TABLE ONLY public.release_recovery_retention_captures
 
 
 --
+-- Name: release_visual_checks release_visual_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_base_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_base_deployment_id_fkey FOREIGN KEY (base_deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: release_visual_checks release_visual_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_visual_checks
+    ADD CONSTRAINT release_visual_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: request_analytics_app_gaps request_analytics_app_gaps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -160048,6 +160341,14 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 
 --
+-- Name: sandbox_mcp_grants sandbox_mcp_grants_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_mcp_grants
+    ADD CONSTRAINT sandbox_mcp_grants_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_named_volume_versions sandbox_named_volume_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -160077,6 +160378,14 @@ ALTER TABLE ONLY public.sandbox_named_volumes
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_writer_session_id_fkey FOREIGN KEY (writer_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

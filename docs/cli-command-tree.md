@@ -150,6 +150,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-handoff` | `gregale sandbox handoff` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
+| `gregale sandbox-network-policy` | `gregale sandbox network policy` |
 | `gregale sandbox-preview-domains` | `gregale sandbox preview domain` |
 | `gregale sandbox-preview-policy` | `gregale sandbox preview policy` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
@@ -366,8 +367,7 @@ touch them. The tables below map each earlier name.
 | `gregale ai credit` | `gregale ai credit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit set` |
-| `gregale ai integrations` | `gregale ai integration delete` |
-| `gregale ai integrations` | `gregale ai integration list` |
+| `gregale ai integrations` | `gregale ai integration` |
 | `gregale ai models` | `gregale ai model list` |
 | `gregale ai quality-alerts` | `gregale ai quality-alert list` |
 | `gregale ai request-policy` | `gregale ai request-policy get` |
@@ -518,6 +518,8 @@ touch them. The tables below map each earlier name.
 | `gregale deployment timeline` | `gregale release timeline` |
 | `gregale deployment verify-fix` | `gregale release fix verify` |
 | `gregale deployment verify` | `gregale release verify` |
+| `gregale deployment visual-check` | `gregale release visual-check` |
+| `gregale deployment visual` | `gregale release visual` |
 | `gregale deployment wait` | `gregale release wait` |
 | `gregale deployments alias` | `gregale release alias` |
 | `gregale deploys cancel` | `gregale release cancel` |

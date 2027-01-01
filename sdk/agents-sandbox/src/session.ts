@@ -870,16 +870,22 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    * Gregale only: changes the session's domain rules or brokered
    * credentials while it lives (ADR-20261210094342). allow and deny replace
    * the session's rules whole when either is given; credentials replace its
-   * credentials whole, and [] removes them. What is not given is kept. A
+   * credentials whole, and [] removes them. What is not given is kept. policy
+   * moves the session to a named network policy, or off it with 'none', and
+   * drops the session's own rules unless allow or deny give them again. A
    * running session applies the change before this resolves, cutting
    * connections to addresses it no longer allows; a paused one takes it
    * when it resumes. Resolves to 'live' or 'next_start'.
    */
-  async updateNetwork(update: { allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+  async updateNetwork(update: { policy?: string; allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+    // An unset variable passed as '' must not clear the session's own rules.
+    if (update.policy === '') throw new TypeError("updateNetwork: policy is empty; name a network policy, or give 'none' to leave it");
     const json: Record<string, unknown> = {};
-    if (update.allow !== undefined || update.deny !== undefined) json.network = { allow: update.allow ?? [], deny: update.deny ?? [] };
+    if (update.policy !== undefined || update.allow !== undefined || update.deny !== undefined) {
+      json.network = { policy: update.policy, allow: update.allow ?? [], deny: update.deny ?? [] };
+    }
     if (update.credentials !== undefined) json.credentials = update.credentials;
-    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give allow, deny or credentials');
+    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give policy, allow, deny or credentials');
     const out = await this.#api.control<{ applied: 'live' | 'next_start' }>('PATCH', `/v1/sandboxes/${this.sandboxId}/network`, { json });
     return out.applied;
   }

@@ -75,8 +75,10 @@ func (h *Handler) readableOrgApps(ctx context.Context, key *state.APIKey, p *api
 	return nil
 }
 
-// privateOff refuses private access this installation has not switched on.
-func (h *Handler) privateOff(in *api.SandboxPrivate) *api.Problem {
+// privateOff refuses private access this installation has not switched on, and
+// apps, callers and groups for an account without the
+// sandbox-private-networking flag (ADR-20261225075804 amendment 2).
+func (h *Handler) privateOff(r *http.Request, acct state.Account, in *api.SandboxPrivate) *api.Problem {
 	switch {
 	case in == nil:
 		return nil
@@ -88,6 +90,11 @@ func (h *Handler) privateOff(in *api.SandboxPrivate) *api.Problem {
 		return privateDisabled("private.group")
 	case len(in.Connectors) > 0 && !h.Connectors:
 		return connectorsDisabled("private.connectors")
+	case len(in.Apps)+len(in.Callers) > 0 || in.Group != "" || in.Name != "":
+		if !h.capabilityOn(r, acct, privateNetworkingCapability) {
+			return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxPrivateDisabled, "Private access is off",
+				"private access to apps and other sandboxes is not on for this account yet")
+		}
 	}
 	return nil
 }

@@ -1,9 +1,9 @@
--- filename: 20261231205000300_agent_version_egress_validate.sql
+-- filename: 20270101092000300_agent_version_egress_validate.sql
 -- migration-compat: expand
 -- ADR-20261226200000 §6. Lets secretd record the values it seals for an agent
 -- run: the wider created_by CHECK is added NOT VALID under a new name and
 -- validated before the old one goes. Also validates the CHECK
--- 20261231205000200 added. Every step commits on its own and is guarded, so a
+-- 20270101092000200 added. Every step commits on its own and is guarded, so a
 -- rerun converges.
 -- +goose NO TRANSACTION
 

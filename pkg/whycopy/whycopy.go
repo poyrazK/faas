@@ -27,6 +27,7 @@ package whycopy
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -101,6 +102,10 @@ var catalog = map[string]Render{
 		Observed: func(observed any) (why, fix string) {
 			if observed == nil {
 				return "", ""
+			}
+			if mismatch, ok := observed.(PortMismatch); ok {
+				return fmt.Sprintf("the app listens on port %s, but Gregale sends requests to port %s ($PORT)", mismatch.Listens, mismatch.Routed),
+					fmt.Sprintf("• listen on $PORT (%s), or\n• declare the port the app uses: `hosting.port: %s` in gregale.yaml, or overrides.port for an image deployment", mismatch.Routed, mismatch.Listens)
 			}
 			port, _ := observed.(string)
 			if port == "" {
@@ -687,4 +692,21 @@ func layerPartSize(bytes int64) string {
 		return fmt.Sprintf("%d KB", (bytes+1023)>>10)
 	}
 	return fmt.Sprintf("%d MB", (bytes+(1<<19))>>20)
+}
+
+// PortMismatch is an app that listens on another port than the one its
+// deployment routes to.
+type PortMismatch struct{ Listens, Routed string }
+
+var portMismatchDetail = regexp.MustCompile(`the app listens on port (\d+), but this deployment routes to port (\d+)`)
+
+// ParsePortMismatch reads the ports from vmmd's app_not_listening detail. The
+// generic text says no listener was found, which is wrong here (prod hunt
+// r185).
+func ParsePortMismatch(detail string) (PortMismatch, bool) {
+	m := portMismatchDetail.FindStringSubmatch(detail)
+	if m == nil {
+		return PortMismatch{}, false
+	}
+	return PortMismatch{Listens: m[1], Routed: m[2]}, true
 }

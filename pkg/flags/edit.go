@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -163,8 +164,13 @@ func EditMeta(edit Edit, key string, owner, expires *string) Edit {
 				f.ExpiresAt = ""
 				changed = append(changed, "no expiry")
 			} else {
-				if _, err := ParseExpiresAt(*expires); err != nil {
+				day, err := ParseExpiresAt(*expires)
+				if err != nil {
 					return "", err
+				}
+				// The day itself still counts, down to the UTC-12 time zone.
+				if day.Add(36 * time.Hour).Before(time.Now()) {
+					return "", fmt.Errorf("--expires %s is already past; give a date to come, or 'never'", *expires)
 				}
 				f.ExpiresAt = *expires
 				changed = append(changed, "expires "+*expires)
