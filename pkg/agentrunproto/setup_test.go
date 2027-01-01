@@ -4,6 +4,9 @@ package agentrunproto_test
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,5 +112,25 @@ func wantFiles(t *testing.T, dir string, want map[string]string) {
 		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != body {
 			t.Errorf("%s: %q, %v; want %q", name, got, err, body)
 		}
+	}
+}
+
+func TestInputFileSums(t *testing.T) {
+	archive := commitArchive(t, entry{name: "r/go.sum", body: "sums\n", typ: tar.TypeReg}, entry{name: "r/main.go", body: "x", typ: tar.TypeReg})
+	sum := sha256.Sum256(archive)
+	c := agentrunproto.Checkout{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(archive)), MaxExtractedBytes: 1 << 20, MaxEntries: 100}
+	var image bytes.Buffer
+	if err := agentrunproto.WriteInputImage(&image, bytes.NewReader(archive), c.Bytes, sum); err != nil {
+		t.Fatal(err)
+	}
+	raw := image.Bytes()
+	got, err := agentrunproto.InputFileSums(bytes.NewReader(raw), c, []string{"go.sum", "missing"})
+	want := sha256.Sum256([]byte("sums\n"))
+	if err != nil || len(got) != 1 || got["go.sum"] != hex.EncodeToString(want[:]) {
+		t.Fatalf("sums %v, %v", got, err)
+	}
+	c.Bytes++
+	if _, err := agentrunproto.InputFileSums(bytes.NewReader(raw), c, nil); !errors.Is(err, agentrunproto.ErrInputDrive) {
+		t.Fatalf("another archive: %v", err)
 	}
 }

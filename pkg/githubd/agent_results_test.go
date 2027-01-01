@@ -500,3 +500,28 @@ func TestAgentSourceBlobs(t *testing.T) {
 		t.Fatalf("another account: %v", err)
 	}
 }
+
+// Only a commit that the default branch holds fills the shared setup cache.
+func TestAgentSetupSource(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mergeBase string
+		want      bool
+	}{
+		"on the default branch": {agentHead, true},
+		"on another branch":     {agentBase, false},
+		"no common history":     {"", false},
+	} {
+		repo, svc := agentResultsFixture(t)
+		repo.mergeBase = tc.mergeBase
+		target := agentTarget()
+		target.Number = 0
+		got, trusted, err := svc.AgentSetupSource(t.Context(), target, []string{"a.go", "missing"})
+		if err != nil || trusted != tc.want || !maps.Equal(got, map[string]string{"a.go": "blob-a"}) {
+			t.Errorf("%s: %v %v %v", name, got, trusted, err)
+		}
+		target.AccountID = "someone"
+		if _, _, err := svc.AgentSetupSource(t.Context(), target, []string{"a.go"}); status.Code(err) != codes.NotFound {
+			t.Errorf("%s: another account: %v", name, err)
+		}
+	}
+}
