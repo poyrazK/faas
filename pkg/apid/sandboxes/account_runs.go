@@ -67,7 +67,6 @@ func (k RunKind) ListAll(h *Handler, w http.ResponseWriter, r *http.Request, acc
 			out.NextBefore = runs[i-1].Cursor()
 			break
 		}
-		run.Answer, run.Data, run.Schema = nil, nil, nil // Up to 200 KB a run.
 		out.Runs = append(out.Runs, RunView(run, nil))
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)

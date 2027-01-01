@@ -30,11 +30,10 @@ func (s *accountRunsStore) ListAccountSandboxRuns(_ context.Context, account str
 
 func TestListAccountRuns(t *testing.T) {
 	f, fake := runsFixture(t)
-	answer := "a long answer"
 	store := &accountRunsStore{runFakeStore: fake}
 	for _, id := range []string{"run-3", "run-2", "run-1"} {
 		store.runs = append(store.runs, agentstore.SandboxDesktopRun{ID: id, SessionID: "sbx-" + id, State: api.SandboxDesktopRunSucceeded,
-			Goal: "find the price", View: "text", Answer: &answer, Data: json.RawMessage(`{"a":1}`), Schema: json.RawMessage(`{}`), CreatedAt: time.UnixMicro(7)})
+			Goal: "find the price", View: "text", CreatedAt: time.UnixMicro(7)})
 	}
 	f.h.Store = store
 	list := func(k sandboxes.RunKind, query string) *httptest.ResponseRecorder {
@@ -51,9 +50,6 @@ func TestListAccountRuns(t *testing.T) {
 	if len(out.Runs) != 2 || out.Runs[1].ID != "run-2" || out.NextBefore != "7_run-2" ||
 		out.Runs[0].ResultURL != "/v1/sandboxes/sbx-run-3/runs/run-3" {
 		t.Fatalf("page = %+v", out)
-	}
-	if r := out.Runs[0]; r.Answer != nil || r.Data != nil || r.Schema != nil {
-		t.Errorf("the list carries a run's answer, data or schema: %+v", r)
 	}
 	// A request without a principal may not see sessions linked to an app.
 	if want := (agentstore.SandboxRunFilter{Browser: true, State: "succeeded", Before: "9_x", Limit: 3}); store.filter != want || store.account != pro().ID {

@@ -389,7 +389,8 @@ func (r SandboxDesktopRun) Cursor() string {
 	return RunMemory{ID: r.ID, CreatedAt: r.CreatedAt}.Cursor()
 }
 
-// ListAccountSandboxRuns is the account's runs of a kind, newest first.
+// ListAccountSandboxRuns is the account's runs of a kind, newest first,
+// without their answers, data and schemas.
 func (s *Store) ListAccountSandboxRuns(ctx context.Context, accountID string, f SandboxRunFilter) ([]SandboxDesktopRun, error) {
 	at, id, ok := memoryCursor(f.Before)
 	if !ok {
@@ -402,9 +403,24 @@ func (s *Store) ListAccountSandboxRuns(ctx context.Context, accountID string, f 
 	}
 	out := make([]SandboxDesktopRun, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, desktopRunFrom(sqlc.ListSandboxDesktopRunsRow(row)))
+		out = append(out, desktopRunFrom(accountRunRow(row)))
 	}
 	return out, nil
+}
+
+// accountRunRow is the row without its answer, data and schema.
+func accountRunRow(row sqlc.ListAccountSandboxRunsRow) sqlc.ListSandboxDesktopRunsRow {
+	return sqlc.ListSandboxDesktopRunsRow{
+		ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal, IntegrationID: row.IntegrationID,
+		Model: row.Model, MaxSteps: row.MaxSteps, Steps: row.Steps, TypedCredentials: row.TypedCredentials,
+		State: row.State, View: row.View, Confirm: row.Confirm, StartUrl: row.StartUrl, HelpReason: row.HelpReason,
+		HelpAskedAt: row.HelpAskedAt, ErrorCode: row.ErrorCode, ErrorDetail: row.ErrorDetail, Calls: row.Calls,
+		InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, FinishedAt: row.FinishedAt, Recipe: row.Recipe,
+		RecipeRevision: row.RecipeRevision, RecipeSteps: row.RecipeSteps, SkipAnswer: row.SkipAnswer,
+		ReplayStopStep: row.ReplayStopStep, ReplayStopReason: row.ReplayStopReason, Files: row.Files,
+		FilesLeftOut: row.FilesLeftOut, FilesError: row.FilesError, FilesDeletedAt: row.FilesDeletedAt,
+	}
 }
 
 // ErrSandboxRunCursor is a list position no run list gave.

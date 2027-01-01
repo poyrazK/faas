@@ -27451,9 +27451,9 @@ func (q *Queries) LinkAgentMissionTaskRun(ctx context.Context, db DBTX, arg Link
 
 const listAccountSandboxRuns = `-- name: ListAccountSandboxRuns :many
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
-  integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
+  integration_id::text AS integration_id, model, max_steps, steps, typed_credentials, state,
   coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
-  coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
+  coalesce(help_reason, '')::text AS help_reason, help_asked_at,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
@@ -27490,7 +27490,6 @@ type ListAccountSandboxRunsRow struct {
 	Goal             string
 	IntegrationID    string
 	Model            string
-	Schema           []byte
 	MaxSteps         int32
 	Steps            int32
 	TypedCredentials []byte
@@ -27500,8 +27499,6 @@ type ListAccountSandboxRunsRow struct {
 	StartUrl         string
 	HelpReason       string
 	HelpAskedAt      pgtype.Timestamptz
-	Answer           pgtype.Text
-	Data             []byte
 	ErrorCode        string
 	ErrorDetail      string
 	Calls            int32
@@ -27525,7 +27522,8 @@ type ListAccountSandboxRunsRow struct {
 
 // The account's browser runs, or its desktop runs, in every session, newest
 // first. Only a browser's run has a view. Repair sessions stay hidden, and
-// app_read says whether the caller may see sessions linked to an app.
+// app_read says whether the caller may see sessions linked to an app. A page leaves out the answer, data and schema,
+// which can take 200 KB a run.
 func (q *Queries) ListAccountSandboxRuns(ctx context.Context, db DBTX, arg ListAccountSandboxRunsParams) ([]ListAccountSandboxRunsRow, error) {
 	rows, err := db.Query(ctx, listAccountSandboxRuns,
 		arg.AccountID,
@@ -27550,7 +27548,6 @@ func (q *Queries) ListAccountSandboxRuns(ctx context.Context, db DBTX, arg ListA
 			&i.Goal,
 			&i.IntegrationID,
 			&i.Model,
-			&i.Schema,
 			&i.MaxSteps,
 			&i.Steps,
 			&i.TypedCredentials,
@@ -27560,8 +27557,6 @@ func (q *Queries) ListAccountSandboxRuns(ctx context.Context, db DBTX, arg ListA
 			&i.StartUrl,
 			&i.HelpReason,
 			&i.HelpAskedAt,
-			&i.Answer,
-			&i.Data,
 			&i.ErrorCode,
 			&i.ErrorDetail,
 			&i.Calls,

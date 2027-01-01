@@ -832,6 +832,14 @@ func TestListAccountSandboxRuns(t *testing.T) {
 			t.Errorf("%s = %v, want %v", name, got, c.want)
 		}
 	}
+	// A page leaves out what can be large.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_desktop_runs SET answer='long', schema='{}'::jsonb WHERE id=$1::uuid`, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := s.ListAccountSandboxRuns(ctx, account, agents.SandboxRunFilter{Browser: true, Limit: 9}); err != nil || len(runs) != 1 ||
+		runs[0].Answer != nil || runs[0].Data != nil || runs[0].Schema != nil || runs[0].Goal != "g" {
+		t.Errorf("a listed run = %+v, %v", runs, err)
+	}
 	// A session linked to an app shows only to a caller who can read apps.
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET requires_app_read=true`); err != nil {
 		t.Fatal(err)
