@@ -119,10 +119,11 @@ func insightSetupNames(f insightSetupFlags) api.RegisterInsightEventNamesRequest
 func runInsightSetup(ctx context.Context, client *Client, f insightSetupFlags) int {
 	receipt, before, err := insightSetup(ctx, client, f)
 	if err != nil {
+		code := printErr("Analytics setup failed", err)
 		if receipt.ProjectCreated {
-			err = fmt.Errorf("%w (project %s was created and is empty; run setup again, or delete it: gregale project rm %s --yes)", err, receipt.Project, receipt.Project)
+			insightSetupNote("Project %s was created and is empty. Run setup again, or delete it: gregale project rm %s --yes", receipt.Project, receipt.Project)
 		}
-		return printErr("Analytics setup failed", err)
+		return code
 	}
 	if !jsonOutput {
 		printInsightSetup(receipt)
@@ -140,12 +141,22 @@ func runInsightSetup(ctx context.Context, client *Client, f insightSetupFlags) i
 		}
 	}
 	if err != nil {
-		return printErr("The setup is complete, but checking for events failed", err)
+		code := printErr("Could not check for events", err)
+		insightSetupNote("The setup is complete; only the wait for the first event failed.")
+		return code
 	}
 	if jsonOutput {
 		return 0
 	}
 	return printInsightSetupResult(receipt, *f.wait > 0)
+}
+
+// insightSetupNote adds to an error what the setup already did. printErr
+// shows an API refusal in the API's words alone. JSON errors stay one document.
+func insightSetupNote(format string, args ...any) {
+	if !jsonOutput {
+		_, _ = fmt.Fprintf(osStderr, "  "+format+"\n", args...)
+	}
 }
 
 // insightSetup also returns the events seen before the page script exists.

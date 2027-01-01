@@ -73,7 +73,13 @@ func (s *insightSetupServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.units == nil && s.catalogs > 2 {
 			catalog.Events = append(catalog.Events, api.InsightEventName{Name: "page_viewed", LastSeen: time.Now()})
 		}
-		for event := range s.units["subject"] {
+		seen := map[string]bool{}
+		for _, events := range s.units {
+			for event := range events {
+				seen[event] = true
+			}
+		}
+		for event := range seen {
 			catalog.Events = append(catalog.Events, api.InsightEventName{Name: event, LastSeen: time.Now()})
 		}
 		reply(http.StatusOK, catalog)
@@ -159,7 +165,8 @@ func TestInsightSetupKeepsTheKey(t *testing.T) {
 	setup := []string{"insight", "setup", "--project", "my-site", "--origin", "https://shop.example"}
 	for _, extra := range [][]string{{"--wait", "5s"}, {"--wait", "5s", "--json"}} {
 		code, out, errOut := runInsightCLI(t, &insightSetupServer{failFrom: 2}, append(slices.Clone(setup), extra...)...)
-		if code == 0 || !strings.Contains(out, "gik_p_abcdef") || !strings.Contains(errOut, "setup is complete") {
+		asJSON := slices.Contains(extra, "--json")
+		if code == 0 || !strings.Contains(out, "gik_p_abcdef") || strings.Contains(errOut, "setup is complete") == asJSON {
 			t.Errorf("failed wait %v = %d %q %q; want the key", extra, code, out, errOut)
 		}
 	}
