@@ -65,7 +65,7 @@ func TestRefusedModelCallsAreInTheTimeline(t *testing.T) {
 	unpriced, _, _, stub := agentRunHandler(t, false)
 	ledger = &refusalLedger{agentRunLedgerStub: stub}
 	unpriced.AgentRunSpend = ledger
-	agentRunCallWith(unpriced, "", `{"model":"gpt-5"}`)
+	agentRunCallWith(unpriced, "", `{"model":"no-such-model"}`)
 	if got := ledger.take(); len(got) != 1 || !strings.Contains(got[0], `"reason":"agent_run_unpriced"`) {
 		t.Errorf("unpriced: %v", got)
 	}
