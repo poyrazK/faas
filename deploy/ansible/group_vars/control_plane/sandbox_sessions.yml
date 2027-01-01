@@ -268,6 +268,15 @@ faas_sandbox_connectors: false
 # node's vmmd run the release that carries it and vmmd_sandbox_mcp is on for
 # every compute node: without it vmmd keeps the calls out.
 faas_sandbox_mcp: false
+# ADR-20270101160500 §3: tell a preset's coding agent about its sandbox. Turn on
+# only after every node's vmmd and agent base image run the release that
+# carries it: an older guest writes no briefing.
+faas_sandbox_agent_briefing: false
+# ADR-20270101160500 §5: self_service on sandbox create (a session may save a
+# checkpoint of itself, extend itself or open a private port). apid and
+# outboundd both read it. It needs vmmd_sandbox_mcp on every compute node,
+# which opens the relay these calls use.
+faas_sandbox_self_service: false
 
 # ADR-20261225075804 §5: private.callers (apps that list the environment
 # in sandbox_target_environments connect to the sandboxes that name them),

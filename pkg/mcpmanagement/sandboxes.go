@@ -225,6 +225,8 @@ type createSandboxArgs struct {
 	Name                string                          `json:"name,omitempty" jsonschema:"Name the session among the account's open ones: 1-63 lowercase letters, digits and inner hyphens"`
 	GetOrCreate         bool                            `json:"get_or_create,omitempty" jsonschema:"With name: return the open session of that name, as it is, when there is one"`
 	WaitSeconds         *int                            `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
+	Briefing            *bool                           `json:"briefing,omitempty" jsonschema:"false leaves out the text that tells a codex, opencode or claude-code preset's agent about its sandbox"`
+	SelfService         []string                        `json:"self_service,omitempty" jsonschema:"What code in the session may do to the session itself: checkpoint, extend (its lifetime, within the plan) and ports (open one privately); nothing by default"`
 	// ADR-20261213183141 §6: a retried call returns the first call's session.
 	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"A key of your own, such as a UUID; send the same one when you retry this call after a timeout or error and it returns the session the first call started instead of starting another (kept 24 h)"`
 }
@@ -752,7 +754,7 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 	if wait < 0 || wait > sandboxMaxWait {
 		return nil, invalid("invalid_argument", "wait_seconds must be from 0 to 45")
 	}
-	req := api.CreateSandboxRequest{Name: a.Name, GetOrCreate: a.GetOrCreate, Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
+	req := api.CreateSandboxRequest{Name: a.Name, GetOrCreate: a.GetOrCreate, Briefing: a.Briefing, SelfService: a.SelfService, Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, PausedRetentionS: a.PausedRetentionS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution,
 		Browser: a.Browser, Dialogs: a.Dialogs, Docker: a.Docker, RegistryCredentials: a.RegistryCredentials.request(), Checkpoint: a.Checkpoint,
 		RequestRules: a.RequestRules, BlockResourceTypes: a.BlockResourceTypes}

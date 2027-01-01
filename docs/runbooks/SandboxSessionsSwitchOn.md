@@ -1083,3 +1083,34 @@ Verify, on an account with an outbound integration for a test MCP server:
 Off: set `faas_sandbox_mcp: false` and converge, then `vmmd_sandbox_mcp: false`. New sessions cannot name
 servers, and running ones get 404 at once. To cut off one session, revoke the
 API key that created it or delete it.
+
+## 17. Agent briefing and self-service
+
+ADR-20270101160500. Two settings in
+`group_vars/control_plane/sandbox_sessions.yml`, independent of each other:
+
+- `faas_sandbox_agent_briefing` renders `FAAS_SANDBOX_AGENT_BRIEFING` for apid.
+  New sessions from the claude-code, codex and opencode presets then tell
+  their agent about the session, unless created with `"briefing": false`.
+- `faas_sandbox_self_service` renders `FAAS_SANDBOX_SELF_SERVICE` for apid and
+  outboundd. A session created with `self_service` may then save a checkpoint
+  of itself, extend itself or open a private port.
+
+Before turning them on: every compute node's vmmd and agent base image run a
+release that carries them. Self-service also needs `vmmd_sandbox_mcp: true` on
+every compute node (section 16), which opens the relay these calls use.
+
+Verify:
+
+1. Create a `codex` session with `"self_service": ["checkpoint", "ports"]`.
+2. In it, `gregale sandbox info` shows the time left and the two actions, and
+   `/etc/codex/config.toml` has the briefing.
+3. In it, `gregale sandbox checkpoint try-1` starts a checkpoint,
+   `gregale sandbox expose 3000` prints a private address, and
+   `gregale sandbox extend 10m` is refused
+   (`sandbox_self_service_not_allowed`).
+4. A session created without `self_service` is refused all three.
+
+Off: set the setting to `false` and converge. Self-service stops at once in
+running sessions. A briefing that was already written stays until the session
+ends.
