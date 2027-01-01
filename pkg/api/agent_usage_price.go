@@ -51,6 +51,7 @@ var agentRunOutcomes = map[string]bool{
 	"judge_inputs_unavailable":       true,
 	"checkout":                       true,
 	"context":                        true,
+	"setup":                          true, // its setup image could not be mounted (ADR-20261231150500)
 	"workspace":                      true,
 	"workspace_unavailable":          true,
 	"files_unavailable":              true, // of a conversation's message (ADR-20261224213000 amendment 6)

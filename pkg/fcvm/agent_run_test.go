@@ -205,6 +205,30 @@ func TestColdBootInputDrive(t *testing.T) {
 	}
 }
 
+// A setup image is the read-only drive agentrunproto.SetupDrive of an agent
+// run guest, and never next to context drives.
+func TestColdBootSetupDrive(t *testing.T) {
+	spec := ColdBootSpec{KernelKey: "k", BaseKey: "b", LayerKey: "l", VcpuCount: 1, MemSizeMiB: 512, Networkless: true, SkipReady: true,
+		AgentInput: true, InputKey: "agents/inputs/images/acct/b.img", SetupKey: agentrunproto.SetupImageKey("acct", "c")}
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	drives := BuildColdBootConfig(spec, 3).Drives
+	if at := agentrunproto.SetupDrive; len(drives) != at+1 || drives[at].DriveID != DriveAgentSetup || drives[at].PathOnHost != spec.SetupKey || !drives[at].IsReadOnly {
+		t.Fatalf("drives %+v", drives)
+	}
+	for name, change := range map[string]func(*ColdBootSpec){
+		"no agent input": func(s *ColdBootSpec) { s.AgentInput, s.InputKey = false, "" },
+		"with a context": func(s *ColdBootSpec) { s.ContextSrcKey = "agent-contexts/acct/images/src/a.ext4" },
+	} {
+		bad := spec
+		change(&bad)
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 // Context images are read-only and follow the input drive, so the guest
 // finds them as drives agentrunproto.ContextSourceDrive and ContextDepsDrive;
 // only an agent run guest may carry them, and deps needs src.

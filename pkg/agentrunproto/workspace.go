@@ -109,6 +109,9 @@ func (s Workspace) validate(k *KeepWorkspace) error {
 // WorkspaceDirs are where a workspace lives in the guest.
 type WorkspaceDirs struct {
 	Work, Repo, Home string
+	// OnSetup says Repo and Home are overlays on a setup image. They are fresh,
+	// so a restore does not empty Repo: that would hide the image's packages.
+	OnSetup bool
 }
 
 func (d WorkspaceDirs) at(top string) string {
@@ -271,9 +274,9 @@ func (d *deadlineReader) Read(p []byte) (int, error) {
 
 // ExtractWorkspace unpacks a workspace archive into dirs, giving everything
 // it creates to uid. It replaces the working directory and the checkout: what
-// the image ships there and the earlier run deleted stays deleted. Writes stay
-// inside each directory (os.Root); entry count and unpacked bytes are bounded
-// by c. It stops at deadline. With c.Layers the archive is that many, each
+// the image ships there and the earlier run deleted stays deleted, but for a
+// setup's packages, which come back. Writes stay inside each directory
+// (os.Root); entry count and unpacked bytes are bounded by c. It stops at deadline. With c.Layers the archive is that many, each
 // applied over the ones before it (ADR-20261224211500).
 func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout, deadline time.Time) error {
 	in := bufio.NewReader(&deadlineReader{archive, deadline})
@@ -282,7 +285,11 @@ func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout
 		return fmt.Errorf("agentrunproto: workspace is not gzip: %w", err)
 	}
 	defer func() { _ = gz.Close() }()
-	for _, dir := range []string{dirs.Work, dirs.Repo} {
+	replaced := []string{dirs.Work, dirs.Repo}
+	if dirs.OnSetup {
+		replaced = replaced[:1]
+	}
+	for _, dir := range replaced {
 		if err := emptyDir(dir); err != nil {
 			return fmt.Errorf("agentrunproto: empty %s: %w", dir, err)
 		}
@@ -423,6 +430,11 @@ func (x *workspaceReader) entry(hdr *tar.Header) error {
 	}
 	if hdr.PAXRecords[removedRecord] != "" {
 		return x.removeEntry(root, top, name)
+	}
+	if x.dirs.OnSetup {
+		if err := makeWay(root, name, hdr.Typeflag == tar.TypeDir); err != nil {
+			return err
+		}
 	}
 	if err := x.mkdirAll(root, path.Dir(name)); err != nil {
 		return err

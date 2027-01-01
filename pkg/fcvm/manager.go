@@ -4331,6 +4331,7 @@ type WakeRequest struct {
 	agentRunContextSrcKey  string
 	agentRunContextDepsKey string
 	agentRunContextPkgKey  string
+	agentRunSetupKey       string // the run's setup image; empty: none
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string

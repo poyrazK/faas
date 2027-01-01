@@ -139,6 +139,8 @@ const (
 	// FailureWorkspace: the workspace the run continues from could not be
 	// restored.
 	FailureWorkspace = "workspace"
+	// FailureSetup: the setup image could not be mounted.
+	FailureSetup = "setup"
 	// FailureImageUnsupported: the agent's own image cannot run its preset.
 	FailureImageUnsupported = "agent_image_unsupported"
 )
@@ -175,6 +177,10 @@ type Request struct {
 	// Context says the VM carries context drives, which guest-init overlays
 	// at the working directory (ADR-20261027090019 §3). Absent: none.
 	Context *Context `json:"context,omitempty"`
+	// Setup says the VM carries a setup image, which guest-init lays under
+	// the checkout and the harness's home (ADR-20261231150500 §5). An older
+	// guest refuses the field. Absent: none.
+	Setup bool `json:"setup,omitempty"`
 	// Restore names the workspace archive on the run's input drive, in
 	// place of a checkout (ADR-20261223080000). Absent: a fresh run.
 	Restore *Checkout `json:"restore,omitempty"`
@@ -248,6 +254,9 @@ func (r Request) Validate() error {
 	}
 	if err := validateFiles(r.Files); err != nil {
 		return err
+	}
+	if r.Setup && r.Checkout == nil && r.Restore == nil {
+		return fmt.Errorf("%w: a setup image needs a checkout or a workspace", ErrInvalidRequest)
 	}
 	if r.Context != nil && r.Checkout != nil {
 		return fmt.Errorf("%w: a run takes a context or a checkout, not both", ErrInvalidRequest)

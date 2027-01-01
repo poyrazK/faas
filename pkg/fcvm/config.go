@@ -166,6 +166,9 @@ const (
 	// DriveContextPkg is a context's read-only package image
 	// (ADR-20261218233807 §2), after the other context drives.
 	DriveContextPkg = "context-pkg"
+	// DriveAgentSetup is an agent run's read-only setup image
+	// (ADR-20261231150500 §5).
+	DriveAgentSetup = "agent-setup"
 	// DriveBuildKitSeed is a builder's writable BuildKit seed copy
 	// (ADR-20261030122204). It follows the base and the scratch layer, so the
 	// guest sees it as drive 2.
@@ -446,6 +449,9 @@ type ColdBootSpec struct {
 	// ContextPkgKey attaches the context's package image the same way
 	// (ADR-20261218233807 §2). It needs the source image.
 	ContextPkgKey string
+	// SetupKey attaches an agent run's setup image the same way, right after
+	// the input drive (ADR-20261231150500 §5). It excludes the context images.
+	SetupKey string
 	// BuildKitSeedDrive attaches a builder's BuildKit seed copy as a writable
 	// drive2 after its scratch layer (ADR-20261030122204); the guest mounts it
 	// as BuildKit's root. Empty: no drive2. Only builder VMs take one.
@@ -622,6 +628,9 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	if s.AgentInput {
 		drives = append(drives, Drive{DriveID: DriveAgentInput, PathOnHost: s.InputKey, IsReadOnly: true})
 	}
+	if s.SetupKey != "" {
+		drives = append(drives, Drive{DriveID: DriveAgentSetup, PathOnHost: s.SetupKey, IsReadOnly: true})
+	}
 	if s.ContextSrcKey != "" {
 		drives = append(drives, Drive{DriveID: DriveContextSrc, PathOnHost: s.ContextSrcKey, IsReadOnly: true})
 		if s.ContextDepsKey != "" {
@@ -729,6 +738,8 @@ func (s ColdBootSpec) Validate() error {
 		return fmt.Errorf("fcvm: cold boot: an input image needs the agent input drive")
 	case s.AgentInput && (!s.Networkless || len(s.Workloads) > 0):
 		return fmt.Errorf("fcvm: cold boot: an input drive needs a networkless single-layer guest")
+	case s.SetupKey != "" && (!s.AgentInput || s.ContextSrcKey != ""):
+		return fmt.Errorf("fcvm: cold boot: a setup image needs an agent run guest without context drives")
 	case s.ContextSrcKey != "" && !s.AgentInput:
 		return fmt.Errorf("fcvm: cold boot: context drives need an agent run guest")
 	case (s.ContextDepsKey != "" || s.ContextPkgKey != "") && s.ContextSrcKey == "":

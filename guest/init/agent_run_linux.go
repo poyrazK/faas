@@ -90,7 +90,18 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				return agentPresetFailure(log, err), nil
 			}
 		}
-		home, err := prepareAgentRun(req)
+		home := agentHarnessHome()
+		// written is where the run's own files are read from.
+		written := agentrunproto.WorkspaceDirs{Work: agentWorkDir, Repo: filepath.Join(agentInputDir, agentrunproto.CheckoutDir), Home: home}
+		if req.Setup {
+			layers, err := mountAgentSetup(home)
+			if err != nil {
+				log.Error("agent run: setup", "err", err)
+				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureSetup}, nil
+			}
+			written.Repo, written.Home = layers.repo, layers.home
+		}
+		err := prepareAgentRun(req, home)
 		if err != nil {
 			log.Error("agent run: prepare", "err", err)
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
@@ -98,13 +109,13 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		var baseline agentrunproto.CheckoutBaseline
 		if req.Checkout != nil {
 			var code string
-			if baseline, code, err = stageAgentCheckout(*req.Checkout, req.Changes != nil); err != nil {
+			if baseline, code, err = stageAgentCheckout(*req.Checkout, written.Repo, req.Changes != nil); err != nil {
 				log.Error("agent run: checkout", "err", err)
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: code,
 					FailureMessage: checkoutFailureMessage(err)}, nil
 			}
 		}
-		dirs := agentrunproto.WorkspaceDirs{Work: agentWorkDir, Repo: filepath.Join(agentInputDir, agentrunproto.CheckoutDir), Home: home}
+		dirs := agentrunproto.WorkspaceDirs{Work: agentWorkDir, Repo: filepath.Join(agentInputDir, agentrunproto.CheckoutDir), Home: home, OnSetup: req.Setup}
 		var restored map[string]fs.FileInfo
 		if req.Restore != nil {
 			if restored, err = restoreAgentWorkspace(*req.Restore, dirs); err != nil {
@@ -135,7 +146,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			Credential: &syscall.Credential{Uid: agentUID, Gid: agentUID, Groups: []uint32{}}}
 		finishCheckpoints := func() string { return "" }
 		if req.Checkpoints != nil {
-			finishCheckpoints = beginAgentCheckpoints(ctx, log, req, dirs, &proc)
+			finishCheckpoints = beginAgentCheckpoints(ctx, log, req, written, &proc)
 		}
 		signals := make(chan os.Signal, 1)
 		done := make(chan struct{})
@@ -156,7 +167,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		result.CheckpointsStopped = finishCheckpoints() // after the turn that fixes a result, whose calls are steps too
 		result.StartedAtUnixNano = started.UnixNano()
 		if req.KeepWorkspace != nil && result.FailureCode != agentrunproto.FailureInfra {
-			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
+			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, written)
 		}
 		if result.Status != agentrunproto.StatusSucceeded {
 			addPartialOutputs(log, &result, req, restored)
@@ -174,7 +185,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			return result, nil
 		}
 		if req.Changes != nil && baseline != nil {
-			if err := addRepositoryChanges(context.Background(), &outputs, dirs.Repo, baseline, req); err != nil { //nolint:contextcheck // the agent has ended, maybe at its deadline; collecting has its own time limit
+			if err := addRepositoryChanges(context.Background(), &outputs, written.Repo, baseline, req); err != nil { //nolint:contextcheck // the agent has ended, maybe at its deadline; collecting has its own time limit
 				// The run succeeded; only its pull request needs the changes.
 				log.Warn("agent run: repository changes", "err", err)
 			}
@@ -265,25 +276,30 @@ func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agent
 	result.Result, result.Files = outputs.result, outputs.files
 }
 
-// prepareAgentRun writes the inputs and gives the harness its working,
-// output and home directories. It returns the home directory.
-func prepareAgentRun(req agentrunproto.Request) (string, error) {
-	if err := stageAgentInputs(agentInputDir, req.Files); err != nil {
-		return "", err
-	}
+// agentHarnessHome is the home directory of the harness's user.
+func agentHarnessHome() string {
 	home := imagePasswdHome(agentUID)
 	if home == "/" || home == "" {
 		home = "/home/app"
 	}
+	return home
+}
+
+// prepareAgentRun writes the inputs and gives the harness its working,
+// output and home directories.
+func prepareAgentRun(req agentrunproto.Request, home string) error {
+	if err := stageAgentInputs(agentInputDir, req.Files); err != nil {
+		return err
+	}
 	for _, dir := range []string{agentWorkDir, agentOutputDir, home} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return "", fmt.Errorf("create %s: %w", dir, err)
+			return fmt.Errorf("create %s: %w", dir, err)
 		}
 		if err := os.Chown(dir, agentUID, agentUID); err != nil {
-			return "", fmt.Errorf("chown %s: %w", dir, err)
+			return fmt.Errorf("chown %s: %w", dir, err)
 		}
 	}
-	return home, nil
+	return nil
 }
 
 // agentRunStdio gives the harness output pipes its own user owns, and drains
@@ -335,8 +351,9 @@ const agentReadyStage = "agent-ready"
 
 // stageAgentCheckout verifies the input drive against the request and
 // unpacks it at /input/repo, owned by the harness's user so it can edit the
-// tree. It returns the failure code to report on error.
-func stageAgentCheckout(c agentrunproto.Checkout, keepBaseline bool) (agentrunproto.CheckoutBaseline, string, error) {
+// tree. unpacked is where the files land: the folder itself, or its overlay's
+// upper folder. It returns the failure code to report on error.
+func stageAgentCheckout(c agentrunproto.Checkout, unpacked string, keepBaseline bool) (agentrunproto.CheckoutBaseline, string, error) {
 	drive, err := openAgentInputDrive()
 	if err != nil {
 		return nil, agentrunproto.FailureCheckout, err
@@ -351,18 +368,17 @@ func stageAgentCheckout(c agentrunproto.Checkout, keepBaseline bool) (agentrunpr
 	if keepBaseline {
 		base = agentrunproto.CheckoutBaseline{}
 	}
-	if err := agentrunproto.ExtractCheckoutWithBaseline(archive, dir, c, base); err != nil {
+	extract := agentrunproto.ExtractCheckoutWithBaseline
+	if unpacked != dir {
+		extract = agentrunproto.ExtractCheckoutOverSetup
+	}
+	if err := extract(archive, dir, c, base); err != nil {
 		if errors.Is(err, agentrunproto.ErrCheckoutTooLarge) {
 			return nil, agentrunproto.FailureCheckoutTooLarge, err
 		}
 		return nil, agentrunproto.FailureCheckout, err
 	}
-	err = filepath.WalkDir(dir, func(p string, _ fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		return os.Lchown(p, agentUID, agentUID)
-	})
+	err = ownAgentTree(unpacked, dir)
 	if err != nil {
 		return nil, agentrunproto.FailureCheckout, fmt.Errorf("chown checkout: %w", err)
 	}
@@ -372,6 +388,22 @@ func stageAgentCheckout(c agentrunproto.Checkout, keepBaseline bool) (agentrunpr
 		}
 	}
 	return base, "", nil
+}
+
+// ownAgentTree gives the harness's user what listed holds, by its path in dir.
+// The two differ when dir is an overlay: giving away all of dir would copy
+// every file of the setup image up to the run's disk.
+func ownAgentTree(listed, dir string) error {
+	return filepath.WalkDir(listed, func(p string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(listed, p)
+		if err != nil {
+			return err
+		}
+		return os.Lchown(filepath.Join(dir, rel), agentUID, agentUID)
+	})
 }
 
 // openAgentInputDrive opens the run's input drive.
