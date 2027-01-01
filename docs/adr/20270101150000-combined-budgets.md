@@ -1,7 +1,7 @@
 # ADR: Combined budgets
 
 Date: 2027-01-01
-Status: Accepted (owner decisions 2027-01-01); slice 1 built, off
+Status: Accepted (owner decisions 2027-01-01); slices 1 and 2 built, off
 Related: [ADR-566](566-financial-visibility-and-scoped-budgets.md), [ADR-20261020160000](20261020160000-object-storage-in-budgets.md), [ADR-20261111114059](20261111114059-agent-budgets.md), [ADR-20261209153953](20261209153953-sandbox-key-attribution-budget.md), [ADR-20261218143724](20261218143724-agent-missions.md)
 
 ## Context
@@ -69,16 +69,50 @@ Three meters, for monitored budgets only:
   behind (`FinancialManagedPostgresUsageFreshness`). Model spend is settled as
   each call ends.
 
+### Slice 2: pause and ask
+
+A monitored account, project or app budget may use the action
+`pause_and_ask`. When known spend reaches the limit, meterd records one stop
+decision for the budget's revision, as it does for `stop_previews`, and the
+limit alert goes to the account's email and the budget's channels. While the
+decision holds:
+
+| Work | Account budget | Project or app budget |
+|---|---|---|
+| New or resumed sandbox, new agent run | refused, `402 financial_budget_held` | not affected |
+| Running sandbox | persistent ones pause; others close | not affected |
+| Queued, starting or running agent run | cancelled | not affected |
+| Paid model call | refused, `402 financial_budget_held` | refused for the apps it covers |
+| Deployed apps, crons, jobs, databases | keep running | keep running |
+
+- **Sandboxes and runs have no app**, so only an account budget can hold them.
+- **A run that is checking or delivering its result finishes.** Its paid work
+  is done.
+- **Model calls.** A call to a model Gregale supplies is always covered. A
+  call on the customer's own provider key is covered only when the budget
+  counts `provider_models`. A call paid with a platform customer's own key
+  never is. A model route does not fall back to another model.
+- **Asking.** The alert and every refusal name what to do. Any edit of the
+  budget (a higher limit, another action, disabling it) is a new revision and
+  ends the hold at once. With `resume_rule: next_period` the hold also ends
+  with the month. Paused sandboxes resume when they are next used.
+- **Overshoot.** meterd evaluates each minute and apid stops running work
+  every 30 seconds, so work already running can pass the limit by about the
+  cost of two minutes, and by more when usage evidence arrives late. Database
+  usage can be hours late.
+- **Keeping apps running is the default.** Stopping them stays a separate,
+  explicit choice: the existing strict budgets.
+
 ### Rollout
 
 Every daemon that admits work reads all of an account's budgets. A release
 without this change refuses to read a budget with an unknown meter, and so
 refuses **every app of that account**. Therefore:
 
-- `combined-budgets` is off. apid refuses the meters, drafts included, until
+- `combined-budgets` is off. apid refuses the meters and `pause_and_ask`, drafts included, until
   it is on. Turn it on only when every node runs a release with this change,
   and do not roll back past that release while such budgets exist.
-- From this release on, a stored monitored budget with an unknown meter still
+- From this release on, a stored monitored budget with an unknown meter or action still
   reads. Only its evaluation is refused, so a later meter cannot do this again.
 
 The policy check is widened in three expand migrations, as in
@@ -86,9 +120,6 @@ ADR-20261020160000.
 
 ### Next slices
 
-2. **Pause and ask.** A `pause_and_ask` action: a hold per budget and month;
-   sandbox, run and paid model admission refuse with the budget named; running
-   sandboxes pause; a person raises or dismisses it from the notice.
 3. **Task budget.** A `task` budget on any hosted run. It opens a mission
    around the run, and the run's sandboxes, child runs, model calls and
    databases join it. Run compute is counted while it runs.
