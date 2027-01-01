@@ -4385,6 +4385,10 @@ const (
 	OutboundAIClaudeAnswerSymbolBytesPer100Tokens int64 = 150
 	OutboundAIClaudeAnswerWideBytesPer100Tokens   int64 = 200
 	OutboundAIClaudeAnswerTokensPerToolCall       int64 = 100
+	// OutboundAIClaudeMaxTokensPerSecond caps what a cut Claude call can have
+	// generated out of sight, such as thinking (ADR-20261231150000 am. 2). It
+	// must stay above the fastest model: 373 measured, Haiku 5.5, 2027-01-01.
+	OutboundAIClaudeMaxTokensPerSecond int64 = 500
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
