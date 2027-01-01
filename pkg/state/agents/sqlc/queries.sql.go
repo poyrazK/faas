@@ -15166,6 +15166,7 @@ func (q *Queries) EndAgentRunOutcomeCheckTry(ctx context.Context, db DBTX, arg E
 const endHeldSandboxDesktopRun = `-- name: EndHeldSandboxDesktopRun :one
 UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
   answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
+  goal_reached = (ending->>'goal_reached')::boolean, goal_problem = ending->>'goal_problem',
   files = $1::jsonb, files_left_out = $2::integer, files_error = $3::text
  WHERE id = $4::text::uuid AND state = 'acting' AND ending IS NOT NULL
 RETURNING session_id::text AS session_id
@@ -16545,6 +16546,7 @@ UPDATE sandbox_desktop_runs r SET state = coalesce(r.ending->>'state', 'failed')
   claimed_at = NULL, answer = r.ending->>'answer', data = r.ending->'data',
   error_code = CASE WHEN r.ending IS NULL THEN 'sandbox_desktop_run_session_ended' ELSE r.ending->>'error_code' END,
   error_detail = CASE WHEN r.ending IS NULL THEN 'the session ended before the run did' ELSE r.ending->>'error_detail' END,
+  goal_reached = (r.ending->>'goal_reached')::boolean, goal_problem = r.ending->>'goal_problem',
   files_error = CASE WHEN r.ending IS NOT NULL THEN 'the desktop ended before the files were saved' END
  FROM sandbox_sessions sb
  WHERE sb.id = r.session_id AND (sb.state IN ('closed', 'expired', 'failed') OR (r.ending IS NOT NULL AND r.state = 'thinking'))
@@ -17591,10 +17593,11 @@ const finishClaimedSandboxDesktopRun = `-- name: FinishClaimedSandboxDesktopRun 
 UPDATE sandbox_desktop_runs SET state = $1::text, finished_at = now(), updated_at = now(), claimed_at = NULL,
   answer = $2::text, data = $3::jsonb, error_code = $4::text,
   error_detail = $5::text,
-  calls = calls + $6::integer, input_tokens = input_tokens + $7::bigint,
-  output_tokens = output_tokens + $8::bigint,
-  cache_read_tokens = cache_read_tokens + $9::bigint
- WHERE id = $10::text::uuid AND state = 'thinking' AND claimed_at = $11::timestamptz
+  goal_reached = $6::boolean, goal_problem = $7::text,
+  calls = calls + $8::integer, input_tokens = input_tokens + $9::bigint,
+  output_tokens = output_tokens + $10::bigint,
+  cache_read_tokens = cache_read_tokens + $11::bigint
+ WHERE id = $12::text::uuid AND state = 'thinking' AND claimed_at = $13::timestamptz
 RETURNING session_id::text AS session_id
 `
 
@@ -17604,6 +17607,8 @@ type FinishClaimedSandboxDesktopRunParams struct {
 	Data            []byte
 	ErrorCode       pgtype.Text
 	ErrorDetail     pgtype.Text
+	GoalReached     pgtype.Bool
+	GoalProblem     pgtype.Text
 	Calls           int32
 	InputTokens     int64
 	OutputTokens    int64
@@ -17621,6 +17626,8 @@ func (q *Queries) FinishClaimedSandboxDesktopRun(ctx context.Context, db DBTX, a
 		arg.Data,
 		arg.ErrorCode,
 		arg.ErrorDetail,
+		arg.GoalReached,
+		arg.GoalProblem,
 		arg.Calls,
 		arg.InputTokens,
 		arg.OutputTokens,
@@ -29803,7 +29810,7 @@ func (q *Queries) ListBlockedAccountsWithRunningSandboxSessions(ctx context.Cont
 }
 
 const listBrowserRunBatches = `-- name: ListBrowserRunBatches :many
-SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled
+SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled, c.goal_not_reached
  FROM (SELECT id, account_id, schedule, request, key_account_id, key_id, next_at, kind, created_at, cancelled_at FROM sandbox_browser_run_batches l WHERE l.account_id = $1::text::uuid AND l.kind = $2::text
    AND ($3::text = '' OR l.id = NULLIF($3::text, '')::uuid)
    AND ($4::text = '' OR l.schedule = $4::text)
@@ -29812,7 +29819,8 @@ SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.
    count(*) FILTER (WHERE r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person'))::integer AS active,
    count(*) FILTER (WHERE r.state = 'succeeded')::integer AS succeeded,
    count(*) FILTER (WHERE i.state = 'failed' OR r.state = 'failed' OR (i.state = 'started' AND r.id IS NULL))::integer AS failed,
-   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled
+   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled,
+   count(*) FILTER (WHERE r.state = 'succeeded' AND r.goal_reached IS FALSE)::integer AS goal_not_reached
    FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id WHERE i.batch_id = b.id) c
  ORDER BY b.created_at DESC, b.id
 `
@@ -29826,16 +29834,17 @@ type ListBrowserRunBatchesParams struct {
 }
 
 type ListBrowserRunBatchesRow struct {
-	ID          string
-	Schedule    string
-	Request     []byte
-	CreatedAt   pgtype.Timestamptz
-	CancelledAt pgtype.Timestamptz
-	Waiting     int32
-	Active      int32
-	Succeeded   int32
-	Failed      int32
-	Cancelled   int32
+	ID             string
+	Schedule       string
+	Request        []byte
+	CreatedAt      pgtype.Timestamptz
+	CancelledAt    pgtype.Timestamptz
+	Waiting        int32
+	Active         int32
+	Succeeded      int32
+	Failed         int32
+	Cancelled      int32
+	GoalNotReached int32
 }
 
 // The account's batches, newest first, each with its items counted; with an
@@ -29866,6 +29875,7 @@ func (q *Queries) ListBrowserRunBatches(ctx context.Context, db DBTX, arg ListBr
 			&i.Succeeded,
 			&i.Failed,
 			&i.Cancelled,
+			&i.GoalNotReached,
 		); err != nil {
 			return nil, err
 		}
@@ -29880,7 +29890,8 @@ func (q *Queries) ListBrowserRunBatches(ctx context.Context, db DBTX, arg ListBr
 const listBrowserRunItems = `-- name: ListBrowserRunItems :many
 SELECT i.n, i.inputs, COALESCE(r.state, i.state)::text AS state, COALESCE(i.session_id::text, '')::text AS session_id,
   COALESCE(i.run_id::text, '')::text AS run_id, r.answer, r.data, COALESCE(r.error_code, i.error_code)::text AS error_code,
-  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at
+  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at,
+  r.goal_reached, COALESCE(r.goal_problem, '')::text AS goal_problem
  FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
  WHERE i.batch_id = $1::text::uuid AND i.n > $2::integer
  ORDER BY i.n LIMIT $3::integer
@@ -29903,6 +29914,8 @@ type ListBrowserRunItemsRow struct {
 	ErrorCode   string
 	ErrorDetail string
 	FinishedAt  pgtype.Timestamptz
+	GoalReached pgtype.Bool
+	GoalProblem string
 }
 
 func (q *Queries) ListBrowserRunItems(ctx context.Context, db DBTX, arg ListBrowserRunItemsParams) ([]ListBrowserRunItemsRow, error) {
@@ -29925,6 +29938,8 @@ func (q *Queries) ListBrowserRunItems(ctx context.Context, db DBTX, arg ListBrow
 			&i.ErrorCode,
 			&i.ErrorDetail,
 			&i.FinishedAt,
+			&i.GoalReached,
+			&i.GoalProblem,
 		); err != nil {
 			return nil, err
 		}
@@ -32345,7 +32360,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
   coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
-  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
  FROM sandbox_desktop_runs
  WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -32396,6 +32412,8 @@ type ListSandboxDesktopRunsRow struct {
 	FilesLeftOut     int32
 	FilesError       string
 	FilesDeletedAt   pgtype.Timestamptz
+	GoalReached      pgtype.Bool
+	GoalProblem      string
 }
 
 // The account's session's runs, newest first.
@@ -32446,6 +32464,8 @@ func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListS
 			&i.FilesLeftOut,
 			&i.FilesError,
 			&i.FilesDeletedAt,
+			&i.GoalReached,
+			&i.GoalProblem,
 		); err != nil {
 			return nil, err
 		}
@@ -45324,7 +45344,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
   coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
-  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
  FROM sandbox_desktop_runs
  WHERE id = $1::text::uuid AND session_id = $2::text::uuid
  AND account_id = $3::text::uuid
@@ -45374,6 +45395,8 @@ type SandboxDesktopRunRow struct {
 	FilesLeftOut     int32
 	FilesError       string
 	FilesDeletedAt   pgtype.Timestamptz
+	GoalReached      pgtype.Bool
+	GoalProblem      string
 }
 
 // One run of the account's session.
@@ -45418,6 +45441,8 @@ func (q *Queries) SandboxDesktopRun(ctx context.Context, db DBTX, arg SandboxDes
 		&i.FilesLeftOut,
 		&i.FilesError,
 		&i.FilesDeletedAt,
+		&i.GoalReached,
+		&i.GoalProblem,
 	)
 	return i, err
 }
