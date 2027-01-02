@@ -30,6 +30,8 @@ type freezingVMM struct {
 	resident   int64
 	// duringReclaim runs inside ReclaimVMMemory.
 	duringReclaim func()
+	// reclaimUntil runs inside ReclaimVMMemory with its context.
+	reclaimUntil func(context.Context)
 }
 
 func (v *freezingVMM) PauseVM(_ context.Context, l Lease) error {
@@ -39,7 +41,10 @@ func (v *freezingVMM) PauseVM(_ context.Context, l Lease) error {
 	return v.pauseErr
 }
 
-func (v *freezingVMM) ReclaimVMMemory(l Lease) (VMMemoryReclaim, error) {
+func (v *freezingVMM) ReclaimVMMemory(ctx context.Context, l Lease) (VMMemoryReclaim, error) {
+	if v.reclaimUntil != nil {
+		v.reclaimUntil(ctx)
+	}
 	if v.duringReclaim != nil {
 		v.duringReclaim()
 	}
@@ -293,7 +298,7 @@ type quietFreezingVMM struct {
 	*pausingVMM
 }
 
-func (v *quietFreezingVMM) ReclaimVMMemory(Lease) (VMMemoryReclaim, error) {
+func (v *quietFreezingVMM) ReclaimVMMemory(context.Context, Lease) (VMMemoryReclaim, error) {
 	return VMMemoryReclaim{}, nil
 }
 
@@ -464,7 +469,7 @@ type freezingImageCheckVMM struct {
 }
 
 func (v *freezingImageCheckVMM) PauseVM(context.Context, Lease) error { return nil }
-func (v *freezingImageCheckVMM) ReclaimVMMemory(Lease) (VMMemoryReclaim, error) {
+func (v *freezingImageCheckVMM) ReclaimVMMemory(context.Context, Lease) (VMMemoryReclaim, error) {
 	return VMMemoryReclaim{}, nil
 }
 
@@ -564,8 +569,8 @@ func TestFreezeMetrics(t *testing.T) {
 }
 
 // The fake memory.reclaim is a regular file, so it holds the last chunk
-// requested: file pages (20 MiB) arrive as 16 + 4 MiB, and file plus anon
-// pages (28 MiB) as 16 + 12 MiB.
+// requested: file pages (18 MiB) end with 2 MiB, and file plus anon pages
+// (25 MiB) with 1 MiB.
 func TestReclaimVMMemoryRequestsReclaimablePagesInChunks(t *testing.T) {
 	meminfo := filepath.Join(t.TempDir(), "meminfo")
 	saved := procMeminfoPath
@@ -577,10 +582,10 @@ func TestReclaimVMMemoryRequestsReclaimablePagesInChunks(t *testing.T) {
 		swapFree  string
 		lastChunk int64
 	}{
-		{lease: Lease{Instance: "noswap", Plan: api.PlanHobby}, swapMax: "max", swapFree: "0", lastChunk: 4 << 20},
-		{lease: Lease{Instance: "swap", Plan: api.PlanHobby}, swapMax: "max", swapFree: "1048576", lastChunk: 12 << 20},
-		{lease: Lease{Instance: "swapoff", Plan: api.PlanPro}, swapMax: "0", swapFree: "1048576", lastChunk: 4 << 20},
-		{lease: Lease{Instance: "build", IsBuilder: true}, swapMax: "max", swapFree: "1048576", lastChunk: 12 << 20},
+		{lease: Lease{Instance: "noswap", Plan: api.PlanHobby}, swapMax: "max", swapFree: "0", lastChunk: 2 << 20},
+		{lease: Lease{Instance: "swap", Plan: api.PlanHobby}, swapMax: "max", swapFree: "1048576", lastChunk: 1 << 20},
+		{lease: Lease{Instance: "swapoff", Plan: api.PlanPro}, swapMax: "0", swapFree: "1048576", lastChunk: 2 << 20},
+		{lease: Lease{Instance: "build", IsBuilder: true}, swapMax: "max", swapFree: "1048576", lastChunk: 1 << 20},
 	} {
 		parent := ParentCgroupFor(tc.lease.Plan)
 		if tc.lease.IsBuilder {
@@ -592,7 +597,7 @@ func TestReclaimVMMemoryRequestsReclaimablePagesInChunks(t *testing.T) {
 		}
 		files := map[string]string{
 			"memory.current":      "41943040\n",
-			"memory.stat":         "anon 8388608\nfile 20971520\nkernel 1048576\n",
+			"memory.stat":         "anon 7340032\nfile 18874368\nkernel 1048576\n",
 			"memory.swap.current": "1024\n",
 			"memory.swap.max":     tc.swapMax + "\n",
 			"memory.reclaim":      "",
@@ -605,12 +610,17 @@ func TestReclaimVMMemoryRequestsReclaimablePagesInChunks(t *testing.T) {
 		if err := os.WriteFile(meminfo, []byte("SwapTotal: 1048576 kB\nSwapFree: "+tc.swapFree+" kB\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		r, err := (&JailerVMM{}).ReclaimVMMemory(tc.lease)
+		r, err := (&JailerVMM{}).ReclaimVMMemory(t.Context(), tc.lease)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.lease.Instance, err)
 		}
 		if r != (VMMemoryReclaim{BeforeBytes: 40 << 20, AfterBytes: 40 << 20, SwappedBytes: 1024}) {
 			t.Fatalf("%s: reclaim = %+v", tc.lease.Instance, r)
+		}
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		if r, err := (&JailerVMM{}).ReclaimVMMemory(ended, tc.lease); err != nil || !r.Unfinished {
+			t.Fatalf("%s: a reclaim told to stop = %+v, %v; want unfinished", tc.lease.Instance, r, err)
 		}
 		got, err := os.ReadFile(filepath.Join(scope, "memory.reclaim"))
 		if err != nil || string(got) != strconv.FormatInt(tc.lastChunk, 10) {

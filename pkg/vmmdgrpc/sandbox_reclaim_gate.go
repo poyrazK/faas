@@ -12,7 +12,10 @@ package vmmdgrpc
 // Sessions frozen below the watermark are compressed, without a squeeze (a
 // paused guest cannot inflate its balloon), once the node rises above it.
 
-import "github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
+import (
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
+)
 
 // tenantMemoryStatPath is faas-tenant.slice's memory.stat; a variable so
 // tests can point it at a fixture.
@@ -43,12 +46,29 @@ func (s *Server) sandboxReclaimNow() bool {
 	if !s.sandboxFreezeReclaim {
 		return false
 	}
-	if s.sandboxReclaimWatermarkPct <= 0 || s.sandboxReclaimCeilingBytes <= 0 {
+	if s.sandboxReclaimWatermarkPct <= 0 {
+		return true
+	}
+	return s.tenantMemoryAtLeast(s.sandboxReclaimWatermarkPct)
+}
+
+// sandboxFinishNow reports whether a frozen session that still has memory to
+// compress should get another pass: at the reclaim watermark, or at
+// api.SandboxFinishCompressPercent without one.
+func (s *Server) sandboxFinishNow() bool {
+	percent := s.sandboxReclaimWatermarkPct
+	if percent <= 0 {
+		percent = api.SandboxFinishCompressPercent
+	}
+	return s.sandboxFreezeReclaim && s.tenantMemoryAtLeast(percent)
+}
+
+// tenantMemoryAtLeast reports whether the tenant slice's charged memory is at
+// least percent of the admission ceiling, or either is unknown.
+func (s *Server) tenantMemoryAtLeast(percent int) bool {
+	if s.sandboxReclaimCeilingBytes <= 0 {
 		return true
 	}
 	charged, ok := tenantChargedBytes()
-	if !ok {
-		return true
-	}
-	return charged*100 >= s.sandboxReclaimCeilingBytes*int64(s.sandboxReclaimWatermarkPct)
+	return !ok || charged*100 >= s.sandboxReclaimCeilingBytes*int64(percent)
 }

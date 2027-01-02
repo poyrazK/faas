@@ -22,6 +22,7 @@ package fcvm
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,10 @@ import (
 	"syscall"
 	"time"
 )
+
+// agedReclaimChunkBytes is one memory.reclaim request on a running VM, which
+// no call waits for.
+const agedReclaimChunkBytes int64 = 16 << 20
 
 // ColdKeep is what a compression leaves resident: the youngest Generations
 // of the multi-gen LRU, or, without its debugfs interface, Percent of the
@@ -265,7 +270,7 @@ func (v *JailerVMM) AgeVMMemory(l Lease) error {
 		// can_swap=1 ages anonymous pages although running VMs' swap is
 		// closed; force_scan=1 walks every page table.
 		cmd := fmt.Sprintf("+ %d %d %d 1 1", memcg.id, n.node, n.maxSeq())
-		if err := writeWithDeadline(lruGenPath, cmd, lruGenWriteTimeout); err != nil {
+		if err := writeWithDeadline(context.Background(), lruGenPath, cmd, lruGenWriteTimeout); err != nil {
 			return fmt.Errorf("vmm: age %s: %w", l.Instance, err)
 		}
 	}
@@ -306,7 +311,7 @@ func evictColdGenerations(l Lease, keep int, stop func() bool) (VMMemoryReclaim,
 			}
 			// swappiness 200 takes anonymous pages first: guest memory.
 			cmd := fmt.Sprintf("- %d %d %d 200 %d", memcg.id, n.node, minSeq, lruGenEvictChunkPages)
-			err := writeWithDeadline(lruGenPath, cmd, min(remaining, lruGenWriteTimeout))
+			err := writeWithDeadline(context.Background(), lruGenPath, cmd, min(remaining, lruGenWriteTimeout))
 			if errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINVAL) {
 				// Out of time, nothing left, or the generations moved on.
 				break
@@ -351,8 +356,8 @@ func reclaimColdVMMemory(l Lease, keepPercent int, stop func() bool) (VMMemoryRe
 		if remaining <= 0 {
 			break
 		}
-		n := min(int64(reclaimChunkBytes), target-requested)
-		err := writeMemoryReclaim(filepath.Join(scope, "memory.reclaim"), n, min(remaining, lruGenWriteTimeout))
+		n := min(agedReclaimChunkBytes, target-requested)
+		err := writeMemoryReclaim(context.Background(), filepath.Join(scope, "memory.reclaim"), n, min(remaining, lruGenWriteTimeout))
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
 			// Nothing more the kernel can take, or out of time mid-write.
 			break

@@ -85,6 +85,17 @@ var ActionOutput = actionOutput
 // AddSandboxUsage is an adopted session's usage record: base, then more.
 func AddSandboxUsage(base, more fcvm.AgentRunUsage) fcvm.AgentRunUsage { return addUsage(base, more) }
 
+// SandboxCompressPasses is the bound on a frozen session's extra passes.
+const SandboxCompressPasses = sandboxCompressPasses
+
+// SetSandboxFinishCompressEvery shortens the gap between those passes and
+// returns the function that restores it.
+func SetSandboxFinishCompressEvery(d time.Duration) (restore func()) {
+	prev := sandboxFinishCompressEvery
+	sandboxFinishCompressEvery = d
+	return func() { sandboxFinishCompressEvery = prev }
+}
+
 // TakeVolumeWrite is a file write's wait for the one before it.
 func (s *Server) TakeVolumeWrite(ctx context.Context) (func(), error) { return s.takeVolumeWrite(ctx) }
 
