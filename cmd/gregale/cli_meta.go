@@ -8141,10 +8141,11 @@ var cliCommands = []cliCommand{
 				Examples: []string{"gregale agent failure explanation list pr-triage 3f2a9c1d5e6b7a80"}},
 			{Name: "failures-fix", Short: "Test the suggested prompt on past runs", Positionals: []string{"<agent>", "<group>"},
 				Notes: []string{"It replays up to 5 of the failed runs and up to 5 successful ones. The replays cannot use tools that act and deliver nothing. Your own model provider bills them, up to --budget, and they count as agent runs.",
-					"A prompt that fixes more runs than it breaks becomes a draft pull request when an app's gregale.yaml manages the agent, and else a draft that you apply. Nothing changes the agent by itself."},
+					"A prompt that fixes more runs than it breaks becomes a draft pull request when an app's gregale.yaml manages the agent, and else a draft that you apply. Nothing changes the agent by itself.",
+					"When the tests speak against the prompt, a model reads them once and may suggest a second one. It is tested on the same runs with what is left of the budget."},
 				Flags: []cliFlag{
 					{Name: "explanation", Short: "explanation whose prompt to test (default: the newest with one)", Value: "UUID"},
-					{Name: "budget", Short: "most model spend of all replays together (default 2)", Value: "USD"},
+					{Name: "budget", Short: "most model spend of all replays and a second try together (default 2)", Value: "USD"},
 					{Name: "wait", Short: "wait until the tests end", Bool: true},
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
