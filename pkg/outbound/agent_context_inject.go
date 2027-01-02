@@ -56,6 +56,10 @@ const agentContextResolveTimeout = 2 * time.Second
 type BindingContext struct {
 	Package string
 	Version int
+	// Test is set for a test run of a hosted agent (ADR-20261218233807
+	// amendment 18). Its context replaces any the call names, a call that
+	// cannot get it fails, and its runs do not count as uses of the package.
+	Test bool
 }
 
 // contextInjection is what a call's injection added: the resolution, the
@@ -66,6 +70,7 @@ type contextInjection struct {
 	format agentcontext.Format
 	bytes  int
 	rules  []agentcontext.PinnedFile
+	test   bool
 }
 
 // blocks is how many system blocks the injection added.
@@ -428,8 +433,9 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 		return nil, true
 	}
 	value := strings.TrimSpace(r.Header.Get(api.AgentContextHeader))
-	bound := value == ""
-	if bound {
+	test := binding != nil && binding.Test
+	bound := value == "" && !test
+	if value == "" || test {
 		if binding == nil {
 			return nil, true
 		}
@@ -440,7 +446,8 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 	}
 	// A call that asked by header is refused when its context cannot be
 	// served; a call that only has a binding goes out unchanged, so a flag
-	// turned off or a deleted package never stops AI traffic.
+	// turned off or a deleted package never stops AI traffic. A test run's
+	// call is refused too, or the test would say nothing about the package.
 	refuse := func(status int, code, title, detail string, err error) (*contextInjection, bool) {
 		if bound {
 			h.logSkippedBinding(integration, runKey, value, code, err)
@@ -498,7 +505,7 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 	}
 	ai.body = body
 	w.Header().Set(api.AgentContextHeader, fmt.Sprintf("%s@%d;res=%s", rendered.res.Root.Name, rendered.res.Root.Version, rendered.res.ID))
-	return &contextInjection{res: rendered.res, format: format, bytes: len(rendered.text.Stable), rules: rules}, true
+	return &contextInjection{res: rendered.res, format: format, bytes: len(rendered.text.Stable), rules: rules, test: test}, true
 }
 
 // boundContext is the context the caller's binding injects: the app's for
@@ -561,7 +568,7 @@ func markInjectedBreakpoint(injection *contextInjection, ai *aiRequest) bool {
 // the injected resolution pins the run (§4).
 func (h *Handler) recordContextInject(ctx context.Context, integration Integration, run *contextRunCall) error {
 	recorder, ok := h.AgentContextTurns.(AgentContextReadRecorder)
-	if !ok || run.injected == nil {
+	if !ok || run.injected == nil || run.injected.test {
 		return nil
 	}
 	res := run.injected.res

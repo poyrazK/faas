@@ -214,3 +214,38 @@ func TestAdoptAgent(t *testing.T) {
 		t.Fatalf("a release without the agent still runs it: %v", err)
 	}
 }
+
+// ADR-20261218233807 amendment 18 — a suite trial is a test run too: it
+// delivers nothing, and its model calls get the package version it tests.
+func TestSuiteTrial(t *testing.T) {
+	pool, s := deployFixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO github_installations (account_id, installation_id) VALUES ($1, 7)`, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SuiteAgent(ctx, account, "gone"); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("an unknown agent = %v", err)
+	}
+	spec := testedAgent("one").Spec
+	if _, _, err := s.CreateAgent(ctx, account, "solo", "", spec, 10); err != nil {
+		t.Fatal(err)
+	}
+	version, _, err := s.SuiteAgent(ctx, account, "solo")
+	if err != nil || version != 1 {
+		t.Fatalf("suite agent = %d, %v", version, err)
+	}
+	trial := agents.SuiteTrial{AccountID: account, Agent: "solo", Version: version, Case: spec.Tests[1], Package: "shop", PackageVersion: 2, Key: "suite-1-1", Limits: roomy}
+	run, existing, err := s.StartSuiteTrial(ctx, trial)
+	if err != nil || existing || run.Trigger != api.AgentRunTriggerTest || run.Checkout == nil || run.Context != nil {
+		t.Fatalf("run = %+v, %v, %v", run, existing, err)
+	}
+	if again, existing, err := s.StartSuiteTrial(ctx, trial); err != nil || !existing || again.ID != run.ID {
+		t.Fatalf("a second start = %+v, %v, %v", again, existing, err)
+	}
+	var deliveries, pkg string
+	var pinned int
+	if err := pool.QueryRow(ctx, `SELECT v.deliveries::text, p.package, p.version FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+		JOIN agent_context_run_pins p ON p.run_id=r.id WHERE r.id=$1`, run.ID).Scan(&deliveries, &pkg, &pinned); err != nil || deliveries != "[]" || pkg != "shop" || pinned != 2 {
+		t.Fatalf("delivers %s with %s@%d, %v", deliveries, pkg, pinned, err)
+	}
+}

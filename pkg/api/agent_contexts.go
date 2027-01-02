@@ -560,6 +560,13 @@ type AgentContextProposal struct {
 	// are the most recent, for evaluate (§7).
 	BaseRuns    int      `json:"base_runs"`
 	BaseRunKeys []string `json:"base_run_keys,omitempty"`
+	// Tests is the newest suite that compared the draft version with the
+	// base version, without its trials; TestsPending is true until the
+	// package's saved tests have started or ended for it, and TestsError
+	// says why they did not start.
+	Tests        *AgentContextSuite `json:"tests,omitempty"`
+	TestsPending bool               `json:"tests_pending,omitempty"`
+	TestsError   string             `json:"tests_error,omitempty"`
 }
 
 // AgentContextPullRequest is a pull request on GitHub.
@@ -681,20 +688,23 @@ type AgentContextSuiteTask struct {
 	Name   string   `yaml:"name" json:"name"`
 	Prompt string   `yaml:"prompt" json:"prompt"`
 	Check  []string `yaml:"check,omitempty" json:"check,omitempty"`
+	// FromRun is the context run whose failure the task was written for.
+	FromRun string `yaml:"from_run,omitempty" json:"from_run,omitempty"`
 }
 
 // AgentContextSuiteRequest starts a suite evaluation: every task runs
 // Trials times for the live version and Trials times for the candidate.
 // Run is the builder's command, run in a sandbox session started from
 // Checkpoint for each trial; Agent names a hosted agent instead, whose
-// trials are agent runs. Give one of them.
+// trials are agent runs that deliver nothing and use no tool that acts. Give
+// one of them. Without Tasks, a hosted agent runs its own test cases.
 type AgentContextSuiteRequest struct {
 	Version            int                     `yaml:"version,omitempty" json:"version,omitempty"`
 	Proposal           string                  `yaml:"proposal,omitempty" json:"proposal,omitempty"`
 	Checkpoint         string                  `yaml:"checkpoint" json:"checkpoint"`
 	Run                []string                `yaml:"run,omitempty" json:"run,omitempty"`
 	Agent              string                  `yaml:"agent,omitempty" json:"agent,omitempty"`
-	Tasks              []AgentContextSuiteTask `yaml:"tasks" json:"tasks"`
+	Tasks              []AgentContextSuiteTask `yaml:"tasks,omitempty" json:"tasks,omitempty"`
 	Trials             *int                    `yaml:"trials,omitempty" json:"trials,omitempty"`
 	TimeoutSeconds     *int                    `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
 	MaxSuccessRateDrop *int                    `yaml:"max_success_rate_drop,omitempty" json:"max_success_rate_drop,omitempty"`
@@ -748,7 +758,7 @@ func (r AgentContextSuiteRequest) Problem() string {
 		return fmt.Sprintf("run must be a program and at most %d arguments, %d bytes in all", AgentContextSuiteCommandArgsMax-1, AgentContextSuiteCommandMaxBytes)
 	case len(r.Agent) > 63:
 		return "agent must name one of the account's agents"
-	case len(r.Tasks) == 0 || len(r.Tasks) > AgentContextSuiteTasksMax:
+	case len(r.Tasks) == 0 && r.Agent == "" || len(r.Tasks) > AgentContextSuiteTasksMax:
 		return fmt.Sprintf("tasks must hold 1 to %d tasks", AgentContextSuiteTasksMax)
 	case *r.Trials < 1 || *r.Trials > AgentContextSuiteTrialsPerTaskMax:
 		return fmt.Sprintf("trials must be 1 to %d", AgentContextSuiteTrialsPerTaskMax)
@@ -766,6 +776,8 @@ func (r AgentContextSuiteRequest) Problem() string {
 			return fmt.Sprintf("tasks[%d]: name must be a unique name of lowercase letters, digits and inner hyphens", i)
 		case strings.TrimSpace(t.Prompt) == "" || len(t.Prompt) > AgentContextSuitePromptMaxBytes || !utf8.ValidString(t.Prompt) || strings.ContainsRune(t.Prompt, 0):
 			return fmt.Sprintf("tasks[%d]: prompt must be 1 to %d bytes of UTF-8 text", i, AgentContextSuitePromptMaxBytes)
+		case t.FromRun != "" && !validContextRunKey(t.FromRun):
+			return fmt.Sprintf("tasks[%d]: from_run must be a context run key", i)
 		case len(t.Check) > 0 && r.Agent != "":
 			return fmt.Sprintf("tasks[%d]: a hosted agent's trial passes when its run succeeds; check is for run commands", i)
 		case len(t.Check) > 0 && !validSuiteCommand(t.Check):
@@ -774,6 +786,13 @@ func (r AgentContextSuiteRequest) Problem() string {
 		seen[t.Name] = true
 	}
 	return ""
+}
+
+// validContextRunKey matches agentcontext.ValidRunKey.
+func validContextRunKey(key string) bool {
+	return len(key) <= AgentContextRunKeyMaxLen && !strings.ContainsFunc(key, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("._:@+=|-", r)
+	})
 }
 
 func validSuiteTaskName(s string) bool {
@@ -799,6 +818,7 @@ type AgentContextSuiteTrial struct {
 	Version        int        `json:"version"`
 	State          string     `json:"state"`
 	SandboxID      string     `json:"sandbox_id,omitempty"`
+	AgentRunID     string     `json:"agent_run_id,omitempty"`
 	RunKey         string     `json:"run_key"`
 	RunExitCode    *int       `json:"run_exit_code,omitempty"`
 	CheckExitCode  *int       `json:"check_exit_code,omitempty"`
@@ -827,27 +847,31 @@ type AgentContextSuiteArm struct {
 // candidate passes when its success rate is not more than
 // MaxSuccessRateDrop percentage points below live's.
 type AgentContextSuite struct {
-	ID                 string                   `json:"id"`
-	Package            string                   `json:"package"`
-	BaseVersion        int                      `json:"base_version"`
-	CandidateVersion   int                      `json:"candidate_version"`
-	Checkpoint         string                   `json:"checkpoint,omitempty"`
-	Runner             string                   `json:"runner"`
-	Run                []string                 `json:"run,omitempty"`
-	Agent              string                   `json:"agent,omitempty"`
-	Tasks              []AgentContextSuiteTask  `json:"tasks"`
-	Trials             int                      `json:"trials"`
-	TimeoutSeconds     int                      `json:"timeout_seconds"`
-	MaxSuccessRateDrop int                      `json:"max_success_rate_drop"`
-	State              string                   `json:"state"`
-	Pass               *bool                    `json:"pass,omitempty"`
-	CancelRequested    bool                     `json:"cancel_requested,omitempty"`
-	Live               *AgentContextSuiteArm    `json:"live,omitempty"`
-	Candidate          *AgentContextSuiteArm    `json:"candidate,omitempty"`
-	ErrorCode          string                   `json:"error_code,omitempty"`
-	CreatedAt          time.Time                `json:"created_at"`
-	FinishedAt         *time.Time               `json:"finished_at,omitempty"`
-	TrialList          []AgentContextSuiteTrial `json:"trial_list,omitempty"`
+	ID                 string                  `json:"id"`
+	Package            string                  `json:"package"`
+	BaseVersion        int                     `json:"base_version"`
+	CandidateVersion   int                     `json:"candidate_version"`
+	Checkpoint         string                  `json:"checkpoint,omitempty"`
+	Runner             string                  `json:"runner"`
+	Run                []string                `json:"run,omitempty"`
+	Agent              string                  `json:"agent,omitempty"`
+	AgentVersion       int                     `json:"agent_version,omitempty"`
+	Tasks              []AgentContextSuiteTask `json:"tasks"`
+	Trials             int                     `json:"trials"`
+	TimeoutSeconds     int                     `json:"timeout_seconds"`
+	MaxSuccessRateDrop int                     `json:"max_success_rate_drop"`
+	State              string                  `json:"state"`
+	Pass               *bool                   `json:"pass,omitempty"`
+	// Automatic suites started by themselves, with a model cost limit.
+	Automatic         bool                     `json:"automatic,omitempty"`
+	MaxCostMillicents int64                    `json:"max_cost_millicents,omitempty"`
+	CancelRequested   bool                     `json:"cancel_requested,omitempty"`
+	Live              *AgentContextSuiteArm    `json:"live,omitempty"`
+	Candidate         *AgentContextSuiteArm    `json:"candidate,omitempty"`
+	ErrorCode         string                   `json:"error_code,omitempty"`
+	CreatedAt         time.Time                `json:"created_at"`
+	FinishedAt        *time.Time               `json:"finished_at,omitempty"`
+	TrialList         []AgentContextSuiteTrial `json:"trial_list,omitempty"`
 }
 
 // AgentContextSuiteList answers GET …/suites.

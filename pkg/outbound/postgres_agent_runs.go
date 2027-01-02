@@ -39,9 +39,10 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	var grant AgentRunGrant
 	var contextPackage *string
 	var contextVersion *int
+	var contextTest bool
 	err := a.pool.QueryRow(ctx, `
 		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents, coalesce(offer.model_key = 'customer', false), version.record_content,
-		       context.package, context.version, coalesce(left(message.content, 1000), ''),
+		       coalesce(pin.package, context.package), coalesce(pin.version, context.version), pin.run_id IS NOT NULL, coalesce(left(message.content, 1000), ''),
 		       coalesce(version.loop_limit, 0),
 		       EXISTS (SELECT 1 FROM agent_run_loops loop WHERE loop.run_id = run.id AND loop.stopped_at IS NOT NULL)
 		  FROM agent_runs run
@@ -57,6 +58,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		    ON context.agent_id = run.agent_id AND context.account_id = run.account_id
 		   AND NOT EXISTS (SELECT 1 FROM agent_run_contexts trial JOIN agent_contexts arm ON arm.id = trial.context_id
 		                    WHERE trial.run_id = run.id AND starts_with(arm.name, $8))
+		  LEFT JOIN agent_context_run_pins pin ON pin.run_id = run.id
 		 WHERE run.id = $1::uuid
 		   AND run.account_id = $2::uuid
 		   AND run.lease_token = $3
@@ -76,7 +78,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND version.model_integrations ->> integration.ai_provider = integration.id::text
 		   AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = run.id AND o.test_command IS NOT NULL)`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID, agentcontext.SuiteContextPrefix,
-	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion, &grant.TurnMessage,
+	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion, &contextTest, &grant.TurnMessage,
 		&grant.LoopLimit, &grant.LoopStopped)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil
@@ -85,7 +87,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		return AgentRunGrant{}, false, fmt.Errorf("authorize agent run: %w", err)
 	}
 	if contextPackage != nil && contextVersion != nil {
-		grant.Context = &BindingContext{Package: *contextPackage, Version: *contextVersion}
+		grant.Context = &BindingContext{Package: *contextPackage, Version: *contextVersion, Test: contextTest}
 	}
 	return grant, true, nil
 }

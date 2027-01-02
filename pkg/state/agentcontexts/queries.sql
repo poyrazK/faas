@@ -721,15 +721,16 @@ UPDATE agent_run_contexts SET version_id = @version_id, pinned_at = now() WHERE 
 -- ADR-20261218233807 §7.3 suite evaluations.
 
 -- name: CountSuitesSince :one
--- Suites of pull request checks have their own limit.
+-- Suites that start by themselves and those of pull request checks have
+-- limits of their own.
 SELECT count(*)::int FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id
-WHERE s.account_id = @account_id AND s.created_at >= @since::timestamptz AND p.check_of IS NULL;
+WHERE s.account_id = @account_id AND s.created_at >= @since::timestamptz AND s.automatic = @automatic AND p.check_of IS NULL;
 
 -- name: InsertSuite :one
 INSERT INTO agent_context_suites (account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials,
-  timeout_seconds, max_success_rate_drop)
+  timeout_seconds, max_success_rate_drop, automatic, max_cost_millicents)
 VALUES (@account_id, @package_id, @base_version, @candidate_version, @checkpoint, @runner, @spec, @trials,
-  @timeout_seconds, @max_success_rate_drop)
+  @timeout_seconds, @max_success_rate_drop, @automatic, @max_cost_millicents)
 RETURNING *;
 
 -- name: InsertSuiteTrial :exec
@@ -804,15 +805,32 @@ UPDATE agent_context_suite_trials
  WHERE suite_id = @suite_id AND n = @n AND owner = @owner AND state = 'running';
 
 -- name: FinishSuiteTrial :execrows
--- Ends a trial with its outcome and its context run's usage.
+-- Ends a trial with its outcome and its context run's usage. A hosted agent's
+-- trial keeps its handle, the ID of its run, which is also its context run's.
 UPDATE agent_context_suite_trials t
-   SET state = @state, outcome = @state, phase = '', handle = '', run_exit = @run_exit, check_exit = @check_exit, error = @error,
-       lease_until = NULL, finished_at = now(),
-       input_tokens = COALESCE((SELECT r.input_tokens FROM agent_context_runs r JOIN agent_context_suites s ON s.id = t.suite_id
-                                 WHERE r.account_id = s.account_id AND r.run_key = t.run_key), 0),
-       cost_millicents = COALESCE((SELECT r.cost_millicents FROM agent_context_runs r JOIN agent_context_suites s ON s.id = t.suite_id
-                                    WHERE r.account_id = s.account_id AND r.run_key = t.run_key), 0)
- WHERE t.suite_id = @suite_id AND t.n = @n AND t.owner = @owner AND t.state = 'running';
+   SET state = @state, outcome = @state, phase = '', handle = CASE WHEN s.runner = 'agent' THEN t.handle ELSE '' END,
+       run_exit = @run_exit, check_exit = @check_exit, error = @error, lease_until = NULL, finished_at = now(),
+       input_tokens = COALESCE((SELECT r.input_tokens FROM agent_context_runs r WHERE r.account_id = s.account_id
+                                   AND r.run_key = CASE WHEN s.runner = 'agent' THEN 'agent-run:' || t.handle ELSE t.run_key END), 0),
+       cost_millicents = COALESCE((SELECT r.cost_millicents FROM agent_context_runs r WHERE r.account_id = s.account_id
+                                      AND r.run_key = CASE WHEN s.runner = 'agent' THEN 'agent-run:' || t.handle ELSE t.run_key END), 0)
+  FROM agent_context_suites s
+ WHERE s.id = t.suite_id AND t.suite_id = @suite_id AND t.n = @n AND t.owner = @owner AND t.state = 'running';
+
+-- name: SuitesOverLimit :many
+-- Open suites whose trials cost what their limit allows, or more.
+SELECT s.id, s.package_id FROM agent_context_suites s
+ WHERE s.state IN ('pending', 'running') AND s.max_cost_millicents > 0 AND NOT s.cancel_requested
+   AND s.max_cost_millicents <= (
+     SELECT COALESCE(sum(r.cost_millicents), 0) FROM agent_context_suite_trials t
+       JOIN agent_context_runs r ON r.account_id = s.account_id
+        AND r.run_key = CASE WHEN s.runner = 'agent' THEN 'agent-run:' || t.handle ELSE t.run_key END
+      WHERE t.suite_id = s.id)
+ ORDER BY s.created_at LIMIT @lim;
+
+-- name: SetSuiteError :exec
+-- Why a suite is being cancelled.
+UPDATE agent_context_suites SET error_code = @error_code WHERE id = @id;
 
 -- name: SuitesToFinish :many
 -- Started suites with no trial left to run.
@@ -1037,7 +1055,9 @@ FROM (
     FROM agent_context_packages p
     JOIN agent_context_checks k ON k.scratch_package_id = p.id
     JOIN agent_context_suite_trials t ON t.suite_id = k.suite_id
-    JOIN agent_context_runs r ON r.account_id = k.account_id AND r.run_key = t.run_key
+    JOIN agent_context_suites s ON s.id = t.suite_id
+    JOIN agent_context_runs r ON r.account_id = k.account_id
+     AND r.run_key = CASE WHEN s.runner = 'agent' THEN 'agent-run:' || t.handle ELSE t.run_key END
    WHERE p.check_of IS NOT NULL
    GROUP BY k.id) u
 WHERE c.id = u.id AND c.cost_millicents < u.cost;
@@ -1377,3 +1397,57 @@ FROM agent_context_suggestions s WHERE s.id = f.suggestion_id AND f.proposal_id 
 -- name: SweepSuggestions :execrows
 DELETE FROM agent_context_suggestions WHERE id IN (
   SELECT s.id FROM agent_context_suggestions s WHERE s.finished_at < @cutoff::timestamptz ORDER BY s.finished_at LIMIT @batch FOR UPDATE SKIP LOCKED);
+
+-- ADR-20261218233807 amendment 18: saved tests.
+
+-- name: PutSavedTests :exec
+-- Saving again while the tests run by themselves keeps the time that started.
+INSERT INTO agent_context_saved_tests (package_id, suite, max_cost_millicents, automatic_since)
+VALUES (@package_id, @suite, @max_cost_millicents, CASE WHEN @automatic::boolean THEN now() END)
+ON CONFLICT (package_id) DO UPDATE SET suite = excluded.suite, max_cost_millicents = excluded.max_cost_millicents,
+  automatic_since = CASE WHEN @automatic::boolean THEN COALESCE(agent_context_saved_tests.automatic_since, now()) END, updated_at = now();
+
+-- name: SavedTests :one
+SELECT * FROM agent_context_saved_tests WHERE package_id = @package_id;
+
+-- name: SetSavedSuite :exec
+UPDATE agent_context_saved_tests SET suite = @suite, updated_at = now() WHERE package_id = @package_id;
+
+-- name: DeleteSavedTests :execrows
+DELETE FROM agent_context_saved_tests WHERE package_id = @package_id;
+
+-- name: UntestedProposals :many
+-- Ready proposals made since their package's tests run by themselves, still
+-- on the live version.
+SELECT p.id, p.account_id, p.base_version, p.version::int AS version, k.id AS package_id, k.name AS package, t.suite, t.max_cost_millicents
+FROM agent_context_saved_tests t
+JOIN agent_context_packages k ON k.id = t.package_id
+JOIN agent_context_proposals p ON p.package_id = k.id
+WHERE t.automatic_since IS NOT NULL AND p.created_at >= t.automatic_since AND p.status = 'ready' AND p.version IS NOT NULL
+  AND p.tests_state = '' AND p.base_version = k.live_version
+ORDER BY p.created_at, p.id LIMIT @lim;
+
+-- name: SetProposalTests :execrows
+UPDATE agent_context_proposals SET tests_state = @tests_state::text, tests_error = @tests_error WHERE id = @id AND tests_state = '';
+
+-- name: SuiteOfVersions :one
+-- The newest suite that compared a candidate with a base version.
+SELECT * FROM agent_context_suites WHERE package_id = @package_id AND base_version = @base_version AND candidate_version = @candidate_version
+ORDER BY created_at DESC, id LIMIT 1;
+
+-- name: OpenAutomaticSuites :many
+SELECT id FROM agent_context_suites WHERE package_id = @package_id AND automatic AND state IN ('pending', 'running');
+
+-- name: FailedRuns :many
+-- The newest failed runs that used any version of a package, with why, and
+-- the hosted agent of an agent run.
+SELECT r.run_key, res.root_version, r.last_at, COALESCE(g.name, '')::text AS agent,
+  left(CASE WHEN a.id IS NOT NULL AND o.note LIKE 'agent run %' THEN coalesce(a.outcome_message, '') ELSE o.note END, 500)::text AS reason
+FROM agent_context_resolutions res
+JOIN agent_context_runs r ON r.resolution_id = res.id
+JOIN agent_context_run_outcomes o ON o.run_id = r.id AND o.result = 'failure'
+LEFT JOIN agent_runs a ON a.account_id = r.account_id
+  AND a.id = CASE WHEN r.run_key ~ '^agent-run:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN substr(r.run_key, 11)::uuid END
+LEFT JOIN agents g ON g.id = a.agent_id
+WHERE res.account_id = @account_id AND res.root_package_id = @package_id AND r.run_key NOT LIKE 'suite-%'
+ORDER BY r.last_at DESC, r.run_key LIMIT @lim;

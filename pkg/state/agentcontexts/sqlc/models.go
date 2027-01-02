@@ -292,6 +292,8 @@ type AgentContextProposal struct {
 	UpdatedAt         pgtype.Timestamptz
 	PullRequestNumber int64
 	PullRequestUrl    string
+	TestsState        string
+	TestsError        string
 }
 
 type AgentContextResolution struct {
@@ -338,6 +340,14 @@ type AgentContextRunOutcome struct {
 	Score      pgtype.Float8
 	Note       string
 	RecordedAt pgtype.Timestamptz
+}
+
+type AgentContextSavedTest struct {
+	PackageID         pgtype.UUID
+	Suite             []byte
+	MaxCostMillicents int64
+	AutomaticSince    pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type AgentContextSemanticSearch struct {
@@ -400,6 +410,8 @@ type AgentContextSuite struct {
 	CreatedAt          pgtype.Timestamptz
 	StartedAt          pgtype.Timestamptz
 	FinishedAt         pgtype.Timestamptz
+	Automatic          bool
+	MaxCostMillicents  int64
 }
 
 type AgentContextSuiteTrial struct {
@@ -479,6 +491,7 @@ type AgentContextVersionFile struct {
 type AgentRun struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
+	AgentID        pgtype.UUID
 	State          string
 	OutcomeMessage pgtype.Text
 }

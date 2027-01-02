@@ -86,6 +86,12 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("POST /v1/agent-context-packages/{name}/evaluations", h.CreateEvaluation)
 	route("GET /v1/agent-context-packages/{name}/evaluations", h.ListEvaluations)
 	route("GET /v1/agent-context-packages/{name}/evaluations/{id}", h.Evaluation)
+	route("PUT /v1/agent-context-packages/{name}/tests", h.PutTests)
+	route("GET /v1/agent-context-packages/{name}/tests", h.GetTests)
+	route("DELETE /v1/agent-context-packages/{name}/tests", h.DeleteTests)
+	route("GET /v1/agent-context-packages/{name}/tests/failures", h.ListFailedRuns)
+	route("POST /v1/agent-context-packages/{name}/tests/tasks", h.AddTestTask)
+	route("DELETE /v1/agent-context-packages/{name}/tests/tasks/{task}", h.RemoveTestTask)
 	route("POST /v1/agent-context-packages/{name}/suites", h.CreateSuite)
 	route("GET /v1/agent-context-packages/{name}/suites", h.ListSuites)
 	route("GET /v1/agent-context-packages/{name}/suites/{id}", h.Suite)
@@ -123,7 +129,7 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
 			PRIMARY KEY (app_id, integration_id));
 		CREATE TABLE agents (id uuid PRIMARY KEY, account_id uuid NOT NULL, name text NOT NULL, state text NOT NULL DEFAULT 'active');
-		CREATE TABLE agent_runs (id uuid PRIMARY KEY, account_id uuid, state text NOT NULL DEFAULT 'queued', outcome_message text);
+		CREATE TABLE agent_runs (id uuid PRIMARY KEY, account_id uuid, agent_id uuid, state text NOT NULL DEFAULT 'queued', outcome_message text);
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +138,8 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		"20261226020000100_agent_context_proposal_pull_requests.sql",
 		"20261226020000200_agent_context_proposal_pull_requests_validate.sql",
 		"20261226030000100_agent_context_semantic_search.sql", "20270101115416100_agent_context_suggestions.sql",
-		"20270101115416200_agent_context_suggestion_fixes.sql"} {
+		"20270101115416200_agent_context_suggestion_fixes.sql",
+		"20270102130000100_agent_context_saved_tests.sql", "20270102130000200_agent_context_automatic_suites.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -6,6 +6,7 @@ package agentcontexts
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -77,6 +78,10 @@ func (h *Handler) PutChecks(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	out, err := s.PutChecks(r.Context(), acct.ID, name, req)
+	if errors.Is(err, store.ErrSuiteAgent) || errors.Is(err, store.ErrNoCases) {
+		h.failSuite(w, r, "set agent context checks", err)
+		return
+	}
 	if h.failGit(w, r, "set agent context checks", err) {
 		return
 	}

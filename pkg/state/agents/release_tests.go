@@ -100,31 +100,12 @@ func (s *Store) StartReleaseTest(ctx context.Context, t ReleaseTest, c api.Agent
 		} else if err != nil {
 			return fmt.Errorf("lock agent test: %w", err)
 		}
-		version, err := s.version(ctx, tx, t.AccountID, t.AgentID, t.Version)
+		agentID, number, err := s.testVersion(ctx, tx, t.AccountID, t.AgentID, t.Agent, t.Version, c.AllowTools)
 		if err != nil {
 			return err
 		}
-		spec := version.VersionSpec
-		spec.Deliveries, spec.Triggers, spec.Tests, spec.Fanout = nil, nil, nil, nil
-		spec.KeepWorkspace = false // nothing can continue a run of the hidden agent
-		spec.CapabilityPolicy = agenttests.Policy(spec.CapabilityPolicy, c.AllowTools)
-		row, err := s.q.UpsertDevAgent(ctx, tx, sqlc.UpsertDevAgentParams{AccountID: t.AccountID, Name: t.Agent})
-		if err != nil {
-			return fmt.Errorf("upsert dev agent: %w", err)
-		}
-		agent := agentFrom(sqlc.GetActiveAgentRow(row))
-		number, err := s.deployedVersion(ctx, tx, t.AccountID, agent, spec)
-		if err != nil {
-			return err
-		}
-		admission := Admission{AccountID: t.AccountID, Agent: t.Agent, Trigger: api.AgentRunTriggerTest, Inputs: c.Inputs, Limits: limits}
-		if c.Checkout != nil {
-			admission.Checkout = &Checkout{Repository: c.Checkout.Repository, Commit: c.Checkout.Commit}
-		}
-		if g := c.GitHubTarget(); g != nil {
-			admission.GitHub = &GitHubTarget{Repository: g.Repository, Number: g.Number}
-		}
-		run, err := s.admitVersion(ctx, tx, admission, agent.ID, number, Offer{})
+		admission := testAdmission(t.AccountID, t.Agent, c, limits)
+		run, err := s.admitVersion(ctx, tx, admission, agentID, number, Offer{})
 		if err != nil {
 			return err
 		}
@@ -133,6 +114,37 @@ func (s *Store) StartReleaseTest(ctx context.Context, t ReleaseTest, c api.Agent
 		}
 		return nil
 	})
+}
+
+// testVersion is the version of the hidden agent of dev runs that a test of an
+// agent's version runs: nothing it does leaves the test.
+func (s *Store) testVersion(ctx context.Context, tx pgx.Tx, accountID, agentID, name string, number int, allowTools []string) (string, int, error) {
+	version, err := s.version(ctx, tx, accountID, agentID, number)
+	if err != nil {
+		return "", 0, err
+	}
+	spec := version.VersionSpec
+	spec.Deliveries, spec.Triggers, spec.Tests, spec.Fanout = nil, nil, nil, nil
+	spec.KeepWorkspace = false // nothing can continue a run of the hidden agent
+	spec.CapabilityPolicy = agenttests.Policy(spec.CapabilityPolicy, allowTools)
+	row, err := s.q.UpsertDevAgent(ctx, tx, sqlc.UpsertDevAgentParams{AccountID: accountID, Name: name})
+	if err != nil {
+		return "", 0, fmt.Errorf("upsert dev agent: %w", err)
+	}
+	agent := agentFrom(sqlc.GetActiveAgentRow(row))
+	number, err = s.deployedVersion(ctx, tx, accountID, agent, spec)
+	return agent.ID, number, err
+}
+
+func testAdmission(accountID, agent string, c api.AgentTest, limits AdmitLimits) Admission {
+	a := Admission{AccountID: accountID, Agent: agent, Trigger: api.AgentRunTriggerTest, Inputs: c.Inputs, Limits: limits}
+	if c.Checkout != nil {
+		a.Checkout = &Checkout{Repository: c.Checkout.Repository, Commit: c.Checkout.Commit}
+	}
+	if g := c.GitHubTarget(); g != nil {
+		a.GitHub = &GitHubTarget{Repository: g.Repository, Number: g.Number}
+	}
+	return a
 }
 
 // RunResult is a finished run's result.json; nil when it wrote none.

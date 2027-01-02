@@ -810,6 +810,9 @@ type AgentContextProposal struct {
 	UpdatedAt         pgtype.Timestamptz
 	PullRequestNumber int64
 	PullRequestUrl    string
+	// empty: saved tests were not started; started; skipped, with the reason in tests_error.
+	TestsState string
+	TestsError string
 }
 
 type AgentContextResolution struct {
@@ -856,6 +859,22 @@ type AgentContextRunOutcome struct {
 	Score      pgtype.Float8
 	Note       string
 	RecordedAt pgtype.Timestamptz
+}
+
+// ADR-20261218233807 amendment 18: the package version outboundd puts into every model call of a test run, in place of the agent's binding; apid writes it with the run.
+type AgentContextRunPin struct {
+	RunID   pgtype.UUID
+	Package string
+	Version int32
+}
+
+// ADR-20261218233807 amendment 18: the suite saved for a package, and since when it runs on every suggested fix, proposal and pull request (null: only when asked); apid only.
+type AgentContextSavedTest struct {
+	PackageID         pgtype.UUID
+	Suite             []byte
+	MaxCostMillicents int64
+	AutomaticSince    pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type AgentContextSemanticSearch struct {
@@ -921,6 +940,8 @@ type AgentContextSuite struct {
 	CreatedAt          pgtype.Timestamptz
 	StartedAt          pgtype.Timestamptz
 	FinishedAt         pgtype.Timestamptz
+	Automatic          bool
+	MaxCostMillicents  int64
 }
 
 // ADR-20261218233807 §7.3 one trial of a suite task in its own sandbox session; apid only.

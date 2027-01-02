@@ -47,6 +47,15 @@ func (h *Handler) suiteStore(w http.ResponseWriter, write bool) (SuiteStore, boo
 }
 
 func (h *Handler) failSuite(w http.ResponseWriter, r *http.Request, operation string, err error) bool {
+	switch {
+	case errors.Is(err, store.ErrSuiteAgent):
+		problem(w, http.StatusUnprocessableEntity, "agent_context_suite_agent_unavailable", "The suite's hosted agent is gone or its app has not released it")
+		return true
+	case errors.Is(err, store.ErrNoCases):
+		problem(w, http.StatusUnprocessableEntity, "agent_context_suite_no_cases",
+			"The hosted agent has no required test case; add one to its tests in gregale.yaml, or from a run with gregale agent capture, and deploy it")
+		return true
+	}
 	if errors.Is(err, store.ErrSuitesLimit) {
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "agent_context_suites_limit", http.StatusText(http.StatusTooManyRequests),
 			"The account started as many context suites as allowed in the last 24 hours").
@@ -65,7 +74,7 @@ func (h *Handler) CreateSuite(w http.ResponseWriter, r *http.Request, acct state
 	var req api.AgentContextSuiteRequest
 	if err := httpkit.DecodeJSONSized(r, &req, 1<<20); err != nil {
 		problem(w, http.StatusBadRequest, api.CodeValidation,
-			`The body must be {"version" or "proposal", "checkpoint", "run" or "agent", "tasks", "trials"?, "timeout_seconds"?, "max_success_rate_drop"?}`)
+			`The body must be {"version" or "proposal", "checkpoint", "run" or "agent", "tasks" (optional with "agent"), "trials"?, "timeout_seconds"?, "max_success_rate_drop"?}`)
 		return
 	}
 	s, ok := h.suiteStore(w, true)
@@ -100,7 +109,7 @@ func (h *Handler) suiteTargets(r *http.Request, acct state.Account, req api.Agen
 		return unavailable("agent_context_suite_checkpoints_unavailable", "Suites cannot start sandbox sessions on this control-plane host; give a hosted agent")
 	}
 	if req.Agent != "" {
-		return h.SuiteAgent(r, acct, req.Agent)
+		return h.SuiteAgent(r, acct, req.Agent, len(req.Tasks) > 0)
 	}
 	return h.SuiteCheckpoint(r, acct, req.Checkpoint)
 }

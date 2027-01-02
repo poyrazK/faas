@@ -39825,6 +39825,24 @@ func (q *Queries) PinPersistentSandboxImages(ctx context.Context, db DBTX) (int6
 	return result.RowsAffected(), nil
 }
 
+const pinRunPackage = `-- name: PinRunPackage :exec
+INSERT INTO agent_context_run_pins (run_id, package, version)
+VALUES ($1::text::uuid, $2::text, $3::integer)
+`
+
+type PinRunPackageParams struct {
+	RunID   string
+	Package string
+	Version int32
+}
+
+// The context package version a test run gets in its model calls
+// (ADR-20261218233807 amendment 18).
+func (q *Queries) PinRunPackage(ctx context.Context, db DBTX, arg PinRunPackageParams) error {
+	_, err := db.Exec(ctx, pinRunPackage, arg.RunID, arg.Package, arg.Version)
+	return err
+}
+
 const placeSandboxVolumeUploads = `-- name: PlaceSandboxVolumeUploads :execrows
 UPDATE sandbox_volume_uploads u SET writer_node_ids=$1::text[], updated_at=now()
  WHERE u.id=ANY($2::text[]::uuid[]) AND u.state='pending' AND u.claimed_until > now()

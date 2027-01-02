@@ -192,6 +192,12 @@ type AgentContext struct {
 	DeletedAt pgtype.Timestamptz
 }
 
+type AgentContextRunPin struct {
+	RunID   pgtype.UUID
+	Package string
+	Version int32
+}
+
 type AgentConversation struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID

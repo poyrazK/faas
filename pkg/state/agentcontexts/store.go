@@ -48,6 +48,8 @@ type Store struct {
 	q    *sqlc.Queries
 	// keys caches each account's segment digest key (runs.go).
 	keys sync.Map
+	// suiteAgents finds the hosted agent a suite runs (saved_tests.go).
+	suiteAgents func(ctx context.Context, accountID, agent string) (SuiteAgent, error)
 }
 
 // New returns a store over pool.

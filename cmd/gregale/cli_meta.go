@@ -6977,6 +6977,34 @@ var cliCommands = []cliCommand{
 					{Name: "show", Short: "Show a suite, both versions' totals and its trials", Positionals: []string{"<name>", "<id>"}},
 					{Name: "cancel", Short: "Stop a pending or running suite", Positionals: []string{"<name>", "<id>"}},
 				}},
+				// ADR-20261218233807 amendment 18.
+				{Name: "tests", Short: "Save tests for a package, written from runs that failed, and run them on every change", Subcommands: []cliSub{
+					{Name: "set", Short: "Save the tests, or change what the flags name", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "agent", Short: "a hosted agent whose own test cases are the tests", Value: "AGENT"},
+						{Name: "file", Short: "a suite file: checkpoint, run and tasks, or agent", Value: "SUITE.yaml"},
+						{Name: "trials", Short: "how often each test runs per version (default 3)", Value: "N"},
+						{Name: "auto", Short: "run the tests on every suggested fix, proposal and pull request", Bool: true},
+						{Name: "max-cost", Short: "model cost in USD one automatic run may use (default 2)", Value: "USD"},
+					}, Notes: []string{
+						"A test run of a hosted agent delivers nothing and uses no tool that acts, unless its test case allows the tool.",
+						"The result is shown before you promote a proposal and never blocks it. Only model calls through the Gregale AI gateway count toward --max-cost.",
+					}, Examples: []string{"gregale agent package tests set shop --agent pr-triage --auto --max-cost 2", "gregale agent package tests set shop --auto=false"}},
+					{Name: "show", Short: "Show the saved tests", Positionals: []string{"<name>"}},
+					{Name: "failures", Short: "List failed runs that used the package, with the command that makes each a test", Positionals: []string{"<name>"}},
+					{Name: "add", Short: "Add a task for your own agent, usually from a failed run", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "task", Short: "the task's name", Value: "TASK", Req: true},
+						{Name: "prompt", Short: "what the agent is asked to do", Value: "TEXT", Req: true},
+						{Name: "check", Short: "a shell command that succeeds when the task was done right", Value: "COMMAND"},
+						{Name: "run", Short: "the failed run the task comes from", Value: "KEY"},
+					}, Examples: []string{"gregale agent package tests add shop --run task-42 --task dialog --prompt 'Add a delete button.' --check 'npm test'"}},
+					{Name: "drop", Short: "Remove a task", Positionals: []string{"<name>", "<task>"}},
+					{Name: "run", Short: "Run the tests now on a version or a proposal", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "version", Short: "the candidate version", Value: "N"},
+						{Name: "proposal", Short: "a ready proposal whose draft version is the candidate", Value: "ID"},
+						{Name: "no-wait", Short: "do not wait for the result", Bool: true},
+					}, Notes: []string{"A run you start yourself has no cost limit; stop it with gregale agent package suite cancel."}},
+					{Name: subRm, Short: "Remove the saved tests and stop those that run by themselves", Positionals: []string{"<name>"}},
+				}},
 				{Name: "canary", Short: "Send a share of new context runs to a candidate version, with automatic rollback", Subcommands: []cliSub{
 					{Name: "set", Short: "Start or replace a package canary", Positionals: []string{"<name>"}, Flags: []cliFlag{
 						{Name: "version", Short: "the candidate version", Value: "N", Req: true},

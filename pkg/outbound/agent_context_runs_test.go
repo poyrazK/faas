@@ -768,4 +768,14 @@ func TestAgentRunCallsGetTheAgentsContext(t *testing.T) {
 	if resp := call(); resp.Code != http.StatusOK || resp.Header().Get(api.AgentContextHeader) != "" {
 		t.Fatalf("a call whose package is gone = %d %s; want it forwarded unchanged", resp.Code, resp.Body.String())
 	}
+	// A test run fails without the package it tests, and is no use of it.
+	authorizer.grant.Context.Test = true
+	if resp := call(); resp.Code == http.StatusOK {
+		t.Fatal("a test run's call went out without its package")
+	}
+	handler.AgentContextPins, handler.contextRenders = pinner, contextRenders{}
+	events := len(recorder.events)
+	if resp := call(); resp.Code != http.StatusOK || resp.Header().Get(api.AgentContextHeader) != "reviews@3;res=res-1" || len(recorder.events) != events {
+		t.Fatalf("a test run's call = %d %q, %d inject events", resp.Code, resp.Header().Get(api.AgentContextHeader), len(recorder.events)-events)
+	}
 }

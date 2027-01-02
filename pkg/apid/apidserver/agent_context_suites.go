@@ -2,11 +2,14 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // runAgentContextSuites works context suite trials (ADR-20261218233807
@@ -30,20 +33,41 @@ func (s *server) runAgentContextSuites(ctx context.Context) {
 	if runs {
 		w.Runs = s.suiteAgentRuns(s.agentAPI)
 	}
+	// Only where suites run: saved tests start them (amendment 18).
+	if tests, ok := s.agentContexts.Store.(agentcontextsapi.TestStore); ok {
+		go agentcontextsapi.RunTests(ctx, tests, s.agentContextsAllowed, s.log)
+	}
 	w.Run(ctx)
+}
+
+// suiteAgentCases finds the hosted agent a suite runs, for the store.
+func suiteAgentCases(h *agents.Handler) func(ctx context.Context, accountID, agent string) (agentcontextstore.SuiteAgent, error) {
+	return func(ctx context.Context, accountID, agent string) (agentcontextstore.SuiteAgent, error) {
+		version, cases, err := h.SuiteAgentCases(ctx, accountID, agent)
+		if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrNotReleased) {
+			err = fmt.Errorf("%w: %w", agentcontextstore.ErrSuiteAgent, err)
+		}
+		return agentcontextstore.SuiteAgent{Version: version, Cases: cases}, err
+	}
 }
 
 func (s *server) suiteAgentRuns(h *agents.Handler) agentcontextsapi.SuiteAgentRuns {
 	return agentcontextsapi.SuiteAgentRuns{
 		Retry: agents.ErrSuiteRunRetry,
-		Start: func(ctx context.Context, accountID, agent, prompt, contextRef, dedupeKey string) (string, error) {
-			acct, err := s.store.AccountByID(ctx, accountID)
+		Start: func(ctx context.Context, t agentcontextstore.SuiteTrialWork, contextRef string) (string, error) {
+			acct, err := s.store.AccountByID(ctx, t.AccountID)
 			if err != nil {
 				return "", fmt.Errorf("%w: load account: %w", agents.ErrSuiteRunRetry, err)
 			}
-			return h.StartSuiteRun(ctx, acct, agent, prompt, contextRef, dedupeKey)
+			trial := agentstore.SuiteTrial{Agent: t.Agent, Version: t.AgentVersion, Key: t.RunKey}
+			if t.Case != nil {
+				trial.Case, trial.Package, trial.PackageVersion = *t.Case, t.Package, t.Version
+			} else {
+				trial.Prompt = &t.Task.Prompt
+			}
+			return h.StartSuiteRun(ctx, acct, trial, contextRef)
 		},
-		State:  h.SuiteRunState,
+		Result: h.SuiteRunResult,
 		Cancel: h.CancelSuiteRun,
 	}
 }

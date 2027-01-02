@@ -183,7 +183,7 @@ func TestSuiteWorker(t *testing.T) {
 	// An apid that can only start agent runs leaves command trials to one
 	// with sessions instead of failing them.
 	agentOnly := &agentcontexts.SuiteWorker{Store: st, Owner: "w0", StepDelay: -1, Runs: agentcontexts.SuiteAgentRuns{
-		Start: func(context.Context, string, string, string, string, string) (string, error) {
+		Start: func(context.Context, store.SuiteTrialWork, string) (string, error) {
 			return "", errors.New("not an agent suite")
 		}}}
 	if err := agentOnly.Step(ctx); !errors.Is(err, store.ErrNotFound) {
@@ -333,18 +333,17 @@ func TestSuiteWorkerHostedAgent(t *testing.T) {
 	w := &agentcontexts.SuiteWorker{Store: st, Owner: "w1", StepDelay: time.Second, Sessions: newFakeSessions().sessions(t),
 		Runs: agentcontexts.SuiteAgentRuns{
 			Retry: errRetry,
-			Start: func(_ context.Context, _, agent, prompt, ref, key string) (string, error) {
+			Start: func(_ context.Context, t store.SuiteTrialWork, ref string) (string, error) {
 				for i, r := range runs {
-					if r.key == key {
+					if r.key == t.RunKey {
 						return fmt.Sprintf("run-%d", i), nil
 					}
 				}
-				runs = append(runs, started{agent, prompt, ref, key})
+				runs = append(runs, started{t.Agent, t.Task.Prompt, ref, t.RunKey})
 				return fmt.Sprintf("run-%d", len(runs)-1), nil
 			},
-			State: func(_ context.Context, _, id string) (bool, string, error) {
-				s, ok := states[id]
-				return ok, s, nil
+			Result: func(_ context.Context, _, id string, _ []api.AgentTestExpect) (string, string, error) {
+				return states[id], "", nil
 			},
 			Cancel: func(context.Context, string, string) error { return nil },
 		}}
@@ -372,7 +371,7 @@ func TestSuiteWorkerHostedAgent(t *testing.T) {
 		runs[0].key != store.SuiteRunKey(suite.ID, 1) {
 		t.Fatalf("runs = %+v", runs)
 	}
-	states["run-0"], states["run-1"] = "succeeded", "timed_out"
+	states["run-0"], states["run-1"] = api.AgentContextSuiteTrialPassed, api.AgentContextSuiteTrialFailed
 	later()
 	got, err := st.Suite(ctx, acctID, "support", suite.ID)
 	if err != nil || got.State != api.AgentContextSuiteDone || got.Pass == nil || *got.Pass || got.Live.Passed != 1 || got.Candidate.Failed != 1 {
@@ -383,5 +382,58 @@ func TestSuiteWorkerHostedAgent(t *testing.T) {
 		if _, err := st.Context(ctx, acctID, store.SuiteContextName(suite.ID, arm)); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("%s context after the suite: %v", arm, err)
 		}
+	}
+}
+
+// Amendment 18 — a trial of an agent's own test case takes no context: its
+// run gets the package version in its model calls and is judged by the case.
+func TestSuiteWorkerAgentCase(t *testing.T) {
+	st, _ := openStoreWithPool(t)
+	ctx := context.Background()
+	st.WithSuiteAgents(func(context.Context, string, string) (store.SuiteAgent, error) {
+		return store.SuiteAgent{Version: 3, Cases: []api.AgentTest{{Name: "main", Expect: []api.AgentTestExpect{{Pointer: "/ok"}}}}}, nil
+	})
+	base := server(t, &agentcontexts.Handler{Store: st}).URL + "/v1/agent-context-packages/support/versions"
+	for i, body := range []string{"Be formal.\n", "Be friendly.\n"} {
+		url := base
+		if i == 0 {
+			url += "?live=true"
+		}
+		if resp, out := do(t, "POST", url, tgz(t, map[string]string{"instructions/tone.md": body}), nil); resp.StatusCode != 201 {
+			t.Fatalf("push %d: %d %s", i, resp.StatusCode, out)
+		}
+	}
+	trials := 1
+	suite, err := st.CreateSuite(ctx, acctID, "support", api.AgentContextSuiteRequest{Version: 2, Agent: "coder", Trials: &trials})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versions []int
+	w := &agentcontexts.SuiteWorker{Store: st, Owner: "w1", StepDelay: -1, Sessions: newFakeSessions().sessions(t),
+		Runs: agentcontexts.SuiteAgentRuns{
+			Retry: errRetry,
+			Start: func(_ context.Context, t store.SuiteTrialWork, ref string) (string, error) {
+				if ref != "" || t.Case == nil || t.Case.Name != "main" || t.AgentVersion != 3 || t.Package != "support" {
+					return "", fmt.Errorf("started %+v with context %q", t, ref)
+				}
+				versions = append(versions, t.Version)
+				return fmt.Sprintf("run-v%d", t.Version), nil
+			},
+			Result: func(_ context.Context, _, id string, expect []api.AgentTestExpect) (string, string, error) {
+				if len(expect) != 1 {
+					return "", "", errors.New("the case's expectations are lost")
+				}
+				if id == "run-v2" {
+					return api.AgentContextSuiteTrialFailed, "/ok is missing", nil
+				}
+				return api.AgentContextSuiteTrialPassed, "", nil
+			},
+			Cancel: func(context.Context, string, string) error { return nil },
+		}}
+	drain(t, w)
+	got, err := st.Suite(ctx, acctID, "support", suite.ID)
+	if err != nil || len(versions) != 2 || got.State != api.AgentContextSuiteDone || *got.Pass || got.Live.Passed != 1 || got.Candidate.Failed != 1 ||
+		got.TrialList[1].Error != "/ok is missing" || got.TrialList[1].AgentRunID != "run-v2" {
+		t.Fatalf("suite = %+v, %v; versions %v", got, err, versions)
 	}
 }

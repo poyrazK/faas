@@ -13824,3 +13824,9 @@ SELECT s.id::text AS id, s.account_id::text AS account_id
 UPDATE sandbox_sessions SET network_policy_revision=sqlc.arg(policy_revision)::bigint, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
    AND network_revision=sqlc.arg(expected_revision)::bigint AND network_policy_id=sqlc.arg(policy_id)::text::uuid;
+
+-- name: PinRunPackage :exec
+-- The context package version a test run gets in its model calls
+-- (ADR-20261218233807 amendment 18).
+INSERT INTO agent_context_run_pins (run_id, package, version)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(package)::text, sqlc.arg(version)::integer);
