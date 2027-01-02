@@ -74,3 +74,13 @@ func EffectiveEgress(account agentstore.SandboxEgressPolicy, p agentstore.Networ
 	e := effectiveEgress(account, p, own, creds, proxied)
 	return e.allow, e.deny, e.reportAllow, e.reportDeny
 }
+
+// UseUpCreatePace takes what is left of the account's pace for new sessions.
+func (h *Handler) UseUpCreatePace(acct state.Account) {
+	perMinute := api.SandboxCreatesPerMinute[acct.Plan.PlanIndex()]
+	for {
+		if _, ok := h.creates.take(acct.ID, perMinute, 1, h.now()); !ok {
+			return
+		}
+	}
+}

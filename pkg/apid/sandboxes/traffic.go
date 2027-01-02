@@ -85,15 +85,7 @@ func (h *Handler) GetTrafficRefusals(w http.ResponseWriter, r *http.Request, acc
 	if !ok {
 		return
 	}
-	limit, prob := trafficLimit(r.URL.Query())
-	var before int64
-	if raw := r.URL.Query().Get("cursor"); prob == nil && raw != "" {
-		n, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || n < 1 {
-			prob = errTrafficCursor()
-		}
-		before = n
-	}
+	limit, before, prob := refusalPage(r.URL.Query())
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

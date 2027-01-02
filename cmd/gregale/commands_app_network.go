@@ -114,7 +114,7 @@ type appNetworkDoctorReport struct {
 // intent actions.
 func cmdAppNetwork(slug string, args []string) int {
 	if slug == "" || len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|blocked [--since 24h] [--limit N]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|blocked [--since 24h] [--limit N]|sandbox-calls [--refusals] [--limit N] [--cursor CURSOR]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
 		return 1
 	}
 	if args[0] == "attach" {
@@ -126,8 +126,11 @@ func cmdAppNetwork(slug string, args []string) int {
 	if args[0] == "blocked" {
 		return cmdAppNetworkBlocked(slug, args[1:])
 	}
+	if args[0] == "sandbox-calls" {
+		return cmdAppNetworkSandboxCalls(slug, args[1:])
+	}
 	if (args[0] != "show" && args[0] != "doctor") || len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|blocked [--since 24h] [--limit N]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|blocked [--since 24h] [--limit N]|sandbox-calls [--refusals] [--limit N] [--cursor CURSOR]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
 		return 1
 	}
 
