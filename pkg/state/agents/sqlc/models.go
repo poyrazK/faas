@@ -1719,31 +1719,32 @@ type AgentTeamVersion struct {
 }
 
 type AgentTrace struct {
-	AccountID      pgtype.UUID
-	TraceID        pgtype.UUID
-	Agent          string
-	Service        string
-	Name           string
-	Conversation   string
-	Failed         bool
-	StartedAt      pgtype.Timestamptz
-	EndedAt        pgtype.Timestamptz
-	Spans          int32
-	ModelCalls     int32
-	ToolCalls      int32
-	Errors         int32
-	InputTokens    int64
-	OutputTokens   int64
-	CreatedAt      pgtype.Timestamptz
-	CostMicros     int64
-	UnpricedCalls  int32
-	UnsettledSince pgtype.Timestamptz
-	LoopTool       pgtype.Text
-	LoopRepeats    pgtype.Int4
-	LoopCalls      pgtype.Int4
-	UpdatedAt      pgtype.Timestamptz
-	FailedAt       pgtype.Timestamptz
-	LoopAt         pgtype.Timestamptz
+	AccountID     pgtype.UUID
+	TraceID       pgtype.UUID
+	Agent         string
+	Service       string
+	Name          string
+	Conversation  string
+	Failed        bool
+	StartedAt     pgtype.Timestamptz
+	EndedAt       pgtype.Timestamptz
+	Spans         int32
+	ModelCalls    int32
+	ToolCalls     int32
+	Errors        int32
+	InputTokens   int64
+	OutputTokens  int64
+	CreatedAt     pgtype.Timestamptz
+	CostMicros    int64
+	UnpricedCalls int32
+	SettleAt      pgtype.Timestamptz
+	RootSeen      bool
+	LoopTool      pgtype.Text
+	LoopRepeats   pgtype.Int4
+	LoopCalls     pgtype.Int4
+	UpdatedAt     pgtype.Timestamptz
+	FailedAt      pgtype.Timestamptz
+	LoopAt        pgtype.Timestamptz
 }
 
 type AgentTraceAccount struct {
@@ -1860,6 +1861,7 @@ type AgentTraceSpanContent struct {
 	OutputTruncated bool
 	Error           string
 	CreatedAt       pgtype.Timestamptz
+	LoopKey         string
 }
 
 type AgentVersion struct {

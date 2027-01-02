@@ -9,7 +9,8 @@ SET LOCAL lock_timeout = '5s';
 -- Costs are in millionths of a millicent, so small calls add up exactly.
 ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS cost_micros bigint NOT NULL DEFAULT 0;
 ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS unpriced_calls integer NOT NULL DEFAULT 0;
-ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS unsettled_since timestamptz;
+ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS settle_at timestamptz;
+ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS root_seen boolean NOT NULL DEFAULT false;
 ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS loop_tool text;
 ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS loop_repeats integer;
 ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS loop_calls integer;
@@ -21,8 +22,8 @@ ALTER TABLE agent_traces ADD COLUMN IF NOT EXISTS loop_at timestamptz;
 ALTER TABLE agent_trace_spans ADD COLUMN IF NOT EXISTS cost_micros bigint;
 COMMENT ON COLUMN agent_traces.cost_micros IS
     'ADR-20261228150000 amendment 1: list-price estimate of the model calls, in millionths of a millicent. Never billed.';
-COMMENT ON COLUMN agent_traces.unsettled_since IS
-    'ADR-20261228150000 amendment 1: when the last steps arrived; null once the trace was looked at for loops and queued for grading.';
+COMMENT ON COLUMN agent_traces.settle_at IS
+    'ADR-20261228150000 amendment 1: when to look at the trace next, for loops and, once it is over, for grading; null when there is nothing left to do.';
 COMMENT ON COLUMN agent_trace_spans.cost_micros IS 'Null: not a model call, or its model or tokens are unknown.';
 
 CREATE TABLE IF NOT EXISTS agent_trace_scores (
@@ -110,4 +111,4 @@ DROP TABLE IF EXISTS agent_trace_scoring;
 DROP TABLE IF EXISTS agent_trace_scores;
 ALTER TABLE agent_trace_spans DROP COLUMN IF EXISTS cost_micros;
 ALTER TABLE agent_traces DROP COLUMN IF EXISTS loop_at, DROP COLUMN IF EXISTS failed_at, DROP COLUMN IF EXISTS updated_at, DROP COLUMN IF EXISTS loop_calls, DROP COLUMN IF EXISTS loop_repeats, DROP COLUMN IF EXISTS loop_tool,
-    DROP COLUMN IF EXISTS unsettled_since, DROP COLUMN IF EXISTS unpriced_calls, DROP COLUMN IF EXISTS cost_micros;
+    DROP COLUMN IF EXISTS root_seen, DROP COLUMN IF EXISTS settle_at, DROP COLUMN IF EXISTS unpriced_calls, DROP COLUMN IF EXISTS cost_micros;

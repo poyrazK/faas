@@ -13441,9 +13441,9 @@ ON CONFLICT (account_id, trace_id, span_id) DO NOTHING
 RETURNING trace_id::text AS trace_id, span_id;
 
 -- name: InsertAgentTraceSpanContent :exec
-INSERT INTO agent_trace_span_contents (account_id, trace_id, span_id, input, input_truncated, output, output_truncated, error)
+INSERT INTO agent_trace_span_contents (account_id, trace_id, span_id, input, input_truncated, output, output_truncated, error, loop_key)
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(trace_id)::text::uuid, sqlc.arg(span_id), sqlc.arg(input), sqlc.arg(input_truncated),
-  sqlc.arg(output), sqlc.arg(output_truncated), sqlc.arg(error));
+  sqlc.arg(output), sqlc.arg(output_truncated), sqlc.arg(error), sqlc.arg(loop_key));
 
 -- name: AddToAgentTrace :exec
 -- A trace's spans come in any order and in many exports. The first agent,
@@ -13457,7 +13457,7 @@ UPDATE agent_traces SET
   started_at=least(started_at, sqlc.arg(started_at)::timestamptz), ended_at=greatest(ended_at, sqlc.arg(ended_at)::timestamptz),
   spans=spans+sqlc.arg(spans)::integer, model_calls=model_calls+sqlc.arg(model_calls)::integer, tool_calls=tool_calls+sqlc.arg(tool_calls)::integer,
   errors=errors+sqlc.arg(errors)::integer, input_tokens=input_tokens+sqlc.arg(input_tokens)::bigint, output_tokens=output_tokens+sqlc.arg(output_tokens)::bigint,
-  cost_micros=cost_micros+sqlc.arg(cost_micros)::bigint, unpriced_calls=unpriced_calls+sqlc.arg(unpriced_calls)::integer, unsettled_since=now(), updated_at=now(),
+  cost_micros=cost_micros+sqlc.arg(cost_micros)::bigint, unpriced_calls=unpriced_calls+sqlc.arg(unpriced_calls)::integer, settle_at=least(settle_at, now()+sqlc.arg(quiet_seconds)::integer*interval '1 second'), root_seen=root_seen OR sqlc.arg(root)::boolean, updated_at=now(),
   failed_at=CASE WHEN failed_at IS NULL AND sqlc.arg(failed)::boolean THEN now() ELSE failed_at END
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=sqlc.arg(trace_id)::text::uuid;
 
@@ -13688,25 +13688,35 @@ SELECT name, source, rater, value, comment, created_at, updated_at FROM agent_tr
 DELETE FROM agent_trace_scores WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=sqlc.arg(trace_id)::text::uuid
  AND name=sqlc.arg(name)::text AND (sqlc.narg(rater)::text IS NULL OR rater=sqlc.narg(rater)::text);
 
--- name: ListUnsettledAgentTraces :many
--- Traces that got no step for quiet_seconds, the longest waiting first.
-SELECT account_id::text AS account_id, trace_id::text AS trace_id, unsettled_since FROM agent_traces
- WHERE unsettled_since < now()-sqlc.arg(quiet_seconds)::integer*interval '1 second'
- ORDER BY unsettled_since LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED;
+-- name: NextAgentTraceToSettle :one
+-- The trace that is due for the longest. It is over when no step came for
+-- quiet_seconds after its root step, which an agent sends last, or none came
+-- for idle_seconds.
+SELECT account_id::text AS account_id, trace_id::text AS trace_id,
+  (updated_at<=now()-sqlc.arg(quiet_seconds)::integer*interval '1 second' AND (root_seen OR updated_at<=now()-sqlc.arg(idle_seconds)::integer*interval '1 second'))::boolean AS over
+ FROM agent_traces WHERE settle_at<=now()
+ ORDER BY settle_at LIMIT 1 FOR UPDATE SKIP LOCKED;
+
+-- name: DeferAgentTrace :exec
+-- A trace that could not be settled lets the others go first.
+UPDATE agent_traces SET settle_at=now()+sqlc.arg(retry_seconds)::integer*interval '1 second'
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=sqlc.arg(trace_id)::text::uuid AND settle_at IS NOT NULL;
 
 -- name: AgentTraceToolCalls :many
--- A trace's tool calls as digests, by start, to find loops in. Times in a
--- result differ whenever the same command runs, so they do not count. A call
--- whose text was cut or redacted cannot be told from another one: it is
--- distinct, and so is never part of a loop.
-SELECT s.tool, (CASE WHEN c.input_truncated OR c.output_truncated OR c.input LIKE '%[REDACTED%' THEN s.span_id ELSE md5(c.input) END)::text AS call,
-  md5(regexp_replace(coalesce(nullif(c.output,''), c.error), sqlc.arg(times)::text, '0', 'g'))::text AS result
- FROM agent_trace_spans s JOIN agent_trace_span_contents c ON c.account_id=s.account_id AND c.trace_id=s.trace_id AND c.span_id=s.span_id
+-- A trace's tool calls by start, to find loops in. One without a loop_key
+-- cannot be told from another: it is distinct, and so never part of a loop.
+SELECT s.tool, coalesce(nullif(c.loop_key,''), s.span_id)::text AS loop_key
+ FROM agent_trace_spans s LEFT JOIN agent_trace_span_contents c ON c.account_id=s.account_id AND c.trace_id=s.trace_id AND c.span_id=s.span_id
  WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.trace_id=sqlc.arg(trace_id)::text::uuid AND s.kind='tool' AND s.tool<>''
  ORDER BY s.started_at, s.span_id;
 
 -- name: SettleAgentTrace :exec
-UPDATE agent_traces SET unsettled_since=NULL, loop_tool=sqlc.narg(loop_tool)::text, loop_repeats=sqlc.narg(loop_repeats)::integer, loop_calls=sqlc.narg(loop_calls)::integer,
+-- A trace that is not over is looked at again: one that still grows after
+-- quiet_seconds, one that only waits for its root step once it is idle.
+UPDATE agent_traces SET settle_at=CASE WHEN sqlc.arg(over)::boolean THEN NULL
+    WHEN updated_at<=now()-sqlc.arg(quiet_seconds)::integer*interval '1 second' THEN updated_at+sqlc.arg(idle_seconds)::integer*interval '1 second'
+    ELSE now()+sqlc.arg(quiet_seconds)::integer*interval '1 second' END,
+  loop_tool=sqlc.narg(loop_tool)::text, loop_repeats=sqlc.narg(loop_repeats)::integer, loop_calls=sqlc.narg(loop_calls)::integer,
   loop_at=CASE WHEN sqlc.narg(loop_tool)::text IS NULL THEN NULL ELSE coalesce(loop_at, now()) END
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND trace_id=sqlc.arg(trace_id)::text::uuid;
 
@@ -13775,8 +13785,7 @@ SELECT (r.finished_at AT TIME ZONE 'UTC')::date AS day, count(*)::integer AS run
        WHERE m.fanout_run_id=r.id AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=r.id AND f.winner_run_id IS NOT NULL)
         AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
         AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[]))))))::integer AS failed,
-  (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_run_loops l WHERE l.run_id=r.id
-      OR l.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))))::integer AS looped,
+  (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_run_loops l WHERE l.run_id IN (SELECT r.id UNION ALL SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))))::integer AS looped,
   coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
   coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
   coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
@@ -13784,8 +13793,7 @@ SELECT (r.finished_at AT TIME ZONE 'UTC')::date AS day, count(*)::integer AS run
   WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND finished_at>=sqlc.arg(since)::timestamptz
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
   ORDER BY finished_at DESC LIMIT sqlc.arg(max_runs)::integer) r
- CROSS JOIN LATERAL (SELECT sum(a.spent_millicents) AS spent_millicents, sum(a.calls) AS calls FROM agent_run_ai_spend a WHERE a.run_id=r.id
-   OR a.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id)) s
+ CROSS JOIN LATERAL (SELECT sum(a.spent_millicents) AS spent_millicents, sum(a.calls) AS calls FROM agent_run_ai_spend a WHERE a.run_id IN (SELECT r.id UNION ALL SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id)) s
  GROUP BY 1 ORDER BY 1;
 
 -- name: AgentStatsScoresByDay :many
@@ -13910,7 +13918,7 @@ WITH latest AS (
   SELECT r.id, r.agent_version, r.state, coalesce(r.outcome_code,'')::text AS outcome_code, r.finished_at, r.inputs,
     (r.state IN ('timed_out','out_of_memory') OR r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])) AS failed,
     l.tool AS loop_tool, low.name AS score_name, low.value AS score_value,
-    (coalesce(r.prompt,'')='' AND (r.github_number IS NULL OR lower(r.checkout_repository)=lower(r.github_repository))
+    (coalesce(r.prompt,'')='' AND (r.github_number IS NULL OR coalesce(lower(r.checkout_repository)=lower(r.github_repository), false))
       AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c WHERE c.run_id=r.id)
       AND NOT EXISTS (SELECT 1 FROM agent_run_contexts c WHERE c.run_id=r.id)
       AND NOT EXISTS (SELECT 1 FROM agent_run_issues i WHERE i.run_id=r.id)

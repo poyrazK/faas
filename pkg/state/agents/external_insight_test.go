@@ -33,11 +33,11 @@ func addOutside(t *testing.T, s *agents.Store, spans ...intake.Span) {
 	}
 }
 
-// settle lets every trace be quiet for long enough and settles them all.
+// settleTraces lets every trace be idle for long enough and settles them all.
 func settleTraces(t *testing.T, pool *pgxpool.Pool, s *agents.Store) int {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `UPDATE agent_traces SET unsettled_since=now()-interval '1 hour' WHERE unsettled_since IS NOT NULL`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE agent_traces SET settle_at=now()-interval '1 second', updated_at=now()-interval '1 hour' WHERE settle_at IS NOT NULL`); err != nil {
 		t.Fatal(err)
 	}
 	n, err := s.SettleExternalTraces(ctx)
@@ -201,6 +201,149 @@ func TestExternalTraceSearch(t *testing.T) {
 		if list, err := s.ExternalTraces(ctx, other, agents.ExternalTraceFilter{AgentSearch: tc.search, Limit: 10}); err != nil || len(list) != 0 {
 			t.Errorf("%s: another account found %d traces, %v", name, len(list), err)
 		}
+	}
+}
+
+// waitTraces makes every trace due, its last step so long ago.
+func waitTraces(t *testing.T, pool *pgxpool.Pool, s *agents.Store, quiet time.Duration) int {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `UPDATE agent_traces SET settle_at=now(), updated_at=now()-make_interval(secs=>$1) WHERE settle_at IS NOT NULL`, quiet.Seconds()); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.SettleExternalTraces(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Calls that recorded no arguments, no result or no text at all may all be
+// different ones, and those between equal calls keep them apart.
+func TestExternalTraceLoopsNeedText(t *testing.T) {
+	pool, s := deployFixture(t)
+	ctx := context.Background()
+	if err := s.SetExternalTraceContent(ctx, account, true); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-time.Hour)
+	for i := range 2 * api.AgentRunLoopRepeatsMin {
+		second := at.Add(time.Duration(i) * time.Second)
+		in, out := `{"q":"a"}`, "same"
+		if i%2 == 1 {
+			in, out = "", "" // no content row
+		}
+		addOutside(t, s, toolSpan(trace1, i+1, second, "write", "", "ok"), toolSpan(trace2, i+1, second, "write", "x", ""), toolSpan(trace3, i+1, second, "write", in, out))
+	}
+	if got := settleTraces(t, pool, s); got != 3 {
+		t.Fatalf("settled %d traces, want 3", got)
+	}
+	for _, trace := range []string{trace1, trace2, trace3} {
+		if got, _, err := s.ExternalTrace(ctx, account, trace); err != nil || got.Loop.Tool != "" {
+			t.Errorf("trace %s: loop %+v, %v", trace, got.Loop, err)
+		}
+	}
+}
+
+// An agent that is stuck now is marked while its steps still come, and a
+// trace is graded only once it is over.
+func TestExternalTraceSettlesWhileItGrows(t *testing.T) {
+	pool, s := deployFixture(t)
+	ctx := context.Background()
+	if err := s.SetExternalTraceContent(ctx, account, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutExternalScoring(ctx, account, agents.ExternalScoring{Agent: "triage", IntegrationID: "77777777-7777-7777-7777-777777777777",
+		Settings: api.AgentScoring{Model: "m", Sample: 100, MonthlyBudgetMillicents: 1000, Criteria: []api.AgentScoringCriterion{{Name: "solved", Rubric: "was it?"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	at, root := time.Now().UTC().Add(-time.Hour), fmt.Sprintf("%016x", 1)
+	step := func(trace string, i int) {
+		t.Helper()
+		span := toolSpan(trace, i, at.Add(time.Duration(i)*time.Second), "search", "a", "b")
+		span.ParentID = root
+		addOutside(t, s, span)
+	}
+	dueIn := func(trace string) (sec float64) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM settle_at-now()),-1)::float8 FROM agent_traces WHERE replace(trace_id::text,'-','')=$1`, trace).Scan(&sec); err != nil {
+			t.Fatal(err)
+		}
+		return sec
+	}
+	graded := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_trace_gradings`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for i := range api.AgentRunLoopRepeatsMin {
+		step(trace1, i+2)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_traces SET settle_at=now()+interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	step(trace1, 50)
+	if got := dueIn(trace1); got > 1 {
+		t.Errorf("one more step put the look off by %.0f s", got)
+	}
+	if n := waitTraces(t, pool, s, 0); n != 1 {
+		t.Fatalf("looked at %d traces", n)
+	}
+	if got, _, err := s.ExternalTrace(ctx, account, trace1); err != nil || got.Loop.Repeats != api.AgentRunLoopRepeatsMin+1 {
+		t.Errorf("a stuck agent: %+v, %v", got.Loop, err)
+	}
+	if got := dueIn(trace1); got < 60 || got > api.AgentTraceQuietSec {
+		t.Errorf("a growing trace is due in %.0f s", got)
+	}
+	// Quiet, but the root step is still missing: a long step may be running.
+	waitTraces(t, pool, s, 10*time.Minute)
+	if got, n := dueIn(trace1), graded(); n != 0 || got < 15*60 || got > api.AgentTraceIdleSec-10*60 {
+		t.Errorf("without its root: %d graded, due in %.0f s", n, got)
+	}
+	addOutside(t, s, outsideSpan(trace1, 1, "", at, func(v *intake.Span) { v.Kind, v.Agent = intake.KindAgent, "triage" }))
+	if got := dueIn(trace1); got > api.AgentTraceQuietSec {
+		t.Errorf("the root step left the look %.0f s away", got)
+	}
+	waitTraces(t, pool, s, 10*time.Minute)
+	if got, n := dueIn(trace1), graded(); n != 1 || got != -1 {
+		t.Errorf("with its root: %d graded, due in %.0f s", n, got)
+	}
+	// Without a root step, a trace is over once it is idle.
+	step(trace2, 2)
+	waitTraces(t, pool, s, time.Duration(api.AgentTraceIdleSec+1)*time.Second)
+	if got, n := dueIn(trace2), graded(); n != 2 || got != -1 {
+		t.Errorf("idle: %d graded, due in %.0f s", n, got)
+	}
+}
+
+// A trace that cannot be settled is put off and holds up no other.
+func TestExternalTraceSettleFailure(t *testing.T) {
+	pool, s := deployFixture(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour)
+	addOutside(t, s, toolSpan(trace1, 1, at, "search", "a", "b"), toolSpan(trace2, 1, at, "search", "a", "b"))
+	for _, q := range []string{
+		`CREATE FUNCTION refuse_trace() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
+			IF NEW.settle_at IS NULL AND replace(NEW.trace_id::text,'-','')='` + trace1 + `' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $f$`,
+		`CREATE TRIGGER refuse_trace BEFORE UPDATE ON agent_traces FOR EACH ROW EXECUTE FUNCTION refuse_trace()`,
+		`UPDATE agent_traces SET updated_at=now()-interval '1 hour', settle_at=now()-CASE WHEN replace(trace_id::text,'-','')='` + trace1 + `' THEN 2 ELSE 1 END*interval '1 minute'`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.SettleExternalTraces(ctx); n != 2 || err == nil {
+		t.Errorf("settled %d, %v; want both taken and the failure reported", n, err)
+	}
+	var waiting string
+	var later bool
+	if err := pool.QueryRow(ctx, `SELECT replace(trace_id::text,'-',''), settle_at>now()+interval '1 minute' FROM agent_traces WHERE settle_at IS NOT NULL`).Scan(&waiting, &later); err != nil || waiting != trace1 || !later {
+		t.Errorf("waiting %s, later %v, %v", waiting, later, err)
+	}
+	if n, err := s.SettleExternalTraces(ctx); n != 0 || err != nil {
+		t.Errorf("then %d, %v", n, err)
 	}
 }
 

@@ -2845,14 +2845,15 @@ type AgentTrace struct {
 	// ADR-20261228150000 amendment 1: list-price estimate of the model calls, in millionths of a millicent. Never billed.
 	CostMicros    int64
 	UnpricedCalls int32
-	// ADR-20261228150000 amendment 1: when the last steps arrived; null once the trace was looked at for loops and queued for grading.
-	UnsettledSince pgtype.Timestamptz
-	LoopTool       pgtype.Text
-	LoopRepeats    pgtype.Int4
-	LoopCalls      pgtype.Int4
-	UpdatedAt      pgtype.Timestamptz
-	FailedAt       pgtype.Timestamptz
-	LoopAt         pgtype.Timestamptz
+	// ADR-20261228150000 amendment 1: when to look at the trace next, for loops and, once it is over, for grading; null when there is nothing left to do.
+	SettleAt    pgtype.Timestamptz
+	RootSeen    bool
+	LoopTool    pgtype.Text
+	LoopRepeats pgtype.Int4
+	LoopCalls   pgtype.Int4
+	UpdatedAt   pgtype.Timestamptz
+	FailedAt    pgtype.Timestamptz
+	LoopAt      pgtype.Timestamptz
 }
 
 type AgentTraceAccount struct {
@@ -2975,6 +2976,8 @@ type AgentTraceSpanContent struct {
 	OutputTruncated bool
 	Error           string
 	CreatedAt       pgtype.Timestamptz
+	// ADR-20261228150000 amendment 1: digest of a tool call with its result, times apart. Calls with the same one are repeats. Empty when that cannot be told.
+	LoopKey string
 }
 
 type AgentUndoRecord struct {

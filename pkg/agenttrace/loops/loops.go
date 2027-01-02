@@ -3,6 +3,15 @@
 // progress (ADR-20261222121500 amendment 5, ADR-20261228150000 amendment 1).
 package loops
 
+import "regexp"
+
+// times are the times and durations in a result.
+var times = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(:\d{2})?(\.\d+)?|\d+(\.\d+)?\s?(ns|µs|us|ms|s|sec|secs|seconds|m|min|mins|minutes)\b`)
+
+// WithoutTimes is a result without its times and durations, which differ each
+// time the same command runs.
+func WithoutTimes(result string) string { return times.ReplaceAllString(result, "0") }
+
 // Loop is a cycle of Calls calls made Repeats times in a row. Last is the
 // index of its last call.
 type Loop struct{ Last, Repeats, Calls int }

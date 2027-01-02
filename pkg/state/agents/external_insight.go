@@ -3,9 +3,12 @@ package agents
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,42 +23,70 @@ import (
 // Loops, scores and grading of outside traces (ADR-20261228150000
 // amendment 1).
 
-// loopTimes are the times and durations in a result, which differ each time
-// the same command runs. It is what the gateway ignores in a hosted run's
-// results, written for PostgreSQL.
-const loopTimes = `\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(:\d{2})?(\.\d+)?|\d+(\.\d+)?\s?(ns|µs|us|ms|s|sec|secs|seconds|m|min|mins|minutes)\M`
-
-// SettleExternalTraces looks at one batch of traces that got no step for
-// api.AgentTraceQuietSec: it marks their longest loop and queues a sample of
-// them for grading. It returns how many it took. A later step makes a trace
-// due again.
-func (s *Store) SettleExternalTraces(ctx context.Context) (int, error) {
-	n := 0
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		due, err := s.q.ListUnsettledAgentTraces(ctx, tx, sqlc.ListUnsettledAgentTracesParams{QuietSeconds: api.AgentTraceQuietSec, MaxRows: api.AgentTraceSettleBatch})
-		if err != nil {
-			return fmt.Errorf("list quiet traces: %w", err)
-		}
-		n = len(due)
-		for _, t := range due {
-			if err := s.settleExternalTrace(ctx, tx, t.AccountID, t.TraceID); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, fmt.Errorf("settle traces: %w", err)
+// loopKey is a digest of a tool call with its result, times apart: two calls
+// with the same one are repeats. It is empty when the input or the result is
+// missing, cut or redacted, because two different calls could look the same.
+func loopKey(v intake.Span) string {
+	result := v.Output.Text
+	if result == "" {
+		result = v.Error
 	}
-	return n, nil
+	if v.Kind != intake.KindTool || v.Input.Text == "" || result == "" || v.Input.Truncated || v.Output.Truncated || strings.Contains(v.Input.Text, "[REDACTED") {
+		return ""
+	}
+	sum := sha256.New()
+	for _, part := range []string{v.Tool, v.Input.Text, loops.WithoutTimes(result)} {
+		_, _ = fmt.Fprintf(sum, "%d:%s", len(part), part)
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func (s *Store) settleExternalTrace(ctx context.Context, tx pgx.Tx, accountID, trace string) error {
-	calls, err := s.q.AgentTraceToolCalls(ctx, tx, sqlc.AgentTraceToolCallsParams{AccountID: accountID, TraceID: trace, Times: loopTimes})
+// SettleExternalTraces looks at up to api.AgentTraceSettleBatch traces that
+// are due: it marks their longest loop, and queues a sample of those that are
+// over for grading. It returns how many it took. Each has its own transaction,
+// so one that fails holds up no other: it is put off and reported at the end.
+func (s *Store) SettleExternalTraces(ctx context.Context) (int, error) {
+	var failed []error
+	for n := range api.AgentTraceSettleBatch {
+		t, err := s.settleNextTrace(ctx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return n, errors.Join(failed...)
+		}
+		if err == nil {
+			continue
+		}
+		failed = append(failed, fmt.Errorf("settle trace %s: %w", t.TraceID, err))
+		if t.TraceID == "" || ctx.Err() != nil {
+			return n, errors.Join(failed...)
+		}
+		if err := s.q.DeferAgentTrace(ctx, s.pool, sqlc.DeferAgentTraceParams{AccountID: t.AccountID, TraceID: t.TraceID, RetrySeconds: api.AgentTraceSettleRetrySec}); err != nil {
+			return n, errors.Join(append(failed, fmt.Errorf("put off trace: %w", err))...)
+		}
+	}
+	return api.AgentTraceSettleBatch, errors.Join(failed...)
+}
+
+// settleNextTrace settles the trace that is due for the longest. The error is
+// pgx.ErrNoRows when none is.
+func (s *Store) settleNextTrace(ctx context.Context) (t sqlc.NextAgentTraceToSettleRow, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.q.SetSearchTimeout(ctx, tx, fmt.Sprintf("%dms", api.AgentTraceSettleTimeout.Milliseconds())); err != nil {
+			return fmt.Errorf("bound the look: %w", err)
+		}
+		if t, err = s.q.NextAgentTraceToSettle(ctx, tx, sqlc.NextAgentTraceToSettleParams{QuietSeconds: api.AgentTraceQuietSec, IdleSeconds: api.AgentTraceIdleSec}); err != nil {
+			return fmt.Errorf("find a due trace: %w", err)
+		}
+		return s.settleExternalTrace(ctx, tx, t)
+	})
+	return t, err
+}
+
+func (s *Store) settleExternalTrace(ctx context.Context, tx pgx.Tx, t sqlc.NextAgentTraceToSettleRow) error {
+	calls, err := s.q.AgentTraceToolCalls(ctx, tx, sqlc.AgentTraceToolCallsParams{AccountID: t.AccountID, TraceID: t.TraceID})
 	if err != nil {
 		return fmt.Errorf("read tool calls: %w", err)
 	}
-	params := sqlc.SettleAgentTraceParams{AccountID: accountID, TraceID: trace}
+	params := sqlc.SettleAgentTraceParams{AccountID: t.AccountID, TraceID: t.TraceID, Over: t.Over, QuietSeconds: api.AgentTraceQuietSec, IdleSeconds: api.AgentTraceIdleSec}
 	same := func(a, b sqlc.AgentTraceToolCallsRow) bool { return a == b }
 	if loop, found := loops.Longest(calls, api.AgentRunLoopCallsMax, api.AgentRunLoopRepeatsMin, same); found {
 		params.LoopTool = pgtype.Text{String: calls[loop.Last].Tool, Valid: true}
@@ -65,7 +96,10 @@ func (s *Store) settleExternalTrace(ctx context.Context, tx pgx.Tx, accountID, t
 	if err := s.q.SettleAgentTrace(ctx, tx, params); err != nil {
 		return fmt.Errorf("mark trace: %w", err)
 	}
-	if err := s.q.InsertAgentTraceGrading(ctx, tx, sqlc.InsertAgentTraceGradingParams{AccountID: accountID, TraceID: trace}); err != nil {
+	if !t.Over {
+		return nil
+	}
+	if err := s.q.InsertAgentTraceGrading(ctx, tx, sqlc.InsertAgentTraceGradingParams{AccountID: t.AccountID, TraceID: t.TraceID}); err != nil {
 		return fmt.Errorf("queue trace for grading: %w", err)
 	}
 	return nil

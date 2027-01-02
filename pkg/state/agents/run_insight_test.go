@@ -232,6 +232,12 @@ func TestTestSuggestions(t *testing.T) {
 	if s := byRun[id(3)]; s.Score == nil || *s.Score != (api.AgentTestSuggestionScore{Name: "solved", Value: 0.1}) {
 		t.Errorf("a low score %+v", s)
 	}
+	// A run about a pull request without a checkout cannot be a test case.
+	r.exec(`UPDATE agent_runs SET github_repository='acme/shop', github_number=7, checkout_repository=NULL, finished_at=now() WHERE id=$1`, id(4))
+	r.exec(`UPDATE agent_runs SET prompt=NULL WHERE id=$1`, id(4))
+	if got := suggest(); len(got.Items) != 3 || got.NotTestable != 1 {
+		t.Errorf("with a run that had no checkout %+v", got)
+	}
 	// A test that ran with the inputs removes the suggestion.
 	inputs(5, `{"case":"same"}`)
 	r.exec(`UPDATE agent_runs SET trigger='test' WHERE id=$1`, id(5))

@@ -3613,7 +3613,8 @@ CREATE TABLE agent_traces (
     created_at    timestamptz NOT NULL DEFAULT now(),
     cost_micros   bigint NOT NULL DEFAULT 0,
     unpriced_calls integer NOT NULL DEFAULT 0,
-    unsettled_since timestamptz,
+    settle_at     timestamptz,
+    root_seen     boolean NOT NULL DEFAULT false,
     loop_tool     text,
     loop_repeats  integer,
     loop_calls    integer,
@@ -3654,6 +3655,7 @@ CREATE TABLE agent_trace_span_contents (
     output_truncated boolean NOT NULL DEFAULT false,
     error            text NOT NULL DEFAULT '' CHECK (octet_length(error) <= 32768),
     created_at       timestamptz NOT NULL DEFAULT now(),
+    loop_key         text NOT NULL DEFAULT '',
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
 );

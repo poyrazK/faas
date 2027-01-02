@@ -73,14 +73,21 @@ cost, a mark when the agent looped, scores, grades by a model, and alerts.
    price, or that report no tokens, are counted apart and never guessed. It is
    stored in millionths of a millicent, so many small calls do not round up. It
    never reaches a bill.
-2. **A trace has no end.** Steps can always follow. So a trace is settled when no
-   step came for `AgentTraceQuietSec`: agentd then marks its longest loop and may
-   queue it for grading. A later step makes it due again; it is queued for a
-   grade once.
+2. **A trace has no end.** Steps can always follow. While it grows, agentd looks at
+   it every `AgentTraceQuietSec` and marks its longest loop, so an agent that is
+   stuck now raises the alert now. An SDK sends a step when it ends, so a long
+   step looks like silence. A trace is therefore over, and may be queued for
+   grading, only when its root step came and then nothing for
+   `AgentTraceQuietSec`, or nothing at all for `AgentTraceIdleSec`. A later step
+   makes it due again; it is queued for a grade once. Each trace is settled in
+   its own transaction, and one that fails or takes longer than
+   `AgentTraceSettleTimeout` is put off, so it holds up no other.
 3. **A loop** is as in ADR-20261222121500 amendment 5: the same calls with the same
    results, times apart, `AgentRunLoopRepeatsMin` times in a row. It needs
-   recorded text. A call whose input was cut or redacted never counts, because
-   two different calls could look the same. Gregale cannot stop an outside agent.
+   recorded text. A call whose input or result is missing, cut or redacted never
+   counts, because two different calls could look the same. Calls are compared by a digest
+   made when the call arrives, kept and deleted with its text, so a look at a large
+   trace stays cheap. Gregale cannot stop an outside agent.
 4. **Scores** have the shape and limits of a run's. They go with the trace.
 5. **Grading by a model** is set per agent name at `/v1/agent-trace-scoring`,
    because an outside agent has no version: the integration, model, criteria,

@@ -26,3 +26,15 @@ func TestLongest(t *testing.T) {
 		}
 	}
 }
+
+func TestWithoutTimes(t *testing.T) {
+	for in, want := range map[string]string{
+		"ok in 30ms at 2027-01-02 12:30:11.5": "ok in 0 at 0 0",
+		"took 1.5 seconds":                    "took 0",
+		"page 3 of 12 items":                  "page 3 of 12 items",
+	} {
+		if got := loops.WithoutTimes(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

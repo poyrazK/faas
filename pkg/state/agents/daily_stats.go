@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/agenttrace/estimate"
@@ -23,14 +24,22 @@ func (s *Store) DailyStats(ctx context.Context, accountID, name string, since ti
 		return nil, err
 	}
 	from := pgTime(startOfDay(since))
-	rows, err := s.q.AgentStatsByDay(ctx, s.pool, sqlc.AgentStatsByDayParams{AccountID: accountID, AgentID: agent.ID, Since: from,
-		MaxRuns: int32(api.AgentStatsDailyRunsMax), JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+	var rows []sqlc.AgentStatsByDayRow
+	var scores []sqlc.AgentStatsScoresByDayRow
+	err = s.searching(ctx, func(tx pgx.Tx) (err error) {
+		rows, err = s.q.AgentStatsByDay(ctx, tx, sqlc.AgentStatsByDayParams{AccountID: accountID, AgentID: agent.ID, Since: from,
+			MaxRuns: int32(api.AgentStatsDailyRunsMax), JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+		if err != nil {
+			return fmt.Errorf("read agent stats by day: %w", err)
+		}
+		scores, err = s.q.AgentStatsScoresByDay(ctx, tx, sqlc.AgentStatsScoresByDayParams{AccountID: accountID, AgentID: agent.ID, Since: from, MaxRuns: int32(api.AgentStatsDailyRunsMax)})
+		if err != nil {
+			return fmt.Errorf("read agent scores by day: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read agent stats by day: %w", err)
-	}
-	scores, err := s.q.AgentStatsScoresByDay(ctx, s.pool, sqlc.AgentStatsScoresByDayParams{AccountID: accountID, AgentID: agent.ID, Since: from, MaxRuns: int32(api.AgentStatsDailyRunsMax)})
-	if err != nil {
-		return nil, fmt.Errorf("read agent scores by day: %w", err)
+		return nil, err
 	}
 	days := make([]api.AgentDayStats, 0, len(rows))
 	for _, r := range rows {
@@ -47,13 +56,21 @@ func (s *Store) DailyStats(ctx context.Context, accountID, name string, since ti
 // day they were first seen. Costs are estimates.
 func (s *Store) ExternalDailyStats(ctx context.Context, accountID, agent string, since time.Time) ([]api.AgentDayStats, error) {
 	from := pgTime(startOfDay(since))
-	rows, err := s.q.AgentTraceStatsByDay(ctx, s.pool, sqlc.AgentTraceStatsByDayParams{AccountID: accountID, Agent: agent, Since: from, MaxTraces: int32(api.AgentStatsDailyRunsMax)})
+	var rows []sqlc.AgentTraceStatsByDayRow
+	var scores []sqlc.AgentTraceScoresByDayRow
+	err := s.searching(ctx, func(tx pgx.Tx) (err error) {
+		rows, err = s.q.AgentTraceStatsByDay(ctx, tx, sqlc.AgentTraceStatsByDayParams{AccountID: accountID, Agent: agent, Since: from, MaxTraces: int32(api.AgentStatsDailyRunsMax)})
+		if err != nil {
+			return fmt.Errorf("sum traces by day: %w", err)
+		}
+		scores, err = s.q.AgentTraceScoresByDay(ctx, tx, sqlc.AgentTraceScoresByDayParams{AccountID: accountID, Agent: agent, Since: from, MaxTraces: int32(api.AgentStatsDailyRunsMax)})
+		if err != nil {
+			return fmt.Errorf("average trace scores by day: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("sum traces by day: %w", err)
-	}
-	scores, err := s.q.AgentTraceScoresByDay(ctx, s.pool, sqlc.AgentTraceScoresByDayParams{AccountID: accountID, Agent: agent, Since: from, MaxTraces: int32(api.AgentStatsDailyRunsMax)})
-	if err != nil {
-		return nil, fmt.Errorf("average trace scores by day: %w", err)
+		return nil, err
 	}
 	days := make([]api.AgentDayStats, 0, len(rows))
 	for _, r := range rows {

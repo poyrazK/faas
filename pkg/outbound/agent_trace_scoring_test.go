@@ -52,7 +52,7 @@ func TestPostgresTraceScoring(t *testing.T) {
 			span("4", root, intake.KindModel, 3*time.Second, "where is my parcel ... lost", "It is lost")}, agents.ExternalTraceLimits{Spans: 1000, ContentBytes: 1 << 20}); err != nil {
 			t.Fatal(err)
 		}
-		m.exec(`UPDATE agent_traces SET unsettled_since = now() - interval '1 hour' WHERE unsettled_since IS NOT NULL`)
+		m.exec(`UPDATE agent_traces SET settle_at = now(), updated_at = now() - interval '1 hour' WHERE settle_at IS NOT NULL`)
 		if n, err := m.store.SettleExternalTraces(ctx); err != nil || n != 1 {
 			t.Fatalf("settled %d, %v", n, err)
 		}

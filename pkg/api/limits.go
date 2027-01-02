@@ -15258,14 +15258,20 @@ const (
 	AgentTracePruneBatch        = 50
 	// AgentTraceNameMaxBytes bounds a kept name; the tables' CHECKs hold it too.
 	AgentTraceNameMaxBytes = 256
-	// A trace has no end event. After AgentTraceQuietSec without a new step it
-	// is looked at for loops and may be queued for grading, AgentTraceSettleBatch
-	// traces in a transaction. A search of recorded text may read for
-	// AgentTraceSearchTimeout, and looks for AgentTraceSearchMinLen to
+	// A trace has no end event. It is looked at for loops every
+	// AgentTraceQuietSec while it grows, AgentTraceSettleBatch traces at a time.
+	// It is over, and may be graded, when no step came for AgentTraceQuietSec
+	// after its root step, or for AgentTraceIdleSec without one. A look that
+	// takes longer than AgentTraceSettleTimeout is tried again after
+	// AgentTraceSettleRetrySec. A search or statistics by day may read for
+	// AgentTraceSearchTimeout, and a search looks for AgentTraceSearchMinLen to
 	// AgentTraceSearchMaxLen characters. AgentTraceScoringAgentsMax outside agents of an account may have
 	// their traces graded.
 	AgentTraceQuietSec         = 120
+	AgentTraceIdleSec          = 30 * 60
 	AgentTraceSettleBatch      = 50
+	AgentTraceSettleTimeout    = 5 * time.Second
+	AgentTraceSettleRetrySec   = 10 * 60
 	AgentTraceSearchTimeout    = 5 * time.Second
 	AgentTraceSearchMinLen     = 3
 	AgentTraceSearchMaxLen     = 200

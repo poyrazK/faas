@@ -45791,6 +45791,7 @@ CREATE TABLE public.agent_trace_span_contents (
     output_truncated boolean DEFAULT false NOT NULL,
     error text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    loop_key text DEFAULT ''::text NOT NULL,
     CONSTRAINT agent_trace_span_contents_error_check CHECK ((octet_length(error) <= 32768)),
     CONSTRAINT agent_trace_span_contents_input_check CHECK ((octet_length(input) <= 32768)),
     CONSTRAINT agent_trace_span_contents_output_check CHECK ((octet_length(output) <= 32768))
@@ -45802,6 +45803,13 @@ CREATE TABLE public.agent_trace_span_contents (
 --
 
 COMMENT ON TABLE public.agent_trace_span_contents IS 'ADR-20261228150000: what a span read and wrote, redacted, only while the account records content. Kept 7 days.';
+
+
+--
+-- Name: COLUMN agent_trace_span_contents.loop_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_trace_span_contents.loop_key IS 'ADR-20261228150000 amendment 1: digest of a tool call with its result, times apart. Calls with the same one are repeats. Empty when that cannot be told.';
 
 
 --
@@ -45869,7 +45877,8 @@ CREATE TABLE public.agent_traces (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     cost_micros bigint DEFAULT 0 NOT NULL,
     unpriced_calls integer DEFAULT 0 NOT NULL,
-    unsettled_since timestamp with time zone,
+    settle_at timestamp with time zone,
+    root_seen boolean DEFAULT false NOT NULL,
     loop_tool text,
     loop_repeats integer,
     loop_calls integer,
@@ -45898,10 +45907,10 @@ COMMENT ON COLUMN public.agent_traces.cost_micros IS 'ADR-20261228150000 amendme
 
 
 --
--- Name: COLUMN agent_traces.unsettled_since; Type: COMMENT; Schema: public; Owner: -
+-- Name: COLUMN agent_traces.settle_at; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.agent_traces.unsettled_since IS 'ADR-20261228150000 amendment 1: when the last steps arrived; null once the trace was looked at for loops and queued for grading.';
+COMMENT ON COLUMN public.agent_traces.settle_at IS 'ADR-20261228150000 amendment 1: when to look at the trace next, for loops and, once it is over, for grading; null when there is nothing left to do.';
 
 
 --
@@ -113057,10 +113066,10 @@ CREATE INDEX agent_traces_loop_idx ON public.agent_traces USING btree (account_i
 
 
 --
--- Name: agent_traces_unsettled_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: agent_traces_settle_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX agent_traces_unsettled_idx ON public.agent_traces USING btree (unsettled_since) WHERE (unsettled_since IS NOT NULL);
+CREATE INDEX agent_traces_settle_idx ON public.agent_traces USING btree (settle_at) WHERE (settle_at IS NOT NULL);
 
 
 --

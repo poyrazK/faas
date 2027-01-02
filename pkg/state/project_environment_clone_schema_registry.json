@@ -28117,13 +28117,14 @@
       "model_calls",
       "name",
       "output_tokens",
+      "root_seen",
       "service",
+      "settle_at",
       "spans",
       "started_at",
       "tool_calls",
       "trace_id",
       "unpriced_calls",
-      "unsettled_since",
       "updated_at"
     ],
     "kind": "operational"
@@ -28160,6 +28161,7 @@
       "error",
       "input",
       "input_truncated",
+      "loop_key",
       "output",
       "output_truncated",
       "span_id",

@@ -1028,9 +1028,9 @@ UPDATE agent_traces SET
   started_at=least(started_at, $7::timestamptz), ended_at=greatest(ended_at, $8::timestamptz),
   spans=spans+$9::integer, model_calls=model_calls+$10::integer, tool_calls=tool_calls+$11::integer,
   errors=errors+$12::integer, input_tokens=input_tokens+$13::bigint, output_tokens=output_tokens+$14::bigint,
-  cost_micros=cost_micros+$15::bigint, unpriced_calls=unpriced_calls+$16::integer, unsettled_since=now(), updated_at=now(),
+  cost_micros=cost_micros+$15::bigint, unpriced_calls=unpriced_calls+$16::integer, settle_at=least(settle_at, now()+$17::integer*interval '1 second'), root_seen=root_seen OR $2::boolean, updated_at=now(),
   failed_at=CASE WHEN failed_at IS NULL AND $6::boolean THEN now() ELSE failed_at END
- WHERE account_id=$17::text::uuid AND trace_id=$18::text::uuid
+ WHERE account_id=$18::text::uuid AND trace_id=$19::text::uuid
 `
 
 type AddToAgentTraceParams struct {
@@ -1050,6 +1050,7 @@ type AddToAgentTraceParams struct {
 	OutputTokens  int64
 	CostMicros    int64
 	UnpricedCalls int32
+	QuietSeconds  int32
 	AccountID     string
 	TraceID       string
 }
@@ -1074,6 +1075,7 @@ func (q *Queries) AddToAgentTrace(ctx context.Context, db DBTX, arg AddToAgentTr
 		arg.OutputTokens,
 		arg.CostMicros,
 		arg.UnpricedCalls,
+		arg.QuietSeconds,
 		arg.AccountID,
 		arg.TraceID,
 	)
@@ -6024,8 +6026,7 @@ SELECT (r.finished_at AT TIME ZONE 'UTC')::date AS day, count(*)::integer AS run
        WHERE m.fanout_run_id=r.id AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=r.id AND f.winner_run_id IS NOT NULL)
         AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
         AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($1::text[]))))))::integer AS failed,
-  (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_run_loops l WHERE l.run_id=r.id
-      OR l.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))))::integer AS looped,
+  (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_run_loops l WHERE l.run_id IN (SELECT r.id UNION ALL SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))))::integer AS looped,
   coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
   coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
   coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
@@ -6033,8 +6034,7 @@ SELECT (r.finished_at AT TIME ZONE 'UTC')::date AS day, count(*)::integer AS run
   WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
   ORDER BY finished_at DESC LIMIT $5::integer) r
- CROSS JOIN LATERAL (SELECT sum(a.spent_millicents) AS spent_millicents, sum(a.calls) AS calls FROM agent_run_ai_spend a WHERE a.run_id=r.id
-   OR a.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id)) s
+ CROSS JOIN LATERAL (SELECT sum(a.spent_millicents) AS spent_millicents, sum(a.calls) AS calls FROM agent_run_ai_spend a WHERE a.run_id IN (SELECT r.id UNION ALL SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id)) s
  GROUP BY 1 ORDER BY 1
 `
 
@@ -6524,7 +6524,7 @@ WITH latest AS (
   SELECT r.id, r.agent_version, r.state, coalesce(r.outcome_code,'')::text AS outcome_code, r.finished_at, r.inputs,
     (r.state IN ('timed_out','out_of_memory') OR r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY($7::text[])) AS failed,
     l.tool AS loop_tool, low.name AS score_name, low.value AS score_value,
-    (coalesce(r.prompt,'')='' AND (r.github_number IS NULL OR lower(r.checkout_repository)=lower(r.github_repository))
+    (coalesce(r.prompt,'')='' AND (r.github_number IS NULL OR coalesce(lower(r.checkout_repository)=lower(r.github_repository), false))
       AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c WHERE c.run_id=r.id)
       AND NOT EXISTS (SELECT 1 FROM agent_run_contexts c WHERE c.run_id=r.id)
       AND NOT EXISTS (SELECT 1 FROM agent_run_issues i WHERE i.run_id=r.id)
@@ -7120,31 +7120,26 @@ func (q *Queries) AgentTraceStatsByDay(ctx context.Context, db DBTX, arg AgentTr
 }
 
 const agentTraceToolCalls = `-- name: AgentTraceToolCalls :many
-SELECT s.tool, (CASE WHEN c.input_truncated OR c.output_truncated OR c.input LIKE '%[REDACTED%' THEN s.span_id ELSE md5(c.input) END)::text AS call,
-  md5(regexp_replace(coalesce(nullif(c.output,''), c.error), $1::text, '0', 'g'))::text AS result
- FROM agent_trace_spans s JOIN agent_trace_span_contents c ON c.account_id=s.account_id AND c.trace_id=s.trace_id AND c.span_id=s.span_id
- WHERE s.account_id=$2::text::uuid AND s.trace_id=$3::text::uuid AND s.kind='tool' AND s.tool<>''
+SELECT s.tool, coalesce(nullif(c.loop_key,''), s.span_id)::text AS loop_key
+ FROM agent_trace_spans s LEFT JOIN agent_trace_span_contents c ON c.account_id=s.account_id AND c.trace_id=s.trace_id AND c.span_id=s.span_id
+ WHERE s.account_id=$1::text::uuid AND s.trace_id=$2::text::uuid AND s.kind='tool' AND s.tool<>''
  ORDER BY s.started_at, s.span_id
 `
 
 type AgentTraceToolCallsParams struct {
-	Times     string
 	AccountID string
 	TraceID   string
 }
 
 type AgentTraceToolCallsRow struct {
-	Tool   string
-	Call   string
-	Result string
+	Tool    string
+	LoopKey string
 }
 
-// A trace's tool calls as digests, by start, to find loops in. Times in a
-// result differ whenever the same command runs, so they do not count. A call
-// whose text was cut or redacted cannot be told from another one: it is
-// distinct, and so is never part of a loop.
+// A trace's tool calls by start, to find loops in. One without a loop_key
+// cannot be told from another: it is distinct, and so never part of a loop.
 func (q *Queries) AgentTraceToolCalls(ctx context.Context, db DBTX, arg AgentTraceToolCallsParams) ([]AgentTraceToolCallsRow, error) {
-	rows, err := db.Query(ctx, agentTraceToolCalls, arg.Times, arg.AccountID, arg.TraceID)
+	rows, err := db.Query(ctx, agentTraceToolCalls, arg.AccountID, arg.TraceID)
 	if err != nil {
 		return nil, err
 	}
@@ -7152,7 +7147,7 @@ func (q *Queries) AgentTraceToolCalls(ctx context.Context, db DBTX, arg AgentTra
 	items := []AgentTraceToolCallsRow{}
 	for rows.Next() {
 		var i AgentTraceToolCallsRow
-		if err := rows.Scan(&i.Tool, &i.Call, &i.Result); err != nil {
+		if err := rows.Scan(&i.Tool, &i.LoopKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -14250,6 +14245,23 @@ func (q *Queries) DecideAgentRunMemory(ctx context.Context, db DBTX, arg DecideA
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const deferAgentTrace = `-- name: DeferAgentTrace :exec
+UPDATE agent_traces SET settle_at=now()+$1::integer*interval '1 second'
+ WHERE account_id=$2::text::uuid AND trace_id=$3::text::uuid AND settle_at IS NOT NULL
+`
+
+type DeferAgentTraceParams struct {
+	RetrySeconds int32
+	AccountID    string
+	TraceID      string
+}
+
+// A trace that could not be settled lets the others go first.
+func (q *Queries) DeferAgentTrace(ctx context.Context, db DBTX, arg DeferAgentTraceParams) error {
+	_, err := db.Exec(ctx, deferAgentTrace, arg.RetrySeconds, arg.AccountID, arg.TraceID)
+	return err
 }
 
 const deferAgentTraceExports = `-- name: DeferAgentTraceExports :exec
@@ -25977,9 +25989,9 @@ func (q *Queries) InsertAgentTraceGrading(ctx context.Context, db DBTX, arg Inse
 }
 
 const insertAgentTraceSpanContent = `-- name: InsertAgentTraceSpanContent :exec
-INSERT INTO agent_trace_span_contents (account_id, trace_id, span_id, input, input_truncated, output, output_truncated, error)
+INSERT INTO agent_trace_span_contents (account_id, trace_id, span_id, input, input_truncated, output, output_truncated, error, loop_key)
 VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5,
-  $6, $7, $8)
+  $6, $7, $8, $9)
 `
 
 type InsertAgentTraceSpanContentParams struct {
@@ -25991,6 +26003,7 @@ type InsertAgentTraceSpanContentParams struct {
 	Output          string
 	OutputTruncated bool
 	Error           string
+	LoopKey         string
 }
 
 func (q *Queries) InsertAgentTraceSpanContent(ctx context.Context, db DBTX, arg InsertAgentTraceSpanContentParams) error {
@@ -26003,6 +26016,7 @@ func (q *Queries) InsertAgentTraceSpanContent(ctx context.Context, db DBTX, arg 
 		arg.Output,
 		arg.OutputTruncated,
 		arg.Error,
+		arg.LoopKey,
 	)
 	return err
 }
@@ -36499,44 +36513,6 @@ func (q *Queries) ListUndeliveredWorkflowAgentRuns(ctx context.Context, db DBTX,
 	return items, nil
 }
 
-const listUnsettledAgentTraces = `-- name: ListUnsettledAgentTraces :many
-SELECT account_id::text AS account_id, trace_id::text AS trace_id, unsettled_since FROM agent_traces
- WHERE unsettled_since < now()-$1::integer*interval '1 second'
- ORDER BY unsettled_since LIMIT $2::integer FOR UPDATE SKIP LOCKED
-`
-
-type ListUnsettledAgentTracesParams struct {
-	QuietSeconds int32
-	MaxRows      int32
-}
-
-type ListUnsettledAgentTracesRow struct {
-	AccountID      string
-	TraceID        string
-	UnsettledSince pgtype.Timestamptz
-}
-
-// Traces that got no step for quiet_seconds, the longest waiting first.
-func (q *Queries) ListUnsettledAgentTraces(ctx context.Context, db DBTX, arg ListUnsettledAgentTracesParams) ([]ListUnsettledAgentTracesRow, error) {
-	rows, err := db.Query(ctx, listUnsettledAgentTraces, arg.QuietSeconds, arg.MaxRows)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListUnsettledAgentTracesRow{}
-	for rows.Next() {
-		var i ListUnsettledAgentTracesRow
-		if err := rows.Scan(&i.AccountID, &i.TraceID, &i.UnsettledSince); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUnuploadedSandboxForkCaptures = `-- name: ListUnuploadedSandboxForkCaptures :many
 WITH RECURSIVE picked AS (
   SELECT cap.id, cap.delta_base FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
@@ -39307,6 +39283,34 @@ func (q *Queries) NextAgentMissionTask(ctx context.Context, db DBTX, arg NextAge
 		&i.MaxRounds,
 		&i.Round,
 	)
+	return i, err
+}
+
+const nextAgentTraceToSettle = `-- name: NextAgentTraceToSettle :one
+SELECT account_id::text AS account_id, trace_id::text AS trace_id,
+  (updated_at<=now()-$1::integer*interval '1 second' AND (root_seen OR updated_at<=now()-$2::integer*interval '1 second'))::boolean AS over
+ FROM agent_traces WHERE settle_at<=now()
+ ORDER BY settle_at LIMIT 1 FOR UPDATE SKIP LOCKED
+`
+
+type NextAgentTraceToSettleParams struct {
+	QuietSeconds int32
+	IdleSeconds  int32
+}
+
+type NextAgentTraceToSettleRow struct {
+	AccountID string
+	TraceID   string
+	Over      bool
+}
+
+// The trace that is due for the longest. It is over when no step came for
+// quiet_seconds after its root step, which an agent sends last, or none came
+// for idle_seconds.
+func (q *Queries) NextAgentTraceToSettle(ctx context.Context, db DBTX, arg NextAgentTraceToSettleParams) (NextAgentTraceToSettleRow, error) {
+	row := db.QueryRow(ctx, nextAgentTraceToSettle, arg.QuietSeconds, arg.IdleSeconds)
+	var i NextAgentTraceToSettleRow
+	err := row.Scan(&i.AccountID, &i.TraceID, &i.Over)
 	return i, err
 }
 
@@ -50227,21 +50231,32 @@ func (q *Queries) SettleAgentRollout(ctx context.Context, db DBTX, id string) er
 }
 
 const settleAgentTrace = `-- name: SettleAgentTrace :exec
-UPDATE agent_traces SET unsettled_since=NULL, loop_tool=$1::text, loop_repeats=$2::integer, loop_calls=$3::integer,
-  loop_at=CASE WHEN $1::text IS NULL THEN NULL ELSE coalesce(loop_at, now()) END
- WHERE account_id=$4::text::uuid AND trace_id=$5::text::uuid
+UPDATE agent_traces SET settle_at=CASE WHEN $1::boolean THEN NULL
+    WHEN updated_at<=now()-$2::integer*interval '1 second' THEN updated_at+$3::integer*interval '1 second'
+    ELSE now()+$2::integer*interval '1 second' END,
+  loop_tool=$4::text, loop_repeats=$5::integer, loop_calls=$6::integer,
+  loop_at=CASE WHEN $4::text IS NULL THEN NULL ELSE coalesce(loop_at, now()) END
+ WHERE account_id=$7::text::uuid AND trace_id=$8::text::uuid
 `
 
 type SettleAgentTraceParams struct {
-	LoopTool    pgtype.Text
-	LoopRepeats pgtype.Int4
-	LoopCalls   pgtype.Int4
-	AccountID   string
-	TraceID     string
+	Over         bool
+	QuietSeconds int32
+	IdleSeconds  int32
+	LoopTool     pgtype.Text
+	LoopRepeats  pgtype.Int4
+	LoopCalls    pgtype.Int4
+	AccountID    string
+	TraceID      string
 }
 
+// A trace that is not over is looked at again: one that still grows after
+// quiet_seconds, one that only waits for its root step once it is idle.
 func (q *Queries) SettleAgentTrace(ctx context.Context, db DBTX, arg SettleAgentTraceParams) error {
 	_, err := db.Exec(ctx, settleAgentTrace,
+		arg.Over,
+		arg.QuietSeconds,
+		arg.IdleSeconds,
 		arg.LoopTool,
 		arg.LoopRepeats,
 		arg.LoopCalls,

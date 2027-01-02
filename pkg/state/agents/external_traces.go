@@ -254,7 +254,7 @@ func (s *Store) insertContents(ctx context.Context, tx pgx.Tx, accountID string,
 		}
 		total += size
 		if err := s.q.InsertAgentTraceSpanContent(ctx, tx, sqlc.InsertAgentTraceSpanContentParams{AccountID: accountID, TraceID: intake.UUID(v.TraceID), SpanID: v.ID,
-			Input: v.Input.Text, InputTruncated: v.Input.Truncated, Output: v.Output.Text, OutputTruncated: v.Output.Truncated, Error: v.Error}); err != nil {
+			Input: v.Input.Text, InputTruncated: v.Input.Truncated, Output: v.Output.Text, OutputTruncated: v.Output.Truncated, Error: v.Error, LoopKey: loopKey(v)}); err != nil {
 			return 0, fmt.Errorf("insert span content: %w", err)
 		}
 	}
@@ -268,7 +268,7 @@ func (s *Store) addToTraces(ctx context.Context, tx pgx.Tx, accountID string, sp
 		id := intake.UUID(v.TraceID)
 		t := byTrace[id]
 		if t == nil {
-			t = &sqlc.AddToAgentTraceParams{AccountID: accountID, TraceID: id, StartedAt: pgTime(v.Start), EndedAt: pgTime(v.End)}
+			t = &sqlc.AddToAgentTraceParams{AccountID: accountID, TraceID: id, QuietSeconds: api.AgentTraceQuietSec, StartedAt: pgTime(v.Start), EndedAt: pgTime(v.End)}
 			byTrace[id] = t
 			order = append(order, id)
 		}
@@ -327,11 +327,11 @@ func addSpan(t *sqlc.AddToAgentTraceParams, v intake.Span) {
 	}
 }
 
-// ErrSearchTooSlow: the filters leave too much to read in
+// ErrSearchTooSlow: the filters or days leave too much to read in
 // api.AgentTraceSearchTimeout.
 var ErrSearchTooSlow = errors.New("agents: the search took too long")
 
-// searching runs a list query that may read much text within a time limit.
+// searching runs a list or statistics query that may read much text within a time limit.
 func (s *Store) searching(ctx context.Context, fn func(pgx.Tx) error) error {
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if err := s.q.SetSearchTimeout(ctx, tx, fmt.Sprintf("%dms", api.AgentTraceSearchTimeout.Milliseconds())); err != nil {

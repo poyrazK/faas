@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agenttrace/loops"
@@ -124,10 +123,6 @@ func loopAtEnd(calls []loopCall) (runLoop, bool) {
 	return runLoop{Tool: calls[loop.Last].name, Repeats: loop.Repeats, Calls: loop.Calls}, true
 }
 
-// loopResultTimes are the times and durations in a result, which differ each
-// time the same command runs.
-var loopResultTimes = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(:\d{2})?(\.\d+)?|\d+(\.\d+)?\s?(ns|µs|us|ms|s|sec|secs|seconds|m|min|mins|minutes)\b`)
-
 func sameResult(a, b string) bool {
 	if a == b {
 		return true
@@ -136,7 +131,7 @@ func sameResult(a, b string) bool {
 	if d := len(a) - len(b); d > 64 || d < -64 {
 		return false
 	}
-	return loopResultTimes.ReplaceAllString(a, "0") == loopResultTimes.ReplaceAllString(b, "0")
+	return loops.WithoutTimes(a) == loops.WithoutTimes(b)
 }
 
 // conversationItems are a model request's messages, in the Chat, Responses,

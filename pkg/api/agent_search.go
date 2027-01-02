@@ -129,5 +129,5 @@ func searchScore(below string, s *AgentSearch) *Problem {
 // ErrAgentSearchTooSlow refuses a search that would read too much.
 func ErrAgentSearchTooSlow() *Problem {
 	return NewProblem(422, CodeValidation, "Search took too long",
-		fmt.Sprintf("the search read for %s without finding a page; narrow it with an agent, or with since and until", AgentTraceSearchTimeout))
+		fmt.Sprintf("the search read for %s without an answer; narrow it with an agent, with since and until, or with fewer days", AgentTraceSearchTimeout))
 }
