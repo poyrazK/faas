@@ -1231,6 +1231,7 @@ type AgentRun struct {
 	AiBudgetMillicents          pgtype.Int8
 	CheckoutRepository          pgtype.Text
 	CheckoutCommit              pgtype.Text
+	CheckoutBranch              pgtype.Text
 	CheckoutInstallationID      pgtype.Int8
 	GithubRepository            pgtype.Text
 	GithubNumber                pgtype.Int8

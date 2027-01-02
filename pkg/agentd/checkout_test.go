@@ -34,6 +34,7 @@ type fakeSource struct {
 	resolved  string
 	err       error
 	calls     int
+	heads     int
 }
 
 func (f *fakeSource) StreamSourceRef(_ context.Context, _ string, installationID int64, repo, ref string, maxBytes int64) (*githubdgrpc.StreamSourceRefResult, error) {
@@ -50,6 +51,12 @@ func (f *fakeSource) StreamSourceRef(_ context.Context, _ string, installationID
 	}
 	return &githubdgrpc.StreamSourceRefResult{Body: io.NopCloser(bytes.NewReader(f.archive)),
 		Stats: &githubdgrpc.StreamSourceRefStats{Truncated: f.truncated, ResolvedCommitSHA: resolved}}, nil
+}
+
+// GetBranchHead knows one branch.
+func (f *fakeSource) GetBranchHead(_ context.Context, _ string, installationID int64, repo, branch string) (string, bool, error) {
+	f.heads++
+	return strings.ToUpper(commit), installationID == 42 && repo == "acme/app" && branch == "main", f.err
 }
 
 func repoArchive(t *testing.T) []byte {
@@ -81,7 +88,7 @@ func checkouts(t *testing.T, source *fakeSource) (*agentd.Checkouts, storage.Sto
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &agentd.Checkouts{Source: source, Storage: backend, TempDir: t.TempDir()}, backend
+	return &agentd.Checkouts{Source: source, Branches: source, Storage: backend, TempDir: t.TempDir()}, backend
 }
 
 func TestCheckoutIsFetchedOnceAndRoundTrips(t *testing.T) {

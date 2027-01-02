@@ -288,7 +288,7 @@ func TestResolveDeploymentEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolveEndpoint := func(name string) (int, error) {
-		trigger, err := api.NewAgentWebhookTrigger("triage", 1, name, nil)
+		trigger, err := api.NewAgentWebhookTrigger("triage", 1, name, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

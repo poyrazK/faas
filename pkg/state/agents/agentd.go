@@ -816,7 +816,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, RAMMB: int(row.RamMb.Int32),
 		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), LostNodeID: row.LostNodeID, Template: row.PromptTemplate, LeaseToken: token,
 		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64, MissionBudgetMillicents: row.MissionBudgetMillicents,
-		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
+		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutBranch, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		Trigger:  row.Trigger,
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,

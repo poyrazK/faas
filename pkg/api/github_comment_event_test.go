@@ -61,7 +61,7 @@ func TestGitHubPullRequestCommentEventValidate(t *testing.T) {
 }
 
 func TestAgentCommentTrigger(t *testing.T) {
-	trigger, err := api.NewAgentCommentTrigger("triage", 2, "acme/shop", false)
+	trigger, err := api.NewAgentCommentTrigger("triage", 2, "acme/shop", api.AgentPullRequestFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +72,10 @@ func TestAgentCommentTrigger(t *testing.T) {
 		got != `{"data":{"comment":{"agent":"triage"},"pull_request":{"fork":false},"repository":{"full_name":"acme/shop"}}}` {
 		t.Fatalf("%s %s", trigger.Workflow.Name, got)
 	}
-	if _, err := api.NewAgentCommentTrigger("repair", 1, "acme/shop", false); err == nil {
+	if _, err := api.NewAgentCommentTrigger("repair", 1, "acme/shop", api.AgentPullRequestFilter{}); err == nil {
 		t.Fatal("an agent named repair takes comments")
 	}
-	if _, err := api.NewAgentCommentTrigger("triage", 1, "acme", false); err == nil {
+	if _, err := api.NewAgentCommentTrigger("triage", 1, "acme", api.AgentPullRequestFilter{}); err == nil {
 		t.Fatal("a repository without an owner")
 	}
 }

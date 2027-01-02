@@ -221,6 +221,7 @@ CREATE TABLE agent_runs (
  ai_budget_millicents bigint,
  checkout_repository text,
  checkout_commit text,
+ checkout_branch text,
  checkout_installation_id bigint,
  github_repository text,
  github_number bigint,

@@ -591,11 +591,11 @@ SELECT count(*)::integer FROM agent_runs WHERE account_id=sqlc.arg(account_id)::
 
 -- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
-  checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
+  checkout_repository,checkout_commit,checkout_branch,checkout_installation_id,github_repository,github_number,github_installation_id,
   workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents,version_fixed,outcome_checks_skip)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(agent_version)::integer,sqlc.narg(tenant_id)::text::uuid,
   sqlc.arg(trigger)::text,sqlc.narg(dedupe_key)::text,sqlc.narg(prompt)::text,sqlc.arg(inputs)::jsonb,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
-  sqlc.narg(checkout_repository)::text,sqlc.narg(checkout_commit)::text,sqlc.narg(checkout_installation_id)::bigint,
+  sqlc.narg(checkout_repository)::text,sqlc.narg(checkout_commit)::text,sqlc.narg(checkout_branch)::text,sqlc.narg(checkout_installation_id)::bigint,
   sqlc.narg(github_repository)::text,sqlc.narg(github_number)::bigint,sqlc.narg(github_installation_id)::bigint,
   sqlc.narg(workflow_run_id)::text::uuid,sqlc.narg(workflow_step)::text,sqlc.narg(workflow_event)::text,
   now()+make_interval(secs=>sqlc.narg(workflow_wait_seconds)::double precision),
@@ -644,7 +644,7 @@ SELECT r.id::text AS id, a.name AS agent_name, r.agent_version, r.state, r.queue
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
-  r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
+  r.checkout_repository,r.checkout_commit,r.checkout_branch,r.checkout_installation_id,
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
   coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
@@ -670,7 +670,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
-  r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
+  r.checkout_repository,r.checkout_commit,r.checkout_branch,r.checkout_installation_id,
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
   coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
@@ -838,7 +838,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   coalesce((SELECT greatest(c.ai_budget_millicents-coalesce((SELECT sum(s.spent_millicents) FROM agent_conversation_messages q
      JOIN agent_run_ai_spend s ON s.run_id=q.run_id WHERE q.conversation_id=c.id AND q.role='user' AND q.run_id<>r.id),0),1)
     FROM agent_conversations c WHERE c.id=conv.conversation_id AND c.ai_budget_millicents IS NOT NULL),0)::bigint AS conversation_budget_millicents,
-  r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
+  r.checkout_repository, r.checkout_commit, r.checkout_branch, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
   (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
   r.github_repository, r.github_number, r.github_installation_id, r.trigger, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
@@ -861,11 +861,26 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   LEFT JOIN agent_customer_files f ON f.account_id=r.account_id AND f.tenant_id=r.tenant_id AND f.sha256=r.source_sha256
  WHERE r.id=sqlc.arg(run_id)::text::uuid;
 
+-- name: PinAgentRunFanoutCheckout :one
+-- ADR-20261231160000 §1: the first candidate, tester or judge to start fixes
+-- the commit of the whole fan-out; the others get the same one.
+UPDATE agent_runs f SET checkout_commit=coalesce(f.checkout_commit, sqlc.arg(commit)::text), updated_at=now()
+ FROM agent_run_fanout_members m
+ WHERE m.run_id=sqlc.arg(run_id)::text::uuid AND f.id=m.fanout_run_id
+  AND f.checkout_branch IS NOT NULL
+RETURNING f.checkout_commit::text AS commit;
+
+-- name: PinAgentRunCheckout :execrows
+-- Fenced on the lease. A run keeps its commit when it starts again.
+UPDATE agent_runs SET checkout_commit=sqlc.arg(commit)::text, updated_at=now()
+ WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting'
+  AND checkout_branch IS NOT NULL AND checkout_commit IS NULL;
+
 -- name: DropAgentRunIssueSource :one
 -- ADR-20261223090000: the failing commit cannot be fetched, so the run
 -- explains its issue from the evidence alone. Only before the VM boots, and
 -- not for a run whose issue was erased or one that fixes it.
-UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_installation_id=NULL, updated_at=now(),
+UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_branch=NULL, checkout_installation_id=NULL, updated_at=now(),
   inputs=jsonb_set(r.inputs - 'source_commit', '{omitted}', coalesce(r.inputs->'omitted', '[]'::jsonb) || '["source"]'::jsonb)
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='starting'
    AND EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NOT NULL AND l.kind='explanation')
@@ -1074,7 +1089,7 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims c JOIN agent_mi
   coalesce(w.id, r.id)::text AS checked_run_id,
   coalesce((SELECT a.app_id::text FROM agents a WHERE a.id=r.agent_id), '')::text AS app_id,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.agent_id::text AS agent_id,
   r.github_repository,r.github_number,r.github_installation_id,
-  r.checkout_repository,r.checkout_commit,r.checkout_installation_id
+  r.checkout_repository,r.checkout_commit,r.checkout_branch,r.checkout_installation_id
  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  LEFT JOIN agent_run_fanouts f ON f.run_id=r.id
  LEFT JOIN agent_runs w ON w.id=f.winner_run_id
@@ -1313,6 +1328,8 @@ UPDATE agent_deliveries SET state='sending', lease_token=sqlc.arg(lease_token)::
   coalesce((SELECT ag.name FROM agent_runs r JOIN agents ag ON ag.id=r.agent_id WHERE r.id=agent_deliveries.run_id), '')::text AS agent_name,
   coalesce((SELECT r.checkout_commit FROM agent_runs r WHERE r.id=agent_deliveries.run_id
     AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS commit_sha,
+  coalesce((SELECT r.checkout_branch FROM agent_runs r WHERE r.id=agent_deliveries.run_id
+    AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS branch,
   coalesce((SELECT t.name FROM agent_mission_task_claims c JOIN agent_mission_teams t ON t.mission_id=c.mission_id
     WHERE c.run_id=agent_deliveries.run_id), '')::text AS team_name;
 
@@ -10844,7 +10861,7 @@ SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_star
 -- its version, tenant, inputs, checkout and delivery target, and whether it
 -- ever read untrusted content, which its workspace may repeat.
 SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.inputs,
-  r.checkout_repository, r.checkout_commit, r.checkout_installation_id,
+  r.checkout_repository, r.checkout_commit, r.checkout_branch, r.checkout_installation_id,
   r.github_repository, r.github_number, r.github_installation_id,
   (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted,
   coalesce(w.status='kept' AND w.expires_at > now(), false)::boolean AS available,

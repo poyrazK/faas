@@ -423,6 +423,11 @@ func TestCreateRun(t *testing.T) {
 		store.admission.Checkout == nil || store.admission.Checkout.Commit != strings.Repeat("a", 40) || store.admission.Checkout.InstallationID != 42 {
 		t.Fatalf("checkout run: %d %+v", rec.Code, store.admission.Checkout)
 	}
+	store = &fakeStore{}
+	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{"checkout":{"repository":"acme/app","branch":"release/2.1"}}`, path); rec.Code != http.StatusAccepted ||
+		store.admission.Checkout == nil || store.admission.Checkout.Commit != "" || store.admission.Checkout.Branch != "release/2.1" {
+		t.Fatalf("branch run: %d %+v", rec.Code, store.admission.Checkout)
+	}
 
 	// adr: 20261027090019 amendment 5 — until agent_run_contexts is on, a
 	// run that names a context is refused rather than started by an agent
@@ -464,25 +469,27 @@ func TestCreateRun(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
-		"bad tenant":       `{"tenant":"acme"}`,
-		"bad context":      `{"context":"Shop"}`,
-		"context version":  `{"context":"shop@0"}`,
-		"context checkout": `{"context":"shop","checkout":{"repository":"acme/app","commit":"` + strings.Repeat("a", 40) + `","installation_id":42}}`,
-		"negative version": `{"version":-1}`,
-		"negative budget":  `{"ai_budget_millicents":-1}`,
-		"huge budget":      `{"ai_budget_millicents":1000000000001}`,
-		"spaced key":       `{"dedupe_key":"pr 7"}`,
-		"long key":         `{"dedupe_key":"` + strings.Repeat("k", 201) + `"}`,
-		"array inputs":     `{"inputs":[1]}`,
-		"nul in inputs":    `{"inputs":{"a":"\u0000"}}`,
-		"long prompt":      `{"prompt":"` + strings.Repeat("p", api.AgentRunPromptMaxBytes+1) + `"}`,
-		"short commit":     `{"checkout":{"repository":"acme/app","commit":"0123abc"}}`,
-		"repo path":        `{"checkout":{"repository":"acme/app/sub","commit":"` + strings.Repeat("a", 40) + `"}}`,
-		"dot repo":         `{"checkout":{"repository":"acme/..","commit":"` + strings.Repeat("a", 40) + `"}}`,
-		"bad installation": `{"checkout":{"repository":"acme/app","commit":"` + strings.Repeat("a", 40) + `","installation_id":-1}}`,
-		"no issue":         `{"github":{"repository":"acme/app"}}`,
-		"target repo path": `{"github":{"repository":"acme/app/sub","number":7}}`,
-		"target bad inst":  `{"github":{"repository":"acme/app","number":7,"installation_id":-1}}`,
+		"bad tenant":              `{"tenant":"acme"}`,
+		"bad context":             `{"context":"Shop"}`,
+		"context version":         `{"context":"shop@0"}`,
+		"context checkout":        `{"context":"shop","checkout":{"repository":"acme/app","commit":"` + strings.Repeat("a", 40) + `","installation_id":42}}`,
+		"negative version":        `{"version":-1}`,
+		"negative budget":         `{"ai_budget_millicents":-1}`,
+		"huge budget":             `{"ai_budget_millicents":1000000000001}`,
+		"spaced key":              `{"dedupe_key":"pr 7"}`,
+		"long key":                `{"dedupe_key":"` + strings.Repeat("k", 201) + `"}`,
+		"array inputs":            `{"inputs":[1]}`,
+		"nul in inputs":           `{"inputs":{"a":"\u0000"}}`,
+		"long prompt":             `{"prompt":"` + strings.Repeat("p", api.AgentRunPromptMaxBytes+1) + `"}`,
+		"branch and short commit": `{"checkout":{"repository":"acme/app","branch":"main","commit":"abc"}}`,
+		"bad branch":              `{"checkout":{"repository":"acme/app","branch":"a..b"}}`,
+		"short commit":            `{"checkout":{"repository":"acme/app","commit":"0123abc"}}`,
+		"repo path":               `{"checkout":{"repository":"acme/app/sub","commit":"` + strings.Repeat("a", 40) + `"}}`,
+		"dot repo":                `{"checkout":{"repository":"acme/..","commit":"` + strings.Repeat("a", 40) + `"}}`,
+		"bad installation":        `{"checkout":{"repository":"acme/app","commit":"` + strings.Repeat("a", 40) + `","installation_id":-1}}`,
+		"no issue":                `{"github":{"repository":"acme/app"}}`,
+		"target repo path":        `{"github":{"repository":"acme/app/sub","number":7}}`,
+		"target bad inst":         `{"github":{"repository":"acme/app","number":7,"installation_id":-1}}`,
 	} {
 		rec := serve(newHandler(&fakeStore{}).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", body, path)
 		if rec.Code != http.StatusBadRequest {

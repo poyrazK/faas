@@ -264,7 +264,7 @@ func agentCheckout(c *api.AgentCheckout) *agentstore.Checkout {
 	if c == nil {
 		return nil
 	}
-	return &agentstore.Checkout{Repository: c.Repository, Commit: c.Commit, InstallationID: c.InstallationID}
+	return &agentstore.Checkout{Repository: c.Repository, Commit: c.Commit, Branch: c.Branch, InstallationID: c.InstallationID}
 }
 
 func agentGitHub(g *api.AgentGitHubTarget) *agentstore.GitHubTarget {

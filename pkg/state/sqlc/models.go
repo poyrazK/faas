@@ -2245,6 +2245,7 @@ type AgentRun struct {
 	VersionFixed      bool
 	// ADR-20261225110748: why the run skips its version's outcome checks, decided when it is admitted; NULL runs them.
 	OutcomeChecksSkip pgtype.Text
+	CheckoutBranch    pgtype.Text
 }
 
 type AgentRunAiReservation struct {

@@ -194,7 +194,7 @@ func (f agentTriggerFixture) keepsSince(t *testing.T, now time.Time) {
 	if after, _ := f.schedule(t, now); !after.Since.Equal(before.Since) {
 		t.Fatalf("a deploy that keeps the schedule moved since from %s to %s", before.Since, after.Since)
 	}
-	trigger, err := api.NewAgentScheduleTrigger("triage", 1, "0 6 * * 1", "", "", nil)
+	trigger, err := api.NewAgentScheduleTrigger("triage", 1, "0 6 * * 1", "", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

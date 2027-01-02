@@ -247,6 +247,28 @@ func matchOperator(operator string, expected, actual any) (bool, error) {
 	switch operator {
 	case "$eq":
 		return equalJSONValue(actual, expected), nil
+	case "$or":
+		alternatives, ok := expected.([]any)
+		if !ok {
+			return false, fmt.Errorf("%s expects a list of alternatives", operator)
+		}
+		for _, alternative := range alternatives {
+			if matched, err := matchFilter(alternative, actual); err != nil || matched {
+				return matched, err
+			}
+		}
+		return false, nil
+	case "$has":
+		elements, ok := actual.([]any)
+		if !ok {
+			return false, nil
+		}
+		for _, element := range elements {
+			if matched, err := matchFilter(expected, element); err != nil || matched {
+				return matched, err
+			}
+		}
+		return false, nil
 	case "$prefix", "$suffix":
 		expectedString, ok := expected.(string)
 		if !ok {

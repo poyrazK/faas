@@ -13689,6 +13689,14 @@ var (
 	// (ADR-20261229103500).
 	AgentTeamsPerManifest = [4]int{0, 3, 10, 25}
 
+	// AgentCheckoutBranchMaxLen bounds the branch a run's checkout names
+	// (ADR-20261231160000).
+	AgentCheckoutBranchMaxLen = 256
+
+	// AgentTriggerFilterValuesMax caps the branches, labels and authors one
+	// github trigger of an agent lists, each on its own (ADR-20261231160000).
+	AgentTriggerFilterValuesMax = 20
+
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
@@ -16526,9 +16534,11 @@ const (
 	// event carries (ADR-20261027090010 §9); GitHub titles stay under 256 characters.
 	GitHubEventTitleMaxBytes = 1024
 	// GitHubEventLabelsMax and GitHubEventLabelMaxBytes bound the labels a
-	// gregale.github event carries; further labels are left out.
-	GitHubEventLabelsMax     = 20
-	GitHubEventLabelMaxBytes = 100
+	// gregale.github event carries. They are GitHub's own limits, 100 labels of
+	// 50 characters, because a trigger's labels filter reads them
+	// (ADR-20261231160000 §2).
+	GitHubEventLabelsMax     = 100
+	GitHubEventLabelMaxBytes = 200
 	// GitHubEventRequestMaxBytes bounds what a comment asks an agent to do
 	// (ADR-20261225190000); githubd cuts a longer comment and says so.
 	GitHubEventRequestMaxBytes = 16 << 10

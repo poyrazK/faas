@@ -91,11 +91,13 @@ type Delivery struct {
 	Prefix string `json:"prefix,omitempty"`
 }
 
-// Checkout is a repository's tree at one commit (ADR-20261027090010 §3).
+// Checkout is a repository's tree at one commit (ADR-20261027090010 §3). One
+// that names a Branch has no Commit until its run starts, which fixes it.
 // InstallationID 0 asks for the account's most recent installation.
 type Checkout struct {
 	Repository     string
 	Commit         string
+	Branch         string
 	InstallationID int64
 }
 
@@ -1078,7 +1080,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
-		params.CheckoutInstallationID = optInt8(c.InstallationID)
+		params.CheckoutBranch, params.CheckoutInstallationID = optText(c.Branch), optInt8(c.InstallationID)
 	}
 	if src := a.Source; src != nil {
 		params.SourceSha256, params.SourceBytes = optText(src.SHA256), optInt8(src.Bytes)
@@ -1417,7 +1419,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		step := int(row.ContinuedFromStep.Int32)
 		run.ContinuedFromStep = &step
 	}
-	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
+	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutBranch, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
 			InstallationID: row.GithubInstallationID.Int64}
@@ -1432,11 +1434,11 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 	return run
 }
 
-func checkoutFrom(repository, commit pgtype.Text, installation pgtype.Int8) *Checkout {
+func checkoutFrom(repository, commit, branch pgtype.Text, installation pgtype.Int8) *Checkout {
 	if !repository.Valid {
 		return nil
 	}
-	return &Checkout{Repository: repository.String, Commit: commit.String, InstallationID: installation.Int64}
+	return &Checkout{Repository: repository.String, Commit: commit.String, Branch: branch.String, InstallationID: installation.Int64}
 }
 
 func nonNilDeliveries(d []Delivery) []Delivery {

@@ -5789,7 +5789,7 @@ const agentRunFailureGroups = `-- name: AgentRunFailureGroups :many
 WITH failed AS (
   SELECT r.id, r.agent_version, r.tenant_id, r.state, coalesce(r.outcome_code, '') AS outcome_code, coalesce(r.outcome_message, '') AS outcome_message,
     r.exit_code, r.finished_at, coalesce(t.tool, '') AS tool, coalesce(t.tool_status, '') AS tool_status
-   FROM (SELECT id, account_id, agent_id, agent_version, tenant_id, trigger, dedupe_key, prompt, inputs, state, ram_mb, timeout_sec, deadline_credit_max_sec, attempt, lease_token, lease_expires_at, cancel_requested_at, outcome_code, outcome_message, queued_at, started_at, running_at, finished_at, updated_at, lease_owner, node_id, instance_id, exit_code, signal, boot_ms, ai_budget_millicents, checkout_repository, checkout_commit, checkout_installation_id, github_repository, github_number, github_installation_id, workflow_run_id, workflow_step, workflow_event, workflow_wait_until, input_untrusted, source_sha256, source_bytes, requested_ai_budget_millicents, version_fixed, outcome_checks_skip, offer_revision, customer_started FROM agent_runs x WHERE x.account_id=$1::text::uuid AND x.agent_id=$2::text::uuid
+   FROM (SELECT id, account_id, agent_id, agent_version, tenant_id, trigger, dedupe_key, prompt, inputs, state, ram_mb, timeout_sec, deadline_credit_max_sec, attempt, lease_token, lease_expires_at, cancel_requested_at, outcome_code, outcome_message, queued_at, started_at, running_at, finished_at, updated_at, lease_owner, node_id, instance_id, exit_code, signal, boot_ms, ai_budget_millicents, checkout_repository, checkout_commit, checkout_branch, checkout_installation_id, github_repository, github_number, github_installation_id, workflow_run_id, workflow_step, workflow_event, workflow_wait_until, input_untrusted, source_sha256, source_bytes, requested_ai_budget_millicents, version_fixed, outcome_checks_skip, offer_revision, customer_started FROM agent_runs x WHERE x.account_id=$1::text::uuid AND x.agent_id=$2::text::uuid
      AND x.queued_at > now()-make_interval(days=>$4::integer) AND x.state IN ('failed','timed_out','out_of_memory') AND x.trigger NOT IN ('dev','test')
      AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=x.id)
      ORDER BY x.queued_at DESC, x.id DESC LIMIT $5::integer) r
@@ -8498,6 +8498,8 @@ UPDATE agent_deliveries SET state='sending', lease_token=$1::text,
   coalesce((SELECT ag.name FROM agent_runs r JOIN agents ag ON ag.id=r.agent_id WHERE r.id=agent_deliveries.run_id), '')::text AS agent_name,
   coalesce((SELECT r.checkout_commit FROM agent_runs r WHERE r.id=agent_deliveries.run_id
     AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS commit_sha,
+  coalesce((SELECT r.checkout_branch FROM agent_runs r WHERE r.id=agent_deliveries.run_id
+    AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS branch,
   coalesce((SELECT t.name FROM agent_mission_task_claims c JOIN agent_mission_teams t ON t.mission_id=c.mission_id
     WHERE c.run_id=agent_deliveries.run_id), '')::text AS team_name
 `
@@ -8526,6 +8528,7 @@ type ClaimAgentDeliveriesRow struct {
 	Files          []byte
 	AgentName      string
 	CommitSha      string
+	Branch         string
 	TeamName       string
 }
 
@@ -8558,6 +8561,7 @@ func (q *Queries) ClaimAgentDeliveries(ctx context.Context, db DBTX, arg ClaimAg
 			&i.Files,
 			&i.AgentName,
 			&i.CommitSha,
+			&i.Branch,
 			&i.TeamName,
 		); err != nil {
 			return nil, err
@@ -15075,7 +15079,7 @@ func (q *Queries) DropAgentConversationMemoryJobs(ctx context.Context, db DBTX, 
 }
 
 const dropAgentRunIssueSource = `-- name: DropAgentRunIssueSource :one
-UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_installation_id=NULL, updated_at=now(),
+UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_branch=NULL, checkout_installation_id=NULL, updated_at=now(),
   inputs=jsonb_set(r.inputs - 'source_commit', '{omitted}', coalesce(r.inputs->'omitted', '[]'::jsonb) || '["source"]'::jsonb)
  WHERE r.id=$1::text::uuid AND r.lease_token=$2::text AND r.state='starting'
    AND EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NOT NULL AND l.kind='explanation')
@@ -19047,7 +19051,7 @@ const getAgentRun = `-- name: GetAgentRun :one
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
-  r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
+  r.checkout_repository,r.checkout_commit,r.checkout_branch,r.checkout_installation_id,
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
   coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
@@ -19097,6 +19101,7 @@ type GetAgentRunRow struct {
 	UpdatedAt              pgtype.Timestamptz
 	CheckoutRepository     pgtype.Text
 	CheckoutCommit         pgtype.Text
+	CheckoutBranch         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	ExitCode               pgtype.Int4
 	GithubRepository       pgtype.Text
@@ -19142,6 +19147,7 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 		&i.UpdatedAt,
 		&i.CheckoutRepository,
 		&i.CheckoutCommit,
+		&i.CheckoutBranch,
 		&i.CheckoutInstallationID,
 		&i.ExitCode,
 		&i.GithubRepository,
@@ -19292,7 +19298,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   coalesce((SELECT greatest(c.ai_budget_millicents-coalesce((SELECT sum(s.spent_millicents) FROM agent_conversation_messages q
      JOIN agent_run_ai_spend s ON s.run_id=q.run_id WHERE q.conversation_id=c.id AND q.role='user' AND q.run_id<>r.id),0),1)
     FROM agent_conversations c WHERE c.id=conv.conversation_id AND c.ai_budget_millicents IS NOT NULL),0)::bigint AS conversation_budget_millicents,
-  r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
+  r.checkout_repository, r.checkout_commit, r.checkout_branch, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
   (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
   r.github_repository, r.github_number, r.github_installation_id, r.trigger, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
@@ -19340,6 +19346,7 @@ type GetAgentRunClaimRow struct {
 	ConversationBudgetMillicents int64
 	CheckoutRepository           pgtype.Text
 	CheckoutCommit               pgtype.Text
+	CheckoutBranch               pgtype.Text
 	CheckoutInstallationID       pgtype.Int8
 	SourceSha256                 pgtype.Text
 	SourceBytes                  pgtype.Int8
@@ -19393,6 +19400,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.ConversationBudgetMillicents,
 		&i.CheckoutRepository,
 		&i.CheckoutCommit,
+		&i.CheckoutBranch,
 		&i.CheckoutInstallationID,
 		&i.SourceSha256,
 		&i.SourceBytes,
@@ -19480,7 +19488,7 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims c JOIN agent_mi
   coalesce(w.id, r.id)::text AS checked_run_id,
   coalesce((SELECT a.app_id::text FROM agents a WHERE a.id=r.agent_id), '')::text AS app_id,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.agent_id::text AS agent_id,
   r.github_repository,r.github_number,r.github_installation_id,
-  r.checkout_repository,r.checkout_commit,r.checkout_installation_id
+  r.checkout_repository,r.checkout_commit,r.checkout_branch,r.checkout_installation_id
  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  LEFT JOIN agent_run_fanouts f ON f.run_id=r.id
  LEFT JOIN agent_runs w ON w.id=f.winner_run_id
@@ -19507,6 +19515,7 @@ type GetAgentRunDeliveryPlanRow struct {
 	GithubInstallationID   pgtype.Int8
 	CheckoutRepository     pgtype.Text
 	CheckoutCommit         pgtype.Text
+	CheckoutBranch         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 }
 
@@ -19533,6 +19542,7 @@ func (q *Queries) GetAgentRunDeliveryPlan(ctx context.Context, db DBTX, arg GetA
 		&i.GithubInstallationID,
 		&i.CheckoutRepository,
 		&i.CheckoutCommit,
+		&i.CheckoutBranch,
 		&i.CheckoutInstallationID,
 	)
 	return i, err
@@ -20137,7 +20147,7 @@ func (q *Queries) GetAgentWidget(ctx context.Context, db DBTX, arg GetAgentWidge
 
 const getContinuableAgentRun = `-- name: GetContinuableAgentRun :one
 SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.inputs,
-  r.checkout_repository, r.checkout_commit, r.checkout_installation_id,
+  r.checkout_repository, r.checkout_commit, r.checkout_branch, r.checkout_installation_id,
   r.github_repository, r.github_number, r.github_installation_id,
   (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted,
   coalesce(w.status='kept' AND w.expires_at > now(), false)::boolean AS available,
@@ -20162,6 +20172,7 @@ type GetContinuableAgentRunRow struct {
 	Inputs                 []byte
 	CheckoutRepository     pgtype.Text
 	CheckoutCommit         pgtype.Text
+	CheckoutBranch         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	GithubRepository       pgtype.Text
 	GithubNumber           pgtype.Int8
@@ -20184,6 +20195,7 @@ func (q *Queries) GetContinuableAgentRun(ctx context.Context, db DBTX, arg GetCo
 		&i.Inputs,
 		&i.CheckoutRepository,
 		&i.CheckoutCommit,
+		&i.CheckoutBranch,
 		&i.CheckoutInstallationID,
 		&i.GithubRepository,
 		&i.GithubNumber,
@@ -24705,17 +24717,17 @@ func (q *Queries) InsertAgentPlatformSubscription(ctx context.Context, db DBTX, 
 
 const insertAgentRun = `-- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
-  checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
+  checkout_repository,checkout_commit,checkout_branch,checkout_installation_id,github_repository,github_number,github_installation_id,
   workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents,version_fixed,outcome_checks_skip)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::text::uuid,
   $5::text,$6::text,$7::text,$8::jsonb,$9::integer,$10::integer,
-  $11::text,$12::text,$13::bigint,
-  $14::text,$15::bigint,$16::bigint,
-  $17::text::uuid,$18::text,$19::text,
-  now()+make_interval(secs=>$20::double precision),
-  $21::boolean,$22::integer,$23::boolean,
-  $24::text,$25::bigint,
-  $26::bigint,$27::boolean,$28::text)
+  $11::text,$12::text,$13::text,$14::bigint,
+  $15::text,$16::bigint,$17::bigint,
+  $18::text::uuid,$19::text,$20::text,
+  now()+make_interval(secs=>$21::double precision),
+  $22::boolean,$23::integer,$24::boolean,
+  $25::text,$26::bigint,
+  $27::bigint,$28::boolean,$29::text)
  RETURNING id::text AS id
 `
 
@@ -24732,6 +24744,7 @@ type InsertAgentRunParams struct {
 	TimeoutSec                  int32
 	CheckoutRepository          pgtype.Text
 	CheckoutCommit              pgtype.Text
+	CheckoutBranch              pgtype.Text
 	CheckoutInstallationID      pgtype.Int8
 	GithubRepository            pgtype.Text
 	GithubNumber                pgtype.Int8
@@ -24764,6 +24777,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 		arg.TimeoutSec,
 		arg.CheckoutRepository,
 		arg.CheckoutCommit,
+		arg.CheckoutBranch,
 		arg.CheckoutInstallationID,
 		arg.GithubRepository,
 		arg.GithubNumber,
@@ -29755,7 +29769,7 @@ const listAgentRuns = `-- name: ListAgentRuns :many
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
-  r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
+  r.checkout_repository,r.checkout_commit,r.checkout_branch,r.checkout_installation_id,
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
   coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
@@ -29830,6 +29844,7 @@ type ListAgentRunsRow struct {
 	UpdatedAt              pgtype.Timestamptz
 	CheckoutRepository     pgtype.Text
 	CheckoutCommit         pgtype.Text
+	CheckoutBranch         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	ExitCode               pgtype.Int4
 	GithubRepository       pgtype.Text
@@ -29894,6 +29909,7 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 			&i.UpdatedAt,
 			&i.CheckoutRepository,
 			&i.CheckoutCommit,
+			&i.CheckoutBranch,
 			&i.CheckoutInstallationID,
 			&i.ExitCode,
 			&i.GithubRepository,
@@ -39782,6 +39798,49 @@ func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32,
 	var g_port int32
 	err := row.Scan(&g_port)
 	return g_port, err
+}
+
+const pinAgentRunCheckout = `-- name: PinAgentRunCheckout :execrows
+UPDATE agent_runs SET checkout_commit=$1::text, updated_at=now()
+ WHERE id=$2::text::uuid AND lease_token=$3::text AND state='starting'
+  AND checkout_branch IS NOT NULL AND checkout_commit IS NULL
+`
+
+type PinAgentRunCheckoutParams struct {
+	Commit     string
+	RunID      string
+	LeaseToken string
+}
+
+// Fenced on the lease. A run keeps its commit when it starts again.
+func (q *Queries) PinAgentRunCheckout(ctx context.Context, db DBTX, arg PinAgentRunCheckoutParams) (int64, error) {
+	result, err := db.Exec(ctx, pinAgentRunCheckout, arg.Commit, arg.RunID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pinAgentRunFanoutCheckout = `-- name: PinAgentRunFanoutCheckout :one
+UPDATE agent_runs f SET checkout_commit=coalesce(f.checkout_commit, $1::text), updated_at=now()
+ FROM agent_run_fanout_members m
+ WHERE m.run_id=$2::text::uuid AND f.id=m.fanout_run_id
+  AND f.checkout_branch IS NOT NULL
+RETURNING f.checkout_commit::text AS commit
+`
+
+type PinAgentRunFanoutCheckoutParams struct {
+	Commit string
+	RunID  string
+}
+
+// ADR-20261231160000 §1: the first candidate, tester or judge to start fixes
+// the commit of the whole fan-out; the others get the same one.
+func (q *Queries) PinAgentRunFanoutCheckout(ctx context.Context, db DBTX, arg PinAgentRunFanoutCheckoutParams) (string, error) {
+	row := db.QueryRow(ctx, pinAgentRunFanoutCheckout, arg.Commit, arg.RunID)
+	var commit string
+	err := row.Scan(&commit)
+	return commit, err
 }
 
 const pinLaterCandidateContext = `-- name: PinLaterCandidateContext :exec

@@ -206,13 +206,17 @@ type AgentRunDelivery struct {
 	FinishedAt *time.Time       `json:"finished_at,omitempty"`
 }
 
-// AgentCheckout asks for a repository's tree at one commit, unpacked at
+// AgentCheckout asks for a repository's tree at one commit, or at the head of
+// Branch when the run starts, which becomes its commit. With both, Branch is
+// where a pull request with the run's changes goes. It is unpacked at
 // /input/repo in the run's VM with no history and no credentials (ADR-20261027090010
 // §3). The account's GitHub installation fetches it; InstallationID 0 takes
 // the account's most recent installation.
 type AgentCheckout struct {
-	Repository     string `json:"repository"`
+	Repository string `json:"repository"`
+	// Commit is empty in a run that names a Branch until the run starts.
 	Commit         string `json:"commit"`
+	Branch         string `json:"branch,omitempty"`
 	InstallationID int64  `json:"installation_id,omitempty"`
 }
 

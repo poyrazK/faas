@@ -974,6 +974,46 @@ func TestFollowUpSkipsTheLosers(t *testing.T) {
 	}
 }
 
+// adr: 20261231160000 §1 — every try of a fan-out works on one commit, also
+// when the branch moves between them.
+func TestFanoutSharesTheBranchHead(t *testing.T) {
+	for _, f := range []api.AgentFanout{{Count: 2, Pick: "cheapest"}, {Count: 2, Pick: api.AgentFanoutPickEscalate}} {
+		r := newFanoutRig(t)
+		r.exec(`UPDATE github_installations SET installation_id = $1`, installation)
+		run := admit(t, r.s, agents.Admission{Checkout: &agents.Checkout{Repository: "acme/app", Branch: "main"}, Fanout: &f})
+		head := strings.Repeat("a", 40)
+		starting := func() agents.Claim { // agentd pins before the VM boots
+			c, found, err := r.s.ClaimRun(t.Context(), "agentd-1", uuid.NewString(), ttl, maxLive(20))
+			if err != nil || !found {
+				t.Fatalf("claim %v %v", found, err)
+			}
+			return c
+		}
+		first := starting()
+		if got, err := r.s.PinCheckout(t.Context(), first.RunID, first.LeaseToken, head); err != nil || got != head {
+			t.Fatalf("first %q %v", got, err)
+		}
+		if f.Pick == api.AgentFanoutPickEscalate {
+			if err := r.s.MarkRunning(t.Context(), first.RunID, first.LeaseToken, "agents-1", "agent-1", 1000); err != nil {
+				t.Fatal(err)
+			}
+			r.finish(first, 0, "")
+			r.advance()
+		}
+		second := starting()
+		if f.Pick == api.AgentFanoutPickEscalate {
+			if second.Checkout.Commit != head { // it started from the pinned task
+				t.Fatalf("second try %+v", second.Checkout)
+			}
+		} else if got, err := r.s.PinCheckout(t.Context(), second.RunID, second.LeaseToken, strings.Repeat("b", 40)); err != nil || got != head {
+			t.Fatalf("second %q %v", got, err)
+		}
+		if got := runState(t, r.s, run.ID); got.Checkout.Commit != head {
+			t.Fatalf("fan-out %+v", got.Checkout)
+		}
+	}
+}
+
 // adr: 20261224190100 — a member stopped by the budget its fan-out shares is
 // told so, not that its own cap was too small.
 func TestSharedBudgetStopIsNamed(t *testing.T) {

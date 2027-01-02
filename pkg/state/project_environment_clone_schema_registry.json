@@ -26879,6 +26879,7 @@
       "attempt",
       "boot_ms",
       "cancel_requested_at",
+      "checkout_branch",
       "checkout_commit",
       "checkout_installation_id",
       "checkout_repository",

@@ -607,7 +607,7 @@ func (s *Store) conversation(ctx context.Context, db sqlc.DBTX, accountID, id st
 func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 	c := Conversation{ID: row.ID, AgentID: row.AgentID, AgentName: row.AgentName, AgentActive: row.AgentState == "active",
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, Untrusted: row.InputUntrusted,
-		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
+		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, pgtype.Text{}, row.CheckoutInstallationID),
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
 		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title,
 		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, versionFixed: row.VersionFixed,

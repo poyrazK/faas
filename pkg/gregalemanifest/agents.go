@@ -139,17 +139,31 @@ type AgentTriggerConfig struct {
 	Timezone string         `yaml:"timezone,omitempty"`
 	Overlap  string         `yaml:"overlap,omitempty"`
 	Inputs   map[string]any `yaml:"inputs,omitempty"`
-	// GitHub is pull_request, for the Actions of Repository, or comment, for
-	// "@gregale <agent> <request>" on its pull requests. Pull requests from
-	// forks are ignored unless Forks is set.
+	// GitHub is pull_request or issues, for the Actions of Repository; push,
+	// for its Branches; or comment, for "@gregale <agent> <request>" on its
+	// pull requests. Pull requests from forks are ignored unless Forks is
+	// set, and issues of people without a role in it unless Outsiders is.
 	GitHub     string   `yaml:"github,omitempty"`
 	Repository string   `yaml:"repository,omitempty"`
 	Actions    []string `yaml:"actions,omitempty"`
 	Forks      bool     `yaml:"forks,omitempty"`
-	// Webhook names one of the app's inbound endpoints. Events narrows it to
-	// some event types.
-	Webhook string   `yaml:"webhook,omitempty"`
-	Events  []string `yaml:"events,omitempty"`
+	Outsiders  bool     `yaml:"outsiders,omitempty"`
+	// Branches (the base), Labels and Authors each need one value that
+	// matches the pull request. SkipDrafts leaves drafts out.
+	Branches   []string `yaml:"branches,omitempty"`
+	Labels     []string `yaml:"labels,omitempty"`
+	Authors    []string `yaml:"authors,omitempty"`
+	SkipDrafts bool     `yaml:"skip_drafts,omitempty"`
+	// Webhook names one of the app's inbound endpoints. Event names a source
+	// of the account's event bus, such as gregale.issues, and Filter matches
+	// what its events hold. Events narrows either to some event types.
+	Webhook string         `yaml:"webhook,omitempty"`
+	Event   string         `yaml:"event,omitempty"`
+	Filter  map[string]any `yaml:"filter,omitempty"`
+	Events  []string       `yaml:"events,omitempty"`
+	// Checkout is owner/name@branch: each run gets the branch's head. A
+	// github trigger checks out its pull request instead.
+	Checkout string `yaml:"checkout,omitempty"`
 }
 
 var (
@@ -329,6 +343,9 @@ func (a *AgentConfig) AgentTriggers() ([]api.AgentTrigger, error) {
 	for i, t := range a.Triggers {
 		kind, err := t.kind()
 		if err == nil {
+			err = errors.Join(feedsItself(a.Deliver, &t), a.canDeliver(&t))
+		}
+		if err == nil {
 			kinds[kind]++
 			var trigger api.AgentTrigger
 			if trigger, err = t.generate(a.Name, kind, kinds[kind]); err == nil {
@@ -346,53 +363,137 @@ func (a *AgentConfig) AgentTriggers() ([]api.AgentTrigger, error) {
 // nothing.
 func (t *AgentTriggerConfig) kind() (string, error) {
 	schedule := t.Timezone != "" || t.Overlap != "" || t.Inputs != nil
-	github := t.Repository != "" || t.Actions != nil || t.Forks
-	events := t.Events != nil
-	switch {
-	case t.Schedule != "" && t.GitHub == "" && t.Webhook == "":
-		if github || events {
-			return "", errors.New("a schedule takes only timezone, overlap and inputs")
+	github := t.Repository != "" || t.Actions != nil || t.Forks || t.Outsiders || t.Branches != nil || t.Labels != nil || t.Authors != nil || t.SkipDrafts
+	events, filter := t.Events != nil, t.Filter != nil
+	kind := ""
+	for name, set := range map[string]bool{api.AgentTriggerSchedule: t.Schedule != "", api.AgentTriggerGitHub: t.GitHub != "",
+		api.AgentTriggerWebhook: t.Webhook != "", api.AgentTriggerEvent: t.Event != ""} {
+		if set && kind != "" {
+			return "", errOneTriggerKind
 		}
-		return api.AgentTriggerSchedule, nil
-	case t.GitHub != "" && t.Schedule == "" && t.Webhook == "":
-		if schedule || events {
-			return "", errors.New("a github trigger takes only repository, actions and forks")
+		if set {
+			kind = name
 		}
-		return api.AgentTriggerGitHub, nil
-	case t.Webhook != "" && t.Schedule == "" && t.GitHub == "":
-		if schedule || github {
-			return "", errors.New("a webhook trigger takes only events")
-		}
-		return api.AgentTriggerWebhook, nil
 	}
-	return "", errors.New("set exactly one of schedule, github and webhook")
+	switch {
+	case kind == "":
+		return "", errOneTriggerKind
+	case kind == api.AgentTriggerSchedule && (github || events || filter):
+		return "", errors.New("a schedule takes only timezone, overlap, inputs and checkout")
+	case kind == api.AgentTriggerGitHub && (schedule || events || filter || t.Checkout != ""):
+		return "", errors.New("a github trigger takes only repository, actions, forks, outsiders, branches, labels, authors and skip_drafts")
+	case kind == api.AgentTriggerWebhook && (schedule || github || filter):
+		return "", errors.New("a webhook trigger takes only events and checkout")
+	case kind == api.AgentTriggerEvent && (schedule || github):
+		return "", errors.New("an event trigger takes only events, filter and checkout")
+	}
+	return kind, nil
 }
 
+var errOneTriggerKind = errors.New("set exactly one of schedule, github, webhook and event")
+
 func (t *AgentTriggerConfig) generate(agent, kind string, n int) (api.AgentTrigger, error) {
+	var checkout *api.AgentCheckout
+	if t.Checkout != "" {
+		parsed, err := api.ParseAgentCheckoutBranch(t.Checkout)
+		if err != nil {
+			return api.AgentTrigger{}, err
+		}
+		checkout = &parsed
+	}
 	switch kind {
 	case api.AgentTriggerGitHub:
+		only := api.AgentPullRequestFilter{Forks: t.Forks, Branches: t.Branches, Labels: t.Labels, Authors: t.Authors, SkipDrafts: t.SkipDrafts}
+		pullRequest := t.GitHub == "pull_request" || t.GitHub == "comment"
+		switch {
+		case !pullRequest && (t.Forks || t.SkipDrafts):
+			return api.AgentTrigger{}, errors.New("forks and skip_drafts are for pull requests")
+		case t.GitHub != "issues" && t.Outsiders:
+			return api.AgentTrigger{}, errors.New("outsiders is for issues; use forks for pull requests")
+		case t.GitHub == "issues" && t.Branches != nil:
+			return api.AgentTrigger{}, errors.New("an issue has no branches")
+		case t.GitHub == "push" && (t.Actions != nil || t.Labels != nil || t.Authors != nil):
+			return api.AgentTrigger{}, errors.New("a push trigger takes only repository and branches")
+		}
 		switch t.GitHub {
+		case "issues":
+			return api.NewAgentIssueTrigger(agent, n, t.Repository, t.Actions, api.AgentIssueFilter{Outsiders: t.Outsiders, Labels: t.Labels, Authors: t.Authors})
+		case "push":
+			return api.NewAgentPushTrigger(agent, n, t.Repository, t.Branches)
 		case "pull_request":
-			return api.NewAgentPullRequestTrigger(agent, n, t.Repository, t.Actions, t.Forks)
+			return api.NewAgentPullRequestTrigger(agent, n, t.Repository, t.Actions, only)
 		case "comment":
 			if t.Actions != nil {
 				return api.AgentTrigger{}, errors.New("a comment trigger takes no actions")
 			}
-			return api.NewAgentCommentTrigger(agent, n, t.Repository, t.Forks)
+			return api.NewAgentCommentTrigger(agent, n, t.Repository, only)
 		}
-		return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request or comment", t.GitHub)
+		return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request, comment, issues or push", t.GitHub)
 	case api.AgentTriggerWebhook:
-		return api.NewAgentWebhookTrigger(agent, n, t.Webhook, t.Events)
-	}
-	var inputs json.RawMessage
-	if t.Inputs != nil {
-		raw, err := json.Marshal(t.Inputs)
+		return api.NewAgentWebhookTrigger(agent, n, t.Webhook, t.Events, checkout)
+	case api.AgentTriggerEvent:
+		filter, err := jsonObject("filter", t.Filter)
 		if err != nil {
-			return api.AgentTrigger{}, fmt.Errorf("inputs: %w", err)
+			return api.AgentTrigger{}, err
 		}
-		inputs = raw
+		return api.NewAgentEventTrigger(agent, n, t.Event, t.Events, filter, checkout)
 	}
-	return api.NewAgentScheduleTrigger(agent, n, t.Schedule, t.Timezone, t.Overlap, inputs)
+	inputs, err := jsonObject("inputs", t.Inputs)
+	if err != nil {
+		return api.AgentTrigger{}, err
+	}
+	return api.NewAgentScheduleTrigger(agent, n, t.Schedule, t.Timezone, t.Overlap, inputs, checkout)
+}
+
+// jsonObject is a YAML object as JSON; nil when it is not set.
+func jsonObject(field string, object map[string]any) (json.RawMessage, error) {
+	if object == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(object)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", field, err)
+	}
+	return raw, nil
+}
+
+// canDeliver refuses an issue, push or event trigger whose runs could never
+// deliver: each of them would be paid for and fail.
+func (a *AgentConfig) canDeliver(t *AgentTriggerConfig) error {
+	if t.Event == "" && t.GitHub != "push" && t.GitHub != "issues" {
+		return nil
+	}
+	for _, d := range a.Deliver {
+		if t.GitHub == "issues" {
+			if d.Type == api.AgentDeliveryGitHubReview || d.Type == api.AgentDeliveryGitHubCheck {
+				return fmt.Errorf("a %s delivery needs a pull request, and this trigger starts on issues; use github_comment or another agent", d.Type)
+			}
+			continue
+		}
+		if api.AgentDeliveryNeedsGitHubTarget(d.Type) {
+			return fmt.Errorf("a %s delivery needs an issue or a pull request, which this trigger has not; use another agent", d.Type)
+		}
+		if d.Type == api.AgentDeliveryGitHubPullRequest && t.GitHub == "" && t.Checkout == "" {
+			return fmt.Errorf("a %s delivery needs a checkout", d.Type)
+		}
+	}
+	return nil
+}
+
+// feedsItself refuses a storage trigger that the bucket delivery of the same
+// agent or team could start again, run after run.
+func feedsItself(deliver []AgentDeliveryConfig, t *AgentTriggerConfig) error {
+	i := slices.IndexFunc(deliver, func(d AgentDeliveryConfig) bool { return d.Type == api.AgentDeliveryBucket })
+	if t.Event != api.ObjectEventSource || i < 0 {
+		return nil
+	}
+	data, _ := t.Filter["data"].(map[string]any)
+	key, _ := data["key"].(map[string]any)
+	prefix, _ := key["$prefix"].(string)
+	if out := deliver[i].Prefix; prefix == "" || out == "" || strings.HasPrefix(prefix, out) || strings.HasPrefix(out, prefix) {
+		return errors.New("its own bucket delivery could start it again; give deliver a prefix, and filter data.key by a $prefix outside it")
+	}
+	return nil
 }
 
 func (a *AgentConfig) validateModels() error {

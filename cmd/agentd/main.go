@@ -177,7 +177,7 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 		}
 	}
 	if checkouts {
-		replica.WithCheckouts(&agentd.Checkouts{Source: github, Storage: backend}).WithPullRequests(github)
+		replica.WithCheckouts(&agentd.Checkouts{Source: github, Branches: github, Storage: backend}).WithPullRequests(github)
 		log.Info("agentd: checkouts enabled")
 	}
 	if outputs {

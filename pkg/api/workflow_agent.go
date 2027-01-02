@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -119,8 +120,8 @@ func (in *WorkflowAgentRunInput) Validate() error {
 	}
 	if c := in.Checkout; c != nil {
 		c.Commit = strings.ToLower(c.Commit)
-		if !validAgentRepository(c.Repository) || !agentCommit.MatchString(c.Commit) || c.InstallationID < 0 {
-			return invalid("checkout needs a repository as owner/name and a full commit SHA")
+		if !validAgentRepository(c.Repository) || !c.validRevision() || c.InstallationID < 0 {
+			return invalid("checkout needs a repository as owner/name, and a full commit SHA or a branch")
 		}
 	}
 	if g := in.GitHub; g != nil && (!validAgentRepository(g.Repository) || g.Number <= 0 || g.InstallationID < 0) {
@@ -130,6 +131,38 @@ func (in *WorkflowAgentRunInput) Validate() error {
 		return invalid("follow_up needs github and a prompt: what the agent should do next")
 	}
 	return nil
+}
+
+// validRevision reports a checkout with a full commit SHA, a branch, or both.
+func (c *AgentCheckout) validRevision() bool {
+	return (c.Commit != "" || c.Branch != "") && (c.Commit == "" || agentCommit.MatchString(c.Commit)) &&
+		(c.Branch == "" || ValidAgentCheckoutBranch(c.Branch))
+}
+
+// ValidAgentCheckoutBranch reports a branch name git allows
+// (git check-ref-format --branch): a push to any branch may start an agent.
+func ValidAgentCheckoutBranch(branch string) bool {
+	if branch == "" || branch == "@" || len(branch) > AgentCheckoutBranchMaxLen || !utf8.ValidString(branch) ||
+		branch[0] == '-' || strings.HasSuffix(branch, ".") || strings.Contains(branch, "..") || strings.Contains(branch, "@{") ||
+		strings.ContainsFunc(branch, func(r rune) bool { return unicode.IsControl(r) || strings.ContainsRune(" ~^:?*[\\", r) }) {
+		return false
+	}
+	for part := range strings.SplitSeq(branch, "/") {
+		if part == "" || part[0] == '.' || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseAgentCheckoutBranch reads owner/name@branch. The branch goes into a
+// trigger's input, which is a template, so it has no template braces.
+func ParseAgentCheckoutBranch(s string) (AgentCheckout, error) {
+	name, branch, _ := strings.Cut(s, "@")
+	if !validAgentRepository(name) || !ValidAgentCheckoutBranch(branch) || strings.Contains(branch, "{{") {
+		return AgentCheckout{}, fmt.Errorf("checkout %q must be owner/name@branch, such as acme/shop@main", s)
+	}
+	return AgentCheckout{Repository: name, Branch: branch}, nil
 }
 
 // ValidAgentRepository reports an owner/name GitHub repository.

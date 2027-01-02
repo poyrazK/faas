@@ -60,9 +60,11 @@ func (f agentTriggerFixture) pins(ctx context.Context, t *testing.T, prompt stri
 		}
 		triggers = append(triggers, trigger)
 	}
-	add(api.NewAgentScheduleTrigger("triage", 1, "* * * * *", "", "", json.RawMessage(`{"depth":2}`)))
-	add(api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, false))
-	add(api.NewAgentWebhookTrigger("triage", 1, "crm", []string{"deal.*"}))
+	add(api.NewAgentScheduleTrigger("triage", 1, "* * * * *", "", "", json.RawMessage(`{"depth":2}`), nil))
+	add(api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, api.AgentPullRequestFilter{}))
+	add(api.NewAgentWebhookTrigger("triage", 1, "crm", []string{"deal.*"}, nil))
+	add(api.NewAgentEventTrigger("triage", 1, api.IssueEventSource, []string{"issue.created"}, json.RawMessage(`{"data":{"kind":{"$or":["crash","error"]}}}`),
+		&api.AgentCheckout{Repository: "acme/shop", Branch: "main"}))
 	versions, err := agentstore.New(f.owner).ResolveDeployment(ctx, agentstore.DeployTarget{AccountID: f.app.AccountID, AppID: f.app.ID, Scope: "default"},
 		[]agentstore.DeployedAgent{{Name: "triage", Spec: agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex"},
 			PromptTemplate: prompt, TimeoutSec: 300, Triggers: triggers}}}, 10)
@@ -276,6 +278,22 @@ func TestAgentTriggerEvents(t *testing.T) {
 	if runID, err = f.store.AdmitEventWorkflow(ctx, work.ID, work.ClaimToken, work.RecipientSnapshot[0].ID); err != nil || runID == "" {
 		t.Fatalf("webhook run %q %v", runID, err)
 	}
+	// adr: 20261231160000 §3 — a platform event starts the agent too. One that
+	// nothing starts from is not stored.
+	for _, typ := range []string{"issue.resolved", "issue.created"} {
+		if _, err := f.owner.Exec(ctx, `SELECT publish_platform_event($1, $2, $3, '{"kind":"crash"}', NULL, $4)`, f.app.AccountID, api.IssueEventSource, typ, "app:"+f.app.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if work, err = f.store.ClaimDuePublishedEvent(ctx, time.Now().UTC()); err != nil || len(work.RecipientSnapshot) != 1 || work.RecipientSnapshot[0].Type != "issue.created" {
+		t.Fatalf("issue captured %+v %v", work.RecipientSnapshot, err)
+	}
+	if runID, err = f.store.AdmitEventWorkflow(ctx, work.ID, work.ClaimToken, work.RecipientSnapshot[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := f.store.GetWorkflowRun(ctx, runID); err != nil || run.DeploymentID != first || run.WorkflowName != "gregale.agent.triage.event" {
+		t.Fatalf("issue run %+v %v", run, err)
+	}
 }
 
 // adr: 20261229103500 §4 — the triggers of a released team follow the same
@@ -314,9 +332,9 @@ func (f agentTriggerFixture) teamPins(t *testing.T, budget int64) json.RawMessag
 		}
 		def.Triggers = append(def.Triggers, trigger)
 	}
-	add(api.NewAgentScheduleTrigger("notes", 1, "* * * * *", "", "", nil))
-	add(api.NewAgentPullRequestTrigger("notes", 1, "acme/shop", []string{"opened"}, false))
-	add(api.NewAgentWebhookTrigger("notes", 1, "crm", []string{"deal.*"}))
+	add(api.NewAgentScheduleTrigger("notes", 1, "* * * * *", "", "", nil, nil))
+	add(api.NewAgentPullRequestTrigger("notes", 1, "acme/shop", []string{"opened"}, api.AgentPullRequestFilter{}))
+	add(api.NewAgentWebhookTrigger("notes", 1, "crm", []string{"deal.*"}, nil))
 	pins, err := agentstore.New(f.owner).ResolveTeams(t.Context(), agentstore.TeamDeploy{AccountID: f.app.AccountID, AppID: f.app.ID}, map[string]api.AgentTeamDefinition{"notes": def}, time.Now())
 	if err != nil {
 		t.Fatal(err)

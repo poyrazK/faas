@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/eventfilter"
 )
@@ -27,6 +29,7 @@ const (
 	AgentTriggerSchedule = "schedule"
 	AgentTriggerGitHub   = "github"
 	AgentTriggerWebhook  = "webhook"
+	AgentTriggerEvent    = "event"
 )
 
 // AgentTeamTriggerWorkflowPrefix starts the name of every workflow generated
@@ -87,20 +90,144 @@ func agentTriggerWorkflow(agent, kind string, n int, trigger *WorkflowTriggerSpe
 }
 
 // NewAgentScheduleTrigger runs the agent on a cron schedule with the given
-// inputs, a JSON object or nothing. A run still going skips the next one
-// unless overlap is allow.
-func NewAgentScheduleTrigger(agent string, n int, schedule, timezone, overlap string, inputs json.RawMessage) (AgentTrigger, error) {
+// inputs, a JSON object or nothing, and the head of checkout's branch when
+// there is one. A run still going skips the next one unless overlap is allow.
+func NewAgentScheduleTrigger(agent string, n int, schedule, timezone, overlap string, inputs json.RawMessage, checkout *AgentCheckout) (AgentTrigger, error) {
 	if overlap == "" {
 		overlap = "skip"
 	}
 	// The run's input becomes the agent's inputs as they are: with a step
 	// input, text in them that looks like a template would be replaced.
 	trigger := &WorkflowTriggerSpec{Type: "schedule", Schedule: schedule, Timezone: timezone, Overlap: overlap, Input: inputs}
-	if err := (&WorkflowAgentRunInput{Inputs: inputs}).Validate(); err != nil {
+	if err := (&WorkflowAgentRunInput{Inputs: inputs, Checkout: checkout}).Validate(); err != nil {
 		return AgentTrigger{}, err
 	}
+	var step json.RawMessage
+	if checkout != nil {
+		fields := map[string]any{}
+		if len(inputs) > 0 {
+			fields["inputs"] = "{{input}}" // replaced once: what it holds is no template
+		}
+		var err error
+		if step, err = withAgentCheckout(fields, checkout); err != nil {
+			return AgentTrigger{}, err
+		}
+	}
 	return AgentTrigger{Kind: AgentTriggerSchedule,
-		Workflow: agentTriggerWorkflow(agent, AgentTriggerSchedule, n, trigger, nil)}, ValidateWorkflowTrigger(trigger)
+		Workflow: agentTriggerWorkflow(agent, AgentTriggerSchedule, n, trigger, step)}, ValidateWorkflowTrigger(trigger)
+}
+
+// withAgentCheckout is a step input with a fixed checkout. A valid checkout
+// holds no braces, so nothing in it is read as a template.
+func withAgentCheckout(input map[string]any, checkout *AgentCheckout) (json.RawMessage, error) {
+	if checkout != nil {
+		if err := (&WorkflowAgentRunInput{Checkout: checkout}).Validate(); err != nil {
+			return nil, err
+		}
+		fixed := map[string]any{"repository": checkout.Repository}
+		if checkout.Branch != "" {
+			fixed["branch"] = checkout.Branch
+		}
+		if checkout.Commit != "" {
+			fixed["commit"] = checkout.Commit
+		}
+		input["checkout"] = fixed
+	}
+	return json.Marshal(input)
+}
+
+// AgentPullRequestFilter narrows a github trigger. Every list that is set
+// must have one value that matches.
+type AgentPullRequestFilter struct {
+	// Forks lets pull requests from forks start the agent.
+	Forks bool
+	// Branches are the pull request's base: names, or a prefix as "release/*".
+	Branches []string
+	Labels   []string
+	// Authors are GitHub logins as GitHub spells them, such as
+	// "dependabot[bot]".
+	Authors []string
+	// SkipDrafts leaves draft pull requests out.
+	SkipDrafts bool
+}
+
+// pullRequest is the filter on the event's pull request.
+func (f AgentPullRequestFilter) pullRequest() (map[string]any, error) {
+	pr := map[string]any{}
+	if !f.Forks {
+		pr["fork"] = false
+	}
+	if f.SkipDrafts {
+		pr["draft"] = false
+	}
+	branches, err := agentFilterValues("branches", f.Branches, branchFilterValue)
+	if err != nil {
+		return nil, err
+	}
+	if branches != nil {
+		pr["base"] = map[string]any{"ref": branches}
+	}
+	labels, err := agentFilterValues("labels", f.Labels, exactFilterValue(GitHubEventLabelMaxBytes))
+	if err != nil {
+		return nil, err
+	}
+	if labels != nil {
+		pr["labels"] = map[string]any{"$has": labels}
+	}
+	authors, err := agentFilterValues("authors", f.Authors, exactFilterValue(gitHubEventNameMaxBytes))
+	if err != nil {
+		return nil, err
+	}
+	if authors != nil {
+		pr["author"] = authors
+	}
+	return pr, nil
+}
+
+// branchFilterValue matches a branch, or a prefix written as "release/*".
+func branchFilterValue(branch string) (any, bool) {
+	prefix, wild := strings.CutSuffix(branch, "*")
+	if wild {
+		return map[string]any{"$prefix": prefix}, prefix != "" && ValidAgentCheckoutBranch(prefix+"x")
+	}
+	return branch, ValidAgentCheckoutBranch(branch)
+}
+
+// exactFilterValue matches text of at most limit bytes.
+func exactFilterValue(limit int) func(string) (any, bool) {
+	return func(s string) (any, bool) { return s, strings.TrimSpace(s) != "" && gitHubEventText(s, limit) }
+}
+
+// agentFilterValues matches any of the listed values; nil for no list.
+func agentFilterValues(field string, values []string, one func(string) (any, bool)) (map[string]any, error) {
+	if values == nil {
+		return nil, nil
+	}
+	if len(values) == 0 || len(values) > AgentTriggerFilterValuesMax {
+		return nil, fmt.Errorf("%s must list 1 to %d values, or be omitted", field, AgentTriggerFilterValuesMax)
+	}
+	alternatives := make([]any, 0, len(values))
+	for _, value := range values {
+		match, ok := one(value)
+		if !ok {
+			return nil, fmt.Errorf("%s: %q cannot match", field, value)
+		}
+		alternatives = append(alternatives, match)
+	}
+	return map[string]any{"$or": alternatives}, nil
+}
+
+// agentPullRequestData is what an event about a pull request must match.
+func agentPullRequestData(repository string, f AgentPullRequestFilter) (map[string]any, error) {
+	data := map[string]any{"repository": map[string]any{"full_name": repository}}
+	pr, err := f.pullRequest()
+	if err != nil {
+		return nil, err
+	}
+	if len(pr) > 0 {
+		data["pull_request"] = pr
+	}
+	return data, nil
 }
 
 // agentGitHubTriggerInput fills the checkout, the comment target and the
@@ -114,35 +241,122 @@ const agentGitHubTriggerInput = `{"input_untrusted":true,` +
 	`"checkout":{"repository":"{{input.data.repository.full_name}}","commit":"{{input.data.pull_request.head.sha}}"}}`
 
 // NewAgentPullRequestTrigger runs the agent on a repository's pull request
-// actions. Pull requests from forks start nothing unless forks is set.
-func NewAgentPullRequestTrigger(agent string, n int, repository string, actions []string, forks bool) (AgentTrigger, error) {
+// actions that the filter lets through.
+func NewAgentPullRequestTrigger(agent string, n int, repository string, actions []string, only AgentPullRequestFilter) (AgentTrigger, error) {
 	if !validAgentRepository(repository) {
 		return AgentTrigger{}, fmt.Errorf("repository %q must be owner/name", repository)
 	}
-	if len(actions) == 0 {
-		return AgentTrigger{}, errors.New("actions is required, such as [opened, synchronize]")
+	types, err := agentGitHubActions(actions, GitHubPullRequestEventPrefix, GitHubPullRequestEventAction, GitHubPullRequestEventActions())
+	if err != nil {
+		return AgentTrigger{}, err
 	}
-	types := make([]string, 0, len(actions))
-	for _, action := range actions {
-		if !GitHubPullRequestEventAction(action) {
-			return AgentTrigger{}, fmt.Errorf("actions: %q is not one of %s", action, strings.Join(GitHubPullRequestEventActions(), ", "))
-		}
-		if event := GitHubPullRequestEventPrefix + action; !slices.Contains(types, event) {
-			types = append(types, event)
-		}
+	data, err := agentPullRequestData(repository, only)
+	if err != nil {
+		return AgentTrigger{}, err
 	}
-	slices.Sort(types)
+	return newAgentGitHubTrigger(agent, n, GitHubPullRequestEventPrefix+"*", types, data, agentGitHubTriggerInput)
+}
+
+// agentIssueTriggerInput gives the run the issue, the newest code of the
+// default branch, and the issue to answer on.
+const agentIssueTriggerInput = `{"input_untrusted":true,` +
+	`"inputs":{"action":"{{input.data.action}}","repository":"{{input.data.repository.full_name}}",` +
+	`"number":"{{input.data.issue.number}}","title":"{{input.data.issue.title}}","body":"{{input.data.issue.body}}","author":"{{input.data.issue.author}}"},` +
+	`"github":{"repository":"{{input.data.repository.full_name}}","number":"{{input.data.issue.number}}"},` +
+	`"checkout":{"repository":"{{input.data.repository.full_name}}","branch":"{{input.data.repository.default_branch}}"}}`
+
+// AgentIssueFilter narrows a github issues trigger.
+type AgentIssueFilter struct {
+	// Outsiders lets issues of people without a role in the repository start
+	// the agent.
+	Outsiders bool
+	// Labels are matched against the label that was added, or for other
+	// actions against all of the issue's.
+	Labels  []string
+	Authors []string
+}
+
+// NewAgentIssueTrigger runs the agent on a repository's issues. Anyone can open
+// an issue on a public repository, and a run spends the owner's money, so by
+// default only people with a role in it start one.
+func NewAgentIssueTrigger(agent string, n int, repository string, actions []string, only AgentIssueFilter) (AgentTrigger, error) {
+	if !validAgentRepository(repository) {
+		return AgentTrigger{}, fmt.Errorf("repository %q must be owner/name", repository)
+	}
+	types, err := agentGitHubActions(actions, GitHubIssueEventPrefix, GitHubIssueEventAction, GitHubIssueEventActions())
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	if slices.Contains(actions, "opened") && slices.Contains(actions, "labeled") {
+		return AgentTrigger{}, errors.New("actions takes opened or labeled, not both: GitHub sends both for an issue opened with a label, so the agent would run twice")
+	}
 	data := map[string]any{"repository": map[string]any{"full_name": repository}}
-	if !forks {
-		data["pull_request"] = map[string]any{"fork": false}
+	if !only.Outsiders {
+		data["by_member"] = true
 	}
+	labels, err := agentFilterValues("labels", only.Labels, exactFilterValue(GitHubEventLabelMaxBytes))
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	if labels != nil {
+		data["new_labels"] = map[string]any{"$has": labels}
+	}
+	authors, err := agentFilterValues("authors", only.Authors, exactFilterValue(gitHubEventNameMaxBytes))
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	if authors != nil {
+		data["issue"] = map[string]any{"author": authors}
+	}
+	return newAgentGitHubTrigger(agent, n, GitHubIssueEventPrefix+"*", types, data, agentIssueTriggerInput)
+}
+
+const agentPushTriggerInput = `{"input_untrusted":true,` +
+	`"inputs":{"repository":"{{input.data.repository.full_name}}","branch":"{{input.data.branch}}","head_sha":"{{input.data.head_sha}}"},` +
+	`"checkout":{"repository":"{{input.data.repository.full_name}}","commit":"{{input.data.head_sha}}","branch":"{{input.data.branch}}"}}`
+
+// NewAgentPushTrigger runs the agent on pushes to some branches of a
+// repository. They must be named: an agent's own pull requests push too.
+func NewAgentPushTrigger(agent string, n int, repository string, branches []string) (AgentTrigger, error) {
+	if !validAgentRepository(repository) {
+		return AgentTrigger{}, fmt.Errorf("repository %q must be owner/name", repository)
+	}
+	if len(branches) == 0 {
+		return AgentTrigger{}, errors.New("branches is required for pushes, such as [main]")
+	}
+	match, err := agentFilterValues("branches", branches, branchFilterValue)
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	return newAgentGitHubTrigger(agent, n, GitHubPushAutomationEventType, []string{GitHubPushAutomationEventType},
+		map[string]any{"repository": map[string]any{"full_name": repository}, "branch": match}, agentPushTriggerInput)
+}
+
+// newAgentGitHubTrigger is a trigger on GitHub events whose data matches.
+func newAgentGitHubTrigger(agent string, n int, eventType string, types []string, data map[string]any, input string) (AgentTrigger, error) {
 	filter, err := json.Marshal(map[string]any{"data": data})
 	if err != nil {
 		return AgentTrigger{}, err
 	}
-	trigger := &WorkflowTriggerSpec{Type: "event", Source: GitHubEventSource, EventType: GitHubPullRequestEventPrefix + "*", Filter: filter}
+	trigger := &WorkflowTriggerSpec{Type: "event", Source: GitHubEventSource, EventType: eventType, Filter: filter}
 	return AgentTrigger{Kind: AgentTriggerGitHub, EventTypes: types,
-		Workflow: agentTriggerWorkflow(agent, AgentTriggerGitHub, n, trigger, json.RawMessage(agentGitHubTriggerInput))}, ValidateWorkflowTrigger(trigger)
+		Workflow: agentTriggerWorkflow(agent, AgentTriggerGitHub, n, trigger, json.RawMessage(input))}, ValidateWorkflowTrigger(trigger)
+}
+
+// agentGitHubActions are the event types of a trigger's actions.
+func agentGitHubActions(actions []string, prefix string, valid func(string) bool, all []string) ([]string, error) {
+	if len(actions) == 0 {
+		return nil, fmt.Errorf("actions is required, such as [opened]; one or more of %s", strings.Join(all, ", "))
+	}
+	types := make([]string, 0, len(actions))
+	for _, action := range actions {
+		if !valid(action) {
+			return nil, fmt.Errorf("actions: %q is not one of %s", action, strings.Join(all, ", "))
+		}
+		types = append(types, prefix+action)
+	}
+	slices.Sort(types)
+	return slices.Compact(types), nil
 }
 
 // agentCommentTriggerInput hands the agent the request as its prompt. The
@@ -161,28 +375,37 @@ const agentCommentTriggerInput = `{"input_untrusted":true,"follow_up":true,` +
 // NewAgentCommentTrigger runs the agent when a person who may push to the
 // repository writes "@gregale <agent> <request>" on one of its open pull
 // requests (ADR-20261225190000).
-func NewAgentCommentTrigger(agent string, n int, repository string, forks bool) (AgentTrigger, error) {
+func NewAgentCommentTrigger(agent string, n int, repository string, only AgentPullRequestFilter) (AgentTrigger, error) {
 	if !validAgentRepository(repository) {
 		return AgentTrigger{}, fmt.Errorf("repository %q must be owner/name", repository)
 	}
 	if agent == GitHubCommentRepairCommand {
 		return AgentTrigger{}, fmt.Errorf("an agent named %q cannot take comments: %q asks Gregale for a repair", agent, GitHubCommentMention+" "+agent)
 	}
-	data := map[string]any{"repository": map[string]any{"full_name": repository}, "comment": map[string]any{"agent": agent}}
-	if !forks {
-		data["pull_request"] = map[string]any{"fork": false}
-	}
-	filter, err := json.Marshal(map[string]any{"data": data})
+	data, err := agentPullRequestData(repository, only)
 	if err != nil {
 		return AgentTrigger{}, err
 	}
-	trigger := &WorkflowTriggerSpec{Type: "event", Source: GitHubEventSource, EventType: GitHubPullRequestCommentEventType, Filter: filter}
-	return AgentTrigger{Kind: AgentTriggerGitHub, EventTypes: []string{GitHubPullRequestCommentEventType},
-		Workflow: agentTriggerWorkflow(agent, AgentTriggerGitHub, n, trigger, json.RawMessage(agentCommentTriggerInput))}, ValidateWorkflowTrigger(trigger)
+	data["comment"] = map[string]any{"agent": agent}
+	return newAgentGitHubTrigger(agent, n, GitHubPullRequestCommentEventType, []string{GitHubPullRequestCommentEventType}, data, agentCommentTriggerInput)
 }
 
+// agentWebhookTriggerInput is kept as it was stored first, so that an agent
+// that did not change keeps its version.
 const agentWebhookTriggerInput = `{"input_untrusted":true,` +
 	`"inputs":{"event_id":"{{input.id}}","event_type":"{{input.type}}","data":"{{input.data}}"}}`
+
+// agentEventInput hands the agent an event. Its data may be anyone's text.
+func agentEventInput(source bool, checkout *AgentCheckout) (json.RawMessage, error) {
+	if !source && checkout == nil {
+		return json.RawMessage(agentWebhookTriggerInput), nil
+	}
+	inputs := map[string]any{"event_id": "{{input.id}}", "event_type": "{{input.type}}", "data": "{{input.data}}"}
+	if source {
+		inputs["event_source"] = "{{input.source}}"
+	}
+	return withAgentCheckout(map[string]any{"input_untrusted": true, "inputs": inputs}, checkout)
+}
 
 // AgentWebhookSourcePending is the event source of a webhook trigger until
 // the deploy has looked up its endpoint. No event has this source.
@@ -191,24 +414,83 @@ const AgentWebhookSourcePending = "gregale.inbound.unresolved"
 // NewAgentWebhookTrigger runs the agent on the verified events of an inbound
 // endpoint, named here and looked up by the deploy. Without events, every
 // event starts it.
-func NewAgentWebhookTrigger(agent string, n int, endpoint string, events []string) (AgentTrigger, error) {
+func NewAgentWebhookTrigger(agent string, n int, endpoint string, events []string, checkout *AgentCheckout) (AgentTrigger, error) {
+	types, err := agentEventTypes(events, ValidInboundWebhookEventType)
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	input, err := agentEventInput(false, checkout)
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	trigger := &WorkflowTriggerSpec{Type: "event", Source: AgentWebhookSourcePending, EventType: "*"}
+	return AgentTrigger{Kind: AgentTriggerWebhook, Endpoint: endpoint, EventTypes: types,
+		Workflow: agentTriggerWorkflow(agent, AgentTriggerWebhook, n, trigger, input)}, nil
+}
+
+// validBusEventType is the event bus's own rule for the type of an event.
+func validBusEventType(typ string) bool {
+	return typ != "" && len(typ) <= WorkflowWebhookEventMaxBytes && utf8.ValidString(typ) && !strings.ContainsFunc(typ, unicode.IsControl)
+}
+
+// agentEventTypes checks the event types that start a trigger; none is all.
+// Without its wildcards, each must be valid: an inbound endpoint has stricter
+// types than the event bus.
+func agentEventTypes(events []string, valid func(string) bool) ([]string, error) {
 	if len(events) == 0 {
-		events = []string{"*"}
+		return []string{"*"}, nil
 	}
 	types := slices.Clone(events)
 	slices.Sort(types)
 	types = slices.Compact(types)
 	for _, event := range types {
 		if err := eventfilter.ValidatePattern(event); err != nil {
-			return AgentTrigger{}, fmt.Errorf("events: %w", err)
+			return nil, fmt.Errorf("events: %w", err)
 		}
-		if event != "*" && !ValidInboundWebhookEventType(strings.Trim(event, "*")) {
-			return AgentTrigger{}, fmt.Errorf("events: %q is not an event type or a pattern of one", event)
+		if event != "*" && !valid(strings.Trim(event, "*")) {
+			return nil, fmt.Errorf("events: %q is not an event type or a pattern of one", event)
 		}
 	}
-	trigger := &WorkflowTriggerSpec{Type: "event", Source: AgentWebhookSourcePending, EventType: "*"}
-	return AgentTrigger{Kind: AgentTriggerWebhook, Endpoint: endpoint, EventTypes: types,
-		Workflow: agentTriggerWorkflow(agent, AgentTriggerWebhook, n, trigger, json.RawMessage(agentWebhookTriggerInput))}, nil
+	return types, nil
+}
+
+// NewAgentEventTrigger runs the agent on events of one source of the
+// account's event bus: a gregale.* source, or one the customer's own code
+// publishes to. The filter narrows them by their contents.
+func NewAgentEventTrigger(agent string, n int, source string, events []string, filter json.RawMessage, checkout *AgentCheckout) (AgentTrigger, error) {
+	if err := validAgentEventSource(source); err != nil {
+		return AgentTrigger{}, err
+	}
+	types, err := agentEventTypes(events, validBusEventType)
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	if err := eventfilter.ValidateBoundedFilter(filter, EventSubscriptionFilterMaxBytes, EventSubscriptionFilterMaxDepth); err != nil {
+		return AgentTrigger{}, fmt.Errorf("filter: %w", err)
+	}
+	input, err := agentEventInput(true, checkout)
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	trigger := &WorkflowTriggerSpec{Type: "event", Source: source, EventType: "*", Filter: filter}
+	return AgentTrigger{Kind: AgentTriggerEvent, EventTypes: types,
+		Workflow: agentTriggerWorkflow(agent, AgentTriggerEvent, n, trigger, input)}, ValidateWorkflowTrigger(trigger)
+}
+
+// validAgentEventSource refuses sources with a trigger of their own, and
+// patterns: one that covers more than was meant starts paid runs.
+func validAgentEventSource(source string) error {
+	switch {
+	case source == GitHubEventSource:
+		return errors.New("event: use a github trigger for " + GitHubEventSource)
+	case strings.HasPrefix(source, "gregale.inbound."):
+		return errors.New("event: use a webhook trigger for an inbound endpoint")
+	case strings.Contains(source, "*"):
+		return fmt.Errorf("event %q must name one source, without *", source)
+	case strings.HasPrefix(source, "gregale.") && !PlatformEventDropsUnreceived(source):
+		return fmt.Errorf("event %q is not a source Gregale publishes to", source)
+	}
+	return nil
 }
 
 // What a trigger of a team does while an earlier mission is still open.

@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
@@ -36,10 +37,17 @@ type SourceFetcher interface {
 	StreamSourceRef(ctx context.Context, accountID string, installationID int64, repoFullName, ref string, maxArchiveBytes int64) (*githubdgrpc.StreamSourceRefResult, error)
 }
 
+// BranchHeads reads a branch's newest commit; githubdgrpc.Client implements it.
+type BranchHeads interface {
+	GetBranchHead(ctx context.Context, accountID string, installationID int64, repoFullName, branch string) (sha string, found bool, err error)
+}
+
 // Checkouts prepares input drives.
 type Checkouts struct {
-	Source  SourceFetcher
-	Storage storage.StorageBackend
+	Source SourceFetcher
+	// Branches finds the commit of a run that names a branch.
+	Branches BranchHeads
+	Storage  storage.StorageBackend
 	// TempDir holds archives while they are fetched; empty: the OS default.
 	TempDir string
 }
@@ -107,6 +115,27 @@ func (c *Checkouts) Prepare(ctx context.Context, claim agentstore.Claim) (string
 	}
 	limits.SHA256, limits.Bytes = ref.SHA256, ref.Bytes
 	return inputImageKey(claim.AccountID, ref.SHA256), limits, nil
+}
+
+// head is the newest commit of the branch that co names.
+func (c *Checkouts) head(ctx context.Context, accountID string, co *agentstore.Checkout) (string, error) {
+	failed := func(why string) (string, error) {
+		return "", &CheckoutError{Code: outcomeCheckoutFailed, Err: errors.New(why)}
+	}
+	if c == nil || c.Branches == nil {
+		return failed("this agentd has no checkout source")
+	}
+	sha, found, err := c.Branches.GetBranchHead(ctx, accountID, co.InstallationID, co.Repository, co.Branch)
+	if err != nil {
+		return "", classifyFetch(err)
+	}
+	if !found {
+		return failed(fmt.Sprintf("%s has no branch %s", co.Repository, co.Branch))
+	}
+	if sha = strings.ToLower(sha); !agentcontext.IsCommit(sha) {
+		return "", errors.New("agentd: checkout: githubd named no commit for the branch")
+	}
+	return sha, nil
 }
 
 // readRef reads a ref object; ok is false when there is none.

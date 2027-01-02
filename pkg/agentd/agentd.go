@@ -44,6 +44,7 @@ type Store interface {
 	VersionPeak(ctx context.Context, accountID, agentID string, version int, checkout bool) (peakMB, runs int, err error)
 	Renew(ctx context.Context, runID, token string, ttl time.Duration) (bool, error)
 	Requeue(ctx context.Context, runID, token string) error
+	PinCheckout(ctx context.Context, runID, token, commit string) (string, error)
 	DropIssueSource(ctx context.Context, runID, token string) (inputs json.RawMessage, ok bool, err error)
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	SettleVerifyingRuns(ctx context.Context, limit int, deliveriesOff bool) ([]agentstore.VerifiedRun, error)
@@ -506,6 +507,13 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		claim.Memory, claim.Memories = false, nil
 	}
 	claim = overridden(claim)
+	if co := claim.Checkout; co != nil && co.Commit == "" {
+		var err error
+		if claim.Checkout, err = a.pinCheckout(ctx, claim); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	var sent []agentrunproto.File
 	if len(claim.ConversationFiles) > 0 {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
@@ -688,6 +696,20 @@ var errCancelledBeforeBoot = errors.New("agentd: cancelled before the run booted
 
 // prepareCheckout prepares the run's input drive while holding its lease,
 // which a large fetch could otherwise outlast.
+// pinCheckout gives a run that names a branch the branch's head as its commit
+// (ADR-20261231160000 §1). A restarted run already has one.
+func (a *Agentd) pinCheckout(ctx context.Context, claim agentstore.Claim) (*agentstore.Checkout, error) {
+	co := *claim.Checkout
+	err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+		head, err := a.checkouts.head(ctx, claim.AccountID, &co)
+		if err == nil {
+			co.Commit, err = a.store.PinCheckout(ctx, claim.RunID, claim.LeaseToken, head)
+		}
+		return err
+	})
+	return &co, err
+}
+
 func (a *Agentd) prepareCheckout(ctx context.Context, claim agentstore.Claim) (string, agentrunproto.Checkout, error) {
 	if a.checkouts == nil {
 		return "", agentrunproto.Checkout{}, &CheckoutError{Code: outcomeCheckoutFailed, Err: errors.New("this agentd has no checkout source")}

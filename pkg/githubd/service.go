@@ -319,6 +319,9 @@ func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body
 		}
 		return s.handleAgentComment(ctx, body)
 	case "issues":
+		if err := s.forwardIssue(ctx, body); err != nil {
+			return err
+		}
 		return s.handleIssueCallback(ctx, body)
 	case "push":
 		event, err := DecodePush(body)
@@ -333,6 +336,9 @@ func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body
 		}
 		// Jobs come first: a push that deploys nothing ends in an error.
 		if err := s.forwardSandboxJobPush(ctx, event); err != nil {
+			return err
+		}
+		if err := s.forwardAutomationPush(ctx, event); err != nil {
 			return err
 		}
 		_, err = s.HandlePushRequest(ctx, body)

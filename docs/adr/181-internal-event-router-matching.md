@@ -27,6 +27,8 @@ Each subscription names an `account_id`, `source`, `type`, and optional JSON
 - `$eq`, `$prefix`, `$suffix`, `$gt`, `$gte`, `$lt`, and `$lte` are supported.
   Numeric comparisons use rational arithmetic so `100` and `100.0` compare
   equal without float rounding.
+- `$or` takes a list of alternatives, each a value or a filter, and `$has`
+  matches a list with an element that matches (ADR-20261231160000).
 - Invalid patterns and filters return errors; a valid non-match returns
   `(false, nil)`.
 

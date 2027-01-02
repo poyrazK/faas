@@ -120,7 +120,7 @@ func (s *Store) continued(ctx context.Context, tx pgx.Tx, accountID, agentID, ru
 		return continued{}, fmt.Errorf("read the run to continue: %w", err)
 	}
 	c := continued{version: int(row.AgentVersion), tenantID: row.TenantID, inputs: row.Inputs, tainted: row.Tainted,
-		checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
+		checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutBranch, row.CheckoutInstallationID),
 		terminal: terminalState(row.State), available: row.Available}
 	if row.GithubRepository.Valid {
 		c.github = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
@@ -153,7 +153,7 @@ func (c continued) apply(a *Admission) error {
 // on from. A run of another version or commit is left alone: its workspace
 // holds files the new run's checkout does not have.
 func (s *Store) followUp(ctx context.Context, tx pgx.Tx, a *Admission, agentID string, version int) error {
-	if !a.FollowUp || a.ContinueFrom != "" || a.GitHub == nil || a.Checkout == nil {
+	if !a.FollowUp || a.ContinueFrom != "" || a.GitHub == nil || a.Checkout == nil || a.Checkout.Commit == "" {
 		return nil
 	}
 	id, err := s.q.LastAgentRunToFollowUp(ctx, tx, sqlc.LastAgentRunToFollowUpParams{AccountID: a.AccountID, AgentID: agentID,
