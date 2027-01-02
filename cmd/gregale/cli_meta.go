@@ -7906,7 +7906,7 @@ var cliCommands = []cliCommand{
 					{Name: "tools", Short: "Comma-separated names of reviewed read-only tools", Value: "NAMES"},
 				},
 				Examples: []string{"gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page"}},
-			{Name: "validate", Short: "Check gregale.yaml's agents and their prompt files offline",
+			{Name: "validate", Short: "Check gregale.yaml's agents, their code and their prompt files offline",
 				Notes: []string{"The names of AI integrations and buckets, and the account's own limits, are checked by the deploy."},
 				Flags: []cliFlag{
 					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
@@ -7918,7 +7918,7 @@ var cliCommands = []cliCommand{
 				Notes: []string{
 					"The run starts with the files of the directory that Git does not ignore, and Ctrl-C cancels it.",
 					"It uses the agent's real models and tools, costs what any run costs, and makes no deliveries unless --deliver is given.",
-					"With --local the agent runs in a Docker container on this machine and calls the model provider with OPENAI_API_KEY or ANTHROPIC_API_KEY. Gregale's tools, budgets and deliveries are not available there.",
+					"With --local the agent runs on this machine, one in code in Node and any other in a Docker container, and calls the model provider with OPENAI_API_KEY or ANTHROPIC_API_KEY. Gregale's tools, budgets and deliveries are not available there.",
 				},
 				Flags: []cliFlag{
 					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
@@ -7927,8 +7927,9 @@ var cliCommands = []cliCommand{
 					{Name: "checkout", Short: "start from a GitHub commit instead of local files", Value: "OWNER/REPO@COMMIT"},
 					{Name: "no-files", Short: "start without working files", Bool: true},
 					{Name: "github", Short: "issue or pull request for GitHub deliveries", Value: "OWNER/REPO#NUMBER"},
+					{Name: "allow-tool", Short: "let the run use this tool in the agent's code, which acts; repeat it for more", Value: "TOOL"},
 					{Name: "deliver", Short: "make the agent's deliveries", Bool: true},
-					{Name: "local", Short: "run in a container on this machine, with your own model key", Bool: true},
+					{Name: "local", Short: "run on this machine, with your own model key", Bool: true},
 					{Name: "json", Short: "Print the run and its outputs as JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent dev pr-triage", "gregale agent dev pr-triage --input @event.json", "gregale agent dev pr-triage --github acme/shop#12 --deliver", "gregale agent dev pr-triage --local"}},

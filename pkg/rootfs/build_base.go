@@ -236,6 +236,10 @@ type BuildFullRootfsInput struct {
 	FunctionRunnerPath  string
 	SBOMRun             func(ctx context.Context, dir string) ([]byte, error)
 	SBOMStorageKey      string
+	// Inspect, when set, reads the image's files, at the paths of the image,
+	// before the platform adds its own. An error fails the build. The files
+	// are the customer's: open them only through an os.Root.
+	Inspect func(dir string) error
 	// CommandPATH is the effective non-secret PATH at assembly time. Nil
 	// defers bare-command lookup to guest-init when runtime env is unknown.
 	// Explicit command paths are always checked, relative to WorkingDir. This value
@@ -369,6 +373,11 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 			passwdEntries = entries
 		}
 		resolver = NewPasswdResolver(passwdEntries)
+	}
+	if in.Inspect != nil {
+		if err := in.Inspect(staging); err != nil {
+			return BuildResult{}, err
+		}
 	}
 	// Mark the published tree after customer layers have been applied. The
 	// marker is consumed by guest-init before pivot_root; it is deliberately
