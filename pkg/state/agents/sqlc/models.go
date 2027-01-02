@@ -3149,6 +3149,7 @@ type SandboxSessionCapture struct {
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
 	DiskOnly          bool
+	Moved             bool
 }
 
 type SandboxSessionDomain struct {

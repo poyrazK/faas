@@ -30,10 +30,10 @@ type moveVMMDs struct {
 	sent                 []int64
 	captureErr, finalErr error
 	// baseErr fails the hand-over's pull only when it names a base.
-	baseErr              error
-	volumeBytes          int64
-	finals               []*vmmdpb.PullSandboxMoveRequest
-	captures             int
+	baseErr     error
+	volumeBytes int64
+	finals      []*vmmdpb.PullSandboxMoveRequest
+	captures    int
 }
 
 func (v *moveVMMDs) log(format string, args ...any) {

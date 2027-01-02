@@ -94,20 +94,22 @@ faas_sandbox_desktop_run_steps: true
 faas_sandbox_desktop_run_wait_steps: true
 # ADR-20261215080439 amendment 11: the wait right before a group's screenshot
 # ends once the screen has stopped changing
-# (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS). Off until a run with it has
-# been measured on production; older schedd, vmmd and desktop images wait the
-# whole time (docs/runbooks/SandboxSessionsSwitchOn.md §7).
-faas_sandbox_desktop_run_quiet_waits: false
+# (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS). Older schedd, vmmd and desktop
+# images wait the whole time (docs/runbooks/SandboxSessionsSwitchOn.md §7).
+# Measured on production (rc.426, 2027-01-01): 20 real tasks passed 19 as
+# before, and the passed ones took 1,180 s instead of 1,437 s.
+faas_sandbox_desktop_run_quiet_waits: true
 # ADR-20261215080439 amendment 8: a one-call desktop run keeps the files it
 # saved in /workspace/outputs for 7 days after its desktop is gone
 # (FAAS_SANDBOX_DESKTOP_RUN_FILES). Renders on only while runs are served.
 # Turn it on once agentd, outboundd and every agent-run node's vmmd run a
 # release with it (docs/runbooks/SandboxSessionsSwitchOn.md §7).
-faas_sandbox_desktop_run_files: false
+faas_sandbox_desktop_run_files: true
 # ADR-20261215080439 amendment 10: desktop runs from a list of inputs or by
 # cron (FAAS_SANDBOX_DESKTOP_BATCHES on apid). Renders on only while runs are
-# served. Off until every apid runs a release that has them.
-faas_sandbox_desktop_batches: false
+# served. Needs every apid on a release that has them (rc.426 does); before
+# rolling apid back past it, follow docs/runbooks/SandboxSessionsSwitchOn.md.
+faas_sandbox_desktop_batches: true
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).

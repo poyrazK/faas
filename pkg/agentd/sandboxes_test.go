@@ -52,7 +52,7 @@ type fakeSandboxSchedd struct {
 	pauseCuts []bool
 	// pauseMoves is whether each may cut the calls that continue elsewhere.
 	pauseMoves []bool
-	lateBy    time.Duration
+	lateBy     time.Duration
 	// volumeBackups are the backups the fake vmmd reported, in order (a
 	// running session's one, then each pause's); volumeDeletes the volume
 	// deletions agentd asked for, as node/session.

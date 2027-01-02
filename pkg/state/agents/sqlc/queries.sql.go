@@ -30300,7 +30300,7 @@ func (q *Queries) ListClaimableSandboxSessions(ctx context.Context, db DBTX, max
 }
 
 const listConsumedSandboxSessionCaptures = `-- name: ListConsumedSandboxSessionCaptures :many
-SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.disk_only, cap.created_at FROM sandbox_session_captures cap
+SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.disk_only, cap.moved, cap.created_at FROM sandbox_session_captures cap
  WHERE cap.state='consumed' AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f
    WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
  AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
@@ -30317,6 +30317,7 @@ type ListConsumedSandboxSessionCapturesRow struct {
 	VmstateStorageKey string
 	HasBacking        bool
 	DiskOnly          bool
+	Moved             bool
 	CreatedAt         pgtype.Timestamptz
 }
 
@@ -30342,6 +30343,7 @@ func (q *Queries) ListConsumedSandboxSessionCaptures(ctx context.Context, db DBT
 			&i.VmstateStorageKey,
 			&i.HasBacking,
 			&i.DiskOnly,
+			&i.Moved,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -37375,11 +37377,11 @@ WITH session AS (
    WHERE b.id=NULLIF($5::text, '')::uuid
 ), capture AS (
   INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
-    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth, disk_only)
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth, disk_only, moved)
   SELECT $6::text::uuid, session.id, session.account_id, $7::text, $8::text,
     $9::text, $10::text, $11::bigint, $12::bigint,
     $13::boolean, NULLIF($14::text, '')::uuid,
-    base.id, coalesce(base.delta_depth + 1, 0)::smallint, $15::boolean
+    base.id, coalesce(base.delta_depth + 1, 0)::smallint, $15::boolean, $16::boolean
   FROM session LEFT JOIN base ON true
   RETURNING session_id
 ), forks AS (
@@ -37412,6 +37414,7 @@ type MarkSandboxSessionPausedParams struct {
 	HasBacking        bool
 	VolumeBackupID    string
 	DiskOnly          bool
+	Moved             bool
 }
 
 // The VM is captured and gone: the session keeps its capture, holds no lease
@@ -37438,6 +37441,7 @@ func (q *Queries) MarkSandboxSessionPaused(ctx context.Context, db DBTX, arg Mar
 		arg.HasBacking,
 		arg.VolumeBackupID,
 		arg.DiskOnly,
+		arg.Moved,
 	)
 	if err != nil {
 		return 0, err
@@ -37635,7 +37639,7 @@ type MarkSandboxSessionVolumeNodeParams struct {
 }
 
 // ADR-20261122132055 §4: the session's VM booted on node_id with its volume
-// at size_gb, so that node holds the newest copy; it returns the node that
+// at size_gb, or a live move put the volume there (ADR-20270101161500), so that node holds the newest copy; it returns the node that
 // held it before, whose copy is now stale.
 func (q *Queries) MarkSandboxSessionVolumeNode(ctx context.Context, db DBTX, arg MarkSandboxSessionVolumeNodeParams) (string, error) {
 	row := db.QueryRow(ctx, markSandboxSessionVolumeNode,

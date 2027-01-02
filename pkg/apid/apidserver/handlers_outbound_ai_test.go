@@ -47,7 +47,8 @@ func TestOutboundAIPolicyAndUsage(t *testing.T) {
 
 	today := time.Now().UTC().Format("2006-01-02")
 	(*e.Store()).SeedOutboundAIUsage(id, today,
-		state.OutboundAIUsageItem{Caller: "runs", Model: "claude-sonnet-5", Requests: 3, InputTokens: 300, CachedInputTokens: 200, OutputTokens: 90},
+		state.OutboundAIUsageItem{Caller: "runs", Model: "claude-sonnet-5", Requests: 3, InputTokens: 300, CachedInputTokens: 200, OutputTokens: 90,
+			FreeRequests: 1, UsageUnknownRequests: 1, Estimates: []api.OutboundAIUsageEstimate{{Reason: api.OutboundAIEstimateNoAnswer, Requests: 1, CostMillicents: 12}}},
 		state.OutboundAIUsageItem{Caller: uuid.NewString(), Model: "claude-haiku-5", Requests: 1, ErrorRequests: 1})
 	usagePath := "/v1/outbound/integrations/" + id + "/ai-usage"
 	got := e.Do(t, http.MethodGet, usagePath, nil, nil)
@@ -58,6 +59,10 @@ func TestOutboundAIPolicyAndUsage(t *testing.T) {
 	if usage.UsageDate != today || usage.AIProvider != api.OutboundAIProviderAnthropic || usage.DailyTokenCount != 390 ||
 		usage.DailyTokenLimit == nil || *usage.DailyTokenLimit != limit || len(usage.Items) != 2 || usage.Items[0].CachedInputTokens != 200 {
 		t.Fatalf("AI usage body = %+v", usage)
+	}
+	if got := usage.Items[0]; got.FreeRequests != 1 || len(got.Estimates) != 1 || got.Estimates[0].Reason != api.OutboundAIEstimateNoAnswer ||
+		got.Estimates[0].CostMillicents != 12 || usage.Items[1].Estimates != nil {
+		t.Fatalf("AI usage estimates = %+v", usage.Items)
 	}
 	if !usage.ResetsAt.After(time.Now()) {
 		t.Fatalf("today's usage resets in the past: %s", usage.ResetsAt)

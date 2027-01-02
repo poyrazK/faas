@@ -113,3 +113,24 @@ Still at the reserved output:
   streams do not say: the tool's results are billed as input and may have a fee;
 - other models, whose speeds differ by more than ten times between providers;
 - a body or an event too large to read, and background calls.
+
+## Amendment 3 (2027-01-01): usage says which charges are estimates, and why
+
+A customer saw only a count of calls with unknown usage. It mixed a cut answer
+that cost ten tokens, an unanswered call at its whole reservation, and a token
+count the provider gives away.
+
+- Each call settled at an estimate keeps its reason: `received_text`,
+  `run_time`, `no_answer` or `reserved_maximum`. The gateway adds the call and
+  its settled cost to `outbound_ai_usage_estimates_daily`, per caller, model and
+  reason, in the same transaction as the totals. Only estimated calls write to
+  it. The usage API, `gregale ai usage` and the dashboard show it.
+- A successful call the provider does not charge for (counting tokens,
+  moderation, polling a video) settles as known usage of zero, and the day
+  counts it in `free_requests`. Quality rates leave these calls out, and they do
+  not end a streak of repeated tool calls.
+- Charges do not change. The estimated cost is part of the totals, not added to
+  them.
+
+Days before this release show no reasons. A call still has the reason only in
+the daily totals, not in its request log entry.

@@ -306,7 +306,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 		"20261224201203800_agent_page_sessions.sql", "20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql",
 		// ADR-20270101161500: sessions that move to another node.
-		"20270101232113100_sandbox_moves.sql", "20270101232113200_sandbox_moves_validate.sql",
+		"20270102093907100_sandbox_moves.sql", "20270102093907200_sandbox_moves_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

@@ -129,7 +129,7 @@ func (i *Inspector) CheckInline(s gateway.WAFSample) gateway.WAFInlineResult {
 	// A body costs per field, so the app is charged up front for the body
 	// it sends; settle trues it up with the measured time.
 	estimate := estimateInline(len(s.Body))
-	if !i.admitInline(s.AppID, estimate) {
+	if !i.admitInline(s.AppID, s.Plan, estimate) {
 		return gateway.WAFInlineResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipBudget}
 	}
 	start := time.Now()
@@ -180,17 +180,18 @@ func (i *Inspector) InlineSlots() int { return i.inlineSlots.size }
 // AdmitInlineDecode implements gateway.WAFInlineDecodeBudget: a body is
 // decoded while the app's kind=waf budget has a balance, and the decode is
 // charged to it (ADR-20261202210153 amendment 10).
-func (i *Inspector) AdmitInlineDecode(appID string) (bool, func(time.Duration)) {
-	if !i.admitInline(appID, 0) {
+func (i *Inspector) AdmitInlineDecode(appID string, plan api.Plan) (bool, func(time.Duration)) {
+	if !i.admitInline(appID, plan, 0) {
 		return false, nil
 	}
 	return true, func(took time.Duration) { i.settleInline(appID, 0, took) }
 }
 
-func (i *Inspector) admitInline(appID string, estimateMs float64) bool {
+func (i *Inspector) admitInline(appID string, plan api.Plan, estimateMs float64) bool {
+	rate, _ := planRates(plan)
 	i.inlineMu.Lock()
 	defer i.inlineMu.Unlock()
-	return i.inlineBudgets.admit(appID, i.now(), estimateMs)
+	return i.inlineBudgets.admitAt(appID, i.now(), estimateMs, rate)
 }
 
 func (i *Inspector) settleInline(appID string, estimateMs float64, took time.Duration) {

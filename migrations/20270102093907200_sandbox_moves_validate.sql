@@ -1,4 +1,4 @@
--- filename: 20270101232113200_sandbox_moves_validate.sql
+-- filename: 20270102093907200_sandbox_moves_validate.sql
 -- migration-compat: expand
 
 -- ADR-20270101161500: validate the wider paused check, then drop the

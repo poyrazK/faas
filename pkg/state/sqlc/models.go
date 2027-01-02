@@ -17845,6 +17845,18 @@ type OutboundAiUsageDaily struct {
 	EvaluationScoreSum         int64
 	EvaluationErrors           int64
 	CostFraction               int64
+	FreeRequests               int64
+}
+
+// ADR-20261231150000 amendment 3: the part of outbound_ai_usage_daily whose usage the provider did not report, by how it was estimated; outboundd only.
+type OutboundAiUsageEstimatesDaily struct {
+	IntegrationID  pgtype.UUID
+	UsageDate      pgtype.Date
+	Caller         string
+	Model          string
+	Reason         string
+	Requests       int64
+	CostMillicents int64
 }
 
 type OutboundAiUserUsageDaily struct {
@@ -24314,6 +24326,7 @@ type SandboxSessionCapture struct {
 	DeltaDepth        int16
 	// ADR-20261224185300: the capture holds the private drive alone; a resume boots it cold.
 	DiskOnly bool
+	Moved    bool
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.

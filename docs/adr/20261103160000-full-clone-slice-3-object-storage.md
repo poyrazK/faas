@@ -179,3 +179,18 @@ keeps the previous answer.
 A stage bucket starts private: public read, the served path and API key grants
 of the source are not copied, because a copy of production's data must not
 become readable without a decision about the stage.
+
+## Amendment (2027-01-01): A target bucket is versioned before the copy
+
+The first production run of a clone with a bucket never copied it. The clone
+asked for versioning on its target and waited for the versioning recovery
+sweep, but the sweep read buckets through the customer lookup, which hides the
+target until the clone is ready. The missing row also ended the sweep, so no
+other bucket's versioning change moved until the clone was undone.
+
+- On an always-versioned backend the target starts versioned and accounted at
+  provisioning, as every new bucket there does (ADR-20261220081023). It is
+  empty and was never written unversioned, so the copy starts at once.
+- The versioning and capacity sweeps read buckets through a maintenance lookup
+  that includes unfinished clone targets. Customer reads still hide them.
+- The versioning sweep skips a bucket that no longer exists and goes on.

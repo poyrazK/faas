@@ -980,12 +980,6 @@ Gregale could not start your new release to check it; your current release keeps
 
 See [Container compatibility](container-compatibility.md), [Troubleshooting](troubleshooting.md).
 
-### `desktop_run_batches_unavailable`
-
-HTTP 503 Service Unavailable · Desktop run batches are not available
-
-See [Give a desktop a goal](desktop-runs.md).
-
 ### `dev_debug_not_developer_environment`
 
 HTTP 409 Conflict · Debugging unavailable
@@ -5341,12 +5335,6 @@ HTTP 404 Not Found · No retained runtime logs
 ### `safe_release_unavailable`
 
 HTTP 503 Service Unavailable · Safe release unavailable
-
-### `sandbox_desktop_run_unavailable`
-
-HTTP 503 Service Unavailable · Browser runs are not available; Desktop runs are not available; Run files are not available
-
-See [Give a desktop a goal](desktop-runs.md).
 
 ### `sandbox_directory_not_empty`
 

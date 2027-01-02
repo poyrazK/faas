@@ -2622,6 +2622,8 @@
       "description": "Check every matched request's headers and URL against the OWASP Core Rule Set in-path and block a detection with 403 before the app wakes, or tag the response in warn mode, at paranoia level 1; paranoia level 2 stays observe-only preview.",
       "maturity": "ga",
       "plans": [
+        "free",
+        "hobby",
         "pro",
         "scale"
       ],
