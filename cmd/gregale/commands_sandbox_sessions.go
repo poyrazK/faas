@@ -101,6 +101,8 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionNetworkSuggest(args[1:])
 	case "traffic":
 		return cmdSandboxSessionTraffic(args[1:])
+	case "calls":
+		return cmdSandboxSessionCalls(args[1:])
 	case "port-forward":
 		return cmdSandboxSessionPortForward(args[1:])
 	case "ssh":
@@ -122,7 +124,7 @@ func cmdSandboxSessions(args []string) int {
 
 // sandboxSessionIDVerbs take a session as their first argument.
 var sandboxSessionIDVerbs = []string{"exec", "logs", "events", "doctor", "attach", "import", "export", subGet, "usage", "stats",
-	"update", "pause", "resume", "fork", "ssh", "port-forward", "traffic", "watch", subRm}
+	"update", "pause", "resume", "fork", "ssh", "port-forward", "traffic", "calls", "watch", subRm}
 
 // resolveSandboxSessionName lets those verbs take the name given at create in
 // place of the ID (prod hunt r172). Only an argument right after the verb is

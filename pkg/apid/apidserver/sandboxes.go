@@ -585,3 +585,17 @@ func (s *server) sandboxReadableOrgApp(ctx context.Context, accountID, slug stri
 func (s *server) sandboxCapabilityOn(r *http.Request, acct state.Account, capability string) bool {
 	return s.capGate == nil || s.capGate.Enabled(capability, flagSubject(r, acct))
 }
+
+// appSandboxRoute serves what sandbox sessions know of an app the account may
+// read.
+func (s *server) appSandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter, *http.Request, state.Account, state.App)) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if s.sandboxAPI == nil {
+			api.WriteProblem(w, api.ErrCapacity("sandbox sessions are unavailable on this control-plane host"))
+			return
+		}
+		if app, ok := s.loadApp(w, r, acct, r.PathValue("slug")); ok {
+			next(s.sandboxAPI, w, r, acct, app)
+		}
+	}
+}

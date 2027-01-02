@@ -5770,6 +5770,18 @@ List blocked outbound connections, with why and how to allow each
 | `--since <DURATION>` | how far back to look (1h, 24h, 7d; at most 7d) |  |
 | `--limit <N>` | most destinations to list (1..200) |  |
 
+#### app network sandbox-calls
+
+List private calls between the app and sandboxes, or each one that was refused
+
+`gregale app network sandbox-calls [--refusals] [--limit <N>] [--cursor <CURSOR>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused call with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
 ### app traffic-status
 
 Show policy convergence and fresh gateway traffic wiring
@@ -6057,6 +6069,48 @@ gregale sandbox session traffic list $SANDBOX_ID --refusals
 ```
 
 Newest first. The log shows hostnames, never paths or query strings, and is kept for your plan&#39;s days.
+
+#### sandbox session calls
+
+List a session&#39;s private calls by minute, or each one that was refused
+
+`gregale sandbox session calls [list] [--refusals] [--limit <N>] [--cursor <CURSOR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused call with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
+Examples:
+
+```sh
+gregale sandbox session calls list $SANDBOX_ID
+gregale sandbox session calls list $SANDBOX_ID --refusals
+```
+
+Newest first: calls to and from apps and other sessions, and to connectors. Calls to apps are requests, the others are connections. Paths are never kept.
+
+##### sandbox session calls list
+
+List a session&#39;s private calls by minute, or each one that was refused
+
+`gregale sandbox session calls list [--refusals] [--limit <N>] [--cursor <CURSOR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused call with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
+Examples:
+
+```sh
+gregale sandbox session calls list $SANDBOX_ID
+gregale sandbox session calls list $SANDBOX_ID --refusals
+```
+
+Newest first: calls to and from apps and other sessions, and to connectors. Calls to apps are requests, the others are connections. Paths are never kept.
 
 #### sandbox session stack
 
