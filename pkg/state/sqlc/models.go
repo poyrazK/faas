@@ -487,6 +487,23 @@ type AgentCard struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+// ADR-20261226200000 §3: versions of agents written in code, whose settings come from their build.
+type AgentCodeVersion struct {
+	AgentID      pgtype.UUID
+	Version      int32
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	Scope        string
+	File         string
+	State        string
+	Error        pgtype.Text
+	PendingSince pgtype.Timestamptz
+	BundleDigest pgtype.Text
+	SameAs       pgtype.Int4
+	Preview      bool
+	Description  string
+}
+
 // ADR-20261213183141 §5: caps a person set for one agent connection; apid is the only writer.
 type AgentConnectionLimit struct {
 	KeyID           pgtype.UUID
@@ -1382,6 +1399,9 @@ type AgentImage struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	LastUsedAt   pgtype.Timestamptz
+	Definition   pgtype.Text
+	BundleDigest pgtype.Text
+	DefinedAt    pgtype.Timestamptz
 }
 
 type AgentInboxCall struct {
@@ -2970,6 +2990,7 @@ type AgentVersion struct {
 	OutcomeChecks []byte
 	// ADR-20261222121500 amendment 8: the model, criteria, sample and monthly budget that grade the version's runs; null grades none.
 	Scoring []byte
+	Egress  []byte
 }
 
 type AgentWebhookReceipt struct {
