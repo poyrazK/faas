@@ -85,14 +85,14 @@ func ParseRef(ref string) (eco Ecosystem, name, version string, err error) {
 	if !ok || len(ref) > refMaxBytes {
 		return "", "", "", bad
 	}
-	name = rest
+	eco, name = Ecosystem(prefix), rest
 	if i := strings.LastIndexByte(rest, '@'); i > 0 {
 		name, version = rest[:i], rest[i+1:]
-		if version == "" || strings.ContainsAny(version, " /\\^~*<>=|") {
-			return "", "", "", bad
+		if !wholeVersion(eco, version) {
+			return "", "", "", fmt.Errorf("%q: %q is not one whole version, such as 1.2.3", ref, version)
 		}
 	}
-	switch eco = Ecosystem(prefix); eco {
+	switch eco {
 	case NPM:
 		ok = validNPMName(name)
 	case PyPI:

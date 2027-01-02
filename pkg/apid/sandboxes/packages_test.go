@@ -224,6 +224,25 @@ func TestPackageRulesLiveUpdate(t *testing.T) {
 	}
 }
 
+// A change of a Docker session's rules leaves out the platform's default, as
+// its create did: the containers do not trust the session's CA.
+func TestPackageRulesUpdateOfADockerSession(t *testing.T) {
+	f := packageFixture(t)
+	f.h.PackageMalwareDefault, f.h.Docker = "block", true
+	var sb api.Sandbox
+	if code := f.createPackages(t, pro(), `{"preset":"codex","network":{"mode":"web"},"docker":true,"ram_mb":2048}`, &sb); code != http.StatusCreated || sb.Packages != nil {
+		t.Fatalf("create = %d %+v", code, sb.Packages)
+	}
+	f.setState(t, sb.ID, agentstore.SandboxQueued, false)
+	for body, want := range map[string]string{`{"packages":{}}`: "", `{"packages":{"min_age_days":3}}`: "off"} {
+		var out api.UpdateSandboxNetworkResponse
+		code := patchNetwork(t, f, sb.ID, body, &out)
+		if code != http.StatusOK || (out.Packages == nil) != (want == "") || out.Packages != nil && out.Packages.Malware != want {
+			t.Errorf("%s = %d %+v", body, code, out.Packages)
+		}
+	}
+}
+
 func TestPackagePolicy(t *testing.T) {
 	f := packageFixture(t)
 	f.h.PackageMalwareDefault = "report"

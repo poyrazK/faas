@@ -183,7 +183,7 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 	body api.UpdateSandboxNetworkRequest) (
 	agentstore.SandboxNetworkChange, agentstore.SandboxAdmission, *api.Problem) {
 	ctx := r.Context()
-	a := agentstore.SandboxAdmission{AccountID: acct.ID, NetworkMode: sb.NetworkMode, EgressAllow: slices.Clone(sb.EgressAllow),
+	a := agentstore.SandboxAdmission{AccountID: acct.ID, NetworkMode: sb.NetworkMode, Docker: sb.Docker, EgressAllow: slices.Clone(sb.EgressAllow),
 		EgressDeny: slices.Clone(sb.EgressDeny), EgressReportAllow: sb.EgressReportAllow, EgressReportDeny: sb.EgressReportDeny}
 	if n := body.Network; n != nil {
 		if n.Mode != "" && n.Mode != sb.NetworkMode {

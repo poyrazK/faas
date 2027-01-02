@@ -25,7 +25,11 @@ const (
 	indexMaxBytes = 64 << 20
 )
 
-var errIndexTooLarge = errors.New("the index is too large")
+var (
+	errIndexTooLarge = errors.New("the index is too large")
+	// errCutOff is an index the registry did not send to its end.
+	errCutOff = errors.New("the index was cut off")
+)
 
 // rewrite runs edit over a registry document and answers with the result,
 // or refuses the package when the document cannot be read. edit's pieces may
@@ -46,7 +50,10 @@ func (f *Firewall) rewrite(resp *http.Response, eco Ecosystem, name string, edit
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
 		err = fmt.Errorf("unexpected encoding %q", enc)
 	} else {
-		raw, err = h.read(ctx, resp.Body)
+		raw, err = h.read(ctx, resp.Body, resp.ContentLength)
+		if err != nil && !errors.Is(err, errBusy) && !errors.Is(err, errIndexTooLarge) {
+			err = fmt.Errorf("%w: %w", errCutOff, err)
+		}
 	}
 	if err == nil && !json.Valid(raw) {
 		err = errNotJSON
@@ -56,8 +63,11 @@ func (f *Firewall) rewrite(resp *http.Response, eco Ecosystem, name string, edit
 	}
 	if err != nil {
 		e := Event{Ecosystem: eco, Package: name, Reason: ReasonUnreadable}
-		if errors.Is(err, errBusy) {
+		switch {
+		case errors.Is(err, errBusy):
 			e.Reason = ReasonBusy
+		case errors.Is(err, errCutOff):
+			e.Reason = ReasonUnavailable
 		}
 		if ctx.Err() != nil {
 			// The VM hung up, as npm does when it stops its update check:

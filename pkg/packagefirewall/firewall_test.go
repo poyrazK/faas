@@ -17,7 +17,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -72,7 +74,7 @@ func newTest(t *testing.T, p Policy) (*Firewall, *[]Event) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.With(Env{List: testList(), OnHit: func(e Event) { hits = append(hits, e) }}), &hits
+	return f.With(Env{List: testList, OnHit: func(e Event) { hits = append(hits, e) }}), &hits
 }
 
 const (
@@ -213,11 +215,19 @@ func TestUnreadableAndEmptiedIndexes(t *testing.T) {
 	if resp, body, _ := ask(t, f, npmHost+"/other", "", nil, "not json"); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("unreadable index: %d %s", resp.StatusCode, body)
 	}
+	// An index cut off on the way is worth a retry.
+	req := httptest.NewRequest(http.MethodGet, npmHost+"/other", nil)
+	check, _ := f.Request(req, "registry.npmjs.org")
+	cut := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: 9, Request: req,
+		Body: io.NopCloser(io.MultiReader(strings.NewReader("{"), iotest.ErrReader(io.ErrUnexpectedEOF)))}
+	if check(cut); cut.StatusCode != http.StatusServiceUnavailable || cut.Header.Get("Retry-After") == "" {
+		t.Errorf("cut-off index: %d %v", cut.StatusCode, cut.Header)
+	}
 	// A client that hung up was not refused anything.
 	f, hits := newTest(t, Policy{Malware: Off, MinAgeDays: 3})
 	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, npmHost+"/npm", nil).WithContext(ctx)
-	check, _ := f.Request(req, "registry.npmjs.org")
+	req = httptest.NewRequest(http.MethodGet, npmHost+"/npm", nil).WithContext(ctx)
+	check, _ = f.Request(req, "registry.npmjs.org")
 	cancel()
 	check(&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{")), Request: req})
 	if len(*hits) != 0 {
@@ -266,6 +276,14 @@ func TestAgeAtDownload(t *testing.T) {
 	if resp, body, _ := ask(t, f, npmHost+"/good/-/good-1.2.5.tgz", "", map[string]string{"Last-Modified": young}, "file"); body != "file" {
 		t.Errorf("rewritten file: %d %s", resp.StatusCode, body)
 	}
+	// What describes a file is as old as the file.
+	ask(t, f, "https://pypi.org/simple/good/", "", nil, pypiDoc)
+	for file, want := range map[string]int{"good-1.1-py3-none-any.whl.metadata": http.StatusOK, "good-1.1.tar.gz.asc": http.StatusOK,
+		"good-1.3.tar.gz.provenance": http.StatusForbidden} {
+		if resp, body, _ := ask(t, f, fileHost+file, "", map[string]string{"Last-Modified": young}, "file"); resp.StatusCode != want {
+			t.Errorf("%s: %d %s", file, resp.StatusCode, body)
+		}
+	}
 }
 
 const pypiDoc = `{"meta":{"api-version":"1.4"},"name":"good","versions":["1.1","1.2","1.3"],"files":[
@@ -301,15 +319,16 @@ func TestPyPIIndexHidesFiles(t *testing.T) {
 }
 
 func TestPolicyRefs(t *testing.T) {
-	for _, bad := range []string{"left-pad", "npm:", "npm:a b", "gem:rails", "npm:x@", "npm:x@^1", "pypi:-x", "npm:../x"} {
+	for _, bad := range []string{"left-pad", "npm:", "npm:a b", "gem:rails", "npm:x@", "npm:x@^1", "pypi:-x", "npm:../x",
+		"npm:x@latest", "npm:x@4", "npm:x@4.1", "npm:x@4.x", "npm:x@v", "npm:x@vv1.0.0", "pypi:x@latest", "pypi:x@1.*", "pypi:x@v"} {
 		if (Policy{Malware: Off, Deny: []string{bad}}).Validate() == nil {
 			t.Errorf("%q was taken", bad)
 		}
 	}
-	f, _ := newTest(t, Policy{Malware: Off, Deny: []string{"npm:@acme/x@1.0.0", "pypi:Foo.Bar"}})
+	f, _ := newTest(t, Policy{Malware: Off, Deny: []string{"npm:@acme/x@1.0.0", "pypi:Foo.Bar", "npm:y@v2.0.0-rc.1+b5", "pypi:z@V1.0-Alpha1"}})
 	for u, blocked := range map[string]bool{
 		npmHost + "/@acme%2fx/-/x-1.0.0.tgz": true, npmHost + "/@acme/x/-/x-1.0.1.tgz": false,
-		fileHost + "foo_bar-2.0-py3-none-any.whl": true,
+		fileHost + "foo_bar-2.0-py3-none-any.whl": true, npmHost + "/y/-/y-2.0.0-rc.1.tgz": true, fileHost + "z-1a1.tar.gz": true,
 	} {
 		if resp, body, _ := ask(t, f, u, "", nil, "file"); (resp.StatusCode == http.StatusForbidden) != blocked {
 			t.Errorf("%s: %d %s", u, resp.StatusCode, body)
@@ -328,7 +347,8 @@ func TestNormalizePEP440(t *testing.T) {
 
 // source is an OSV export that can change.
 type source struct {
-	records map[string]string // id -> JSON
+	records map[string]string // id -> JSON, npm's
+	pypi    string            // PyPI's modified_id.csv; its reports are bad-py's
 	changed map[string]string // id -> modified
 	gets    []string
 }
@@ -338,9 +358,11 @@ func (s *source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.gets = append(s.gets, file)
 	if dir != "npm" {
 		if file == "modified_id.csv" {
+			_, _ = io.WriteString(w, s.pypi)
 			return
 		}
-		http.NotFound(w, r)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"modified":"2026-01-01T00:00:00Z","affected":[{"package":{"name":"bad-py","ecosystem":"PyPI"},"versions":["1.0"]}]}`,
+			strings.TrimSuffix(file, ".json"))
 		return
 	}
 	switch {
@@ -368,7 +390,8 @@ func (s *source) put(id, name, at, extra string) {
 }
 
 func TestFeed(t *testing.T) {
-	src := &source{records: map[string]string{}, changed: map[string]string{}}
+	const pypi = "2026-01-01T00:00:00Z,MAL-2025-1\n"
+	src := &source{records: map[string]string{}, changed: map[string]string{}, pypi: pypi}
 	for i := range feedChangesMax + 1 {
 		src.put(fmt.Sprintf("MAL-2026-%d", i), fmt.Sprintf("bad%d", i), "2026-01-01T00:00:00Z", "")
 	}
@@ -380,7 +403,7 @@ func TestFeed(t *testing.T) {
 	if _, err := file.Reload(); !errors.Is(err, os.ErrNotExist) || file.List() != nil {
 		t.Fatalf("no file: %v", err)
 	}
-	if n, err := f.Refresh(context.Background()); err != nil || n != feedChangesMax+1 {
+	if n, err := f.Refresh(context.Background()); err != nil || n != feedChangesMax+2 {
 		t.Fatal(n, err)
 	}
 	reload := func(want bool) {
@@ -409,8 +432,14 @@ func TestFeed(t *testing.T) {
 		t.Errorf("fresh %t, withdrawn %t, gets %v", fresh, withdrawn, src.gets)
 	}
 
-	// A source that lost its reports does not empty the list, and a damaged
-	// file does not take the last one from a running proxy.
+	// A source that lost its reports does not empty the list, not even one
+	// ecosystem's small part of it, and a damaged file does not take the last
+	// one from a running proxy.
+	src.pypi = "2026-01-01T00:00:00Z,GHSA-aaaa-bbbb-cccc\n"
+	if _, err := f.Refresh(context.Background()); err == nil {
+		t.Error("a source without PyPI's reports was taken")
+	}
+	src.pypi = pypi
 	src.changed = map[string]string{"MAL-2026-1": "2026-01-01T00:00:00Z"}
 	if _, err := f.Refresh(context.Background()); err == nil {
 		t.Error("a broken source was taken")
@@ -457,6 +486,44 @@ func TestBudget(t *testing.T) {
 	h := &hold{b: b, account: "b"}
 	if err := h.grow(t.Context(), 200<<10); err != nil {
 		t.Error(err)
+	}
+}
+
+// Indexes read at once must not each hold part of the memory and wait for
+// the rest, and one that is read holds no more than its own size.
+func TestBudgetSharedByLargeIndexes(t *testing.T) {
+	const size = 100 << 10
+	b := NewBudget(3*size, 3*size)
+	body := strings.Repeat("x", size)
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			h := &hold{b: b, account: "a"}
+			defer h.release()
+			got, err := h.read(t.Context(), io.NopCloser(iotest.HalfReader(strings.NewReader(body))), size)
+			if err != nil || len(got) != size || h.n != size+1 {
+				t.Errorf("read %d bytes holding %d: %v", len(got), h.n, err)
+			}
+		})
+	}
+	wg.Wait()
+	// Without a length the share grows, and gives back what it copied from.
+	h, other := &hold{b: b, account: "a"}, &hold{b: b, account: "a"}
+	if got, err := h.read(t.Context(), io.NopCloser(strings.NewReader(body)), -1); err != nil || len(got) != size || h.n != 128<<10 {
+		t.Errorf("read %d bytes holding %d: %v", len(got), h.n, err)
+	}
+	// It does not wait for more while holding some.
+	started := time.Now()
+	if _, err := other.read(t.Context(), io.NopCloser(strings.NewReader(body)), -1); !errors.Is(err, errBusy) || time.Since(started) > budgetWait/2 {
+		t.Errorf("grew after %s: %v", time.Since(started), err)
+	}
+	other.release()
+	h.release()
+	if b.Used() != 0 {
+		t.Errorf("%d bytes still held", b.Used())
+	}
+	if _, err := h.read(t.Context(), io.NopCloser(strings.NewReader("")), indexMaxBytes+1); !errors.Is(err, errIndexTooLarge) {
+		t.Errorf("too large: %v", err)
 	}
 }
 

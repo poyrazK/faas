@@ -11,9 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,6 +130,41 @@ func TestPackageRulesOnTheWire(t *testing.T) {
 		return m["msg"] == PackageLogMessage && m["action"] == "blocked" && m["package"] == "evil" && m["sandbox_id"] == "sb-1"
 	}) {
 		t.Errorf("no log line: %v", logged())
+	}
+}
+
+// A list loaded while a connection is open counts for its next request, and
+// checks made without one are counted.
+func TestMalwareListChangesUnderAnOpenConnection(t *testing.T) {
+	var proxy *Proxy
+	var list atomic.Pointer[packagefirewall.List]
+	registry := packageRegistry(t)
+	client, _ := brokerHarnessWith(t, func(p *Proxy) {
+		registry(p)
+		p.Malware, p.Metrics, proxy = list.Load, NewMetrics(prometheus.NewRegistry(), p.Registry), p
+	}, withPackages(t, packagefirewall.Policy{Malware: packagefirewall.Block}, false))
+	c := client(true, false)
+	get := func() (code int, reused bool) {
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { reused = i.Reused }})
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://registry.npmjs.org/late/-/late-1.0.0.tgz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, reused
+	}
+	if code, _ := get(); code != http.StatusOK || testutil.ToFloat64(proxy.Metrics.unlisted) != 1 {
+		t.Errorf("without a list: %d, %v counted", code, testutil.ToFloat64(proxy.Metrics.unlisted))
+	}
+	list.Store(packagefirewall.NewList([]packagefirewall.Advisory{{ID: "MAL-2027-1", Packages: []packagefirewall.Affected{
+		{Ecosystem: packagefirewall.NPM, Name: "late", All: true}}}}, time.Now()))
+	if code, reused := get(); code != http.StatusForbidden || !reused || testutil.ToFloat64(proxy.Metrics.unlisted) != 1 {
+		t.Errorf("with the new list: %d, same connection %t", code, reused)
 	}
 }
 

@@ -11690,6 +11690,21 @@ groups:
           description: "Sandbox package rules on {{ $labels.gateway }} still use their last list (none, if it never loaded), so malware reported since then is let through. Read journalctl -u faas-malware-list.service on the node, and start that unit to try again. If it succeeds and the alert stays, the proxy cannot read the file: look for malware list not read in journalctl --namespace=agentproxyd."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
 
+      # ADR-20270101150000 §4: a proxy told of no list has no age to alert on.
+      # Only requests under a malware rule count, so a gateway without such
+      # sessions stays quiet; 15m lets a new one finish its first refresh.
+      - alert: FaasAgentEgressMalwareListMissing
+        expr: increase(agent_egress_package_checks_without_list_total{job="agentproxyd"}[15m]) > 0
+        for: 15m
+        labels:
+          severity: warn
+          component: agentproxyd
+          family: egress_gateways
+        annotations:
+          summary: "Sandbox malware rules on {{ $labels.gateway }} have no malware list"
+          description: "Sandboxes with a malware rule install packages through {{ $labels.gateway }}, whose agentproxyd has loaded no malware list, so known malware is let through. Check that faas_agentproxyd_malware_list is on for the gateway's host and that systemctl status faas-malware-list.timer shows it there, then read journalctl -u faas-malware-list.service."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
   - name: faas_sandboxes
     interval: 60s
     rules:

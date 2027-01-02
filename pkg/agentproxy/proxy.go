@@ -348,6 +348,7 @@ func validHostname(h string) bool {
 type Metrics struct {
 	connections *prometheus.CounterVec
 	packages    *prometheus.CounterVec
+	unlisted    prometheus.Counter
 	active      prometheus.Gauge
 }
 
@@ -362,7 +363,9 @@ func NewMetrics(reg prometheus.Registerer, registry *Registry) *Metrics {
 	m.packages = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agent_egress_packages_total",
 		Help: "Packages the package rules acted on, by ecosystem, action (blocked, hidden from an index, or reported only) and reason."},
 		[]string{"ecosystem", "action", "reason"})
-	reg.MustRegister(m.connections, m.active, m.packages, prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "agent_egress_registrations",
+	m.unlisted = prometheus.NewCounter(prometheus.CounterOpts{Name: "agent_egress_package_checks_without_list_total",
+		Help: "Package requests checked for malware with no malware list loaded, so nothing could match."})
+	reg.MustRegister(m.connections, m.active, m.packages, m.unlisted, prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "agent_egress_registrations",
 		Help: "Agent VMs registered with the proxy."}, func() float64 { return float64(registry.Len()) }))
 	return m
 }

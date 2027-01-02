@@ -25,7 +25,7 @@ An agent in a sandbox installs packages nobody looked at. Most attacks on npm an
 - `malware` is `off`, `report` or `block`. `report` records what `block` would refuse and changes nothing.
 - `min_age_days` (0 to 90) refuses versions published less than that many days ago, and versions whose publish time is not known. 0, the default, is no age rule.
 - `age_exempt` skips the age rule only. It never lets malware through.
-- `deny` refuses a package or one version. At most 200 entries in each list.
+- `deny` refuses a package or one version. At most 200 entries in each list. A version is written in full: a tag or a range (`@latest`, `@4`) is refused, since it would match nothing.
 
 ### 3. What is checked
 
@@ -43,7 +43,8 @@ An agent in a sandbox installs packages nobody looked at. Most attacks on npm an
 
 - The source is OpenSSF's malicious-packages (Apache-2.0) as OSV exports it: on 2027-01-01 about 226,500 npm and 12,400 PyPI reports. Nothing about a customer's installs is sent to anyone.
 - A timer on each gateway's host (`faas-malware-list.timer`, every half hour) keeps the list in a file, apart from `agentproxyd`: the first run unpacks a large archive, and the proxy's 1 GiB is every session's web egress. The proxy reads the file when it changes. A refresh reads OSV's index of changes and fetches only changed reports; the first one reads the archive (226 MB for npm).
-- A failed refresh keeps the last good list, and so does a source that has lost more than half of its reports. `FaasAgentEgressMalwareListStale` fires when the list is over 24 hours old.
+- A failed refresh keeps the last good list, and so does a source that has lost more than half of its npm or of its PyPI reports. `FaasAgentEgressMalwareListStale` fires when the list is over 24 hours old, and `FaasAgentEgressMalwareListMissing` when sandboxes with a malware rule use a gateway that has none.
+- Each request is checked against the list of that moment, so a connection kept open does not keep an old list.
 - Before the first list is loaded, malware rules match nothing. `deny` and the age rule do not depend on the list.
 
 ### 5. Every session, not only those with credentials
@@ -73,7 +74,7 @@ An agent in a sandbox installs packages nobody looked at. Most attacks on npm an
 - It stops malware that has been reported, and with the age rule most that has not been yet. It does not inspect what a package contains.
 - **Ways round it:** a git dependency, a URL to another host, another registry or mirror, `curl | sh`. A customer who wants the rule to hold closes those hosts with the session's network policy. The `registries` mode leaves GitHub open.
 - A client that pins certificates or brings its own trust store fails on the five hosts. That is why report mode comes first: it terminates TLS too, and shows this before anything is blocked.
-- The gateway holds an index in memory while it filters and sends it, without copying it: at most 64 MiB each, 256 MiB in all and 128 MiB for one account. An index that finds no room in 10 seconds is a 503, which package managers retry. One that a slow client has not read in two minutes is dropped.
+- The gateway holds an index in memory while it filters and sends it, without copying it: at most 64 MiB each, 256 MiB in all and 128 MiB for one account. The room is taken before the index is read, from its `Content-Length`. An index that finds none in 10 seconds is a 503, which package managers retry, and so is one the registry does not send to its end. One that a slow client has not read in two minutes is dropped.
 - Turning the list on for a node changes its proxy's unit, which restarts the proxy and cuts open agent connections once.
 - The gateway sees the registry requests, tokens for private packages included, of sessions it only passed through before. They are not logged, and the cache of step 6 must never hold a response to a request with credentials.
 

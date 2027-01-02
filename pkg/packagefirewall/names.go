@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 var (
@@ -31,6 +33,18 @@ func normalizeVersion(eco Ecosystem, v string) string {
 	// npm publishes one version per precedence: build metadata is dropped.
 	v, _, _ = strings.Cut(strings.TrimPrefix(v, "v"), "+")
 	return v
+}
+
+// wholeVersion reports whether v is one version in full. A tag or a range
+// would match no version, so a rule on one would do nothing.
+func wholeVersion(eco Ecosystem, v string) bool {
+	if eco == PyPI {
+		return pep440.MatchString(strings.ToLower(v))
+	}
+	v = "v" + strings.TrimPrefix(v, "v")
+	core, _, _ := strings.Cut(v, "+")
+	core, _, _ = strings.Cut(core, "-")
+	return semver.IsValid(v) && strings.Count(core, ".") == 2
 }
 
 // pep440 is PEP 440's own pattern for versions, lowercased.
@@ -219,11 +233,18 @@ func segments(escaped string) ([]string, bool) {
 
 var sdistSuffixes = []string{".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tar.Z", ".zip", ".tar"}
 
-// pypiFile are the packages a file name on files.pythonhosted.org can be.
-func pypiFile(file string) []reading {
+// pypiRelease is the release file that file is, or describes: an index names
+// good-1.0.tar.gz, not its metadata or signature.
+func pypiRelease(file string) string {
 	for _, s := range []string{".metadata", ".asc", ".provenance"} {
 		file = strings.TrimSuffix(file, s)
 	}
+	return file
+}
+
+// pypiFile are the packages a file name on files.pythonhosted.org can be.
+func pypiFile(file string) []reading {
+	file = pypiRelease(file)
 	if stem, ok := strings.CutSuffix(file, ".whl"); ok {
 		return builtFile(stem, 5)
 	}

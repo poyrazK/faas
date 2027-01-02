@@ -237,6 +237,12 @@ The alerts below are in `faas.rules.yml` (group `faas_egress_gateways`).
   faas-malware-list.service`, then `systemctl start faas-malware-list.service`
   to try again. If that works and the alert stays, the proxy cannot read the
   file: look for `malware list not read` in its journal.
+- **`FaasAgentEgressMalwareListMissing` (warn).** Sandboxes with a malware rule
+  install packages through this gateway, and its proxy has no list at all, so
+  known malware is let through. Most likely `faas_agentproxyd_malware_list` is
+  not on for this host; it is a variable of both gateway roles
+  (`agent_egress_gateway` and `agent_egress_node_gateway`). If it is on, treat
+  it as a stale list.
 
 - **Agent sessions cannot reach any site, `unregistered` refusals rise.**
   vmmd's registrations are not arriving. On the node, look in vmmd's journal
@@ -257,3 +263,5 @@ The alerts below are in `faas.rules.yml` (group `faas_egress_gateways`).
   `reported`, with the `reason` and, for malware, the `advisory`
   (`https://osv.dev/vulnerability/<advisory>`). `reason=busy` means the
   gateway's memory for package indexes was taken; the install can be retried.
+  `reason=unavailable` means the registry did not send the whole index, which
+  can be retried too.

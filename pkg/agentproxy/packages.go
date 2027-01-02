@@ -61,8 +61,15 @@ func (p *Proxy) packageRules(ctx context.Context, reg Registration, stopped func
 		return nil
 	}
 	env := packagefirewall.Env{Budget: p.PackageMemory, Account: reg.AccountID}
-	if p.Malware != nil {
-		env.List = p.Malware()
+	env.List = func() *packagefirewall.List {
+		var list *packagefirewall.List
+		if p.Malware != nil {
+			list = p.Malware()
+		}
+		if list == nil && p.Metrics != nil {
+			p.Metrics.unlisted.Inc()
+		}
+		return list
 	}
 	env.OnHit = func(e packagefirewall.Event) {
 		action := "reported"

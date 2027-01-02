@@ -150,9 +150,6 @@ func (f *Feed) Refresh(ctx context.Context) (int, error) {
 			return 0, fmt.Errorf("packagefirewall: refresh %s malware reports: %w", eco, err)
 		}
 	}
-	if len(next) == 0 || float64(len(next)) < feedKeepMin*float64(len(f.known)) {
-		return 0, fmt.Errorf("packagefirewall: the source has %d malware reports, the list %d; keeping the list", len(next), len(f.known))
-	}
 	return len(next), f.save(next, started)
 }
 
@@ -163,6 +160,17 @@ func (f *Feed) refresh(ctx context.Context, eco Ecosystem, next map[string]Advis
 	if err != nil {
 		return err
 	}
+	// Each ecosystem by itself: npm's reports are most of the list, and would
+	// hide that PyPI's are gone.
+	had := 0
+	for _, a := range f.known {
+		if slices.ContainsFunc(a.Packages, func(p Affected) bool { return p.Ecosystem == eco }) {
+			had++
+		}
+	}
+	if len(current) == 0 || float64(len(current)) < feedKeepMin*float64(had) {
+		return fmt.Errorf("the source has %d reports, the list %d; keeping the list", len(current), had)
+	}
 	var changed []string
 	for id, modified := range current {
 		if a, ok := f.known[id]; ok && !a.Modified.Before(modified) {
@@ -172,7 +180,19 @@ func (f *Feed) refresh(ctx context.Context, eco Ecosystem, next map[string]Advis
 		}
 	}
 	if len(changed) > feedChangesMax {
-		return f.archive(ctx, dir, next)
+		if err := f.archive(ctx, dir, next); err != nil {
+			return err
+		}
+		got := 0
+		for id := range current {
+			if _, ok := next[id]; ok {
+				got++
+			}
+		}
+		if float64(got) < feedKeepMin*float64(len(current)) {
+			return fmt.Errorf("the archive has %d of %d reports; keeping the list", got, len(current))
+		}
+		return nil
 	}
 	for _, id := range changed {
 		body, err := f.get(ctx, dir+"/"+id+".json")

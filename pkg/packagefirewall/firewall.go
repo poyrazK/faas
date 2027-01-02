@@ -25,6 +25,9 @@ const (
 	ReasonUnclear Reason = "unclear"
 	// ReasonUnreadable is an index the firewall could not read.
 	ReasonUnreadable Reason = "unreadable"
+	// ReasonUnavailable is an index the registry did not send to its end, or
+	// not in time; it is worth a retry.
+	ReasonUnavailable Reason = "unavailable"
 	// ReasonBusy is an index there was no memory for; it is worth a retry.
 	ReasonBusy Reason = "busy"
 )
@@ -50,8 +53,9 @@ const publishedMax = 20_000
 
 // Env is what the gateway lends a VM's firewall for one request.
 type Env struct {
-	// List is the current malware list, or nil before the first is loaded.
-	List *List
+	// List, when set, gives the current malware list, or nil before the first
+	// is loaded. It is asked once for each request the malware rule checks.
+	List func() *List
 	// OnHit, when set, is told of each refusal.
 	OnHit func(Event)
 	// Budget, when set, bounds the memory indexes take for Account and in
@@ -66,6 +70,7 @@ type Firewall struct {
 	now    func() time.Time
 	seen   *published
 	env    Env
+	list   *List // for the request being checked
 }
 
 // published are publish times the VM's own index requests showed: npm
@@ -117,10 +122,15 @@ type Refusal struct {
 }
 
 func (r *Refusal) status() int {
-	if r.Event.Reason == ReasonBusy {
+	if r.temporary() {
 		return http.StatusServiceUnavailable // package managers retry it
 	}
 	return http.StatusForbidden
+}
+
+// temporary reports whether the same request can succeed later.
+func (r *Refusal) temporary() bool {
+	return r.Event.Reason == ReasonBusy || r.Event.Reason == ReasonUnavailable
 }
 
 func (r *Refusal) body() []byte {
@@ -135,7 +145,7 @@ func (r *Refusal) body() []byte {
 func (r *Refusal) header(h http.Header) {
 	h.Set("Content-Type", "application/problem+json")
 	h.Set("Cache-Control", "no-store")
-	if r.Event.Reason == ReasonBusy {
+	if r.temporary() {
 		h.Set("Retry-After", "5")
 	}
 }
@@ -168,6 +178,8 @@ func refusal(e Event) *Refusal {
 		why = "the package it belongs to cannot be told from the request"
 	case ReasonUnreadable:
 		why = "its list of versions could not be read to apply the package rules"
+	case ReasonUnavailable:
+		why = "the registry did not send its whole list of versions; try again"
 	case ReasonBusy:
 		why = "too many package indexes are being checked at once; try again"
 	}
@@ -182,7 +194,7 @@ func (f *Firewall) named(eco Ecosystem, name, version string) (Event, bool) {
 		return Event{Ecosystem: eco, Package: name, Version: version, Reason: ReasonDenied, Blocked: true}, true
 	}
 	if f.policy.malware != Off {
-		if id, ok := f.env.List.find(eco, name, version); ok {
+		if id, ok := f.list.find(eco, name, version); ok {
 			return Event{Ecosystem: eco, Package: name, Version: version, Reason: ReasonMalware, Advisory: id,
 				Blocked: f.policy.malware == Block}, true
 		}
@@ -213,6 +225,11 @@ func (f *Firewall) aged(eco Ecosystem, name, version string, published time.Time
 func (f *Firewall) Request(req *http.Request, host string) (check func(*http.Response), refused *Refusal) {
 	if !f.Active() || !Guards(host) || (req.Method != http.MethodGet && req.Method != http.MethodHead) {
 		return nil, nil
+	}
+	if f.policy.malware != Off && f.env.List != nil {
+		now := *f
+		now.list = f.env.List()
+		f = &now
 	}
 	t := classify(host, req.URL)
 	switch t.kind {
@@ -249,7 +266,7 @@ func (f *Firewall) refuse(e Event) *Refusal {
 // blocksVersions reports whether a version of the package may be refused by
 // name: then its index or manifest must be read.
 func (f *Firewall) blocksVersions(eco Ecosystem, name string) bool {
-	return len(f.policy.deny[pkgKey(eco, name)]) > 0 || f.policy.malware == Block && f.env.List.names(eco, name)
+	return len(f.policy.deny[pkgKey(eco, name)]) > 0 || f.policy.malware == Block && f.list.names(eco, name)
 }
 
 // index hides refused versions from a package's index. Report mode leaves
@@ -277,11 +294,13 @@ func (f *Firewall) index(req *http.Request, t target) (func(*http.Response), *Re
 }
 
 // plainRead makes req ask for the whole document, readable, now: a cached
-// copy could be from before the rules.
+// copy could be from before the rules. Naming no encoding would let Go's
+// transport ask for gzip, whose length says nothing of the memory needed.
 func plainRead(req *http.Request) {
-	for _, h := range []string{"Accept-Encoding", "Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
+	for _, h := range []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
 		req.Header.Del(h)
 	}
+	req.Header.Set("Accept-Encoding", "identity")
 }
 
 // download checks a package file by its name, and by its age once the
@@ -333,7 +352,7 @@ func (f *Firewall) publishedAt(t target) time.Time {
 	f.seen.mu.Lock()
 	defer f.seen.mu.Unlock()
 	if t.eco == PyPI {
-		return f.seen.at[t.file]
+		return f.seen.at[pypiRelease(t.file)]
 	}
 	r := t.readings[0]
 	return f.seen.at[r.name+"@"+r.version]

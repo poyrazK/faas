@@ -49,7 +49,8 @@ type hold struct {
 	n       int64
 }
 
-// grow makes the share n bytes, waiting a little for others to finish.
+// grow makes the share n bytes. Only an empty share waits for others to
+// finish: shares that waited for each other would all wait in vain.
 func (h *hold) grow(ctx context.Context, n int64) error {
 	if h.b == nil || n <= h.n {
 		return nil
@@ -68,6 +69,9 @@ func (h *hold) grow(ctx context.Context, n int64) error {
 		}
 		freed := h.b.freed
 		h.b.mu.Unlock()
+		if h.n > 0 {
+			return errBusy
+		}
 		select {
 		case <-freed:
 		case <-deadline.C:
@@ -78,43 +82,54 @@ func (h *hold) grow(ctx context.Context, n int64) error {
 	}
 }
 
-func (h *hold) release() {
-	if h.b == nil || h.n == 0 {
+func (h *hold) release() { h.shrink(0) }
+
+// shrink gives back all but n bytes of the share.
+func (h *hold) shrink(n int64) {
+	if h.b == nil || h.n <= n {
 		return
 	}
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
-	h.b.used -= h.n
-	if h.b.account[h.account] -= h.n; h.b.account[h.account] <= 0 {
+	h.b.used -= h.n - n
+	if h.b.account[h.account] -= h.n - n; h.b.account[h.account] <= 0 {
 		delete(h.b.account, h.account)
 	}
-	h.n = 0
+	h.n = n
 	close(h.b.freed)
 	h.b.freed = make(chan struct{})
 }
 
-// read reads r whole into the share.
-func (h *hold) read(ctx context.Context, r io.ReadCloser) ([]byte, error) {
+// read reads r whole into the share. length is how many bytes it has, or
+// below 0 when that is not known.
+func (h *hold) read(ctx context.Context, r io.ReadCloser, length int64) ([]byte, error) {
+	if length > indexMaxBytes {
+		return nil, errIndexTooLarge
+	}
 	ctx, cancel := context.WithTimeout(ctx, indexReadMax)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = r.Close() })
 	defer stop()
 	size := 64 << 10
+	if length >= 0 {
+		size = int(length) + 1 // the last byte is for the read that finds the end
+	}
 	if err := h.grow(ctx, int64(size)); err != nil {
 		return nil, err
 	}
 	buf := make([]byte, 0, size)
 	for {
 		if len(buf) == cap(buf) {
-			if cap(buf) >= indexMaxBytes {
+			if cap(buf) > indexMaxBytes {
 				return nil, errIndexTooLarge
 			}
-			size = min(2*cap(buf), indexMaxBytes)
+			size = min(2*cap(buf), indexMaxBytes+1)
 			// Old and new are both held while one is copied to the other.
 			if err := h.grow(ctx, int64(size+cap(buf))); err != nil {
 				return nil, err
 			}
 			buf = append(make([]byte, 0, size), buf...)
+			h.shrink(int64(size))
 		}
 		n, err := r.Read(buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
