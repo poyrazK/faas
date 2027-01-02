@@ -101,7 +101,7 @@ func TestAgentTeamServe(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.AgentMissionList{Items: []api.AgentMission{{ID: older, Team: team}}})
 		case "POST /v1/agent-missions/" + older + "/claims":
 			claims = append(claims, "older")
-			api.WriteProblem(w, api.ErrValidation("no such profile"))
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeAgentMissionBudgetReached, "Mission budget reached", "spent"))
 		case "POST /v1/agent-missions/" + newer + "/claims":
 			claims = append(claims, "newer")
 			_ = json.NewEncoder(w).Encode(api.AgentMissionTaskClaimResponse{Claim: &api.AgentMissionTaskHold{Token: "tok",

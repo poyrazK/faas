@@ -208,9 +208,9 @@ func (w teamWorker) next(ctx context.Context, client *api.Client) (string, *api.
 	slices.Reverse(missions) // the list is newest first
 	for _, id := range missions {
 		hold, err := claimMissionTask(ctx, client, id, 0, w.flags)
-		// A mission can end meanwhile, and one that started before the
-		// invitation doesn't know this agent.
-		if missionProblemIs(err, api.CodeAgentMissionClosed, api.CodeNotFound, api.CodeValidation) {
+		// A mission can end or reach a limit meanwhile, and one that started
+		// before the invitation doesn't know this agent. Others may have work.
+		if missionProblemIs(err, api.CodeAgentMissionClosed, api.CodeAgentMissionBudgetReached, api.CodeAgentMissionLimit, api.CodeNotFound, api.CodeValidation) {
 			continue
 		}
 		if err != nil || hold != nil {
