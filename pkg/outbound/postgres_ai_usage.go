@@ -198,6 +198,7 @@ func queueAIRequestLogCost(batch *pgx.Batch, logID uuid.UUID, costMillicents int
 func (b *PostgresBackend) settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uuid.UUID, record AIUsageRecord,
 	opened openedAISettlement) ([]aiBudgetCrossing, error) {
 	plan := aiSettlementPlan{
+		estimate: record.Estimate != "",
 		endUser:  record.EndUser != "",
 		customer: record.PlatformTenantID != "",
 		tags:     len(record.Tags) > 0,
@@ -219,6 +220,9 @@ func (b *PostgresBackend) settleAIUsageRows(ctx context.Context, tx pgx.Tx, inte
 	plan.evaluation = plan.content && record.EvaluationSampled
 	batch := &pgx.Batch{}
 	queueAIUsageRollup(batch, integrationID, record)
+	if plan.estimate {
+		queueAIUsageEstimate(batch, integrationID, record)
+	}
 	if plan.endUser {
 		queueAIUserUsageRollup(batch, integrationID, record)
 	}
@@ -282,7 +286,7 @@ func (b *PostgresBackend) settleAIUsageRows(ctx context.Context, tx pgx.Tx, inte
 
 // aiSettlementPlan names the statements one settlement sends.
 type aiSettlementPlan struct {
-	endUser, tags, customer, trace, counters, binding, lease, content, evaluation, route, prompt, deployment, logCost, export bool
+	estimate, endUser, tags, customer, trace, counters, binding, lease, content, evaluation, route, prompt, deployment, logCost, export bool
 }
 
 // queueAIDeploymentMinute adds an app instance's call to its deployment's
@@ -436,6 +440,11 @@ func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened open
 		return nil, err
 	}
 	record.reportSettledCost(cost)
+	if plan.estimate {
+		if _, err := results.Exec(); err != nil {
+			return nil, err
+		}
+	}
 	var user aiUserDay
 	if plan.endUser {
 		if err := results.QueryRow().Scan(&user.endUser, &user.tokens, &user.cost); err != nil {
@@ -561,7 +570,7 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		     input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, cost_millicents,
 		     images, audio_seconds, characters, video_seconds, web_searches, file_searches, code_session_gb,
 		     cached_requests, cache_saved_millicents, prompt_cache_saved_millicents, input_audio_tokens, output_audio_tokens,
-		     truncated_requests, refused_requests, empty_requests, invalid_json_requests, tool_error_requests, cost_fraction)
+		     truncated_requests, refused_requests, empty_requests, invalid_json_requests, tool_error_requests, cost_fraction, free_requests)
 		SELECT $1, day.today, $2,
 		       CASE WHEN EXISTS (SELECT 1 FROM outbound_ai_usage_daily existing
 		                          WHERE existing.integration_id = $1 AND existing.usage_date = day.today
@@ -570,7 +579,7 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		                   WHERE existing.integration_id = $1 AND existing.usage_date = day.today) < $4
 		            THEN $3 ELSE $5 END,
 		       1, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
-		       $25, $26, $27, $28, $29, $30
+		       $25, $26, $27, $28, $29, $30, $31
 		  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) day
 		ON CONFLICT (integration_id, usage_date, caller, model) DO UPDATE SET
 		    requests = usage.requests + 1,
@@ -600,6 +609,7 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		    empty_requests = usage.empty_requests + EXCLUDED.empty_requests,
 		    invalid_json_requests = usage.invalid_json_requests + EXCLUDED.invalid_json_requests,
 		    tool_error_requests = usage.tool_error_requests + EXCLUDED.tool_error_requests,
+		    free_requests = usage.free_requests + EXCLUDED.free_requests,
 		    updated_at = now()
 		RETURNING set_config('faas.ai_call_cost_millicents',
 		          ($12::bigint + CASE WHEN usage.cost_fraction < $30::bigint THEN 1 ELSE 0 END)::text, true)::bigint`,
@@ -609,7 +619,35 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		usage.WebSearches, usage.FileSearches, usage.CodeSessionGB, cachedRequests(record), record.CacheSavedMillicents,
 		record.PromptCacheSavedMillicents, usage.InputAudioTokens, usage.OutputAudioTokens,
 		flagged(record, AIQualityTruncated), flagged(record, AIQualityRefused), flagged(record, AIQualityEmpty),
-		flagged(record, AIQualityInvalidJSON), flagged(record, AIQualityToolError), record.CostFraction)
+		flagged(record, AIQualityInvalidJSON), flagged(record, AIQualityToolError), record.CostFraction, freeRequests(record))
+}
+
+// queueAIUsageEstimate counts an estimated call and its settled cost under
+// its reason. It follows the rollup, whose model it takes: "other" when the
+// day had no room for the call's own.
+func queueAIUsageEstimate(batch *pgx.Batch, integrationID uuid.UUID, record AIUsageRecord) {
+	batch.Queue(`
+		INSERT INTO outbound_ai_usage_estimates_daily AS estimate
+		    (integration_id, usage_date, caller, model, reason, requests, cost_millicents)
+		SELECT $1, day.today, $2,
+		       CASE WHEN EXISTS (SELECT 1 FROM outbound_ai_usage_daily usage
+		                          WHERE usage.integration_id = $1 AND usage.usage_date = day.today
+		                            AND usage.caller = $2 AND usage.model = $3)
+		            THEN $3 ELSE $4 END,
+		       $5, 1, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $6::bigint)
+		  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) day
+		ON CONFLICT (integration_id, usage_date, caller, model, reason) DO UPDATE SET
+		    requests = estimate.requests + 1,
+		    cost_millicents = estimate.cost_millicents + EXCLUDED.cost_millicents`,
+		integrationID, record.Caller, record.Usage.Model, aiUsageOverflowModel, record.Estimate, record.CostMillicents)
+}
+
+// freeRequests counts a call the provider does not charge for.
+func freeRequests(record AIUsageRecord) int64 {
+	if record.Free {
+		return 1
+	}
+	return 0
 }
 
 // flagged counts a call carrying a quality flag (ADR 20261021171712).
@@ -800,6 +838,7 @@ func (b *PostgresBackend) PruneAIUsage(ctx context.Context) (int64, error) {
 		age int
 	}{
 		{`DELETE FROM outbound_ai_usage_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAIUsageRetentionDays},
+		{`DELETE FROM outbound_ai_usage_estimates_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAIUsageRetentionDays},
 		{`DELETE FROM outbound_ai_budget_alerts WHERE period_start < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAIUsageRetentionDays},
 		{`DELETE FROM outbound_ai_request_log WHERE created_at < now() - make_interval(days => $1::int)`, api.OutboundAIRequestLogRetentionDays},
 		// ADR 20261020202035: traces follow the request log, and their day

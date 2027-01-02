@@ -7575,15 +7575,15 @@ type Limits struct {
 	EdgeRulesCircuitBreakerPerApp int
 
 	// EdgeRulesWAFPerApp caps how many kind='waf' rules one app may
-	// hold (ADR-831 step 1). Per-plan: Free 0, Hobby 0, Pro 5,
-	// Scale 20. Zero means the kind is unavailable on the plan.
+	// hold (ADR-831 step 1, amendment 31). Per-plan: Free 1, Hobby 2,
+	// Pro 5, Scale 20. Zero means the kind is unavailable on the plan.
 	//
-	// The gate is a CPU decision: CRS inspection costs roughly 3 µs of
-	// gateway CPU per inspected body byte. Inspection runs off the
-	// request path in a node-wide worker pool (EdgeWAFWorkers) with a
-	// per-app sampling bucket, so the per-app rule count is not the
-	// CPU bound; it caps path-scoped tuning (exclusions, thresholds).
+	// The rule count is not the CPU bound: EdgeWAF is. It caps
+	// path-scoped tuning (exclusions, thresholds).
 	EdgeRulesWAFPerApp int
+
+	// EdgeWAF is what the plan's kind='waf' rules may spend on a gateway.
+	EdgeWAF EdgeWAFPlanLimits
 
 	// EdgeRulesChallengePerApp caps how many kind='challenge' rules one
 	// app may hold (ADR-831 amendment 7). Per-plan: Free 0, Hobby 3,
@@ -8757,8 +8757,10 @@ var planLimits = map[Plan]Limits{
 		EdgeRulesRetryPerApp:          0,
 		EdgeRulesCircuitBreakerPerApp: 0,
 		EgressCircuitBreakersPerApp:   0,
-		// ADR-831 step 1: WAF inspection spends shared gateway CPU.
-		EdgeRulesWAFPerApp: 0,
+		// ADR-831 amendment 31: one rule with a small budget, so a flood
+		// across many Free apps leaves paying apps' checks running.
+		EdgeRulesWAFPerApp: 1,
+		EdgeWAF:            edgeWAFFreeLimits,
 		// ADR-831 amendment 7: browser challenge is Hobby and above.
 		EdgeRulesChallengePerApp: 0,
 		// CORS presets (issue #975 item #4 / Mega-Foundation #979-b,
@@ -9228,8 +9230,9 @@ var planLimits = map[Plan]Limits{
 		EdgeRulesRetryPerApp:          3,
 		EdgeRulesCircuitBreakerPerApp: 3,
 		EgressCircuitBreakersPerApp:   3,
-		// ADR-831 step 1: WAF inspection is Pro and above.
-		EdgeRulesWAFPerApp: 0,
+		// ADR-831 amendment 31: every plan has WAF rules; budgets differ.
+		EdgeRulesWAFPerApp: 2,
+		EdgeWAF:            edgeWAFHobbyLimits,
 		// ADR-831 amendment 7: browser challenge is Hobby and above.
 		EdgeRulesChallengePerApp: 3,
 		// CORS presets (issue #975 #4 / Mega-Foundation #979-b, slot
@@ -9688,8 +9691,9 @@ var planLimits = map[Plan]Limits{
 		EdgeRulesRetryPerApp:          10,
 		EdgeRulesCircuitBreakerPerApp: 10,
 		EgressCircuitBreakersPerApp:   10,
-		// ADR-831 step 1: WAF inspection is Pro and above.
+		// ADR-831 amendment 31: every plan has WAF rules; budgets differ.
 		EdgeRulesWAFPerApp: 5,
+		EdgeWAF:            edgeWAFFullLimits,
 		// ADR-831 amendment 7: browser challenge is Hobby and above.
 		EdgeRulesChallengePerApp: 10,
 		// CORS presets (issue #975 #4 / Mega-Foundation #979-b, slot
@@ -10132,8 +10136,9 @@ var planLimits = map[Plan]Limits{
 		EdgeRulesRetryPerApp:          25,
 		EdgeRulesCircuitBreakerPerApp: 25,
 		EgressCircuitBreakersPerApp:   50,
-		// ADR-831 step 1: WAF inspection is Pro and above.
+		// ADR-831 amendment 31: every plan has WAF rules; budgets differ.
 		EdgeRulesWAFPerApp: 20,
+		EdgeWAF:            edgeWAFFullLimits,
 		// ADR-831 amendment 7: browser challenge is Hobby and above.
 		EdgeRulesChallengePerApp: 25,
 		// CORS presets (issue #975 #4 / Mega-Foundation #979-b, slot
@@ -11532,7 +11537,8 @@ const (
 	// (headers only) to ~1 s (64 KiB of JSON at PL2). 400 ms/s is 20%
 	// of the 2-worker pool. A sample is admitted while the app's balance
 	// is positive and charged its measured time afterwards; samples above
-	// the budget are not inspected (outcome "sampled_out").
+	// the budget are not inspected (outcome "sampled_out"). These are Pro's
+	// and Scale's; Limits.EdgeWAF holds each plan's.
 	EdgeWAFWorkerMsPerAppPerSecond = 400
 	EdgeWAFWorkerMsPerAppBurst     = 2000
 	// EdgeWAFInlineMinSlots and EdgeWAFInlineMaxSlots bound how many
@@ -11551,7 +11557,8 @@ const (
 	EdgeWAFInlineSlotWait = time.Millisecond
 	// EdgeWAFInlineMsPerAppPerSecond and EdgeWAFInlineMsPerAppBurst bound
 	// one app's in-path checks in worker milliseconds. A check costs about
-	// 1 ms, so 500 ms/s is roughly 500 checked requests per second.
+	// 1 ms, so 500 ms/s is roughly 500 checked requests per second. Pro's
+	// and Scale's; Limits.EdgeWAF holds each plan's.
 	EdgeWAFInlineMsPerAppPerSecond = 500
 	EdgeWAFInlineMsPerAppBurst     = 1000
 	// EdgeWAFMaxInspectHeaderBytes and EdgeWAFMaxInspectHeaderValueBytes
@@ -11744,8 +11751,8 @@ const (
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
-	// the plan's event window (7 days on Pro and Scale), and the rule must
-	// be unchanged across all of it.
+	// 7 days of events on every plan, and the rule must be unchanged across
+	// all of them.
 	EdgeWAFPromotionMinRuleAgeDays = 14
 	// EdgeWAFReviewMinClients is how many distinct clients one CRS rule
 	// must flag on one path, none of them sending most of the detections,

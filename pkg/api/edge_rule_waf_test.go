@@ -47,8 +47,8 @@ func TestEdgeRuleWAFActionValidate(t *testing.T) {
 	}
 }
 
-func TestEdgeRulesWAFPerAppIsProAndAbove(t *testing.T) {
-	for plan, want := range map[Plan]int{PlanFree: 0, PlanHobby: 0, PlanPro: 5, PlanScale: 20} {
+func TestEdgeRulesWAFPerApp(t *testing.T) {
+	for plan, want := range map[Plan]int{PlanFree: 1, PlanHobby: 2, PlanPro: 5, PlanScale: 20} {
 		limits, ok := LimitsFor(plan)
 		if !ok {
 			t.Fatalf("no limits for %s", plan)
@@ -98,6 +98,43 @@ func TestEdgeWAFEmergencySlots(t *testing.T) {
 	for procs, want := range map[int]int{1: 2, 4: 2, 8: 4, 16: 8, 64: 8} {
 		if got := EdgeWAFEmergencySlots(procs); got != want {
 			t.Errorf("EdgeWAFEmergencySlots(%d) = %d, want %d", procs, got, want)
+		}
+	}
+}
+
+// adr: 831 amendment 31 — lower plans spend less of a gateway, and only Pro
+// and above reach paranoia level 2.
+func TestEdgeWAFPlanLimits(t *testing.T) {
+	plans := []Plan{PlanFree, PlanHobby, PlanPro, PlanScale}
+	for i, plan := range plans[1:] {
+		lo, hi := EdgeWAFLimitsFor(plans[i]), EdgeWAFLimitsFor(plan)
+		if lo.InlineMsPerSecond > hi.InlineMsPerSecond || lo.SampledMsPerSecond > hi.SampledMsPerSecond || lo.InlineMsBurst > hi.InlineMsBurst || lo.SampledMsBurst > hi.SampledMsBurst {
+			t.Errorf("%s budget %+v exceeds %s budget %+v", plans[i], lo, plan, hi)
+		}
+	}
+	if free := EdgeWAFLimitsFor(PlanFree); free.InlineMsPerSecond != 25 || free.SampledMsPerSecond != 20 {
+		t.Errorf("Free budget = %+v, want 25 in-path and 20 sampled ms/s", free)
+	}
+	if hobby := EdgeWAFLimitsFor(PlanHobby); hobby.InlineMsPerSecond != 50 || hobby.SampledMsPerSecond != 40 {
+		t.Errorf("Hobby budget = %+v, want 50 in-path and 40 sampled ms/s", hobby)
+	}
+	if got := EdgeWAFLimitsFor("unknown"); got != EdgeWAFLimitsFor(PlanPro) {
+		t.Errorf("unknown plan budget = %+v, want Pro's", got)
+	}
+	for plan, allowed := range map[Plan]bool{PlanFree: false, PlanHobby: false, PlanPro: true, PlanScale: true} {
+		a := EdgeRuleWAFAction{ParanoiaLevel: 2}
+		if prob := a.Validate(); prob != nil {
+			t.Fatal(prob)
+		}
+		if got := a.ValidateForPlan(plan, 0) == nil; got != allowed {
+			t.Errorf("paranoia level 2 on %s allowed = %v, want %v", plan, got, allowed)
+		}
+		if prob := a.ValidateForPlan(plan, 2); prob != nil {
+			t.Errorf("a stored paranoia level 2 on %s refused: %v", plan, prob)
+		}
+		a.ParanoiaLevel = 1
+		if prob := a.ValidateForPlan(plan, 0); prob != nil {
+			t.Errorf("paranoia level 1 on %s refused: %v", plan, prob)
 		}
 	}
 }
