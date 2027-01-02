@@ -120164,7 +120164,7 @@ components:
         model: { type: string, maxLength: 128, description: 'Provider-reported model; "other" collects models beyond the daily distinct-model cap and "unknown" covers responses without one.' }
         requests: { type: integer, format: int64, minimum: 0 }
         error_requests: { type: integer, format: int64, minimum: 0 }
-        usage_unknown_requests: { type: integer, format: int64, minimum: 0, description: 'Successful calls whose response reported no usage, such as an OpenAI stream without stream_options.include_usage.' }
+        usage_unknown_requests: { type: integer, format: int64, minimum: 0, description: 'Calls whose usage the provider did not report, such as an answer cut before its end. Those in estimates count at an estimate; the rest count zero tokens and cost.' }
         input_tokens: { type: integer, format: int64, minimum: 0 }
         cached_input_tokens: { type: integer, format: int64, minimum: 0 }
         cache_write_tokens: { type: integer, format: int64, minimum: 0 }
@@ -120192,6 +120192,22 @@ components:
         evaluated_requests: { type: integer, format: int64, minimum: 0, description: 'Calls an online evaluation scored.' }
         evaluation_score_sum: { type: integer, format: int64, minimum: 0, description: 'Sum of their scores from 1 to 5; divide by evaluated_requests for the mean.' }
         evaluation_errors: { type: integer, format: int64, minimum: 0, description: 'Sampled calls the judge could not score.' }
+        free_requests: { type: integer, format: int64, minimum: 0, description: 'Calls the provider does not charge for, such as counting tokens or a moderation check. Left out when zero.' }
+        estimates:
+          type: array
+          description: The part of usage_unknown_requests counted at an estimate, by reason. Its cost is already in cost_millicents. Left out when nothing was estimated.
+          items: { $ref: '#/components/schemas/OutboundAIUsageEstimate' }
+    OutboundAIUsageEstimate:
+      type: object
+      description: Calls of one rollup estimated for the same reason.
+      required: [reason, requests, cost_millicents]
+      properties:
+        reason:
+          type: string
+          enum: [received_text, run_time, no_answer, reserved_maximum]
+          description: 'received_text: the answer was cut, and counts at the text that arrived. run_time: a Claude answer was cut while it hid output such as thinking, and counts at how long it ran. no_answer: the provider never answered, and the call counts at the most it could have used. reserved_maximum: the answer does not show what was used, and the call counts at the most it could have used.'
+        requests: { type: integer, format: int64, minimum: 1 }
+        cost_millicents: { type: integer, format: int64, minimum: 0 }
     OutboundAIUsageResponse:
       type: object
       description: One UTC day of AI gateway usage for an integration.
@@ -163804,8 +163820,10 @@ components:
         block answers it with 403. Request bodies are never blocked. When the
         app's in-path budget is exhausted a request passes unchecked (counted
         as inline_skipped). Detections appear in the edge-protection summary
-        and the edge_waf_detections alert preset. Pro and above. Omitted
-        values are stored as their defaults.
+        and the edge_waf_detections alert preset (Pro and above). Every plan
+        has waf rules; the plan sets how many and the check budget.
+        paranoia_level 2 is on Pro and above. Omitted values are stored as
+        their defaults.
       type: object
       properties:
         mode:

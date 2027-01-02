@@ -7,6 +7,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +97,11 @@ type AIUsageRecord struct {
 	// one more (ADR-20261207081550).
 	CostMillicents int64
 	CostFraction   int64
+	// Estimate is why an unknown call's tokens and cost are an estimate,
+	// one of api.OutboundAIEstimate…; empty when they are not (ADR-20261231150000).
+	Estimate string
+	// Free marks a known call the provider does not charge for.
+	Free bool
 	// settledCost, when set, receives the cost the backend settled the
 	// call at, so the gateway reports the same cost as the usage totals.
 	settledCost *int64
@@ -341,6 +347,10 @@ func validateAIUsageRecord(record AIUsageRecord) error {
 	case AIUsageOutcomeKnown, AIUsageOutcomeUnknown, AIUsageOutcomeError:
 	default:
 		return fmt.Errorf("%w: AI usage outcome is invalid", ErrInvalidIntegration)
+	}
+	if (record.Estimate != "" && (record.Outcome != AIUsageOutcomeUnknown || !slices.Contains(api.OutboundAIEstimates, record.Estimate))) ||
+		(record.Free && record.Outcome != AIUsageOutcomeKnown) {
+		return fmt.Errorf("%w: AI usage estimate is invalid", ErrInvalidIntegration)
 	}
 	usage := record.Usage
 	if usage.Model == "" || len(usage.Model) > api.OutboundAIModelNameMaxBytes || sanitizeAIModel(usage.Model) != usage.Model {
