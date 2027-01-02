@@ -15,6 +15,7 @@ CreateAccountReleaseWebhookRequestEventFilterItem = Literal[
     "rollout.aborted",
     "rollout.completed",
     "sandbox.action.finished",
+    "sandbox.connections_refused",
     "sandbox.ended",
     "sandbox.expiring",
     "sandbox.job.finished",
@@ -27,6 +28,7 @@ CreateAccountReleaseWebhookRequestEventFilterItem = Literal[
     "sandbox.resumed",
     "sandbox.run.finished",
     "sandbox.stage.retry_scheduled",
+    "sandbox.upload_limit_reached",
 ]
 
 CREATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
@@ -46,6 +48,7 @@ CREATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
     "rollout.aborted",
     "rollout.completed",
     "sandbox.action.finished",
+    "sandbox.connections_refused",
     "sandbox.ended",
     "sandbox.expiring",
     "sandbox.job.finished",
@@ -58,6 +61,7 @@ CREATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
     "sandbox.resumed",
     "sandbox.run.finished",
     "sandbox.stage.retry_scheduled",
+    "sandbox.upload_limit_reached",
 }
 
 

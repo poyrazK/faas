@@ -38,6 +38,8 @@ type sessionNetwork struct {
 	sending int64
 	sentAt  time.Time
 	live    bool
+	// upload: the VM's node limits what it sends to the internet.
+	upload bool
 }
 
 func (s *Sandboxes) networkStore() SandboxNetworkStore {
@@ -49,13 +51,13 @@ func (s *Sandboxes) networkStore() SandboxNetworkStore {
 // and returns its revision: a new VM booted from the row as it was claimed, a
 // reattached one what it last applied. A later revision is sent on the next
 // tick.
-func (ss *session) networkHeld(live bool) int64 {
+func (ss *session) networkHeld(live, upload bool) int64 {
 	applied := ss.claim.NetworkRevision
 	if ss.claim.Reattach != nil {
 		applied = ss.claim.NetworkAppliedRevision
 	}
 	ss.mu.Lock()
-	ss.network = sessionNetwork{applied: applied, live: live}
+	ss.network = sessionNetwork{applied: applied, live: live, upload: upload}
 	ss.mu.Unlock()
 	return applied
 }
@@ -63,7 +65,7 @@ func (ss *session) networkHeld(live bool) int64 {
 // markReady moves a started session to ready with its VM's network flags, in
 // one write: a start waits for it.
 func (s *Sandboxes) markReady(ctx context.Context, ss *session, nodeID, instanceID string, boot agentstore.SandboxNetworkBoot) error {
-	revision := ss.networkHeld(boot.Live)
+	revision := ss.networkHeld(boot.Live, boot.UploadLimit)
 	if st := s.networkStore(); st != nil {
 		return st.MarkSandboxReadyWithNetwork(ctx, ss.claim.ID, ss.claim.LeaseToken, nodeID, instanceID, boot, revision)
 	}
@@ -73,7 +75,7 @@ func (s *Sandboxes) markReady(ctx context.Context, ss *session, nodeID, instance
 // networkBooted records what a resumed or reattached VM runs; markReady does
 // for a started one.
 func (s *Sandboxes) networkBooted(ctx context.Context, ss *session, boot agentstore.SandboxNetworkBoot) {
-	applied := ss.networkHeld(boot.Live)
+	applied := ss.networkHeld(boot.Live, boot.UploadLimit)
 	st := s.networkStore()
 	if st == nil {
 		return
@@ -126,11 +128,16 @@ func (s *Sandboxes) syncNetwork(ctx context.Context, ss *session, send func(*sch
 	if policy.Revision <= n.applied {
 		return
 	}
+	if policy.UploadLimitMB > 0 && !n.upload {
+		s.failNetwork(ss, "the session's node cannot limit what it sends to the internet", send, closeVM)
+		return
+	}
 	ss.mu.Lock()
 	ss.network.sending, ss.network.sentAt = policy.Revision, now
 	ss.mu.Unlock()
 	frame := &scheddpb.SandboxRunNetwork{Revision: policy.Revision, EgressAllow: policy.EgressAllow, EgressDeny: policy.EgressDeny,
-		CredentialsSealed: policy.CredentialsSealed, CredentialsSet: policy.CredentialsSet}
+		CredentialsSealed: policy.CredentialsSealed, CredentialsSet: policy.CredentialsSet,
+		UploadReport: s.reportsUpload(ss.claim.Network, policy.UploadLimitMB), UploadLimitBytes: uploadLimitBytes(policy.UploadLimitMB)}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Network{Network: frame}}); err != nil {
 		ss.mu.Lock()
 		ss.network.sending = 0

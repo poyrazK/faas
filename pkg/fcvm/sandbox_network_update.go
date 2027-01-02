@@ -31,6 +31,10 @@ type SandboxNetworkUpdate struct {
 	EgressDeny        []string
 	CredentialsSealed []byte
 	CredentialsSet    string
+	// CountUpload counts what the session sends to the internet, and
+	// UploadLimitBytes limits it; 0 lifts the limit (ADR-20270101090000 §3).
+	CountUpload      bool
+	UploadLimitBytes int64
 }
 
 // sandboxGrantNamesPerAddr bounds the names kept for one granted address.
@@ -484,7 +488,12 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	nc, generation := inst.Net, inst.nativeGeneration
 	m.mu.Unlock()
 
-	if cmds := plan.commands(nc); nc.Netns != "" && (len(cmds) > 0 || len(plan.cut) > 0 || len(plan.cutRanges) > 0) {
+	cmds := plan.commands(nc)
+	upload, err := m.sandboxUploadUpdate(ctx, nc, u)
+	if err != nil {
+		return fmt.Errorf("fcvm: read upload of %s: %w", instance, err)
+	}
+	if cmds = append(cmds, upload...); nc.Netns != "" && (len(cmds) > 0 || len(plan.cut) > 0 || len(plan.cutRanges) > 0) {
 		netCtx, err := m.nativeInstanceNetworkContext(ctx, instance, generation)
 		if err != nil {
 			return err

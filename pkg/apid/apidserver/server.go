@@ -4688,6 +4688,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-egress-addresses", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressAddresses)))))
 	mux.HandleFunc("GET /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressPolicy)))))
 	mux.HandleFunc("PUT /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutEgressPolicy))))))
+	mux.HandleFunc("GET /v1/sandbox-network-alerts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetNetworkAlerts)))))
+	mux.HandleFunc("PUT /v1/sandbox-network-alerts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutNetworkAlerts))))))
 	// ADR-20261230143000: named network policies for web sessions.
 	mux.HandleFunc("GET /v1/sandbox-network-policies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListNetworkPolicies)))))
 	mux.HandleFunc("GET /v1/sandbox-network-policies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetNetworkPolicy)))))

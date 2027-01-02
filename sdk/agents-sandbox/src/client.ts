@@ -64,6 +64,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   networkPolicy?: string;
   /**
+   * The most the session may send to the internet, in MiB. Past it the
+   * session runs on without internet access until updateNetwork raises the
+   * limit. Implies network web.
+   */
+  uploadLimitMb?: number;
+  /**
    * Leave from a published static address (GET /v1/sandbox-egress-addresses):
    * 'shared' is the pool on paid plans, 'dedicated' the account's own address.
    * Implies network web; not with egressProxy.
@@ -780,6 +786,12 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     if (network !== undefined && network !== 'web') throw new TypeError("networkPolicy needs network 'web'");
     network = 'web';
   }
+  if (options.uploadLimitMb !== undefined) {
+    // Only web sessions are counted (ADR-20270101090000 §1).
+    if (!Number.isInteger(options.uploadLimitMb) || options.uploadLimitMb < 1) throw new TypeError('uploadLimitMb must be a whole number of MiB, at least 1');
+    if (network !== undefined && network !== 'web') throw new TypeError("uploadLimitMb needs network 'web'");
+    network = 'web';
+  }
   if (options.egressProxy) {
     // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
     if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
@@ -802,7 +814,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     volumes: volumesWire(options.volumes),
     ram_mb: options.ramMb,
     network: network
-      ? { mode: network, policy: options.networkPolicy || undefined, egress_proxy: options.egressProxy || undefined, static_egress: options.staticEgress || undefined }
+      ? { mode: network, policy: options.networkPolicy || undefined, egress_proxy: options.egressProxy || undefined, static_egress: options.staticEgress || undefined, upload_limit_mb: options.uploadLimitMb }
       : undefined,
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,

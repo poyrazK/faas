@@ -30,6 +30,8 @@ type SandboxTrafficGroup struct {
 	Connections, BytesUp, BytesDown int64
 	// Addresses are some of the named host's addresses the session reached.
 	Addresses []string
+	// notAllowed are the refusals among Connections that alerts count.
+	notAllowed int64
 }
 
 // SandboxTrafficRefusal is one refused connection or lookup. Port is 0 for a
@@ -78,7 +80,7 @@ type trafficKey struct {
 // holds its lease. It drops malformed entries. Groups past a minute's
 // SandboxTrafficHostsPerMinute join one without a host or port. Refusals past the session's
 // SandboxTrafficRefusalsMax are counted in their minute instead of listed.
-func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan api.Plan, r SandboxTrafficReport, now time.Time) error {
+func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan api.Plan, r SandboxTrafficReport, now time.Time) (err error) {
 	if !plan.Valid() {
 		return nil
 	}
@@ -87,7 +89,13 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 	inRange := func(at time.Time) bool { return at.After(oldest) && at.Before(now.Add(10*time.Minute)) }
 
 	refusals := sqlc.AddSandboxTrafficRefusalsParams{SessionID: id, LeaseToken: token, RetentionDays: days}
-	refused := map[time.Time]int64{}
+	refused := map[time.Time]SandboxTrafficGroup{}
+	overflow := func(at time.Time, n, notAllowed int64) {
+		minute := at.UTC().Truncate(time.Minute)
+		g := refused[minute]
+		g.Connections, g.notAllowed = g.Connections+n, g.notAllowed+notAllowed
+		refused[minute] = g
+	}
 	if len(r.Refusals) > 0 {
 		have, err := s.q.CountSandboxTrafficRefusals(ctx, s.pool, id)
 		if err != nil {
@@ -98,7 +106,11 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 				continue
 			}
 			if int(have)+len(refusals.Hosts) >= api.SandboxTrafficRefusalsMax {
-				refused[e.At.UTC().Truncate(time.Minute)]++
+				var notAllowed int64
+				if slices.Contains(api.SandboxRefusalAlertReasons, e.Reason) {
+					notAllowed = 1
+				}
+				overflow(e.At, 1, notAllowed)
 				continue
 			}
 			refusals.RefusedAt = append(refusals.RefusedAt, pgtype.Timestamptz{Time: e.At, Valid: true})
@@ -108,7 +120,17 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 		}
 	}
 	if r.RefusalsDropped > 0 {
-		refused[now.UTC().Truncate(time.Minute)] += r.RefusalsDropped
+		// The node does not say why, so alerts leave them out.
+		overflow(now, r.RefusalsDropped, 0)
+	}
+
+	if len(refusals.Hosts) > 0 || len(refused) > 0 {
+		// After the rows below are in, so the count holds this report's.
+		defer func() {
+			if err == nil {
+				err = s.alertRefusals(ctx, id, token, now)
+			}
+		}()
 	}
 
 	groups := make(trafficGroups, len(r.Groups))
@@ -124,12 +146,13 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 		g.Addresses = validAddresses(g.Addresses)
 		groups.add(g)
 	}
-	groups, err := s.capTraffic(ctx, id, groups)
+	groups, err = s.capTraffic(ctx, id, groups)
 	if err != nil {
 		return fmt.Errorf("record session traffic: %w", err)
 	}
-	for minute, n := range refused {
-		groups.add(SandboxTrafficGroup{Minute: minute, Protocol: "tcp", Result: api.SandboxTrafficRefused, Connections: n})
+	for minute, g := range refused {
+		g.Minute, g.Protocol, g.Result = minute, "tcp", api.SandboxTrafficRefused
+		groups.add(g)
 	}
 	if len(refusals.Hosts) > 0 {
 		if _, err := s.q.AddSandboxTrafficRefusals(ctx, s.pool, refusals); err != nil {
@@ -145,7 +168,7 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 		p.Minutes = append(p.Minutes, pgtype.Timestamptz{Time: g.Minute, Valid: true})
 		p.Hosts, p.Protocols, p.Results = append(p.Hosts, g.Host), append(p.Protocols, g.Protocol), append(p.Results, g.Result)
 		p.Ports = append(p.Ports, int32(g.Port)) //nolint:gosec // G115: checked above.
-		p.Connections = append(p.Connections, g.Connections)
+		p.Connections, p.NotAllowed = append(p.Connections, g.Connections), append(p.NotAllowed, g.notAllowed)
 		p.BytesUp, p.BytesDown = append(p.BytesUp, g.BytesUp), append(p.BytesDown, g.BytesDown)
 		p.Addresses = append(p.Addresses, strings.Join(g.Addresses, ","))
 	}
@@ -166,6 +189,7 @@ func (t trafficGroups) add(g SandboxTrafficGroup) {
 		return
 	}
 	have.Connections, have.BytesUp, have.BytesDown = have.Connections+g.Connections, have.BytesUp+g.BytesUp, have.BytesDown+g.BytesDown
+	have.notAllowed += g.notAllowed
 	have.Addresses = validAddresses(slices.Concat(have.Addresses, g.Addresses))
 }
 

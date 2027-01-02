@@ -115,6 +115,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricRouteMonitorIncidents, AlertMetricRouteHealthHolds,
 	AlertMetricAIBudgetAlerts,
 	AlertMetricNegativeMarginCustomers,
+	AlertMetricSandboxRefusedConnections,
 	AlertMetricOOMKills,
 	AlertMetricBootFailures, AlertMetricJobFailures, AlertMetricCronMissedRuns,
 	AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend, AlertMetricAgentRunScore,
@@ -382,7 +383,7 @@ func AlertRuleActionAllowedForMetric(metric, action string) bool {
 		metric == "workflow_failures" || metric == "workflow_schedule_quota_skips" ||
 		metric == "workflow_pending_age_seconds" || metric == "workflow_waiting_age_seconds" || metric == "workflow_due_age_seconds" ||
 		metric == AlertRuleMetricCustomMetric || metric == AlertRuleMetricLogSearchMatches || metric == "queue_backlog" || metric == "queue_oldest_age_seconds" || IsEdgeRuleAlertMetric(metric) || metric == AlertMetricRouteInsightsDetected || IsRouteAlertMetric(metric) ||
-		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricCronMissedRuns || IsAgentAlertMetric(metric) || IsCacheAlertMetric(metric) {
+		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricSandboxRefusedConnections || metric == AlertMetricCronMissedRuns || IsAgentAlertMetric(metric) || IsCacheAlertMetric(metric) {
 		return action == "" || action == "webhook"
 	}
 	if metric == AlertMetricBootFailures {
@@ -880,6 +881,31 @@ func ValidateNegativeMarginAlert(windowSpec string) *Problem {
 	return nil
 }
 
+// AlertMetricSandboxRefusedConnections counts the connections the account's
+// sandbox sessions tried within the window and were not allowed to make
+// (ADR-20270101090000 §5), from the sandbox traffic log. Sessions belong to
+// the account, so a rule on any app counts them all, like job_failures.
+// Webhook action only.
+const AlertMetricSandboxRefusedConnections = "sandbox_refused_connections"
+
+// ValidateSandboxRefusalAlert checks a sandbox_refused_connections rule: a
+// count above a threshold, over a window no longer than the
+// shortest traffic log, a day. Mirrors alert_rules_sandbox_refusals_chk.
+func ValidateSandboxRefusalAlert(metric, comparison, windowSpec string, threshold float64) *Problem {
+	if metric != AlertMetricSandboxRefusedConnections {
+		return nil
+	}
+	switch {
+	case !containsString(RouteAlertWindowSpecs, windowSpec):
+		return ErrAlertRuleInvalid(metric + " alerts use window_spec " + strings.Join(RouteAlertWindowSpecs, ", "))
+	case comparison != "gt" && comparison != "gte":
+		return ErrAlertRuleInvalid(metric + " alerts use comparison gt or gte")
+	case threshold < 0:
+		return ErrAlertRuleInvalid(metric + " threshold is a number of connections, 0 or more")
+	}
+	return nil
+}
+
 // ValidateAIBudgetAlert checks an ai_budget_alerts rule: an app scope and a
 // route alert window. Mirrors the alert_rules_ai_budget_alerts_chk
 // constraint.
@@ -951,6 +977,8 @@ func AlertMetricActionRestriction(metric string) string {
 		return "boot failure alerts support webhook and rollback actions; rollback needs post_deploy_rollback_window_seconds"
 	case AlertMetricJobFailures:
 		return "job failure alerts support webhook action only"
+	case AlertMetricSandboxRefusedConnections:
+		return "sandbox refusal alerts support webhook action only"
 	case AlertMetricCronMissedRuns:
 		return "missed cron run alerts support webhook action only"
 	case AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend, AlertMetricAgentRunScore:

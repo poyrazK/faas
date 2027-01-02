@@ -45,6 +45,9 @@ type preparedNetworkPolicy struct {
 	// sandboxPlan renders that mode's connection limits.
 	sandboxNetwork string
 	sandboxPlan    api.Plan
+	// sandboxUpload counts a web session's upload, without a limit: a
+	// session that has one is set up on its own (ADR-20270101090000 §3).
+	sandboxUpload bool
 }
 
 type preparedNetworkEntry struct {
@@ -160,7 +163,8 @@ func (m *Manager) preparedPolicy(ctx context.Context, req WakeRequest) (prepared
 // no network and never reach here with a mode.
 func (m *Manager) preparedSandboxPolicy(ctx context.Context, req WakeRequest) (preparedNetworkPolicy, bool) {
 	if !m.preparedSandboxNetworks || req.AppTaskOnly || req.Quarantine || m.dnsGatingOff ||
-		len(req.sandboxEgressAllow) != 0 || len(req.sandboxEgressDeny) != 0 {
+		len(req.sandboxEgressAllow) != 0 || len(req.sandboxEgressDeny) != 0 ||
+		req.sandboxUpload != nil && *req.sandboxUpload != (netns.SandboxUpload{}) {
 		return preparedNetworkPolicy{}, false
 	}
 	var egress netns.Config
@@ -181,7 +185,8 @@ func (m *Manager) preparedSandboxPolicy(ctx context.Context, req WakeRequest) (p
 	return preparedNetworkPolicy{egressMbit: req.EgressMbit, conntrackCap: m.conntrackCap, baseIP: hostIPForSlot(0),
 		egressConnRate: egress.EgressConnRate, egressConnBurst: egress.EgressConnBurst,
 		egressDestConnRate: egress.EgressDestConnRate, egressDestConnBurst: egress.EgressDestConnBurst,
-		ipv6: ipv6, sandboxNetwork: req.sandboxNetwork, sandboxPlan: req.Plan}, true
+		ipv6: ipv6, sandboxNetwork: req.sandboxNetwork, sandboxPlan: req.Plan,
+		sandboxUpload: req.sandboxUpload != nil && req.sandboxNetwork == api.SandboxNetworkWeb}, true
 }
 
 // SetPreparedSandboxNetworks lets registries- and web-mode sandbox sessions
@@ -202,6 +207,9 @@ func (m *Manager) preparedNetworkConfig(lease Lease, policy preparedNetworkPolic
 		return nc
 	case api.SandboxNetworkWeb:
 		applySandboxWebEgress(&nc, policy.sandboxPlan)
+		if policy.sandboxUpload {
+			nc.SandboxUpload = &netns.SandboxUpload{}
+		}
 		return nc
 	}
 	nc.EgressPorts = api.TenantEgressBasePorts()

@@ -115,6 +115,12 @@ type Sandbox struct {
 	// EgressDeny are computed from both.
 	NetworkPolicy string
 	OwnEgress     SandboxOwnEgress
+	// UploadLimitMB is the most the session may send to the internet (0: no
+	// limit), UploadSentBytes what it has sent, and UploadLimitReachedAt since
+	// when it is refused more (ADR-20270101090000).
+	UploadLimitMB        int
+	UploadSentBytes      int64
+	UploadLimitReachedAt *time.Time
 	// StaticEgress is "shared" or "dedicated" when the session leaves from a
 	// static address (ADR-20261220090000 §1).
 	StaticEgress string
@@ -308,6 +314,9 @@ type SandboxAdmission struct {
 	// and OwnEgress the rules it gave itself (ADR-20261230143000).
 	NetworkPolicy *NetworkPolicy
 	OwnEgress     SandboxOwnEgress
+	// UploadLimitMB is the upload limit in force, the lower of the policy's
+	// and the session's own; 0 is none (ADR-20270101090000).
+	UploadLimitMB int
 	// VCPU and VolumeGB size a persistent session (0: the defaults), and
 	// PersistentMax is the plan's SandboxPersistentMax, checked under the
 	// account's agent lock.
@@ -565,6 +574,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		PausedRetentionSec: optInt8(a.PausedRetentionSec)}
 	params.NetworkPolicyID, params.NetworkPolicyRevision = a.NetworkPolicy.params()
 	params.OwnEgressAllow, params.OwnEgressDeny, params.OwnEgressReport = optRules(a.OwnEgress.Allow), optRules(a.OwnEgress.Deny), a.OwnEgress.Report
+	params.UploadLimitMb, params.OwnUploadLimitMb = optInt(a.UploadLimitMB), optInt(a.OwnEgress.UploadLimitMB)
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -971,7 +981,8 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, SignedRequests: row.BrowserSignedRequests, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied, StaticEgress: row.StaticEgress,
 		Record: row.Record, MaxActions: int(row.MaxActions), EgressProxy: row.EgressProxy,
-		NetworkPolicy: row.NetworkPolicy, OwnEgress: SandboxOwnEgress{Allow: row.OwnEgressAllow, Deny: row.OwnEgressDeny, Report: row.OwnEgressReport}}
+		NetworkPolicy: row.NetworkPolicy, OwnEgress: SandboxOwnEgress{Allow: row.OwnEgressAllow, Deny: row.OwnEgressDeny, Report: row.OwnEgressReport, UploadLimitMB: int(row.OwnUploadLimitMb)},
+		UploadLimitMB: int(row.UploadLimitMb), UploadSentBytes: row.UploadSentBytes, UploadLimitReachedAt: optTime(row.UploadLimitReachedAt)}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

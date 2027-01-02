@@ -1595,6 +1595,8 @@ type Manager struct {
 	// sandboxPorts reads sessions' traffic counters
 	// (sandbox_traffic_ports.go); tests replace it.
 	sandboxPorts sandboxPortLists
+	// sandboxUploadRead replaces reading a namespace's upload count in tests.
+	sandboxUploadRead func(context.Context, string) (netns.SandboxUpload, bool, error)
 
 	// Quiet pause (ADR-1151; quiet_pause.go). quietActivity is nil unless
 	// vmmd.toml enables quiet pause. quietMu guards quietStates and is a
@@ -4407,6 +4409,9 @@ type WakeRequest struct {
 	// sandboxTrafficLog starts the session's traffic log with the VM
 	// (ADR-20261228185458 §2).
 	sandboxTrafficLog bool
+	// sandboxUpload is a web-mode session's upload count and limit, in its
+	// namespace before it boots (ADR-20270101090000 §3).
+	sandboxUpload *netns.SandboxUpload
 	// sandboxEgressProxy is a web session's opened customer proxy URL,
 	// registered with the agent egress gateway's proxy
 	// (ADR-20261202083459 §1).
@@ -5793,6 +5798,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
 		}
 		applySandboxWebEgress(&nc, req.Plan)
+		nc.SandboxUpload = req.sandboxUpload
 		if err := applySandboxRuleSets(&nc, req.sandboxEgressAllow, req.sandboxEgressDeny); err != nil {
 			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
 		}
@@ -7221,6 +7227,9 @@ func (m *Manager) parkCapture(ctx context.Context, instance string, spec Snapsho
 	phases.mark("snapshot", time.Now())
 	if snapshotErr != nil {
 		snapshotErr = fmt.Errorf("snapshot: %w", snapshotErr)
+	}
+	if snapshotErr == nil && spec.captured != nil {
+		spec.captured(operationCtx)
 	}
 	// Even a failed capture can leave a paused guest. Retain ownership if
 	// teardown fails, and never report a successful park before releasing RAM.

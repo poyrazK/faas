@@ -734,6 +734,27 @@ it ranks, it records nothing; a check older than two hours reads as no data,
 so the rule is degraded rather than quiet. The preset "Customer margin
 negative" creates the rule with `gt 0` over an hour and a daily cooldown.
 
+## Sandbox refusal alerts
+
+`sandbox_refused_connections` counts the connections your
+[sandbox sessions](sandbox-beta.md) tried and were not allowed to make within
+the window: a host their rules refuse, a private address, a name the platform
+never allows or a request a credential's rules refuse. Connections refused
+because a session already had too many open do not count. Sessions belong to
+the account, so a rule on any app counts them all.
+
+```bash
+gregale alert create --app shop --name "Sandbox refusals" \
+  --metric sandbox_refused_connections --comparison gte --threshold 100 --window-spec 1h \
+  --channel OPS_SLACK_ID
+```
+
+A firing notification lists up to five destinations, most refused first, with
+how many sandboxes tried each and why it was refused. The rule is
+notification-only and accepts windows `5m`, `15m`, `1h`, `6h` and `24h`. To
+hear about one session at a time, use the `sandbox.connections_refused`
+[event](events.md) instead.
+
 ## When a rollback alert fires
 
 What `--action rollback` does depends on the release:

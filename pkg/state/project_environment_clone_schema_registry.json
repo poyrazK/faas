@@ -21668,6 +21668,7 @@
       "expires_at",
       "host",
       "minute",
+      "not_allowed",
       "port",
       "protocol",
       "result",
@@ -22294,6 +22295,7 @@
       "own_egress_allow",
       "own_egress_deny",
       "own_egress_report",
+      "own_upload_limit_mb",
       "pause_disk_only",
       "pause_requested_at",
       "paused_at",
@@ -22310,6 +22312,8 @@
       "record",
       "record_key_sealed",
       "record_recipient",
+      "refusals_alert",
+      "refusals_alerted_at",
       "requires_app_read",
       "resume_not_before",
       "resume_requested_at",
@@ -22329,6 +22333,9 @@
       "tenant_id",
       "timezone",
       "updated_at",
+      "upload_limit_mb",
+      "upload_limit_reached_at",
+      "upload_sent_bytes",
       "user_agent",
       "vcpu",
       "viewport_height",
@@ -30869,6 +30876,15 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_network_alerts",
+    "columns": [
+      "account_id",
+      "refusals",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_network_policies",
     "columns": [
       "account_id",
@@ -30879,7 +30895,8 @@
       "id",
       "name",
       "revision",
-      "updated_at"
+      "updated_at",
+      "upload_limit_mb"
     ],
     "kind": "operational"
   },

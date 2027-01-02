@@ -220,6 +220,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		EgressAddressRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_ADDRESS_RULES")) == "1",
 		// ADR-20261226104500: address:port/udp, once every vmmd renders it.
 		TrafficLog:     strings.TrimSpace(getenv("FAAS_SANDBOX_TRAFFIC_LOG")) == "1",
+		UploadLimit:    strings.TrimSpace(getenv("FAAS_SANDBOX_UPLOAD_LIMIT")) == "1",
 		EgressUDPRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_UDP_RULES")) == "1",
 		EgressIPv6:     strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
 		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built

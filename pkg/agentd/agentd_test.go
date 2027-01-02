@@ -294,6 +294,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20270102073616100_sandbox_private_calls.sql",
 		"20261231205127100_sandbox_network_policies.sql",
 		"20270101071451593_sandbox_mcp.sql",
+		"20270102082029100_sandbox_upload_limit.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
@@ -321,6 +322,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	// 20261130084554500, not applied here, drops the first kind CHECK; the
 	// later kinds (extract, ADR-20261210083758) pass only the versioned one.
 	if _, err := pool.Exec(ctx, `ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_check`); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture has no event bus: its triggers publish nothing.
+	if _, err := pool.Exec(ctx, `CREATE OR REPLACE FUNCTION publish_sandbox_event(p_account uuid, p_type text, p_data jsonb) RETURNS void
+		LANGUAGE sql AS $$ SELECT $$`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id) VALUES ($1)`, account); err != nil {

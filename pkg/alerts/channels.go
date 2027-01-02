@@ -199,6 +199,9 @@ func (e *Evaluator) channelMessage(ctx context.Context, rule state.AlertRule, ev
 		// job_failures may be account-wide, so its details come before the
 		// app-only notes (ADR-045 amendment 1).
 		msg.Notes = e.failureNotes(ctx, rule)
+		if rule.Metric == state.AlertMetricSandboxRefusedConnections {
+			msg.Notes = e.sandboxRefusalNotes(ctx, rule)
+		}
 	}
 	if rule.AppID == "" {
 		return msg

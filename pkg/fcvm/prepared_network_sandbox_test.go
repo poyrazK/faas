@@ -91,10 +91,14 @@ func TestPreparedNetworkSandboxEligibility(t *testing.T) {
 	}
 	ruled := reg
 	ruled.sandboxNetwork, ruled.sandboxEgressAllow = api.SandboxNetworkWeb, []string{"example.com"}
+	limited := reg
+	limited.sandboxNetwork, limited.sandboxUpload = api.SandboxNetworkWeb, &netns.SandboxUpload{LimitBytes: 1}
+	resumed := reg
+	resumed.sandboxNetwork, resumed.sandboxUpload = api.SandboxNetworkWeb, &netns.SandboxUpload{SentBytes: 1}
 	none := reg
 	none.sandboxNetwork = ""
 	execution := WakeRequest{Instance: "i", ExecutionOnly: true, Plan: api.PlanPro}
-	for name, req := range map[string]WakeRequest{"web with rule sets": ruled, "no network": none, "execution": execution} {
+	for name, req := range map[string]WakeRequest{"web with rule sets": ruled, "upload limit": limited, "upload so far": resumed, "no network": none, "execution": execution} {
 		if _, ok := m.preparedPolicy(t.Context(), req); ok {
 			t.Errorf("%s is eligible", name)
 		}
@@ -107,6 +111,16 @@ func TestPreparedNetworkSandboxEligibility(t *testing.T) {
 	gateOff.dnsGatingOff = true
 	if _, ok := gateOff.preparedPolicy(t.Context(), reg); ok {
 		t.Fatal("a sandbox session is eligible without the DNS gate")
+	}
+	// A session whose upload is counted takes only a spare that counts it.
+	web := reg
+	web.sandboxNetwork = api.SandboxNetworkWeb
+	counted := web
+	counted.sandboxUpload = &netns.SandboxUpload{}
+	plainPolicy, _ := m.preparedPolicy(t.Context(), web)
+	countedPolicy, ok := m.preparedPolicy(t.Context(), counted)
+	if !ok || plainPolicy == countedPolicy {
+		t.Fatalf("counted session: eligible %v, same spare as an uncounted one %v", ok, plainPolicy == countedPolicy)
 	}
 	// Sandbox and application spares never satisfy each other.
 	app, _ := m.preparedPolicy(t.Context(), WakeRequest{Plan: api.PlanPro})

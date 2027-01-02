@@ -133,6 +133,11 @@ type SandboxAdmission struct {
 	// TrafficLog asks vmmd for the session's traffic (ADR-20261228185458
 	// §4), relayed to the Traffic hook.
 	TrafficLog bool
+	// UploadReport counts what a web-mode session sends to the internet,
+	// UploadLimitBytes is the most it may, and UploadSentBytes what it has
+	// (ADR-20270101090000 §3).
+	UploadReport                      bool
+	UploadLimitBytes, UploadSentBytes int64
 	// Browser boots a preset session with the sandbox browser running
 	// (ADR-20261116182615 §1).
 	Browser bool
@@ -345,6 +350,9 @@ type SandboxBooted struct {
 	CredentialsUpdate bool
 	// IPv6: the VM has IPv6 egress (ADR-20261213134629 §7).
 	IPv6 bool
+	// UploadLimit: the VM's vmmd counts and limits what it sends to the
+	// internet (ADR-20270101090000 §3).
+	UploadLimit bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -543,6 +551,9 @@ type SandboxSpec struct {
 	EgressDeny   []string
 	WebDomainLog bool
 	TrafficLog   bool
+	// See SandboxAdmission.
+	UploadReport                      bool
+	UploadLimitBytes, UploadSentBytes int64
 	// Snapshot restores the session from a warm snapshot of the same drives,
 	// machine and network mode (ADR-20261027090013 §12).
 	Snapshot *AgentRunSnapshot
@@ -605,6 +616,10 @@ type SandboxNetworkUpdate struct {
 	EgressDeny        []string
 	CredentialsSealed []byte
 	CredentialsSet    string
+	// UploadReport and UploadLimitBytes replace the start's
+	// (ADR-20270101090000 §3).
+	UploadReport     bool
+	UploadLimitBytes int64
 }
 
 // SandboxNetworkApplied is vmmd's answer to a network update: Error is empty
@@ -756,6 +771,8 @@ type SandboxHooks struct {
 	WebDomains func(ctx context.Context, d []SandboxWebDomain) error
 	// Traffic relays the session's traffic as vmmd sent it.
 	Traffic func(ctx context.Context, t *vmmdpb.RunSandboxTraffic) error
+	// Upload relays what the session has sent to the internet.
+	Upload func(ctx context.Context, u *vmmdpb.RunSandboxUpload) error
 	// Paused and PauseRefused relay vmmd's answers to a pause
 	// (ADR-20261122132055 §2); the stream ends cleanly after Paused.
 	Paused       func(ctx context.Context, p SandboxPaused) error
@@ -939,7 +956,8 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
-		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, TrafficLog: a.TrafficLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
+		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, TrafficLog: a.TrafficLog,
+		UploadReport: a.UploadReport, UploadLimitBytes: a.UploadLimitBytes, UploadSentBytes: a.UploadSentBytes, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
 		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, SignedRequests: a.SignedRequests, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
@@ -1332,6 +1350,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		PrivateDomains:        spec.PrivateDomains,
 		Task:                  sandboxTaskToProto(spec.Task),
 		EgressAllow:           spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog, TrafficLog: spec.TrafficLog,
+		UploadReport: spec.UploadReport, UploadLimitBytes: spec.UploadLimitBytes, UploadSentBytes: spec.UploadSentBytes,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
@@ -1419,7 +1438,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
 					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker(),
-					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
+					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate(), IPv6: b.GetIpv6(), UploadLimit: b.GetUploadLimit()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {
@@ -1471,6 +1490,10 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 		case event.GetTraffic() != nil:
 			if hooks.Traffic != nil {
 				err = hooks.Traffic(ctx, event.GetTraffic())
+			}
+		case event.GetUpload() != nil:
+			if hooks.Upload != nil {
+				err = hooks.Upload(ctx, event.GetUpload())
 			}
 		case event.GetPaused() != nil:
 			if hooks.Paused != nil {
@@ -1561,7 +1584,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		if n := req.Network; n != nil {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Network{Network: &vmmdpb.RunSandboxNetwork{
 				Revision: n.Revision, EgressAllow: n.EgressAllow, EgressDeny: n.EgressDeny,
-				CredentialsSealed: n.CredentialsSealed, CredentialsSet: n.CredentialsSet}}}
+				CredentialsSealed: n.CredentialsSealed, CredentialsSet: n.CredentialsSet,
+				UploadReport: n.UploadReport, UploadLimitBytes: n.UploadLimitBytes}}}
 		}
 	case SandboxOpVolumeVersion:
 		return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_VolumeVersion{VolumeVersion: &vmmdpb.RunSandboxVolumeVersion{}}}

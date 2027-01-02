@@ -169,6 +169,18 @@ func (c *Client) ListSandboxesNamed(ctx context.Context, name string) (SandboxLi
 	return out, c.do(ctx, "GET", "/v1/sandboxes?name="+url.QueryEscape(name), nil, &out)
 }
 
+// SandboxNetworkAlerts reads when the account hears of refused connections.
+func (c *Client) SandboxNetworkAlerts(ctx context.Context) (SandboxNetworkAlerts, error) {
+	var out SandboxNetworkAlerts
+	return out, c.do(ctx, "GET", "/v1/sandbox-network-alerts", nil, &out)
+}
+
+// PutSandboxNetworkAlerts sets it.
+func (c *Client) PutSandboxNetworkAlerts(ctx context.Context, a SandboxNetworkAlerts) (SandboxNetworkAlerts, error) {
+	var out SandboxNetworkAlerts
+	return out, c.do(ctx, "PUT", "/v1/sandbox-network-alerts", a, &out)
+}
+
 // SandboxNetworkPolicies lists the account's named network policies
 // (ADR-20261230143000).
 func (c *Client) SandboxNetworkPolicies(ctx context.Context) (SandboxNetworkPolicyList, error) {

@@ -14,6 +14,10 @@ type UpdateSandboxNetworkRequest struct {
 	// Credentials replaces every brokered credential; an empty list
 	// removes them all.
 	Credentials *[]SandboxCredential `json:"credentials,omitempty"`
+	// UploadLimitMB is the session's own limit on what it sends to the
+	// internet, in MiB; 0 lifts it, and a named policy's stays
+	// (ADR-20270101090000 §1). Omitted keeps it.
+	UploadLimitMB *int `json:"upload_limit_mb,omitempty"`
 }
 
 // When an update takes effect (ADR-20261210094342 §2).

@@ -14379,6 +14379,23 @@ var (
 	SandboxTrafficReportSec        = 60
 	SandboxTrafficPageDefault      = 100
 	SandboxTrafficPageMax          = 1000
+	// SandboxUploadLimitMBMax bounds the limit a customer may set on what a
+	// web-mode session sends to the internet (ADR-20270101090000 §1), in MiB:
+	// 10 TiB. SandboxUploadReportSec is how often vmmd reports what a limited
+	// session has sent; one without a limit is reported every
+	// SandboxTrafficReportSec.
+	SandboxUploadLimitMBMax = 10 << 20
+	SandboxUploadReportSec  = 10
+	// A session refused SandboxRefusalAlertDefault connections within
+	// SandboxRefusalAlertWindowSec publishes sandbox.connections_refused
+	// (ADR-20270101090000 §5), at most once every SandboxRefusalAlertEverySec
+	// and naming at most SandboxRefusalAlertHostsMax destinations. An account
+	// sets its own number, up to SandboxRefusalAlertMax; 0 turns it off.
+	SandboxRefusalAlertDefault   = 20
+	SandboxRefusalAlertMax       = 1000
+	SandboxRefusalAlertWindowSec = 600
+	SandboxRefusalAlertEverySec  = 3600
+	SandboxRefusalAlertHostsMax  = 5
 	// SandboxDestinationsMax bounds the destinations a suggested allow list
 	// is made from.
 	SandboxDestinationsMax = 1000

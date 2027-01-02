@@ -339,6 +339,20 @@ These are built but switched off. Write to us if you need one.
   reaches the running sessions within seconds, and a session's own rules can
   only narrow its policy. A policy cannot be deleted while a running session or
   a saved checkpoint uses it. Free has 1, Hobby 5, Pro 20 and Scale 100.
+- Upload limits. `gregale sandbox session create --upload-limit 500MB`
+  (`network.upload_limit_mb` in the API) is the most a web session may send to
+  the internet. At the limit its internet access is cut at once; the session
+  and its files stay, and `sandbox.upload_limit_reached` is sent. Raise the
+  limit with `gregale sandbox session network update <id> --upload-limit 2GB`
+  to open it again, or lift it with `none`. A named policy can hold a limit for
+  every session on it, and the lower of the two counts. What a session has sent
+  is `network.upload.sent_bytes`, up to a minute old. Downloads, private calls
+  and replies on your session's own public ports do not count.
+- Refused connection events. `sandbox.connections_refused` is sent when a web
+  session is refused 20 connections in 10 minutes, at most once an hour for
+  each session. `gregale sandbox network alerts set --refusals 50` changes the
+  number and `off` stops it. An [alert rule](alerts.md#sandbox-refusal-alerts)
+  on `sandbox_refused_connections` counts all sessions together.
 - Static egress addresses. A session created with
   `network.static_egress: "shared"` (Hobby and up) leaves from a short,
   published list of addresses you can allowlist. `GET

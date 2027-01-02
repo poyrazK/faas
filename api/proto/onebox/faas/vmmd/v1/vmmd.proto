@@ -3817,6 +3817,10 @@ message RunSandboxNetwork {
   repeated string egress_deny = 3;
   bytes credentials_sealed = 4;
   string credentials_set = 5;
+  // upload_report and upload_limit_bytes replace the start frame's
+  // (ADR-20270101090000 §3); 0 lifts the limit.
+  bool upload_report = 6;
+  int64 upload_limit_bytes = 7;
 }
 
 // RunSandboxNetworkApplied answers network: error is empty when the VM runs
@@ -4050,6 +4054,13 @@ message RunSandboxStart {
   // ADR-20261228185458 §4). A sender sets it only when it reads them, since
   // an older reader ends a session on a frame it does not know.
   bool traffic_log = 53;
+  // upload_report counts what a web-mode session sends to the internet and asks
+  // for upload frames (ADR-20270101090000 §3). upload_limit_bytes, when
+  // positive, is the most it may send, and upload_sent_bytes what its earlier
+  // VMs sent. A vmmd that enforces this says so in booted.upload_limit.
+  bool upload_report = 54;
+  int64 upload_limit_bytes = 55;
+  int64 upload_sent_bytes = 56;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -4379,7 +4390,17 @@ message RunSandboxEvent {
     // traffic is sent each SandboxTrafficReportSec and before the stream
     // ends, only to a start with traffic_log.
     RunSandboxTraffic traffic = 19;
+    // upload reports what the session has sent when that changed, only to an
+    // owner that asked with upload_report.
+    RunSandboxUpload upload = 20;
   }
+}
+
+// RunSandboxUpload is what a session has sent to the internet in all, and
+// whether its limit refuses more (ADR-20270101090000 §3).
+message RunSandboxUpload {
+  int64 sent_bytes = 1;
+  bool limit_reached = 2;
 }
 
 // RunSandboxTraffic is a session's traffic since the last such frame
@@ -4628,6 +4649,9 @@ message RunSandboxBooted {
   // ipv6: the session's VM has IPv6 egress, its namespace and its guest
   // both (ADR-20261213134629 §7, §8). An older vmmd leaves it unset.
   bool ipv6 = 15;
+  // upload_limit is set by a vmmd that counts and limits what the session sends
+  // to the internet (ADR-20270101090000 §3).
+  bool upload_limit = 16;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second

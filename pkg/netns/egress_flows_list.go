@@ -9,6 +9,11 @@ func ListSandboxTrafficInNetns(context.Context, string) ([]SandboxTrafficFlow, e
 	return nil, nil
 }
 
+// ReadSandboxUploadInNetns is the non-metal stub: no table.
+func ReadSandboxUploadInNetns(context.Context, string) (SandboxUpload, bool, error) {
+	return SandboxUpload{}, false, nil
+}
+
 // ListEgressFlowsInNetns is the non-metal stub: no namespaces, no flows.
 func ListEgressFlowsInNetns(context.Context, string) ([]EgressFlow, error) {
 	return nil, nil

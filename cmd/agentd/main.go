@@ -278,6 +278,7 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	scfg.DesktopRunQuietWaits = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS")) == "1"
 	// ADR-20261228185458: sessions' connections by minute and their refusals.
 	scfg.TrafficLog = strings.TrimSpace(getenv("FAAS_SANDBOX_TRAFFIC_LOG")) == "1"
+	scfg.UploadLimit = strings.TrimSpace(getenv("FAAS_SANDBOX_UPLOAD_LIMIT")) == "1"
 	// ADR-20261227150000 §2, §3: volumes backed up more often than the
 	// default need their unused chunks collected, or the store only grows.
 	scfg.CollectVolumeChunks = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC")) == "1"

@@ -89,6 +89,9 @@ const (
 	SandboxEventPipelineSuperseded     = "sandbox.pipeline.superseded"
 	SandboxEventStageRetryScheduled    = "sandbox.stage.retry_scheduled"
 	SandboxEventPipelineBudgetExceeded = "sandbox.pipeline.budget_exceeded"
+	// ADR-20270101090000 §4–§5.
+	SandboxEventUploadLimitReached = "sandbox.upload_limit_reached"
+	SandboxEventConnectionsRefused = "sandbox.connections_refused"
 	// Customer email recipient events (ADR-20261209094951 §8), published by
 	// a trigger on internal_mail_events for customer namespaces only.
 	EmailEventDelivered  = "email.delivered"

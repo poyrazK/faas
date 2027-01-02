@@ -28,6 +28,9 @@ type SandboxNetworkPolicy struct {
 	Allow       []string `json:"allow"`
 	Deny        []string `json:"deny"`
 	Enforcement string   `json:"enforcement"`
+	// UploadLimitMB is the most each session on the policy may send to the
+	// internet, in MiB (ADR-20270101090000 §1); 0 is no limit.
+	UploadLimitMB int `json:"upload_limit_mb,omitempty"`
 	// Revision rises with every change to the rules.
 	Revision int64 `json:"revision"`
 	// Sandboxes counts the sessions using the policy that have not ended.
@@ -49,6 +52,8 @@ type PutSandboxNetworkPolicyRequest struct {
 	Allow       []string `json:"allow,omitempty"`
 	Deny        []string `json:"deny,omitempty"`
 	Enforcement string   `json:"enforcement,omitempty"`
+	// UploadLimitMB may also be the policy's only content.
+	UploadLimitMB int `json:"upload_limit_mb,omitempty"`
 }
 
 // SandboxNetworkPolicyList answers GET /v1/sandbox-network-policies.

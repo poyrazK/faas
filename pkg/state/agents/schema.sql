@@ -493,6 +493,12 @@ CREATE TABLE sandbox_sessions (
  own_egress_allow text[],
  own_egress_deny text[],
  own_egress_report boolean NOT NULL DEFAULT false,
+ upload_limit_mb integer,
+ own_upload_limit_mb integer,
+ upload_sent_bytes bigint NOT NULL DEFAULT 0,
+ upload_limit_reached_at timestamptz,
+ refusals_alerted_at timestamptz,
+ refusals_alert jsonb,
  browser boolean NOT NULL DEFAULT false,
  record boolean NOT NULL DEFAULT false,
  record_recipient text,
@@ -1202,10 +1208,16 @@ CREATE TABLE sandbox_network_policies (
  allow_rules text[] NOT NULL DEFAULT '{}',
  deny_rules text[] NOT NULL DEFAULT '{}',
  enforcement text NOT NULL DEFAULT 'enforce',
+ upload_limit_mb integer,
  revision bigint NOT NULL DEFAULT 1,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE (account_id, name)
+);
+CREATE TABLE sandbox_network_alerts (
+ account_id uuid PRIMARY KEY,
+ refusals integer NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE sandbox_egress_proxies (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

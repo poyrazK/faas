@@ -184,6 +184,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	ramMB := fs.Int("ram-mb", 0, "VM memory in MB, within the plan")
 	network := fs.String("network", "", "egress: none, registries (default) or web")
 	policy := fs.String("policy", "", "use this network policy (see gregale sandbox network policy); uses web")
+	uploadLimit := fs.String("upload-limit", "", sandboxUploadLimitShort+"; uses web")
 	egressProxy := fs.String("egress-proxy", "", "a web session leaves through this egress proxy")
 	staticEgress := fs.String("static-egress", "", "leave from a published address you can allowlist: shared")
 	browser := fs.Bool("browser", false, "boot the sandbox browser in the session")
@@ -283,7 +284,14 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		return 1
 	}
-	if (len(creds) > 0 || *policy != "") && *network == "" {
+	uploadLimitMB := 0
+	if *uploadLimit != "" {
+		if uploadLimitMB, err = sandboxUploadLimitFlag(*uploadLimit); err != nil {
+			printCommandValidation(os.Stderr, "%v\n", err)
+			return 1
+		}
+	}
+	if (len(creds) > 0 || *policy != "" || uploadLimitMB > 0) && *network == "" {
 		*network = api.SandboxNetworkWeb
 	}
 	geo, err := sandboxGeolocationFlag(*geolocation)
@@ -325,7 +333,7 @@ func cmdSandboxSessionCreate(args []string) int {
 		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: *profile, Mode: *profileMode, Org: *profileOrg}
 	}
 	if *network != "" {
-		req.Network = &api.SandboxNetwork{Mode: *network, Policy: *policy, EgressProxy: *egressProxy, StaticEgress: *staticEgress}
+		req.Network = &api.SandboxNetwork{Mode: *network, Policy: *policy, EgressProxy: *egressProxy, StaticEgress: *staticEgress, UploadLimitMB: uploadLimitMB}
 	}
 	if *checkpoint != "" {
 		if *count != 1 {
@@ -653,6 +661,7 @@ func printSandboxSession(s api.Sandbox) {
 	row("created", s.CreatedAt.UTC().Format(time.RFC3339))
 	row("expires", s.ExpiresAt.UTC().Format(time.RFC3339))
 	row("network", sandboxSessionNetwork(s.Network))
+	row("upload", sandboxUploadText(s.Network))
 	if s.Browser {
 		row("browser", "on")
 	}

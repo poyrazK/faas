@@ -70,6 +70,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Browser: start.GetBrowser(), BrowserProfile: browserProfileFromProto(start.GetBrowserProfile()),
 		BrowserRecording: browserRecordingFromProto(start.GetBrowserRecording()), Task: sandboxTaskFromProto(start.GetTask()),
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(), TrafficLog: start.GetTrafficLog(),
+		UploadReport: start.GetUploadReport(), UploadLimitBytes: start.GetUploadLimitBytes(), UploadSentBytes: start.GetUploadSentBytes(),
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(), StaticEgress: start.GetStaticEgress(),
 		CredentialsSealed: start.GetCredentialsSealed(), CredentialsSet: start.GetCredentialsSet(),
@@ -114,7 +115,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Booted: func(_ context.Context, b sched.SandboxBooted) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: b.Method,
 				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, EgressProxy: b.EgressProxy, Reattached: b.Reattached, Base: b.Base,
-				CredentialBroker: b.CredentialBroker, NetworkUpdate: b.NetworkUpdate, CredentialsUpdate: b.CredentialsUpdate, Ipv6: b.IPv6}}})
+				CredentialBroker: b.CredentialBroker, NetworkUpdate: b.NetworkUpdate, CredentialsUpdate: b.CredentialsUpdate, Ipv6: b.IPv6, UploadLimit: b.UploadLimit}}})
 		},
 		Activity: func(_ context.Context, a sched.SandboxActivity) error {
 			ev := &scheddpb.SandboxRunActivity{CallsInFlight: int32(a.CallsInFlight)}
@@ -191,6 +192,10 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Traffic: func(_ context.Context, t *vmmdpb.RunSandboxTraffic) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Traffic{Traffic: sandboxTrafficToProto(t)}})
 		},
+		Upload: func(_ context.Context, u *vmmdpb.RunSandboxUpload) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Upload{Upload: &scheddpb.SandboxRunUpload{
+				SentBytes: u.GetSentBytes(), LimitReached: u.GetLimitReached()}}})
+		},
 		WebDomains: func(_ context.Context, d []sched.SandboxWebDomain) error {
 			frame := &scheddpb.SandboxRunWebDomains{Domains: make([]*scheddpb.SandboxRunWebDomain, 0, len(d))}
 			for _, x := range d {
@@ -263,7 +268,8 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 				n := frame.GetNetwork()
 				req = sched.SandboxControl{Op: sched.SandboxOpNetwork, Network: &sched.SandboxNetworkUpdate{Revision: n.GetRevision(),
 					EgressAllow: n.GetEgressAllow(), EgressDeny: n.GetEgressDeny(),
-					CredentialsSealed: n.GetCredentialsSealed(), CredentialsSet: n.GetCredentialsSet()}}
+					CredentialsSealed: n.GetCredentialsSealed(), CredentialsSet: n.GetCredentialsSet(),
+					UploadReport: n.GetUploadReport(), UploadLimitBytes: n.GetUploadLimitBytes()}}
 			case frame.GetVolumeVersion() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpVolumeVersion}
 			default:
