@@ -99,9 +99,9 @@ type githubdBridge struct {
 	// (ADR-20261027090010 §1); nil refuses them.
 	agentSteps func(state.Account) bool
 	// agentsAsCode reports whether an account may declare agents in
-	// gregale.yaml (ADR-20261223120000), and teams in an app of that
-	// organization; nil refuses both.
-	agentsAsCode func(acct state.Account, orgID string) (agents, teams bool)
+	// gregale.yaml (ADR-20261223120000), write them in code, and declare teams
+	// in an app of that organization; nil refuses all.
+	agentsAsCode func(acct state.Account, orgID string) (agents, code, teams bool)
 	// githubSubscriptions publishes a forwarded GitHub event to the agent
 	// threads subscribed to it (ADR-20261030125501 §4); nil publishes to none.
 	githubSubscriptions func(ctx context.Context, accountID, deliveryID string, event api.GitHubPullRequestEvent) error
@@ -1139,7 +1139,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(acct state.Account, orgID string) (agents, teams bool), sandboxJobs bridgeSandboxJobs) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(acct state.Account, orgID string) (agents, code, teams bool), sandboxJobs bridgeSandboxJobs) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,

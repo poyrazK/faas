@@ -362,6 +362,30 @@ func agentRunEnv(home string, image, requested map[string]string) []string {
 	return out
 }
 
+// agentRunTrustEnv installs the CA of the run's broker under root and returns
+// the request's variables with the exposed secrets and the placeholders
+// beneath them (ADR-20261226200000 §6).
+func agentRunTrustEnv(root string, req agentrunproto.Request) (map[string]string, error) {
+	if len(req.SecretEnv) > 0 {
+		env := maps.Clone(req.SecretEnv)
+		maps.Copy(env, req.Env)
+		req.Env = env
+	}
+	if req.EgressTrust == nil {
+		return req.Env, nil
+	}
+	caPEM, spki, err := egressCA(req.EgressTrust.CA)
+	if err != nil {
+		return nil, err
+	}
+	env, _, err := installEgressTrust(root, caPEM, spki, req.EgressTrust.Env)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(env, req.Env)
+	return env, nil
+}
+
 // agentRunDeadline adds the time the run is stopped at, in Unix seconds, when
 // the host said how long the run may take: the host cannot know when the
 // harness starts. Time a person takes to approve a tool call only moves the

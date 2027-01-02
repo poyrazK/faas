@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -35,69 +36,83 @@ var sandboxEgressBundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/
 // egressTrust installs the CA and keeps the placeholders as the platform
 // environment, beneath the session's own.
 func (s *sandboxServer) egressTrust(req sandboxproto.Request) (any, error) {
-	block, rest := pem.Decode([]byte(req.EgressCA))
+	caPEM, spki, err := egressCA(req.EgressCA)
+	if err != nil {
+		return nil, sandboxError(sandboxproto.CodeInvalidRequest, "%v", err)
+	}
+	env, bundles, err := installEgressTrust(s.fsRoot, caPEM, spki, req.Env)
+	if err != nil {
+		return nil, sandboxError(sandboxproto.CodeInternal, "egress trust: %v", err)
+	}
+	if err := s.installDockerAuths(req.DockerAuths, caPEM); err != nil {
+		return nil, sandboxError(sandboxproto.CodeInternal, "egress trust: docker registry logins: %v", err)
+	}
+	s.envMu.Lock()
+	s.platformEnv = env
+	s.envMu.Unlock()
+	s.log.Info("sandbox: egress trust installed", "bundles", bundles, "placeholders", len(req.Env), "registry_logins", len(req.DockerAuths))
+	return sandboxproto.EgressTrustResult{Bundles: bundles}, nil
+}
+
+// egressCA checks a broker's CA and returns it as canonical PEM, with its
+// SPKI hash.
+func egressCA(text string) (caPEM []byte, spki string, err error) {
+	block, rest := pem.Decode([]byte(text))
 	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) > 0 {
-		return nil, sandboxError(sandboxproto.CodeInvalidRequest, "egress_ca must be one PEM certificate")
+		return nil, "", errors.New("egress_ca must be one PEM certificate")
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil || !cert.IsCA {
-		return nil, sandboxError(sandboxproto.CodeInvalidRequest, "egress_ca is not a CA certificate")
+		return nil, "", errors.New("egress_ca is not a CA certificate")
 	}
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes})
 	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
-	root := s.fsRoot
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes}), base64.StdEncoding.EncodeToString(sum[:]), nil
+}
+
+// installEgressTrust writes the CA under root and appends it to the system
+// bundles it finds there. It returns the placeholders with the variables that
+// point programs at the CA, and the bundles it changed.
+func installEgressTrust(root string, caPEM []byte, spki string, placeholders map[string]string) (env map[string]string, bundles []string, err error) {
 	dir := filepath.Join(root, sandboxEgressTrustDir)
 	//nolint:forbidigo // a fixed guest path guest-init owns
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, sandboxError(sandboxproto.CodeInternal, "egress trust: %v", err)
-	}
-	caPath := filepath.Join(dir, sandboxEgressCAFile)
-	//nolint:forbidigo // a fixed guest path guest-init owns
-	if err := os.WriteFile(caPath, caPEM, 0o644); err != nil {
-		return nil, sandboxError(sandboxproto.CodeInternal, "egress trust: %v", err)
+		return nil, nil, err
 	}
 	//nolint:forbidigo // a fixed guest path guest-init owns
-	if err := os.WriteFile(filepath.Join(dir, sandboxEgressSPKIFile), []byte(base64.StdEncoding.EncodeToString(sum[:])+"\n"), 0o644); err != nil {
-		return nil, sandboxError(sandboxproto.CodeInternal, "egress trust: %v", err)
+	if err := os.WriteFile(filepath.Join(dir, sandboxEgressCAFile), caPEM, 0o644); err != nil {
+		return nil, nil, err
 	}
-	var changed []string
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.WriteFile(filepath.Join(dir, sandboxEgressSPKIFile), []byte(spki+"\n"), 0o644); err != nil {
+		return nil, nil, err
+	}
+	bundles = []string{}
 	done := map[string]bool{}
 	for _, b := range sandboxEgressBundles {
-		path := filepath.Join(root, b)
-		real, err := filepath.EvalSymlinks(path)
+		real, err := filepath.EvalSymlinks(filepath.Join(root, b))
 		if err != nil || done[real] {
 			continue
 		}
 		done[real] = true
 		ok, err := appendOnce(real, caPEM)
 		if err != nil {
-			return nil, sandboxError(sandboxproto.CodeInternal, "egress trust: %s: %v", b, err)
+			return nil, nil, fmt.Errorf("%s: %w", b, err)
 		}
 		if ok {
-			changed = append(changed, b)
+			bundles = append(bundles, b)
 		}
 	}
-	if err := s.installDockerAuths(req.DockerAuths, caPEM); err != nil {
-		return nil, sandboxError(sandboxproto.CodeInternal, "egress trust: docker registry logins: %v", err)
-	}
-	env := maps.Clone(req.Env)
+	env = maps.Clone(placeholders)
 	if env == nil {
 		env = map[string]string{}
 	}
 	env["NODE_EXTRA_CA_CERTS"] = filepath.Join(sandboxEgressTrustDir, sandboxEgressCAFile)
-	if len(changed) > 0 {
+	if len(bundles) > 0 {
 		for _, k := range []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "DENO_CERT"} {
-			env[k] = changed[0]
+			env[k] = bundles[0]
 		}
 	}
-	s.envMu.Lock()
-	s.platformEnv = env
-	s.envMu.Unlock()
-	s.log.Info("sandbox: egress trust installed", "bundles", changed, "placeholders", len(req.Env), "registry_logins", len(req.DockerAuths))
-	if changed == nil {
-		changed = []string{}
-	}
-	return sandboxproto.EgressTrustResult{Bundles: changed}, nil
+	return env, bundles, nil
 }
 
 // appendOnce appends pemBytes to a regular file that does not hold them

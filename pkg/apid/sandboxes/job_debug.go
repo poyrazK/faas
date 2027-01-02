@@ -71,7 +71,14 @@ func (h *Handler) debugJob(r *http.Request, acct state.Account, id string) (api.
 	if prob := h.jobCredentials(r, acct, &req, &admission, false); prob != nil {
 		return out, prob
 	}
+	// A debug session is a session like any other to the pace.
+	if prob := h.createPace(acct, 1); prob != nil {
+		return out, prob
+	}
 	sb, err := h.Store.CreateSandbox(ctx, admission)
+	if err != nil {
+		h.unpace(acct, 1)
+	}
 	if errors.Is(err, agentstore.ErrSandboxTemplateBuildUnavailable) && req.TemplateBuild != nil {
 		return out, api.ErrSandboxTemplateBuildUnavailable(req.Template, req.TemplateBuild.BuildID)
 	}
