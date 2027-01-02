@@ -107,7 +107,7 @@ func (s *server) listFlagExperiments(w http.ResponseWriter, r *http.Request, acc
 
 func (s *server) createFlagExperiment(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	scope, flagStore, store, ok := s.flagExperimentScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, acct) {
+	if !ok || !s.advancedAnalyticsAllows(w, acct) {
 		return
 	}
 	var req api.FlagExperimentCreateRequest

@@ -112,6 +112,12 @@ HTTP 409 Conflict · Dashboard changed
 
 HTTP 409 Conflict · Dashboard limit reached
 
+### `analytics_event_name_limit`
+
+HTTP 409 Conflict · Event name limit reached
+
+See [Flags reference](flags-reference.md).
+
 ### `analytics_export_destination_limit`
 
 HTTP 409 Conflict · Export destination limit reached
@@ -121,6 +127,12 @@ See [Flags reference](flags-reference.md).
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_property_key_limit`
+
+HTTP 409 Conflict · Property key limit reached
 
 See [Flags reference](flags-reference.md).
 
@@ -967,12 +979,6 @@ HTTP 503 Service Unavailable
 Gregale could not start your new release to check it; your current release keeps serving
 
 See [Container compatibility](container-compatibility.md), [Troubleshooting](troubleshooting.md).
-
-### `desktop_run_batches_unavailable`
-
-HTTP 503 Service Unavailable · Desktop run batches are not available
-
-See [Give a desktop a goal](desktop-runs.md).
 
 ### `dev_debug_not_developer_environment`
 
@@ -4304,6 +4310,14 @@ HTTP 409 Conflict · Environment configuration changed
 
 Retry the command; it reads the latest configuration first.
 
+### `project_exists`
+
+HTTP 409 Conflict · Project exists
+
+### `project_limit`
+
+HTTP 409 Conflict · Project limit reached
+
 ### `project_promotion_queue_full`
 
 HTTP 429 Too Many Requests · Promotion queue is full
@@ -5321,12 +5335,6 @@ HTTP 404 Not Found · No retained runtime logs
 ### `safe_release_unavailable`
 
 HTTP 503 Service Unavailable · Safe release unavailable
-
-### `sandbox_desktop_run_unavailable`
-
-HTTP 503 Service Unavailable · Browser runs are not available; Desktop runs are not available; Run files are not available
-
-See [Give a desktop a goal](desktop-runs.md).
 
 ### `sandbox_directory_not_empty`
 

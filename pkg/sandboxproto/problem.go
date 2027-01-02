@@ -17,6 +17,7 @@ var guestRefusals = map[string]struct {
 	CodeExists:           {http.StatusConflict, api.CodeSandboxPathExists},
 	CodeFileConflict:     {http.StatusConflict, api.CodeSandboxFileConflict},
 	CodeOutsideWorkspace: {http.StatusForbidden, api.CodeSandboxOutsideWorkspace},
+	CodePermission:       {http.StatusForbidden, api.CodeSandboxPermissionDenied},
 	CodeNotADirectory:    {http.StatusBadRequest, api.CodeSandboxNotADirectory},
 	CodeIsADirectory:     {http.StatusBadRequest, api.CodeSandboxIsADirectory},
 	CodeNotEmpty:         {http.StatusConflict, api.CodeSandboxDirectoryNotEmpty},

@@ -109,10 +109,6 @@ files.
 With `--profile`, the browser keeps downloading to the profile's own Downloads
 folder, and the model moves what you asked for into the output folder.
 
-Files, in both directions, are being rolled out. Until then a run with `--file`
-answers `sandbox_desktop_run_unavailable`, and no run lists `files`. Use a
-desktop you already have instead.
-
 ## Run a list
 
 A batch starts one run for each object of `--inputs`. The values fill
@@ -130,6 +126,9 @@ gregale sandbox desktop batches download <batch-id> --output-dir ./done
 Each run opens its own desktop, and all of them start with the same files, so
 have the goal name the one a run is about. `--inputs` also takes `@FILE`.
 `download` saves what each ended run left in a folder named after its number.
+
+`batches get` also counts the succeeded runs that did not reach their goal, as
+`goal_not_reached`.
 
 Runs over your plan's active-run limit wait for a place, up to a day. `batches
 cancel` ends the waiting and the active ones. A finished batch is kept for 30
@@ -156,8 +155,7 @@ their limits.
 
 From the API, these are `/v1/desktop-run-batches` and
 `/v1/desktop-run-schedules`. In TypeScript, use `client.desktopRuns.batches` and
-`.schedules`. They are being rolled out, and creating
-one answers `desktop_run_batches_unavailable` until then.
+`.schedules`.
 
 ## Run on a desktop you already have
 
@@ -185,6 +183,11 @@ An active run is `queued`, `thinking`, `acting` or `waiting_for_person`. It
 ends `succeeded`, `failed` or `cancelled`. A run that needs a person, for
 example to sign in, waits with the reason and how to open the desktop. It goes
 on once they hand the desktop back, and fails after 30 minutes without help.
+
+`succeeded` means the run ended with an answer. Whether it did what you asked
+is `goal_reached`: `true`, `false` with the reason in `goal_problem`, or absent
+when the model did not say. It is the model's own judgement, so check results
+that matter. The CLI exits 1 when a run fails or did not reach its goal.
 
 While a run is active, the session refuses other desktop actions.
 

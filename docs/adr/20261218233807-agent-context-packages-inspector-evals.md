@@ -494,6 +494,31 @@ For a package that follows a branch, the repository is the source of truth (amen
 - **Failures.** A text is tried three times, alone after the first, so one that a provider refuses does not hold back others. A failed call costs a try only of the texts in it: those embedded before are kept, and the rest wait. A failed file is asked for again after an hour or when the setting is written again.
 - **Not included.** Recording a need still searches by keyword (§6), because "answered by search" needs every term and a similarity cannot say that. There is no vector index in Postgres: at most 4 MiB of text is embedded per resolution, and apid compares all of it.
 
+## Amendment 14 (2026-12-30): usage of a package
+
+The inspector (§5) explains one run. The owner of a package asks another question: which of its files help, and which only cost tokens. `GET /v1/agent-context-packages/{name}/usage?version=&days=` answers it from what runs already record. There is no new table.
+
+- **One version at a time**, the live one by default, so a file's size is exact. A run counts for the version it first saw. The version has several resolutions once a dependency it follows moved, and a file's `runs` counts only the runs whose resolution had it.
+- **Used** means read, or injected. An inject event without a path names a resolution, and every pinned file of it was sent. A rule for some tasks (amendment 16) has an event of its own when it joins a run, so it counts only in the runs that got it, for the call it joined and every injected call of the run after that. That is an estimate: a run whose conversations share a key may have calls without the rule. `tokens_sent` is the file's estimated tokens times the injected calls, whether the provider cached them or not.
+- **Success with and without a file** compares the runs that used it with the runs that had it and did not. Runs without an outcome are left out (§4). It is a correlation: a file that agents open only for hard tasks looks bad.
+- **Findings** need `AgentContextUsageFindingRunsMin` 20 runs: `unused`; `pin` for a file outside `rules/` that at least 80 % of runs read themselves; `large` for an injected file of 2,000 tokens or more.
+- **Unanswered** are the open needs (§6) of the same runs. Search text is not stored (§5), so a search that found nothing shows only when the agent recorded a need.
+- **Bounds.** The window is at most the plan's run retention. The newest `AgentContextUsageRunsMax` 1,000 runs count, and the answer says when it reached that.
+- **Not seen.** Reads from a `/context` drive are plain file reads in the guest and leave no event, so runs that use a drive make its files look unused. The CLI says so below the files.
+
+## Amendment 15 (2026-12-30): suggested fixes
+
+§8 turns a correction into a draft, but somebody has to notice the failure and write the correction. The owner decided on 2026-12-30: on request, a model reads the evidence and suggests the corrections, the customer sees the cost first and pays with an AI integration of their own, and a person always approves.
+
+- **Request.** `POST /v1/agent-context-packages/{name}/suggestions` names an integration and a model. With `dry_run` it answers with what would be read and the most it should cost, and stores nothing. A package has one unfinished request, an account `AgentContextSuggestionsPerDay` 10 in 24 hours. `GET …/suggestions/{id}` returns the fixes.
+- **Evidence** is the text runs already leave behind: the notes of failed runs of the live version (for a hosted agent, the run's outcome message), and the open needs (§6) of the package's runs. A failed run without a reason is counted and not sent. Prompts and answers are not sent. apid stores the evidence with the request, so the model sees what was counted, and removes it when the request ends.
+- **Fixes.** One call groups the evidence and suggests at most five corrections. It cites evidence by label, and a fix that cites none is dropped, because nobody could judge it. outboundd makes the call, since only it may use a customer's integration.
+- **Drafts.** Each fix becomes a proposal with `draft_with`, so the existing worker drafts the diff and the same rules apply. Nothing is promoted.
+- **Test.** A ready fix is replayed on past calls of the live version (§7.1), those of its own runs first, with the same model as judge. That needs captured calls. It is skipped when the change is neither in a pinned file nor in a rule for some tasks (amendment 16), because both calls would be the same. A changed rule makes a difference only on the calls it matches. It is also skipped when the live version changed first, because such a fix cannot be accepted, and when the package cannot be resolved. Automatic tests stop at 10 of the account's 20 evaluations in 24 hours and leave the rest to the customer.
+- **Several fixes.** Each is drafted from the live version, so accepting one makes the others stale. `POST …/proposals/{id}/redraft` drafts one again on the new live version for one more call. It also retries a failed draft.
+- **After promotion** the questions a fix was about count as answered, for the runs of this package only. The failures belong to the old version and are not read again.
+- **Cost estimate.** It is an upper bound from the size of the files and evidence, the output limits, and the largest captured calls, assuming that a replayed call answers at about the same length. An answer that cannot be stored fails the request and is not asked for again; only a worker that stops in the middle repeats a call. It is not shown in money for a model without a known price.
+
 ## Amendment 16 (2026-12-30): rules that apply to some tasks
 
 Every file under `instructions/` is in every call, so a package either pays for rules a task does not need or leaves them in `knowledge/`, where an agent must think of reading them. The owner decided on 2026-12-30: a rule joins the calls it applies to, by file names and words always and by meaning for a package with search by meaning (amendment 13), and one line names each rule that did not match.

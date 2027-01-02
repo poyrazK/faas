@@ -12,7 +12,7 @@ import (
 
 func (s *server) insightPathsRange(req api.InsightEventPathsRequest, acct state.Account, exact bool) (insights.Range, error) {
 	now := time.Now()
-	rng, err := insights.EventPathsRange(req, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), exact)
+	rng, err := insights.EventPathsRange(req, now, s.analyticsRetentionDays(acct), exact)
 	if err == nil && s.analyticsColdTier() {
 		err = insights.RequireHot(rng, now, "event paths")
 	}

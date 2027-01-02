@@ -127,14 +127,14 @@ func (s *Service) createProviderBucket(ctx context.Context, backend objectstorag
 	if b.EnvironmentCloneOperationID != "" {
 		// An environment clone's target bucket is reserved without a
 		// creation request, and the owner lookup hides it until the clone is
-		// ready, so there is no journal to read. The clone requests and
-		// accounts versioning itself before copying (ADR-20261103160000);
-		// on an always-versioned backend the provider bucket is versioned
-		// from the start all the same.
+		// ready, so there is no journal to read. On an always-versioned
+		// backend it starts versioned and accounted like any new bucket, so
+		// the copy need not wait for a versioning change to spread; on any
+		// other the clone requests versioning itself (ADR-20261103160000).
 		if err := backend.Provider.CreateBucket(ctx, b.PhysicalName); err != nil || !backend.AlwaysVersioned() {
 			return err
 		}
-		return s.enableProviderVersioning(ctx, backend, b)
+		return s.versionProviderBucket(ctx, backend, b)
 	}
 	// An unreadable journal must not create the bucket without the flag.
 	locked, err := objectLockRequired(ctx, s.Host.Store(), b)

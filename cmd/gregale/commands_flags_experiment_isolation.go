@@ -54,7 +54,7 @@ func cmdFlagsExperimentLayers(args []string) int {
 		if want == 0 {
 			needs = ""
 		}
-		PrintUsage(os.Stderr, fmt.Sprintf("gregale %s %s needs --project%s", path, verb, needs), "flags")
+		PrintUsage(os.Stderr, needsProjectUsage(path+" "+verb, project, needs), "flags")
 		return 1
 	}
 	client, err := authedClient()
@@ -133,7 +133,7 @@ func cmdFlagsExperimentHoldout(args []string) int {
 		want = 1
 	}
 	if project == "" || len(positionals) != want || (verb == "report" && event == "") {
-		PrintUsage(os.Stderr, fmt.Sprintf("gregale %s %s needs --project%s", path, verb, map[string]string{
+		PrintUsage(os.Stderr, needsProjectUsage(path+" "+verb, project, map[string]string{
 			"set": " and the PERCENT of customers to hold out (0 to 20)", "report": " and --event"}[verb]), "flags")
 		return 1
 	}

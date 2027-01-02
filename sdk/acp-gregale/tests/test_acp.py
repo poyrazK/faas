@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import threading
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -31,6 +32,7 @@ class FakeConnection:
     """The session API's exec routes over real processes on this machine."""
 
     def __init__(self):
+        self.api = types.SimpleNamespace(request_timeout=60.0)
         self.envs = {}
         self.execs, self.writes, self.commands = [], [], {}
         self.read_max = None

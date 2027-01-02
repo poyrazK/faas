@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,22 +15,39 @@ import (
 func TestFunctionBatching(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
-	slug := tg.app(t, "fn-batch")
+	project := tg.slug("fnbatch")
+	slug := project + "-embed"
+	tg.ownApp(t, slug)
 	src := fixtureSource(t, "function-batch")
-	wrapper, err := os.ReadFile(filepath.Join("..", "..", "sdk", "python", "gregale", "_function_batch.py"))
-	if err != nil {
+	// A package of its own, because the wrapper imports its neighbour.
+	pkg := filepath.Join(src, "embed", "sdk_source")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(src, "_function_batch.py"), wrapper, 0o644); err != nil {
-		t.Fatal(err)
+	files := map[string][]byte{"__init__.py": nil}
+	for _, name := range []string{"_function_batch.py", "release_context.py"} {
+		body, err := os.ReadFile(filepath.Join("..", "..", "sdk", "python", "gregale", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = body
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(pkg, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s := newStory(t)
 
-	var base string
+	base := tg.appURL(slug)
 	if !s.step("deploy", func(t *testing.T) {
-		receipt := tg.deploy(t, slug, "--path", src)
-		if base = strings.TrimRight(str(receipt, "app_url"), "/"); base == "" {
-			base = tg.appURL(slug)
+		// A project, because only its functions read their config from code.
+		tg.deploySlots <- struct{}{}
+		defer func() { <-tg.deploySlots }()
+		res := tg.exec(t, tg.token, t.TempDir(), deployLimit+5*time.Minute, "deploy", "--path", src, "--name", project,
+			"--wait", "--timeout", deployLimit.String(), "--yes", "--no-require-authn", "--reason", "e2e-journeys run "+tg.runID)
+		if res.exit != 0 {
+			t.Fatalf("deploy %s failed (exit %d): %s\n%s", project, res.exit, tg.redact(res.problem()), tg.redact(tail(string(res.stdout)+string(res.stderr), 2000)))
 		}
 		eventually(t, "GET / answers", 2*time.Minute, 2*time.Second, func() (bool, string) {
 			r := get(base + "/")

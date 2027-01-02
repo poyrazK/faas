@@ -291,7 +291,7 @@ Each rule has one `kind` and an `action` object whose fields depend on it.
 | [`circuit_breaker`](#circuit_breaker) | Tunes when a failing instance is taken out | Hobby+, on request* |
 | [`async`](#async) | Accepts the request and runs it later | Hobby+, preview* |
 | [`respond`](#respond) | Answers with fixed JSON (preview apps only) | All |
-| `waf` | Checks requests against the OWASP Core Rule Set; see [Web application firewall](security.md#web-application-firewall) | Pro+ |
+| `waf` | Checks requests against the OWASP Core Rule Set; see [Web application firewall](security.md#web-application-firewall) | All |
 | `challenge` | Asks browsers for a proof of work; see [Browser challenge](security.md#browser-challenge) | Hobby+ |
 
 \* `retry` and `circuit_breaker` are not yet generally available, and `async`
@@ -824,7 +824,7 @@ the same time.
 | `retry` rules per app | 0 | 3 | 10 | 25 |
 | `circuit_breaker` rules per app | 0 | 3 | 10 | 25 |
 | `challenge` rules per app | 0 | 3 | 10 | 25 |
-| `waf` rules per app | 0 | 0 | 5 | 20 |
+| `waf` rules per app | 1 | 2 | 5 | 20 |
 | `jwt`, `ip` and `async` rules | No | Yes | Yes | Yes |
 | Throttle rate, requests per second | 5 | 20 | 100 | 500 |
 | Throttle burst | 20 | 100 | 500 | 2000 |

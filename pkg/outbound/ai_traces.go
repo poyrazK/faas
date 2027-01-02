@@ -165,8 +165,8 @@ func scanAITraceState(results pgx.BatchResults) (aiTraceState, error) {
 // takes one of the day's OutboundAITracesPerDay slots; past them it is not
 // recorded. A call whose response was read moves the trace's streak of
 // identical tool requests: the same tools and arguments as the last call
-// extend it, other tools start a new one, and no tools end it. Errors and
-// unread responses leave it as it was.
+// extend it, other tools start a new one, and no tools end it. Errors,
+// unread responses and free calls leave it as it was.
 func queueAITraceRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsageRecord) {
 	var errorCalls, unknownCalls int64
 	switch record.Outcome {
@@ -175,7 +175,7 @@ func queueAITraceRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 	case AIUsageOutcomeUnknown:
 		unknownCalls = 1
 	}
-	streak := record.Outcome == AIUsageOutcomeKnown
+	streak := record.Outcome == AIUsageOutcomeKnown && !record.Free
 	var signature []byte
 	if streak {
 		signature = nilIfEmptyBytes(record.ToolSignature)
@@ -254,7 +254,7 @@ func (t *memoryTrace) add(record AIUsageRecord) {
 	trace.OutputTokens += record.Usage.OutputTokens
 	trace.CostMillicents += record.CostMillicents
 	trace.ToolCalls += int64(len(record.ToolCalls))
-	if record.Outcome == AIUsageOutcomeKnown {
+	if record.Outcome == AIUsageOutcomeKnown && !record.Free {
 		signature := nilIfEmptyBytes(record.ToolSignature)
 		switch {
 		case signature == nil:
