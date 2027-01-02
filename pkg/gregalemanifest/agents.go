@@ -50,6 +50,9 @@ type AgentConfig struct {
 	Connections []AgentConnectionConfig `yaml:"connections,omitempty"`
 	// CallerTools are tools your own code answers (ADR-20261227160000 §2).
 	CallerTools []AgentCallerToolConfig `yaml:"caller_tools,omitempty"`
+	// Private is what runs call directly, outside the tools: internal apps
+	// and services behind a connector (ADR-20261230130000).
+	Private *AgentPrivateConfig `yaml:"private,omitempty"`
 	// ToolRules decide a call from its arguments, and ToolLimits bound a
 	// tool's use in one run (ADR-20261228090000).
 	ToolRules  []AgentToolRuleConfig  `yaml:"tool_rules,omitempty"`
@@ -237,7 +240,7 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateModels(); err != nil {
 		return err
 	}
-	if err := a.validateDeliver(); err != nil {
+	if err := validateDeliver(a.Deliver); err != nil {
 		return err
 	}
 	if _, err := a.ResultSchemaJSON(); err != nil {
@@ -411,15 +414,15 @@ func (a *AgentConfig) ResultSchemaJSON() (json.RawMessage, error) {
 	return raw, nil
 }
 
-func (a *AgentConfig) validateDeliver() error {
+func validateDeliver(deliver []AgentDeliveryConfig) error {
 	seen := map[string]bool{}
-	for i, d := range a.Deliver {
+	for i, d := range deliver {
 		bucket := d.Type == api.AgentDeliveryBucket
 		switch {
 		case !api.ValidAgentDeliveryType(d.Type):
 			return fmt.Errorf("deliver[%d].type must be one of %s", i, strings.Join(api.AgentDeliveryTypes, ", "))
 		case seen[d.Type]:
-			return fmt.Errorf("deliver[%d]: an agent declares each delivery type once", i)
+			return fmt.Errorf("deliver[%d]: declare each delivery type once", i)
 		case bucket && d.Bucket == "":
 			return fmt.Errorf("deliver[%d].bucket must name one of the app's buckets", i)
 		case bucket && d.Field != "" || !bucket && (d.Bucket != "" || d.Prefix != ""):

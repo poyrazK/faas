@@ -32391,6 +32391,7 @@ BEGIN
         'run_id', NEW.id,
         'state', NEW.state,
         'error_code', NEW.error_code,
+        'goal_reached', NEW.goal_reached,
         'steps', NEW.steps,
         'result_url', '/v1/sandboxes/' || NEW.session_id::text || '/runs/' || NEW.id::text,
         'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.session_id)));
@@ -62859,6 +62860,36 @@ CREATE TABLE public.issue_browser_keys (
 
 
 --
+-- Name: issue_browser_source_map_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_source_map_files (
+    app_id uuid NOT NULL,
+    map_sha256 text NOT NULL,
+    content bytea NOT NULL,
+    size_bytes integer NOT NULL,
+    CONSTRAINT issue_browser_source_map_files_check CHECK ((size_bytes = octet_length(content))),
+    CONSTRAINT issue_browser_source_map_files_map_sha256_check CHECK ((map_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: issue_browser_source_maps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_source_maps (
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    path text NOT NULL,
+    bundle_sha256 text NOT NULL,
+    map_sha256 text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT issue_browser_source_maps_bundle_sha256_check CHECK ((bundle_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT issue_browser_source_maps_path_check CHECK (((path ~~ '/%'::text) AND (octet_length(path) <= 1024)))
+);
+
+
+--
 -- Name: issue_compound_alert_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82932,9 +82963,10 @@ CREATE TABLE public.sandbox_cli_apps (
 CREATE TABLE public.sandbox_connector_dials (
     ticket_sha256 bytea NOT NULL,
     connector_id uuid NOT NULL,
-    sandbox_id uuid NOT NULL,
+    sandbox_id uuid,
     service text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    agent_run_id uuid,
     CONSTRAINT sandbox_connector_dials_ticket_sha256_check CHECK ((octet_length(ticket_sha256) = 32))
 );
 
@@ -83109,6 +83141,8 @@ CREATE TABLE public.sandbox_desktop_runs (
     files_error text,
     files_deleted_at timestamp with time zone,
     input_files jsonb,
+    goal_reached boolean,
+    goal_problem text,
     CONSTRAINT sandbox_desktop_runs_answer_check CHECK (((answer IS NULL) OR (octet_length(answer) <= 65536))),
     CONSTRAINT sandbox_desktop_runs_browser_check CHECK ((((view IS NULL) = (confirm IS NULL)) AND ((view IS NULL) OR (view = ANY (ARRAY['text'::text, 'screenshots'::text]))) AND ((confirm IS NULL) OR (confirm = ANY (ARRAY['ask'::text, 'never'::text]))))),
     CONSTRAINT sandbox_desktop_runs_cache_read_tokens_check CHECK ((cache_read_tokens >= 0)),
@@ -83121,6 +83155,7 @@ CREATE TABLE public.sandbox_desktop_runs (
     CONSTRAINT sandbox_desktop_runs_files_check CHECK ((((files_mode IS NULL) OR (files_mode = ANY (ARRAY['folder'::text, 'downloads'::text]))) AND ((ending IS NULL) OR ((files_mode IS NOT NULL) AND (jsonb_typeof(ending) = 'object'::text) AND ((ending ->> 'state'::text) = ANY (ARRAY['succeeded'::text, 'failed'::text])))) AND ((files IS NULL) OR ((jsonb_typeof(files) = 'array'::text) AND (octet_length((files)::text) <= 131072))) AND (files_left_out >= 0) AND ((files_error IS NULL) OR ((char_length(files_error) >= 1) AND (char_length(files_error) <= 1000))))),
     CONSTRAINT sandbox_desktop_runs_finished_check CHECK (((state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT sandbox_desktop_runs_goal_check CHECK (((char_length(goal) >= 1) AND (char_length(goal) <= 8000))),
+    CONSTRAINT sandbox_desktop_runs_goal_problem_check CHECK (((goal_problem IS NULL) OR ((goal_reached IS FALSE) AND ((octet_length(goal_problem) >= 1) AND (octet_length(goal_problem) <= 4000))))),
     CONSTRAINT sandbox_desktop_runs_help_check CHECK (((state = 'waiting_for_person'::text) <= ((help_reason IS NOT NULL) AND (help_asked_at IS NOT NULL)))),
     CONSTRAINT sandbox_desktop_runs_help_reason_v2_check CHECK (((help_reason IS NULL) OR (help_reason = ANY (ARRAY['sign_in'::text, 'verification_code'::text, 'captcha'::text, 'confirmation'::text, 'other'::text, 'payment'::text])))),
     CONSTRAINT sandbox_desktop_runs_idempotency_key_check CHECK (((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))),
@@ -99258,6 +99293,22 @@ ALTER TABLE ONLY public.issue_browser_keys
 
 
 --
+-- Name: issue_browser_source_map_files issue_browser_source_map_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_map_files
+    ADD CONSTRAINT issue_browser_source_map_files_pkey PRIMARY KEY (app_id, map_sha256);
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_pkey PRIMARY KEY (app_id, deployment_id, path);
+
+
+--
 -- Name: issue_compound_alert_receipts issue_compound_alert_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107935,6 +107986,14 @@ ALTER TABLE ONLY public.sandbox_checkpoints
 
 ALTER TABLE ONLY public.sandbox_cli_apps
     ADD CONSTRAINT sandbox_cli_apps_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_connector_dials sandbox_connector_dials_caller_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_caller_check CHECK ((num_nonnulls(sandbox_id, agent_run_id) = 1)) NOT VALID;
 
 
 --
@@ -119630,6 +119689,27 @@ CREATE INDEX issue_browser_keys_app_idx ON public.issue_browser_keys USING btree
 
 
 --
+-- Name: issue_browser_source_maps_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_deployment_idx ON public.issue_browser_source_maps USING btree (deployment_id, app_id);
+
+
+--
+-- Name: issue_browser_source_maps_file_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_file_idx ON public.issue_browser_source_maps USING btree (app_id, map_sha256);
+
+
+--
+-- Name: issue_browser_source_maps_path_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_path_idx ON public.issue_browser_source_maps USING btree (app_id, path);
+
+
+--
 -- Name: issue_customer_links_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -126494,6 +126574,13 @@ CREATE INDEX sandbox_checkpoints_tool_version ON public.sandbox_checkpoints USIN
 --
 
 CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_connector_dials_agent_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_agent_run_idx ON public.sandbox_connector_dials USING btree (agent_run_id);
 
 
 --
@@ -150284,6 +150371,38 @@ ALTER TABLE ONLY public.issue_browser_keys
 
 
 --
+-- Name: issue_browser_source_map_files issue_browser_source_map_files_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_map_files
+    ADD CONSTRAINT issue_browser_source_map_files_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_deployment_owner_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_deployment_owner_fkey FOREIGN KEY (deployment_id, app_id) REFERENCES public.deployments(id, app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_file_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_file_fkey FOREIGN KEY (app_id, map_sha256) REFERENCES public.issue_browser_source_map_files(app_id, map_sha256);
+
+
+--
 -- Name: issue_compound_alert_receipts issue_compound_alert_receipts_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -160425,6 +160544,14 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 ALTER TABLE ONLY public.sandbox_cli_apps
     ADD CONSTRAINT sandbox_cli_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_connector_dials sandbox_connector_dials_agent_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_agent_run_id_fkey FOREIGN KEY (agent_run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

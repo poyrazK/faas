@@ -321,6 +321,7 @@ func RunView(run agentstore.SandboxDesktopRun, steps []agentstore.SandboxDesktop
 	base := "/v1/sandboxes/" + run.SessionID
 	out := api.SandboxDesktopRun{ID: run.ID, SandboxID: run.SessionID, State: run.State, Goal: run.Goal, IntegrationID: run.IntegrationID,
 		Model: run.Model, View: run.View, Confirm: run.Confirm, StartURL: run.StartURL, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
+		GoalReached: run.GoalReached, GoalProblem: run.GoalProblem,
 		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID,
 		Recipe: runRecipeView(run)}
 	runFilesView(&out, run)

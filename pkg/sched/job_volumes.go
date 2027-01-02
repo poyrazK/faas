@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -209,6 +210,13 @@ func (e *Engine) placeJob(ctx context.Context, req Request, runID, accountID str
 	}
 	req.PendingLayerNodeID = e.jobVolumePins.get(runID)
 	var refused error
+	if full := e.jobVolumeFullNodes.get(runID); full != "" {
+		// Once: with no other node the try after this one may go there.
+		e.jobVolumeFullNodes.set(runID, "")
+		refused = errAppVolumesNoRoom
+		req.PendingLayerNodeID = ""
+		req.ExcludeNodeIDs = append(req.ExcludeNodeIDs, full)
+	}
 	for {
 		placement, err := e.choosePlacementLocked(ctx, req)
 		if err != nil && isCapacityProblem(err) && req.PendingLayerNodeID != "" {
@@ -224,7 +232,9 @@ func (e *Engine) placeJob(ctx context.Context, req Request, runID, accountID str
 		}
 		// An empty list asks whether the node attaches volumes at all.
 		waitCtx, cancel := context.WithTimeout(ctx, jobVolumeReadyWait)
-		err = preparer.PrepareAppVolumes(waitCtx, e.nodeForRoute(placement.NodeID), accountID, versions)
+		if err = e.jobVolumeRoom(waitCtx, e.nodeForRoute(placement.NodeID), accountID, runID, vols); err == nil {
+			err = preparer.PrepareAppVolumes(waitCtx, e.nodeForRoute(placement.NodeID), accountID, versions)
+		}
 		cancel()
 		switch {
 		case err == nil:
@@ -241,6 +251,63 @@ func (e *Engine) placeJob(ctx context.Context, req Request, runID, accountID str
 			return Placement{}, fmt.Errorf("%w: node %s: %w", errJobVolumesPreparing, placement.NodeID, err)
 		}
 	}
+}
+
+// jobVolumeRoom asks the node whether the copy the job writes fits its volume
+// disk. It answers errAppVolumesNoRoom when not; a node that cannot say counts
+// as having room, as for a session (ADR-20261231023000 §1), and its boot then
+// refuses the job.
+func (e *Engine) jobVolumeRoom(ctx context.Context, nodeID, accountID, runID string, vols []JobVmmVolume) error {
+	router, ok := e.vmm.(sandboxVolumeRoomRouter)
+	if !ok {
+		return nil
+	}
+	gb := 0
+	for _, v := range vols {
+		if v.Write {
+			gb += v.SizeGB
+		}
+	}
+	if gb == 0 {
+		return nil
+	}
+	room, err := router.SandboxVolumeRoom(ctx, nodeID, &vmmdpb.SandboxVolumeRoomRequest{
+		AccountId: accountID, SandboxId: runID, VolumeGb: int32(gb)}) //nolint:gosec // G115: bounded volume size.
+	if err == nil && !room.GetFits() {
+		return errAppVolumesNoRoom
+	}
+	return nil
+}
+
+// nodeVolumeDiskFull reports vmmd's refusal of volumes its node has no disk
+// for. A sender that predates grpcerr's title field puts both in the title.
+func nodeVolumeDiskFull(err error) bool {
+	var problem *api.Problem
+	return errors.As(err, &problem) && strings.HasPrefix(problem.Title, api.NodeVolumeDiskFullTitle)
+}
+
+// deferFullNodeJob puts a task back in the queue whose node filled up between
+// the question for room and the boot. It spends none of the job's retries,
+// and the next try goes to another node.
+func (e *Engine) deferFullNodeJob(ctx context.Context, runID string, taskIndex int, instanceID, nodeID string, tok LeaseToken) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DestroyTimeout)
+	defer cancel()
+	if e.vmm != nil {
+		if err := e.vmm.Destroy(ctx, e.nodeForRoute(nodeID), instanceID); err != nil {
+			return err
+		}
+	}
+	if err := e.store.JobTaskRequeue(ctx, runID, taskIndex, e.clockNow().Add(jobVolumeNoNodeDefer)); err != nil {
+		return err
+	}
+	e.settleJobInstance(ctx, instanceID, "volume_disk_full")
+	if e.jobLeaser != nil {
+		if err := e.jobLeaser.Release(ctx, tok, e.ownerNodeID); err != nil && !errors.Is(err, ErrLeaseNotFound) {
+			e.log.Warn("sched: release the lease of a job its node had no room for", "run", runID, "task", taskIndex, "err", err)
+		}
+	}
+	e.jobVolumeFullNodes.set(runID, nodeID)
+	return nil
 }
 
 // jobVolumeDefer is how long a task that could not start for its volumes
@@ -346,6 +413,25 @@ func (e *Engine) dropJobVolume(ctx context.Context, nodeID, accountID, instanceI
 	if err := vmm.DropJobVolume(dropCtx, e.nodeForRoute(nodeID), accountID, instanceID); err != nil {
 		e.log.Warn("sched: drop job volume copy", "instance", instanceID, "node", nodeID, "err", err)
 	}
+}
+
+// abandonJobVolume drops what an ended attempt of runID wrote, which nobody
+// will publish, so its disk does not wait for vmmd's sweep. Call it once the
+// attempt's VM has stopped.
+func (e *Engine) abandonJobVolume(ctx context.Context, runID, nodeID, instanceID string) {
+	if e.jobVolumes == nil || instanceID == "" {
+		return
+	}
+	writes, err := e.jobRunWrites(ctx, runID)
+	if err == nil && !writes {
+		return
+	}
+	run, runErr := e.store.JobRunGetByID(ctx, runID)
+	if err = errors.Join(err, runErr); err != nil {
+		e.log.Warn("sched: job volume copy left for the node's sweep", "instance", instanceID, "node", nodeID, "err", err)
+		return
+	}
+	e.dropJobVolume(ctx, nodeID, run.AccountID, instanceID)
 }
 
 // stopJobInstance is cleanupJobInstance for an instance that may have

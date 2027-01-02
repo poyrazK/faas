@@ -5,13 +5,17 @@ package agents
 // them.
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -21,7 +25,7 @@ import (
 )
 
 type teamStore interface {
-	ResolveTeams(ctx context.Context, accountID, appID string, teams map[string]api.AgentTeamDefinition, shared map[string][]string, now time.Time) (map[string]int, error)
+	ResolveTeams(ctx context.Context, in agentstore.TeamDeploy, teams map[string]api.AgentTeamDefinition, now time.Time) (map[string]int, error)
 	ReleasedTeams(ctx context.Context, appID string) ([]api.AgentTeam, error)
 	StartTeam(ctx context.Context, in agentstore.TeamStart, now time.Time) (agentstore.MissionView, *api.AgentMissionTeam, bool, error)
 	MissionTeam(ctx context.Context, id string) (*api.AgentMissionTeam, error)
@@ -31,8 +35,9 @@ type teamStore interface {
 var _ teamStore = (*agentstore.Store)(nil)
 
 // ResolveTeams returns the team versions a deployment of m pins. The agents
-// m declares must have been resolved first.
-func (h *Handler) ResolveTeams(ctx context.Context, acct state.Account, appID string, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem) {
+// m declares must have been resolved first. buckets is the app and scope whose
+// buckets the teams name.
+func (h *Handler) ResolveTeams(ctx context.Context, acct state.Account, appID string, buckets agentstore.DeployTarget, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem) {
 	if m == nil || len(m.Teams) == 0 {
 		return noAgents, nil
 	}
@@ -47,6 +52,12 @@ func (h *Handler) ResolveTeams(ctx context.Context, acct state.Account, appID st
 	if err != nil {
 		return nil, api.ErrValidation(err.Error())
 	}
+	for name, def := range teams {
+		if def.Deliver, err = teamDeliveries(def.Deliver); err != nil {
+			return nil, api.ErrValidation(fmt.Sprintf("teams.%s: %v", name, err))
+		}
+		teams[name] = def
+	}
 	shared := map[string][]string{}
 	for _, t := range m.Teams {
 		for _, member := range t.Members {
@@ -55,7 +66,7 @@ func (h *Handler) ResolveTeams(ctx context.Context, acct state.Account, appID st
 			}
 		}
 	}
-	pins, err := store.ResolveTeams(ctx, acct.ID, appID, teams, shared, h.now())
+	pins, err := store.ResolveTeams(ctx, agentstore.TeamDeploy{AccountID: acct.ID, AppID: appID, Shared: shared, Buckets: buckets}, teams, h.now())
 	if err != nil {
 		return nil, h.teamProblem(acct, "agent_team.deploy", err)
 	}
@@ -64,6 +75,27 @@ func (h *Handler) ResolveTeams(ctx context.Context, acct state.Account, appID st
 		return nil, h.problem(acct, "agent_team.deploy", err)
 	}
 	return raw, nil
+}
+
+// teamDeliveries applies the API's checks of an agent's deliveries, which want
+// a bucket's ID, and its defaults. It keeps the bucket names.
+func teamDeliveries(declared []api.AgentTeamDelivery) ([]api.AgentTeamDelivery, error) {
+	in := make([]api.AgentDelivery, len(declared))
+	for i, d := range declared {
+		in[i] = api.AgentDelivery{Type: d.Type, Field: d.Field, Prefix: d.Prefix}
+		if d.Type == api.AgentDeliveryBucket {
+			in[i].Bucket = uuid.Nil.String()
+		}
+	}
+	valid, prob := validDeliveries(in)
+	if prob != nil {
+		return nil, errors.New(prob.Detail)
+	}
+	var out []api.AgentTeamDelivery
+	for i, d := range valid {
+		out = append(out, api.AgentTeamDelivery{Type: d.Type, Field: d.Field, Bucket: declared[i].Bucket, Prefix: d.Prefix})
+	}
+	return out, nil
 }
 
 func (h *Handler) teamProblem(acct state.Account, operation string, err error) *api.Problem {
@@ -211,6 +243,12 @@ const (
 
 	teamCheckoutInstructions = `The mission is about pull request #%d of %s. /input/repo holds the repository at its commit %s. Changes you make there stay in this run: to hand them over, write a patch to /work/output.`
 
+	teamResultCheckoutInstructions = `The mission is about pull request #%d of %s. /input/repo holds the repository at its commit %s. Change the files there: once the team is done, your changes are opened as a pull request. Do not commit or push.`
+
+	teamChangesInstructions = `A file ` + api.AgentRepositoryChangesFile + ` lists what an earlier run of the result task changed in the repository: each file's path, its new content in base64, or that it was deleted. /input/repo does not have those changes unless you made them in this workspace.`
+
+	teamDeliverInstructions = `When the team is done, the text in these fields of your result.json is sent on: %s. Each must be a string that is not empty.`
+
 	teamPlanInstructions = `This task plans the work for others. In result.json, write {"tasks": [{"key": "short-name", "title": "one line", "brief": "what to do, in Markdown", "agent": "who does it", "needs": ["key of another task in this list"]}]}, with at most plan.max_tasks tasks. agent must be one of plan.agents, which says what each one does. key is 1-64 lowercase letters, digits, dots, underscores or hyphens. needs is optional and lists tasks that must be done first. Each agent sees only its own task, the results of the tasks it needs, and the files on them, so a brief must say all it has to know.`
 
 	teamCheckInstructions = `This task checks the work of task %d, whose result and files you have. Your result approves the work only if the value at %s %s. If it does not approve, the task goes back with your whole result, so say in it what must change.`
@@ -230,7 +268,17 @@ func (p *taskPrompt) addTeam(t agentstore.MissionTaskRun) string {
 		}
 	}
 	if t.Checkout != nil && t.GitHub != nil {
-		parts = append(parts, fmt.Sprintf(teamCheckoutInstructions, t.GitHub.Number, t.GitHub.Repository, t.Checkout.Commit))
+		instructions := teamCheckoutInstructions
+		if slices.ContainsFunc(t.Delivers, func(d agentstore.Delivery) bool { return d.Type == api.AgentDeliveryGitHubPullRequest }) {
+			instructions = teamResultCheckoutInstructions
+		}
+		parts = append(parts, fmt.Sprintf(instructions, t.GitHub.Number, t.GitHub.Repository, t.Checkout.Commit))
+		if slices.ContainsFunc(t.Task.Files, func(f agentstore.MissionFile) bool { return f.Name == api.AgentRepositoryChangesFile }) {
+			parts = append(parts, teamChangesInstructions)
+		}
+	}
+	if fields := deliveredText(t.Delivers); fields != "" {
+		parts = append(parts, fmt.Sprintf(teamDeliverInstructions, fields))
 	}
 	if plan := t.Task.Plan; plan != nil {
 		p.Plan = &taskPromptPlan{MaxTasks: plan.MaxTasks, Agents: t.Members}
@@ -244,6 +292,22 @@ func (p *taskPrompt) addTeam(t agentstore.MissionTaskRun) string {
 		return ""
 	}
 	return "\n\n" + strings.Join(parts, "\n\n")
+}
+
+// deliveredText names the result's fields that are sent as text. agentd
+// describes the objects of the other GitHub deliveries.
+func deliveredText(deliveries []agentstore.Delivery) string {
+	var out []string
+	for _, d := range deliveries {
+		field := cmp.Or(d.Field, api.AgentDeliveryFieldFor(d.Type))
+		switch d.Type {
+		case api.AgentDeliveryGitHubComment:
+			out = append(out, fmt.Sprintf("%q, a comment on the pull request", field))
+		case api.AgentDeliveryEmail:
+			out = append(out, fmt.Sprintf("%q, an email", field))
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 func approveText(e api.AgentTestExpect) string {

@@ -1,4 +1,4 @@
--- filename: 20270101184639100_sandbox_upload_limit.sql
+-- filename: 20270102082029100_sandbox_upload_limit.sql
 -- migration-compat: expand
 
 -- +goose Up

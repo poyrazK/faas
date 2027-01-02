@@ -88,6 +88,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_AGENT_POSTGRES_EXPORTS` | apid | `default` |  |  | `` | ADR-20261217102300. Set to 1 with FAAS_AGENT_POSTGRES and hosted artifacts for private CSV query exports. |
 | `FAAS_AGENT_POSTGRES_MIGRATIONS` | apid | `default` |  |  | `` | ADR-20261216175400. Set to 1 with FAAS_AGENT_POSTGRES and interactive schema runs for owner-approved nullable column additions. |
 | `FAAS_AGENT_PRESET_DEFAULT_TOOLS` | apid | `dropin` |  |  | `` | ADR-20261027090016 amendment 4 rollout step 7: comma-separated tools (web_fetch, gregale_browse) the first version of a preset agent created without a capability policy allows, within AgentPresetDefaultToolCalls; name only tools switched on at outboundd. Empty: no default. zz-faas-environment.conf sets it from faas_agent_preset_default_tools. |
+| `FAAS_AGENT_PRIVATE_ACCESS` | apid | `dropin` |  |  | `` | ADR-20261230130000: 1 accepts capability_policy.private in an agent version, private calls from its runs to internal apps and connectors; empty is off |
 | `FAAS_AGENT_PUBLIC_ENV_KEYS` | apid | `default` |  |  | `` | ADR-20261216093500. Comma-separated server-wide list of public variable names for FAAS_AGENT_APP_CHANGES. Proposed values appear in approval notifications. Leave empty to disable these tools. |
 | `FAAS_AGENT_RELEASES` | apid | `default` |  |  | `` | ADR-20261216153300. Set to 1 with FAAS_AGENT_OBSERVABILITY and FAAS_AGENT_APP_CHANGES for deployment reads, owner-approved response checks and reviewed production promotions. |
 | `FAAS_AGENT_SANDBOX_TOOL` | apid | `default` |  |  | `` | ADR-20261207200000: 1 lists gregale_sandbox in the stateless agents' toolset (exec and file actions in a sandbox session the thread opens); set only after schedd, agentd and vmmd run the release, since older ones never run the exec kinds; unset leaves the tool unlisted |
@@ -1487,7 +1488,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_VMMD_TARGET_URL` | vmmd | `dropin` |  |  | `` |  |
 | `FAAS_VMMD_TCP_BRIDGE_PATH` | shared | `default` |  |  | `` |  |
 | `FAAS_VMMD_UDP_BRIDGE_PATH` | shared | `default` |  |  | `` |  |
-| `FAAS_VMMD_VOLUME_READ_CACHE_GB` | vmmd | `dropin` |  | 200 | `` | ADR-20261228093500 §3: disk the named volume versions this node's apps read may take, in GB; a tenth of the disk always stays free; 0 boots no app with volumes; ansible vmmd_volume_read_cache_gb |
+| `FAAS_VMMD_VOLUME_READ_CACHE_GB` | vmmd | `dropin` |  | 40 | `` | ADR-20261228093500 §3: disk the named volume versions this node's apps and jobs read may take, in GB, within sandbox_volume_node_budget_gb (ADR-20270101200000); a tenth of the disk always stays free; 0 boots no app with volumes; ansible vmmd_volume_read_cache_gb |
 | `FAAS_VMM_SOCK` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_VMM_TLS_CA_PATH` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_VMM_TLS_CERT_PATH` | imaged | `dropin` |  |  | `` |  |

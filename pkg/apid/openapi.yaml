@@ -34769,6 +34769,75 @@ paths:
         '404': { $ref: '#/components/responses/AppNotFound' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
+  /v1/apps/{slug}/deployments/{deployment_id}/issue-browser-source-maps:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: deployment_id
+        description: UUID of the deployment that serves the scripts.
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [apps]
+      operationId: publishIssueBrowserSourceMaps
+      summary: Add source maps of the scripts a deployment serves to web pages.
+      description: "Browser errors then show the original file and line. A map replaces the one of the same path, and source text is not kept. A deployment keeps up to 1000 maps. The app keeps the maps of 20 deployments and 64 MiB compressed; the oldest deployments without traffic make room."
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishIssueBrowserSourceMapsRequest' }
+      responses:
+        '200':
+          description: All browser source maps of the deployment after the upload.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListIssueBrowserSourceMapsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/AppNotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+    get:
+      tags: [apps]
+      operationId: listIssueBrowserSourceMaps
+      summary: List a deployment's browser source maps.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: The deployment's browser source maps by script path.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListIssueBrowserSourceMapsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/AppNotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+    delete:
+      tags: [apps]
+      operationId: deleteIssueBrowserSourceMaps
+      summary: Delete a deployment's browser source maps.
+      description: "Errors already reported keep their original file and line."
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: The browser source maps are deleted. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/AppNotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
   /v1/apps/{slug}/deployments/{deployment_id}/issue-source-maps:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -132192,6 +132261,11 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
+        agent_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from the account's hosted agents that name this app. Omitted when none do."
         tenant_sandbox_caller_environments:
           type: array
           maxItems: 20
@@ -135143,6 +135217,11 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
+        agent_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from the account's hosted agents that name this app. Omit or [] to accept none."
         tenant_sandbox_caller_environments:
           type: array
           maxItems: 20
@@ -137543,6 +137622,11 @@ components:
           maxItems: 20
           items: { type: string }
           description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        agent_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: { type: string }
+          description: "Replace the environments whose deployments accept private calls from the account's hosted agents that name this app. Omit or null to keep unchanged; [] accepts none."
         tenant_sandbox_caller_environments:
           type: [array, "null"]
           maxItems: 20
@@ -183846,6 +183930,39 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/IssueBrowserKey' } }
+
+    IssueBrowserSourceMapUpload:
+      description: "The source map of one script a deployment serves."
+      type: object
+      required: [path, bundle_sha256, map]
+      properties:
+        path: { type: string, maxLength: 256, description: "Path that pages load the script from, without the host, such as /assets/app.js." }
+        bundle_sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: "SHA-256 of the script file." }
+        map: { type: object, additionalProperties: true, description: "Source Map v3 file, plain or in sections, at most 8 MiB without its source text." }
+
+    PublishIssueBrowserSourceMapsRequest:
+      description: "Source maps to add to a deployment, at most 16 MiB in one request."
+      type: object
+      required: [maps]
+      properties:
+        maps: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/IssueBrowserSourceMapUpload' } }
+
+    IssueBrowserSourceMapInfo:
+      description: "A stored browser source map."
+      type: object
+      required: [path, bundle_sha256, size_bytes, created_at]
+      properties:
+        path: { type: string }
+        bundle_sha256: { type: string }
+        size_bytes: { type: integer, format: int64, description: "Compressed size." }
+        created_at: { type: string, format: date-time }
+
+    ListIssueBrowserSourceMapsResponse:
+      description: "A deployment's browser source maps."
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/IssueBrowserSourceMapInfo' } }
 
     IssueSymbolicationResult:
       description: "Symbolication outcome and mapped frames for one reported exception in its deployment."

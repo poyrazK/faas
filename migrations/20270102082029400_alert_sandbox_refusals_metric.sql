@@ -1,4 +1,4 @@
--- filename: 20270101184639400_alert_sandbox_refusals_metric.sql
+-- filename: 20270102082029400_alert_sandbox_refusals_metric.sql
 -- migration-compat: expand
 -- ADR-20270101090000 §5: sandbox_refused_connections counts the connections
 -- the account's sandbox sessions were not allowed to make. Sessions belong to

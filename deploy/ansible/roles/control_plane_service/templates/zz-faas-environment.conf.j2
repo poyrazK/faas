@@ -223,6 +223,8 @@ Environment=FAAS_SANDBOX_MCP={{ (faas_environment == 'production' and (faas_sand
 # ADR-20261227160000: longer runs, and tools that the account's own code answers.
 Environment=FAAS_AGENT_LONG_RUNS={{ '1' if (faas_agent_long_runs | default(false) | bool) else '0' }}
 Environment=FAAS_OUTBOUND_AGENT_CALLER_TOOLS={{ (faas_agent_caller_tools | default(false) | bool) | ternary('1', '0') }}
+# ADR-20261230130000: accept a version's private access to apps and connectors.
+Environment=FAAS_AGENT_PRIVATE_ACCESS={{ (faas_agent_private_access | default(false) | bool) | ternary('1', '0') }}
 # ADR-20261228090000: accept a version's tool rules and limits.
 Environment=FAAS_AGENT_TOOL_RULES={{ (faas_agent_tool_rules | default(false) | bool) | ternary('1', '0') }}
 {% if faas_environment == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) %}

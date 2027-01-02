@@ -4735,6 +4735,41 @@ func (q *Queries) AgentMissionTeamDeclares(ctx context.Context, db DBTX, arg Age
 	return declares, err
 }
 
+const agentMissionTeamDelivery = `-- name: AgentMissionTeamDelivery :one
+SELECT coalesce((SELECT v.definition->'deliver' FROM agent_team_versions v WHERE v.app_id = g.app_id AND v.name = g.name AND v.version = g.version), '[]')::jsonb AS deliver,
+ coalesce((SELECT c.run_id::text FROM agent_mission_tasks t JOIN agent_mission_task_claims c
+   ON c.mission_id = t.mission_id AND c.number = t.number AND c.claim_number = t.claim_number AND c.outcome = 'done'
+   WHERE t.mission_id = g.mission_id AND t.number = g.result_task AND t.state = 'done'), '')::text AS run_id,
+ (g.github_repository IS NOT NULL)::boolean AS pull_request, (m.state = 'finished')::boolean AS finished,
+ -- The run still has the result that a person took off the task.
+ coalesce((SELECT x.redacted_at IS NOT NULL FROM agent_mission_task_messages x WHERE x.mission_id = g.mission_id AND x.number = g.result_task
+   AND x.state = 'done' ORDER BY x.seq DESC LIMIT 1), false)::boolean AS redacted
+ FROM agent_mission_teams g JOIN agent_missions m ON m.id = g.mission_id WHERE g.mission_id = $1
+`
+
+type AgentMissionTeamDeliveryRow struct {
+	Deliver     []byte
+	RunID       string
+	PullRequest bool
+	Finished    bool
+	Redacted    bool
+}
+
+// What a team delivers, and the run that did its result task: the empty string
+// when a person or an outside agent did it.
+func (q *Queries) AgentMissionTeamDelivery(ctx context.Context, db DBTX, missionID pgtype.UUID) (AgentMissionTeamDeliveryRow, error) {
+	row := db.QueryRow(ctx, agentMissionTeamDelivery, missionID)
+	var i AgentMissionTeamDeliveryRow
+	err := row.Scan(
+		&i.Deliver,
+		&i.RunID,
+		&i.PullRequest,
+		&i.Finished,
+		&i.Redacted,
+	)
+	return i, err
+}
+
 const agentMissionTeamFinished = `-- name: AgentMissionTeamFinished :one
 SELECT (EXISTS (SELECT 1 FROM agent_mission_teams m JOIN agent_mission_tasks r ON r.mission_id = m.mission_id AND r.number = m.result_task
    WHERE m.mission_id = $1 AND r.state = 'done')
@@ -5666,6 +5701,68 @@ func (q *Queries) AgentRunLoopStop(ctx context.Context, db DBTX, runID string) (
 	return i, err
 }
 
+const agentRunPrivateAccess = `-- name: AgentRunPrivateAccess :one
+SELECT ag.name AS agent_name, coalesce(v.capability_policy->'private', '{}'::jsonb)::jsonb AS private,
+  (CASE WHEN r.input_untrusted THEN $1::text WHEN r.github_repository IS NOT NULL THEN $2::text
+        ELSE coalesce(s.taint_source, '') END)::text AS taint_source,
+  (s.acted_at IS NOT NULL)::boolean AS acted, coalesce(a.id::text, '')::text AS app_id
+ FROM agent_runs r JOIN accounts owner ON owner.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
+  JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+  LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+  LEFT JOIN (apps a LEFT JOIN orgs o ON o.id=a.org_id) ON a.slug=$3::text AND a.account_id=r.account_id
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+ WHERE r.id=$4::text::uuid AND r.account_id=$5::text::uuid
+  AND r.node_id=$6::text AND r.instance_id=$7::text AND r.tenant_id IS NULL
+  AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL
+  AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM agent_run_overrides ov WHERE ov.run_id=r.id AND (ov.models_only OR ov.test_command IS NOT NULL))
+`
+
+type AgentRunPrivateAccessParams struct {
+	TaintInput  string
+	TaintGithub string
+	AppSlug     string
+	RunID       string
+	AccountID   string
+	NodeID      string
+	InstanceID  string
+}
+
+type AgentRunPrivateAccessRow struct {
+	AgentName   string
+	Private     []byte
+	TaintSource string
+	Acted       bool
+	AppID       string
+}
+
+// ADR-20261230130000 §3: what the live run in the node's instance may reach
+// privately, and what it has done so far. No row means the instance is not
+// the run's, or the run may reach nothing: a run for a platform tenant and a
+// fan-out's judge and test have no private access. An empty app_id means the
+// account has no such app; the app's own setting is the gateway's to check.
+func (q *Queries) AgentRunPrivateAccess(ctx context.Context, db DBTX, arg AgentRunPrivateAccessParams) (AgentRunPrivateAccessRow, error) {
+	row := db.QueryRow(ctx, agentRunPrivateAccess,
+		arg.TaintInput,
+		arg.TaintGithub,
+		arg.AppSlug,
+		arg.RunID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+	)
+	var i AgentRunPrivateAccessRow
+	err := row.Scan(
+		&i.AgentName,
+		&i.Private,
+		&i.TaintSource,
+		&i.Acted,
+		&i.AppID,
+	)
+	return i, err
+}
+
 const agentRunQueueStats = `-- name: AgentRunQueueStats :one
 SELECT count(*)::integer AS queued,
   coalesce(extract(epoch FROM now()-min(queued_at)), 0)::float8 AS oldest_seconds
@@ -6073,6 +6170,39 @@ func (q *Queries) AgentStatsTools(ctx context.Context, db DBTX, arg AgentStatsTo
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentTeamRunFiles = `-- name: AgentTeamRunFiles :many
+WITH RECURSIVE chain AS (
+ SELECT $1::text::uuid AS run_id, 0 AS depth
+ UNION ALL
+ SELECT k.from_run_id, chain.depth + 1 FROM chain JOIN agent_run_continuations k ON k.run_id = chain.run_id
+  JOIN agent_mission_task_claims c ON c.run_id = k.run_id
+  JOIN agent_mission_task_claims f ON f.run_id = k.from_run_id AND f.mission_id = c.mission_id AND f.number = c.number
+)
+SELECT o.files FROM chain JOIN agent_run_outputs o ON o.run_id = chain.run_id ORDER BY chain.depth
+`
+
+// The files of a team's run, then of the runs of the same task whose kept
+// workspace it went on in, newest first. A run lists no file it left as it was.
+func (q *Queries) AgentTeamRunFiles(ctx context.Context, db DBTX, runID string) ([][]byte, error) {
+	rows, err := db.Query(ctx, agentTeamRunFiles, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var files []byte
+		if err := rows.Scan(&files); err != nil {
+			return nil, err
+		}
+		items = append(items, files)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -6775,6 +6905,28 @@ func (q *Queries) AppendAgentRunRestartEvent(ctx context.Context, db DBTX, arg A
 		arg.AccountID,
 		arg.Attempt,
 		arg.Reason,
+	)
+	return err
+}
+
+const appendAgentRunTaintEvent = `-- name: AppendAgentRunTaintEvent :exec
+SELECT append_agent_run_event($1::text::uuid, $2::text::uuid, 'tainted',
+  jsonb_build_object('tool', $3::text), $4::bigint)
+`
+
+type AppendAgentRunTaintEventParams struct {
+	RunID     string
+	AccountID string
+	Source    string
+	MaxEvents int64
+}
+
+func (q *Queries) AppendAgentRunTaintEvent(ctx context.Context, db DBTX, arg AppendAgentRunTaintEventParams) error {
+	_, err := db.Exec(ctx, appendAgentRunTaintEvent,
+		arg.RunID,
+		arg.AccountID,
+		arg.Source,
+		arg.MaxEvents,
 	)
 	return err
 }
@@ -8148,7 +8300,9 @@ UPDATE agent_deliveries SET state='sending', lease_token=$1::text,
   coalesce((SELECT o.files FROM agent_run_outputs o WHERE o.run_id=agent_deliveries.run_id), '[]')::jsonb AS files,
   coalesce((SELECT ag.name FROM agent_runs r JOIN agents ag ON ag.id=r.agent_id WHERE r.id=agent_deliveries.run_id), '')::text AS agent_name,
   coalesce((SELECT r.checkout_commit FROM agent_runs r WHERE r.id=agent_deliveries.run_id
-    AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS commit_sha
+    AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS commit_sha,
+  coalesce((SELECT t.name FROM agent_mission_task_claims c JOIN agent_mission_teams t ON t.mission_id=c.mission_id
+    WHERE c.run_id=agent_deliveries.run_id), '')::text AS team_name
 `
 
 type ClaimAgentDeliveriesParams struct {
@@ -8175,6 +8329,7 @@ type ClaimAgentDeliveriesRow struct {
 	Files          []byte
 	AgentName      string
 	CommitSha      string
+	TeamName       string
 }
 
 // Due deliveries, never two sends for one destination object at once. Rows
@@ -8206,6 +8361,7 @@ func (q *Queries) ClaimAgentDeliveries(ctx context.Context, db DBTX, arg ClaimAg
 			&i.Files,
 			&i.AgentName,
 			&i.CommitSha,
+			&i.TeamName,
 		); err != nil {
 			return nil, err
 		}
@@ -15148,6 +15304,7 @@ func (q *Queries) EndAgentRunOutcomeCheckTry(ctx context.Context, db DBTX, arg E
 const endHeldSandboxDesktopRun = `-- name: EndHeldSandboxDesktopRun :one
 UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
   answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
+  goal_reached = (ending->>'goal_reached')::boolean, goal_problem = ending->>'goal_problem',
   files = $1::jsonb, files_left_out = $2::integer, files_error = $3::text
  WHERE id = $4::text::uuid AND state = 'acting' AND ending IS NOT NULL
 RETURNING session_id::text AS session_id
@@ -16527,6 +16684,7 @@ UPDATE sandbox_desktop_runs r SET state = coalesce(r.ending->>'state', 'failed')
   claimed_at = NULL, answer = r.ending->>'answer', data = r.ending->'data',
   error_code = CASE WHEN r.ending IS NULL THEN 'sandbox_desktop_run_session_ended' ELSE r.ending->>'error_code' END,
   error_detail = CASE WHEN r.ending IS NULL THEN 'the session ended before the run did' ELSE r.ending->>'error_detail' END,
+  goal_reached = (r.ending->>'goal_reached')::boolean, goal_problem = r.ending->>'goal_problem',
   files_error = CASE WHEN r.ending IS NOT NULL THEN 'the desktop ended before the files were saved' END
  FROM sandbox_sessions sb
  WHERE sb.id = r.session_id AND (sb.state IN ('closed', 'expired', 'failed') OR (r.ending IS NOT NULL AND r.state = 'thinking'))
@@ -17573,10 +17731,11 @@ const finishClaimedSandboxDesktopRun = `-- name: FinishClaimedSandboxDesktopRun 
 UPDATE sandbox_desktop_runs SET state = $1::text, finished_at = now(), updated_at = now(), claimed_at = NULL,
   answer = $2::text, data = $3::jsonb, error_code = $4::text,
   error_detail = $5::text,
-  calls = calls + $6::integer, input_tokens = input_tokens + $7::bigint,
-  output_tokens = output_tokens + $8::bigint,
-  cache_read_tokens = cache_read_tokens + $9::bigint
- WHERE id = $10::text::uuid AND state = 'thinking' AND claimed_at = $11::timestamptz
+  goal_reached = $6::boolean, goal_problem = $7::text,
+  calls = calls + $8::integer, input_tokens = input_tokens + $9::bigint,
+  output_tokens = output_tokens + $10::bigint,
+  cache_read_tokens = cache_read_tokens + $11::bigint
+ WHERE id = $12::text::uuid AND state = 'thinking' AND claimed_at = $13::timestamptz
 RETURNING session_id::text AS session_id
 `
 
@@ -17586,6 +17745,8 @@ type FinishClaimedSandboxDesktopRunParams struct {
 	Data            []byte
 	ErrorCode       pgtype.Text
 	ErrorDetail     pgtype.Text
+	GoalReached     pgtype.Bool
+	GoalProblem     pgtype.Text
 	Calls           int32
 	InputTokens     int64
 	OutputTokens    int64
@@ -17603,6 +17764,8 @@ func (q *Queries) FinishClaimedSandboxDesktopRun(ctx context.Context, db DBTX, a
 		arg.Data,
 		arg.ErrorCode,
 		arg.ErrorDetail,
+		arg.GoalReached,
+		arg.GoalProblem,
 		arg.Calls,
 		arg.InputTokens,
 		arg.OutputTokens,
@@ -18839,8 +19002,11 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
   -- A team delivers its own result (ADR-20261229103500 §7).
-  v.result_schema, (CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
-    WHERE tc.run_id=r.id) THEN '[]'::jsonb ELSE v.deliveries END)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  -- The run of its result task prepares what those deliveries carry.
+  v.result_schema, coalesce((SELECT CASE WHEN tc.number=t.result_task THEN coalesce(tv.definition->'deliver', '[]') ELSE '[]' END
+    FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
+    LEFT JOIN agent_team_versions tv ON tv.app_id=t.app_id AND tv.name=t.name AND tv.version=t.version
+    WHERE tc.run_id=r.id), v.deliveries)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.kind='fix')::boolean AS fixes_issue,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
@@ -24451,6 +24617,39 @@ func (q *Queries) InsertAgentRunCallerAnswer(ctx context.Context, db DBTX, arg I
 	return result.RowsAffected(), nil
 }
 
+const insertAgentRunConnectorDial = `-- name: InsertAgentRunConnectorDial :execrows
+INSERT INTO sandbox_connector_dials (ticket_sha256, connector_id, agent_run_id, service, expires_at)
+SELECT $1::bytea, c.id, $2::text::uuid, $3::text,
+  now() + make_interval(secs => $4::integer)
+  FROM sandbox_connectors c WHERE c.account_id=$5::text::uuid AND c.name=$6::text
+`
+
+type InsertAgentRunConnectorDialParams struct {
+	TicketSha256 []byte
+	RunID        string
+	Service      string
+	TtlSec       int32
+	AccountID    string
+	Connector    string
+}
+
+// A gateway's ticket for one connection of a run, after AgentRunPrivateAccess
+// allowed it.
+func (q *Queries) InsertAgentRunConnectorDial(ctx context.Context, db DBTX, arg InsertAgentRunConnectorDialParams) (int64, error) {
+	result, err := db.Exec(ctx, insertAgentRunConnectorDial,
+		arg.TicketSha256,
+		arg.RunID,
+		arg.Service,
+		arg.TtlSec,
+		arg.AccountID,
+		arg.Connector,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertAgentRunContext = `-- name: InsertAgentRunContext :execrows
 INSERT INTO agent_run_contexts (run_id, account_id, context_id, requested_version)
 SELECT $1::text::uuid, c.account_id, c.id, $2::integer
@@ -29816,7 +30015,7 @@ func (q *Queries) ListBlockedAccountsWithRunningSandboxSessions(ctx context.Cont
 }
 
 const listBrowserRunBatches = `-- name: ListBrowserRunBatches :many
-SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled
+SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled, c.goal_not_reached
  FROM (SELECT id, account_id, schedule, request, key_account_id, key_id, next_at, kind, created_at, cancelled_at FROM sandbox_browser_run_batches l WHERE l.account_id = $1::text::uuid AND l.kind = $2::text
    AND ($3::text = '' OR l.id = NULLIF($3::text, '')::uuid)
    AND ($4::text = '' OR l.schedule = $4::text)
@@ -29825,7 +30024,8 @@ SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.
    count(*) FILTER (WHERE r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person'))::integer AS active,
    count(*) FILTER (WHERE r.state = 'succeeded')::integer AS succeeded,
    count(*) FILTER (WHERE i.state = 'failed' OR r.state = 'failed' OR (i.state = 'started' AND r.id IS NULL))::integer AS failed,
-   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled
+   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled,
+   count(*) FILTER (WHERE r.state = 'succeeded' AND r.goal_reached IS FALSE)::integer AS goal_not_reached
    FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id WHERE i.batch_id = b.id) c
  ORDER BY b.created_at DESC, b.id
 `
@@ -29839,16 +30039,17 @@ type ListBrowserRunBatchesParams struct {
 }
 
 type ListBrowserRunBatchesRow struct {
-	ID          string
-	Schedule    string
-	Request     []byte
-	CreatedAt   pgtype.Timestamptz
-	CancelledAt pgtype.Timestamptz
-	Waiting     int32
-	Active      int32
-	Succeeded   int32
-	Failed      int32
-	Cancelled   int32
+	ID             string
+	Schedule       string
+	Request        []byte
+	CreatedAt      pgtype.Timestamptz
+	CancelledAt    pgtype.Timestamptz
+	Waiting        int32
+	Active         int32
+	Succeeded      int32
+	Failed         int32
+	Cancelled      int32
+	GoalNotReached int32
 }
 
 // The account's batches, newest first, each with its items counted; with an
@@ -29879,6 +30080,7 @@ func (q *Queries) ListBrowserRunBatches(ctx context.Context, db DBTX, arg ListBr
 			&i.Succeeded,
 			&i.Failed,
 			&i.Cancelled,
+			&i.GoalNotReached,
 		); err != nil {
 			return nil, err
 		}
@@ -29893,7 +30095,8 @@ func (q *Queries) ListBrowserRunBatches(ctx context.Context, db DBTX, arg ListBr
 const listBrowserRunItems = `-- name: ListBrowserRunItems :many
 SELECT i.n, i.inputs, COALESCE(r.state, i.state)::text AS state, COALESCE(i.session_id::text, '')::text AS session_id,
   COALESCE(i.run_id::text, '')::text AS run_id, r.answer, r.data, COALESCE(r.error_code, i.error_code)::text AS error_code,
-  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at
+  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at,
+  r.goal_reached, COALESCE(r.goal_problem, '')::text AS goal_problem
  FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
  WHERE i.batch_id = $1::text::uuid AND i.n > $2::integer
  ORDER BY i.n LIMIT $3::integer
@@ -29916,6 +30119,8 @@ type ListBrowserRunItemsRow struct {
 	ErrorCode   string
 	ErrorDetail string
 	FinishedAt  pgtype.Timestamptz
+	GoalReached pgtype.Bool
+	GoalProblem string
 }
 
 func (q *Queries) ListBrowserRunItems(ctx context.Context, db DBTX, arg ListBrowserRunItemsParams) ([]ListBrowserRunItemsRow, error) {
@@ -29938,6 +30143,8 @@ func (q *Queries) ListBrowserRunItems(ctx context.Context, db DBTX, arg ListBrow
 			&i.ErrorCode,
 			&i.ErrorDetail,
 			&i.FinishedAt,
+			&i.GoalReached,
+			&i.GoalProblem,
 		); err != nil {
 			return nil, err
 		}
@@ -32358,7 +32565,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
   coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
-  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
  FROM sandbox_desktop_runs
  WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -32409,6 +32617,8 @@ type ListSandboxDesktopRunsRow struct {
 	FilesLeftOut     int32
 	FilesError       string
 	FilesDeletedAt   pgtype.Timestamptz
+	GoalReached      pgtype.Bool
+	GoalProblem      string
 }
 
 // The account's session's runs, newest first.
@@ -32459,6 +32669,8 @@ func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListS
 			&i.FilesLeftOut,
 			&i.FilesError,
 			&i.FilesDeletedAt,
+			&i.GoalReached,
+			&i.GoalProblem,
 		); err != nil {
 			return nil, err
 		}
@@ -36848,6 +37060,56 @@ UPDATE agent_run_callbacks SET delivered_at = now() WHERE run_id = $1::text::uui
 func (q *Queries) MarkAgentRunCallbackDelivered(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, markAgentRunCallbackDelivered, runID)
 	return err
+}
+
+const markAgentRunPrivateAccess = `-- name: MarkAgentRunPrivateAccess :one
+WITH live AS (
+  SELECT r.id, r.account_id FROM agent_runs r
+   WHERE r.id=$2::text::uuid AND r.account_id=$3::text::uuid
+    AND r.node_id=$4::text AND r.instance_id=$5::text
+    AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL
+   FOR UPDATE
+), prior AS (
+  SELECT s.taint_source FROM agent_run_capability_summaries s JOIN live ON live.id=s.run_id
+), marked AS (
+  INSERT INTO agent_run_capability_summaries AS s (run_id, account_id, tainted_at, taint_source, acted_at)
+  SELECT id, account_id, CASE WHEN $1::text <> '' THEN now() END, nullif($1::text, ''),
+    CASE WHEN $6::boolean THEN now() END FROM live
+  ON CONFLICT (run_id) DO UPDATE SET acted_at=coalesce(s.acted_at, excluded.acted_at),
+    tainted_at=CASE WHEN s.taint_source IS NULL THEN excluded.tainted_at ELSE s.tainted_at END,
+    taint_source=coalesce(s.taint_source, excluded.taint_source)
+  RETURNING 1
+)
+SELECT ($1::text <> '' AND NOT EXISTS (SELECT 1 FROM prior WHERE taint_source IS NOT NULL))::boolean AS first_taint
+  FROM marked
+`
+
+type MarkAgentRunPrivateAccessParams struct {
+	TaintSource string
+	RunID       string
+	AccountID   string
+	NodeID      string
+	InstanceID  string
+	Acts        bool
+}
+
+// Records, before the call is made, that the run may change something or is
+// about to read what an outsider may have written. The run's row lock orders
+// this with a restart, as a tool call's count does (ADR-20261224110000): no
+// row means the run no longer runs there. first_taint says this call is what
+// brought the outside content.
+func (q *Queries) MarkAgentRunPrivateAccess(ctx context.Context, db DBTX, arg MarkAgentRunPrivateAccessParams) (bool, error) {
+	row := db.QueryRow(ctx, markAgentRunPrivateAccess,
+		arg.TaintSource,
+		arg.RunID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+		arg.Acts,
+	)
+	var first_taint bool
+	err := row.Scan(&first_taint)
+	return first_taint, err
 }
 
 const markAgentRunRunning = `-- name: MarkAgentRunRunning :execrows
@@ -45363,7 +45625,8 @@ func (q *Queries) SandboxConnectorByToken(ctx context.Context, db DBTX, tokenSha
 }
 
 const sandboxConnectorDialByTicket = `-- name: SandboxConnectorDialByTicket :one
-SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, d.sandbox_id::text AS sandbox_id, d.service, d.expires_at
+SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, coalesce(d.sandbox_id::text, '')::text AS sandbox_id,
+  coalesce(d.agent_run_id::text, '')::text AS agent_run_id, d.service, d.expires_at
   FROM sandbox_connector_dials d JOIN sandbox_connectors c ON c.id=d.connector_id
  WHERE d.ticket_sha256=$1::bytea AND d.expires_at>now()
 `
@@ -45372,6 +45635,7 @@ type SandboxConnectorDialByTicketRow struct {
 	ConnectorID string
 	AccountID   string
 	SandboxID   string
+	AgentRunID  string
 	Service     string
 	ExpiresAt   pgtype.Timestamptz
 }
@@ -45383,6 +45647,7 @@ func (q *Queries) SandboxConnectorDialByTicket(ctx context.Context, db DBTX, tic
 		&i.ConnectorID,
 		&i.AccountID,
 		&i.SandboxID,
+		&i.AgentRunID,
 		&i.Service,
 		&i.ExpiresAt,
 	)
@@ -45399,7 +45664,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
   coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
-  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
  FROM sandbox_desktop_runs
  WHERE id = $1::text::uuid AND session_id = $2::text::uuid
  AND account_id = $3::text::uuid
@@ -45449,6 +45715,8 @@ type SandboxDesktopRunRow struct {
 	FilesLeftOut     int32
 	FilesError       string
 	FilesDeletedAt   pgtype.Timestamptz
+	GoalReached      pgtype.Bool
+	GoalProblem      string
 }
 
 // One run of the account's session.
@@ -45493,6 +45761,8 @@ func (q *Queries) SandboxDesktopRun(ctx context.Context, db DBTX, arg SandboxDes
 		&i.FilesLeftOut,
 		&i.FilesError,
 		&i.FilesDeletedAt,
+		&i.GoalReached,
+		&i.GoalProblem,
 	)
 	return i, err
 }

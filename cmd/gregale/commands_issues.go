@@ -16,7 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const issuesCmdUsage = "usage: gregale debug issue <list|get|assign|resolve|reopen|ignore|merge|split|impact-alert|lifecycle-alerts|compound-alerts|ownership-rules|source-maps|capture|browser-key|compare-releases|bulk|tickets|links|teams|views|codeowners|tokens|create-token|revoke-token> --app <slug> [<issue-id>] [--sort recent|impact] [--min-customers N] [flags]"
+const issuesCmdUsage = "usage: gregale debug issue <list|get|assign|resolve|reopen|ignore|merge|split|impact-alert|lifecycle-alerts|compound-alerts|ownership-rules|source-maps|capture|browser-key|browser-map|compare-releases|bulk|tickets|links|teams|views|codeowners|tokens|create-token|revoke-token> --app <slug> [<issue-id>] [--sort recent|impact] [--min-customers N] [flags]"
 
 func cmdIssues(args []string) int {
 	if len(args) > 0 && args[0] == "compound-alerts" {
@@ -54,6 +54,9 @@ func cmdIssues(args []string) int {
 	}
 	if len(args) > 0 && args[0] == "browser-key" {
 		return cmdIssueBrowserKey(args[1:])
+	}
+	if len(args) > 0 && args[0] == "browser-map" {
+		return cmdIssueBrowserMap(args[1:])
 	}
 	if len(args) > 0 && args[0] == "capture" {
 		return cmdIssueCapture(args[1:])

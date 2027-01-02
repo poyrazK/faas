@@ -494,6 +494,18 @@ For a package that follows a branch, the repository is the source of truth (amen
 - **Failures.** A text is tried three times, alone after the first, so one that a provider refuses does not hold back others. A failed call costs a try only of the texts in it: those embedded before are kept, and the rest wait. A failed file is asked for again after an hour or when the setting is written again.
 - **Not included.** Recording a need still searches by keyword (§6), because "answered by search" needs every term and a similarity cannot say that. There is no vector index in Postgres: at most 4 MiB of text is embedded per resolution, and apid compares all of it.
 
+## Amendment 14 (2026-12-30): usage of a package
+
+The inspector (§5) explains one run. The owner of a package asks another question: which of its files help, and which only cost tokens. `GET /v1/agent-context-packages/{name}/usage?version=&days=` answers it from what runs already record. There is no new table.
+
+- **One version at a time**, the live one by default, so a file's size is exact. A run counts for the version it first saw. The version has several resolutions once a dependency it follows moved, and a file's `runs` counts only the runs whose resolution had it.
+- **Used** means read, or injected. An inject event without a path names a resolution, and every pinned file of it was sent. A rule for some tasks (amendment 16) has an event of its own when it joins a run, so it counts only in the runs that got it, for the call it joined and every injected call of the run after that. That is an estimate: a run whose conversations share a key may have calls without the rule. `tokens_sent` is the file's estimated tokens times the injected calls, whether the provider cached them or not.
+- **Success with and without a file** compares the runs that used it with the runs that had it and did not. Runs without an outcome are left out (§4). It is a correlation: a file that agents open only for hard tasks looks bad.
+- **Findings** need `AgentContextUsageFindingRunsMin` 20 runs: `unused`; `pin` for a file outside `rules/` that at least 80 % of runs read themselves; `large` for an injected file of 2,000 tokens or more.
+- **Unanswered** are the open needs (§6) of the same runs. Search text is not stored (§5), so a search that found nothing shows only when the agent recorded a need.
+- **Bounds.** The window is at most the plan's run retention. The newest `AgentContextUsageRunsMax` 1,000 runs count, and the answer says when it reached that.
+- **Not seen.** Reads from a `/context` drive are plain file reads in the guest and leave no event, so runs that use a drive make its files look unused. The CLI says so below the files.
+
 ## Amendment 15 (2026-12-30): suggested fixes
 
 §8 turns a correction into a draft, but somebody has to notice the failure and write the correction. The owner decided on 2026-12-30: on request, a model reads the evidence and suggests the corrections, the customer sees the cost first and pays with an AI integration of their own, and a person always approves.
