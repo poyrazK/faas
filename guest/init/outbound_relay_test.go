@@ -96,3 +96,73 @@ func TestStampOutboundRelayEnv(t *testing.T) {
 		t.Fatalf("platform URL not stamped last: %v", env)
 	}
 }
+
+// Firecracker tells the host nothing about a half-close, so a host stream
+// whose app is gone never ends by itself (ADR-989 am. 2).
+func TestRelayOutboundConnEndsAfterTheAppIsGone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		leave  func(*net.TCPConn) error
+		answer []string
+	}{
+		"closed":                         {leave: (*net.TCPConn).Close},
+		"finished sending, slow answer":  {leave: (*net.TCPConn).CloseWrite, answer: []string{"a", "b", "c", "d"}},
+		"finished sending, never answer": {leave: (*net.TCPConn).CloseWrite},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const grace = 200 * time.Millisecond
+			app, relayed := tcpPair(t)
+			host, upstream := tcpPair(t)
+			ended := make(chan struct{})
+			go func() {
+				defer close(ended)
+				relayOutboundConn(relayed, func() (relayHostConn, error) { return upstream, nil }, grace)
+			}()
+			if _, err := io.WriteString(app, "request"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.leave(app); err != nil {
+				t.Fatal(err)
+			}
+			for _, part := range tc.answer {
+				time.Sleep(grace / 2)
+				if _, err := io.WriteString(host, part); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(tc.answer) > 0 {
+				got, err := io.ReadAll(app)
+				if want := strings.Join(tc.answer, ""); err != nil || string(got) != want {
+					t.Errorf("the app read %q, %v; want %q", got, err, want)
+				}
+			}
+			select {
+			case <-ended:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the connection keeps its place after the app is gone")
+			}
+			_ = host.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if got, err := io.ReadAll(host); err != nil || string(got) != "request" {
+				t.Errorf("the host read %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func tcpPair(t *testing.T) (client, server *net.TCPConn) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	dialed, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dialed.Close(); _ = accepted.Close() })
+	return dialed.(*net.TCPConn), accepted.(*net.TCPConn)
+}

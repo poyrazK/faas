@@ -227,26 +227,28 @@ func (r *OutboundRelayReceiver) relayPreamble(instance string) (relaywire.Preamb
 	return relaywire.Preamble{Assertion: token.AccessToken}, nil
 }
 
-// spliceOutboundRelayReaders copies both directions and forwards half-closes.
-// When either direction fails rather than reaching EOF, both connections
-// close so the other copy cannot block forever. It reads the guest's bytes
-// from fromGuest and outboundd's from fromUpstream, readers that wrap the two
-// connections.
+// spliceOutboundRelayReaders copies both directions. When either direction
+// fails rather than reaching EOF, both connections close so the other copy
+// cannot block forever. Once outboundd has closed, the guest's stream closes
+// too: Firecracker passes no half-close on, so the guest would keep the
+// stream, and a place under its cap, for the VM's life (ADR-989 am. 2). It
+// reads the guest's bytes from fromGuest and outboundd's from fromUpstream,
+// readers that wrap the two connections.
 func spliceOutboundRelayReaders(guest, upstream net.Conn, fromGuest, fromUpstream io.Reader) {
-	done := make(chan struct{}, 2)
-	pipe := func(dst net.Conn, src io.Reader) {
-		defer func() { done <- struct{}{} }()
-		if _, err := io.Copy(dst, src); err != nil {
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		if _, err := io.Copy(upstream, fromGuest); err != nil {
 			_ = guest.Close()
 			_ = upstream.Close()
 			return
 		}
-		if half, ok := dst.(interface{ CloseWrite() error }); ok {
+		if half, ok := upstream.(interface{ CloseWrite() error }); ok {
 			_ = half.CloseWrite()
 		}
-	}
-	go pipe(upstream, fromGuest)
-	go pipe(guest, fromUpstream)
-	<-done
-	<-done
+	}()
+	_, _ = io.Copy(guest, fromUpstream)
+	_ = guest.Close()
+	_ = upstream.Close()
+	<-sent
 }
