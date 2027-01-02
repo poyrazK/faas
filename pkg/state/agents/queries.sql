@@ -349,7 +349,8 @@ UPDATE agent_rollouts d SET next_check_at=now()+sqlc.arg(wait_seconds)::integer*
 -- A fan-out (ADR-20261224162000) is one run that spent what its members did.
 -- One without a winner says something about the version when one of its
 -- candidates does. One with a winner is judged by its own end: Gregale may
--- have failed to check it (ADR-20261225110748).
+-- have failed to check it (ADR-20261225110748). A run that followed a script
+-- (ADR-20270101112736) had no agent at work.
 SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeeded'))::integer AS failed,
   coalesce(sum((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=r.id
     OR s.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))),0)::bigint AS spent_millicents
@@ -363,6 +364,7 @@ SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeede
       AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
       AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[]))))
    AND NOT version_fixed
+   AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=v.id)
    AND (sqlc.narg(since)::timestamptz IS NULL OR finished_at>=sqlc.narg(since)::timestamptz)
   ORDER BY finished_at DESC LIMIT sqlc.arg(max_rows)::integer) r;
 
@@ -813,6 +815,7 @@ SELECT count(*)::integer AS runs,
            AND (r.checkout_repository IS NOT NULL OR r.source_sha256 IS NOT NULL) = sqlc.arg(checkout)::boolean
            AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = r.id
              AND (o.harness_preset IS NOT NULL OR o.test_command IS NOT NULL))
+           AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id = r.id)
            AND u.samples::bigint * 100 >= u.expected_samples::bigint * (100 - sqlc.arg(max_gap_percent)::integer)
          ORDER BY u.recorded_at DESC
          LIMIT sqlc.arg(window_runs)::integer) h;
@@ -11147,6 +11150,7 @@ SELECT r.id::text AS id FROM agent_runs r
    AND r.queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND r.finished_at IS NOT NULL
    AND r.trigger NOT IN ('dev','test') AND NOT EXISTS (SELECT 1 FROM agent_run_continuations k WHERE k.run_id=r.id)
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id)
+   AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=r.id)
    AND CASE WHEN sqlc.arg(succeeded)::boolean THEN r.state='succeeded'
        ELSE r.id::text=ANY(sqlc.arg(run_ids)::text[]) AND (r.state IN ('timed_out','out_of_memory')
          OR (r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code, '')=ANY(sqlc.arg(outcomes)::text[]))) END
@@ -11992,6 +11996,7 @@ DELETE FROM agent_run_notices WHERE run_id=sqlc.arg(run_id)::text::uuid;
 -- Dev and test runs work with made-up input, so they teach the agent nothing.
 -- run_id is the run that ended. Of a fan-out the winner teaches, and only once
 -- the run that fanned out succeeded: its outcome checks may refuse the work.
+-- A run that followed a script has no conversation to learn from.
 INSERT INTO agent_run_memory_jobs (run_id, account_id)
 SELECT r.id, r.account_id FROM agent_runs e LEFT JOIN agent_run_fanouts f ON f.run_id=e.id
   JOIN agent_runs r ON r.id=CASE WHEN f.run_id IS NULL THEN e.id ELSE f.winner_run_id END
@@ -11999,19 +12004,21 @@ SELECT r.id, r.account_id FROM agent_runs e LEFT JOIN agent_run_fanouts f ON f.r
  WHERE e.id=sqlc.arg(run_id)::text::uuid AND e.state='succeeded' AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
    AND v.memory IS NOT NULL AND v.record_content
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=e.id)
+   AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=r.id)
 ON CONFLICT (run_id) DO NOTHING;
 
 -- name: InsertAgentRunGrading :exec
 -- Queues a succeeded run for grading (ADR-20261222121500 amendment 8): a
 -- sample of them, and every run that a running rollout with a score rule
 -- compares, graded by the new version's scoring. Dev and test runs work with
--- made-up input.
+-- made-up input, and a run that followed a script was not the agent's work.
 INSERT INTO agent_run_gradings (run_id, account_id, agent_id, rubric_version)
 SELECT r.id, r.account_id, r.agent_id, coalesce(o.to_version, r.agent_version)
  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   LEFT JOIN agent_rollouts o ON o.agent_id=r.agent_id AND o.state='running' AND o.max_score_drop IS NOT NULL
    AND NOT r.version_fixed AND r.agent_version IN (o.from_version,o.to_version)
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
+  AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=r.id)
   AND (o.id IS NOT NULL OR (v.scoring IS NOT NULL AND random()*100 < (v.scoring->>'sample')::integer))
 ON CONFLICT (run_id) DO NOTHING;
 
@@ -12550,21 +12557,23 @@ DELETE FROM agent_conversations WHERE id=sqlc.arg(conversation_id)::text::uuid;
 -- amendment 3). failed counts as AgentVersionRunStats does: only runs that say
 -- something about the version. Runs that a person cancelled or that Gregale
 -- ended are in runs alone. A fan-out is one run that spent what its members
--- did, and fails as AgentVersionRunStats says.
+-- did, and fails as AgentVersionRunStats says. So is a run that followed a
+-- script (ADR-20270101112736), however it ended: its version did no work.
 SELECT r.agent_version, count(*)::integer AS runs,
-  (count(*) FILTER (WHERE r.state='succeeded'))::integer AS succeeded,
-  (count(*) FILTER (WHERE r.state IN ('timed_out','out_of_memory')
+  (count(*) FILTER (WHERE r.state='succeeded' AND NOT r.scripted))::integer AS succeeded,
+  (count(*) FILTER (WHERE NOT r.scripted AND (r.state IN ('timed_out','out_of_memory')
      OR r.state='failed' AND (r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])
       OR EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_runs c ON c.id=m.run_id
        WHERE m.fanout_run_id=r.id AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=r.id AND f.winner_run_id IS NOT NULL)
         AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
-        AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[]))))))::integer AS failed,
+        AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])))))))::integer AS failed,
   (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_run_loops l WHERE l.run_id=r.id
       OR l.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))))::integer AS looped,
   coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
   coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
   coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
- FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at FROM agent_runs v
+ FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at,
+   EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=v.id) AS scripted FROM agent_runs v
   WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND finished_at>=sqlc.arg(since)::timestamptz
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
   ORDER BY finished_at DESC LIMIT sqlc.arg(max_runs)::integer) r
@@ -13642,6 +13651,14 @@ SELECT name, revision, source, created_at, updated_at FROM agent_scripts
 -- name: DeleteAgentScript :execrows
 DELETE FROM agent_scripts
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: DeleteAgentScripts :exec
+DELETE FROM agent_scripts WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ForgetAgentRunScripts :exec
+-- A deleted agent's runs keep their script's name, not its source.
+UPDATE agent_run_scripts p SET source='' FROM agent_runs r
+ WHERE r.id=p.run_id AND r.agent_id=sqlc.arg(agent_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: InsertAgentRunScript :execrows
 INSERT INTO agent_run_scripts (run_id, account_id, name, revision, source)

@@ -190,14 +190,24 @@ Build order, each slice off:
   with the writer: a script someone uploads needs no second look by Gregale.
 - There is no `on_failure` yet; every script stops. A stopped run names the step
   in `script.stopped_at_step` and the reason in its outcome. Both come from the
-  last line of the script's log, which the guest writes, so they only label.
+  end of the script's log, which the guest writes, so they only label. The
+  helper runs the script as a process of its own and passes on at most 7 MiB of
+  its output, so that line always fits. A run that its spend cap or its loop
+  limit stopped is reported as that, with the step.
+- A call waits for as long as the run lives: an approval moves the run's
+  deadline, which the script cannot see.
 - `script` cannot be combined with `prompt`, `continue_from` or `fanout`, and a
   version's own fan-out does not apply. Memory and checkpoints are off for the
   run. A kept workspace can be continued, by an agent that starts afresh.
-- A stopped script counts as the seller's failure and is billed like one. It
-  does not count against the version in test cases and rollouts. Its successes
-  still count in `agent stats`, which does not tell them apart yet.
-- `ask` takes the model's name and checks the common part of JSON Schema.
+- A stopped script counts as the seller's failure and is billed like one.
+- A run that followed a script says nothing about its version, however it
+  ended. It does not count in rollouts, scoring, memory, prompt-fix replays or
+  the memory booked for the version's next run. `agent stats` counts it in
+  `runs` and the spend, not in `succeeded` or `failed`.
+- Deleting an agent deletes its scripts and the source its runs kept.
+- `ask` takes the model's name and checks the common part of JSON Schema. An
+  answer is at most 8,000 tokens with the model's thinking, unless the script
+  sets `max_tokens`.
 - Triggers and workflow steps cannot name a script yet.
 
 ## Rejected

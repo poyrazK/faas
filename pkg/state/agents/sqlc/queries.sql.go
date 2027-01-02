@@ -5868,19 +5868,20 @@ func (q *Queries) AgentSearchIntegration(ctx context.Context, db DBTX, arg Agent
 
 const agentStatsByVersion = `-- name: AgentStatsByVersion :many
 SELECT r.agent_version, count(*)::integer AS runs,
-  (count(*) FILTER (WHERE r.state='succeeded'))::integer AS succeeded,
-  (count(*) FILTER (WHERE r.state IN ('timed_out','out_of_memory')
+  (count(*) FILTER (WHERE r.state='succeeded' AND NOT r.scripted))::integer AS succeeded,
+  (count(*) FILTER (WHERE NOT r.scripted AND (r.state IN ('timed_out','out_of_memory')
      OR r.state='failed' AND (r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY($1::text[])
       OR EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_runs c ON c.id=m.run_id
        WHERE m.fanout_run_id=r.id AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=r.id AND f.winner_run_id IS NOT NULL)
         AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
-        AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($1::text[]))))))::integer AS failed,
+        AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($1::text[])))))))::integer AS failed,
   (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_run_loops l WHERE l.run_id=r.id
       OR l.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))))::integer AS looped,
   coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
   coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
   coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
- FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at FROM agent_runs v
+ FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at,
+   EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=v.id) AS scripted FROM agent_runs v
   WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
   ORDER BY finished_at DESC LIMIT $5::integer) r
@@ -5913,7 +5914,8 @@ type AgentStatsByVersionRow struct {
 // amendment 3). failed counts as AgentVersionRunStats does: only runs that say
 // something about the version. Runs that a person cancelled or that Gregale
 // ended are in runs alone. A fan-out is one run that spent what its members
-// did, and fails as AgentVersionRunStats says.
+// did, and fails as AgentVersionRunStats says. So is a run that followed a
+// script (ADR-20270101112736), however it ended: its version did no work.
 func (q *Queries) AgentStatsByVersion(ctx context.Context, db DBTX, arg AgentStatsByVersionParams) ([]AgentStatsByVersionRow, error) {
 	rows, err := db.Query(ctx, agentStatsByVersion,
 		arg.JudgingOutcomes,
@@ -6389,6 +6391,7 @@ SELECT count(*)::integer AS runs,
            AND (r.checkout_repository IS NOT NULL OR r.source_sha256 IS NOT NULL) = $4::boolean
            AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = r.id
              AND (o.harness_preset IS NOT NULL OR o.test_command IS NOT NULL))
+           AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id = r.id)
            AND u.samples::bigint * 100 >= u.expected_samples::bigint * (100 - $5::integer)
          ORDER BY u.recorded_at DESC
          LIMIT $6::integer) h
@@ -6467,6 +6470,7 @@ SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeede
       AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
       AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($3::text[]))))
    AND NOT version_fixed
+   AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=v.id)
    AND ($4::timestamptz IS NULL OR finished_at>=$4::timestamptz)
   ORDER BY finished_at DESC LIMIT $5::integer) r
 `
@@ -6494,7 +6498,8 @@ type AgentVersionRunStatsRow struct {
 // A fan-out (ADR-20261224162000) is one run that spent what its members did.
 // One without a winner says something about the version when one of its
 // candidates does. One with a winner is judged by its own end: Gregale may
-// have failed to check it (ADR-20261225110748).
+// have failed to check it (ADR-20261225110748). A run that followed a script
+// (ADR-20270101112736) had no agent at work.
 func (q *Queries) AgentVersionRunStats(ctx context.Context, db DBTX, arg AgentVersionRunStatsParams) (AgentVersionRunStatsRow, error) {
 	row := db.QueryRow(ctx, agentVersionRunStats,
 		arg.AgentID,
@@ -13847,6 +13852,20 @@ func (q *Queries) DeleteAgentScript(ctx context.Context, db DBTX, arg DeleteAgen
 	return result.RowsAffected(), nil
 }
 
+const deleteAgentScripts = `-- name: DeleteAgentScripts :exec
+DELETE FROM agent_scripts WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type DeleteAgentScriptsParams struct {
+	AgentID   string
+	AccountID string
+}
+
+func (q *Queries) DeleteAgentScripts(ctx context.Context, db DBTX, arg DeleteAgentScriptsParams) error {
+	_, err := db.Exec(ctx, deleteAgentScripts, arg.AgentID, arg.AccountID)
+	return err
+}
+
 const deleteAgentTrace = `-- name: DeleteAgentTrace :execrows
 DELETE FROM agent_traces WHERE account_id=$1::text::uuid AND trace_id=$2::text::uuid
 `
@@ -18253,6 +18272,22 @@ func (q *Queries) ForgetAgentMemory(ctx context.Context, db DBTX, arg ForgetAgen
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const forgetAgentRunScripts = `-- name: ForgetAgentRunScripts :exec
+UPDATE agent_run_scripts p SET source='' FROM agent_runs r
+ WHERE r.id=p.run_id AND r.agent_id=$1::text::uuid AND r.account_id=$2::text::uuid
+`
+
+type ForgetAgentRunScriptsParams struct {
+	AgentID   string
+	AccountID string
+}
+
+// A deleted agent's runs keep their script's name, not its source.
+func (q *Queries) ForgetAgentRunScripts(ctx context.Context, db DBTX, arg ForgetAgentRunScriptsParams) error {
+	_, err := db.Exec(ctx, forgetAgentRunScripts, arg.AgentID, arg.AccountID)
+	return err
 }
 
 const forkSandboxSessionWrittenVolumes = `-- name: ForkSandboxSessionWrittenVolumes :execrows
@@ -24797,6 +24832,7 @@ SELECT r.id, r.account_id, r.agent_id, coalesce(o.to_version, r.agent_version)
   LEFT JOIN agent_rollouts o ON o.agent_id=r.agent_id AND o.state='running' AND o.max_score_drop IS NOT NULL
    AND NOT r.version_fixed AND r.agent_version IN (o.from_version,o.to_version)
  WHERE r.id=$1::text::uuid AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
+  AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=r.id)
   AND (o.id IS NOT NULL OR (v.scoring IS NOT NULL AND random()*100 < (v.scoring->>'sample')::integer))
 ON CONFLICT (run_id) DO NOTHING
 `
@@ -24804,7 +24840,7 @@ ON CONFLICT (run_id) DO NOTHING
 // Queues a succeeded run for grading (ADR-20261222121500 amendment 8): a
 // sample of them, and every run that a running rollout with a score rule
 // compares, graded by the new version's scoring. Dev and test runs work with
-// made-up input.
+// made-up input, and a run that followed a script was not the agent's work.
 func (q *Queries) InsertAgentRunGrading(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, insertAgentRunGrading, runID)
 	return err
@@ -24848,6 +24884,7 @@ SELECT r.id, r.account_id FROM agent_runs e LEFT JOIN agent_run_fanouts f ON f.r
  WHERE e.id=$1::text::uuid AND e.state='succeeded' AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
    AND v.memory IS NOT NULL AND v.record_content
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=e.id)
+   AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=r.id)
 ON CONFLICT (run_id) DO NOTHING
 `
 
@@ -24855,6 +24892,7 @@ ON CONFLICT (run_id) DO NOTHING
 // Dev and test runs work with made-up input, so they teach the agent nothing.
 // run_id is the run that ended. Of a fan-out the winner teaches, and only once
 // the run that fanned out succeeded: its outcome checks may refuse the work.
+// A run that followed a script has no conversation to learn from.
 func (q *Queries) InsertAgentRunMemoryJob(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, insertAgentRunMemoryJob, runID)
 	return err
@@ -43174,6 +43212,7 @@ SELECT r.id::text AS id FROM agent_runs r
    AND r.queued_at > now()-make_interval(days=>$3::integer) AND r.finished_at IS NOT NULL
    AND r.trigger NOT IN ('dev','test') AND NOT EXISTS (SELECT 1 FROM agent_run_continuations k WHERE k.run_id=r.id)
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id)
+   AND NOT EXISTS (SELECT 1 FROM agent_run_scripts p WHERE p.run_id=r.id)
    AND CASE WHEN $4::boolean THEN r.state='succeeded'
        ELSE r.id::text=ANY($5::text[]) AND (r.state IN ('timed_out','out_of_memory')
          OR (r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code, '')=ANY($6::text[]))) END

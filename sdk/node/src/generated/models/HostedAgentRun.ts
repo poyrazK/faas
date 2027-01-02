@@ -89,6 +89,18 @@ export type HostedAgentRun = {
   tool_calls_after_step?: number;
   checkpoints?: HostedAgentRunCheckpoints;
   /**
+   * The script the run follows in place of its agent's harness, as it was when the run was created. Only reading one run returns it.
+   */
+  script?: {
+    name: string;
+    revision: number;
+    state: 'running' | 'completed' | 'stopped' | 'interrupted';
+    /**
+     * The step at which a stopped script was. The run's outcome says why.
+     */
+    stopped_at_step?: string;
+  };
+  /**
    * True when the run started with text an outsider may have written. Only reading one run sets it.
    */
   input_untrusted?: boolean;

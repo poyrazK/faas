@@ -119,6 +119,34 @@ class ScriptTest(unittest.TestCase):
             with self.subTest(body):
                 self.assertStopped(self.run_script(body, answers), step, reason)
 
+    def test_the_stop_line_comes_last(self):
+        cases = [
+            ('print("hello"); sh("a", "true"); stop("changed")', "a", "changed"),
+            ('sh("a", "head -c 9000000 /dev/zero | tr \\\\0 x >&2"); stop("changed")', "a", "changed"),
+            ('import os; print("x" * 9000000); sh("a", "true"); stop("changed")', "a", "changed"),
+            ('import os; sh("a", "true"); os.kill(os.getpid(), 9)', "", "signal 9"),
+            ('import os; os._exit(3)', "", "exited with 3"),
+        ]
+        for body, step, reason in cases:
+            with self.subTest(body):
+                run = self.run_script(body)
+                self.assertStopped(run, step, reason)
+                self.assertLess(len(run[0].stdout) + len(run[0].stderr), 8 << 20)
+
+    def test_a_call_can_outlast_the_first_deadline(self):
+        # An approval moves the run's deadline, which the script cannot see.
+        done, value, _ = self.run_script('finish({"v": tool("pay", "x", {})})', [called("1")], GREGALE_RUN_DEADLINE="1")
+        self.assertEqual(value, {"v": 1}, done.stderr)
+
+    def test_a_cut_answer_says_so(self):
+        cut = (200, {"choices": [{"finish_reason": "length", "message": {"content": ""}}]})
+        for answer, env in ((cut, "OPENAI_BASE_URL"), ((200, {"stop_reason": "max_tokens", "content": []}), "ANTHROPIC_BASE_URL")):
+            with self.subTest(env):
+                self.server.seen.clear()
+                run = self.run_script('ask("label", "?", {}, model="m", max_tokens=9)', [answer], **{env: "URL"})
+                self.assertStopped(run, "label", "cut at 9 tokens")
+                self.assertEqual(len(self.server.seen), 1)
+
     def test_a_lost_answer_is_not_sent_again(self):
         self.run_script('tool("pay", "x", {})', [(0, None), called("again")])
         self.assertEqual(len(self.server.seen), 1)

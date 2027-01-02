@@ -66,7 +66,8 @@ func TestParseStop(t *testing.T) {
 	}{
 		"no line":         {log: "killed\n"},
 		"empty":           {},
-		"not the last":    {log: mark + `{"step":"a","reason":"b"}` + "\nmore\n"},
+		"late stdout":     {log: mark + `{"step":"a","reason":"b"}` + "\nmore\n", want: "the script stopped at step a: b", ok: true},
+		"within a line":   {log: "x " + mark + `{"step":"a","reason":"b"}`},
 		"not JSON":        {log: mark + "{"},
 		"only a line":     {log: mark + `{"step":"a","reason":"b"}`, want: "the script stopped at step a: b", ok: true},
 		"no step":         {log: "x\n" + mark + `{"reason":"b"}` + "\n", want: "the script stopped: b", ok: true},

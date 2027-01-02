@@ -7,9 +7,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
 func scriptedSpec() agents.VersionSpec {
@@ -38,6 +40,10 @@ func TestScriptsAreKeptByName(t *testing.T) {
 	}
 	if _, err := put("weekly", "a", 2); err != nil {
 		t.Fatal(err)
+	}
+	// Over the limit, as after a change of plan, a script can still be repaired.
+	if got, err := put("daily", "c", 1); err != nil || got.Revision != 3 {
+		t.Errorf("repair a script over the limit: %+v %v", got, err)
 	}
 	list, err := s.Scripts(ctx, account, "triage")
 	if err != nil || len(list) != 2 || list[0].Name != "daily" || list[1].Name != "weekly" {
@@ -150,5 +156,110 @@ func TestStoppedScriptDoesNotJudgeItsAgent(t *testing.T) {
 		if code == api.AgentOutcomeScriptStopped {
 			t.Error("a stopped script is among the judging outcomes")
 		}
+	}
+}
+
+// adr: 20270101112736 — the version did no work in a run that followed a
+// script, however it ended: the run is no evidence for or against it, teaches
+// it nothing, and does not say how much memory its harness needs.
+func TestScriptRunsSayNothingAboutTheirVersion(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	v := scriptedSpec()
+	v.RecordContent, v.Memory = true, &api.AgentMemory{Provider: "openai", Model: "m"}
+	if _, _, err := s.CreateAgent(ctx, account, "scripted", "", v, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutScript(ctx, account, "scripted", "daily", "x", 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_versions SET scoring='{"sample":100}' WHERE agent_id=(SELECT id FROM agents WHERE name='scripted')`); err != nil {
+		t.Fatal(err)
+	}
+	exit := 0
+	var last agents.Run
+	var wrong []string
+	for _, script := range []string{"daily", ""} {
+		for _, f := range []agents.Finish{{State: agents.StateSucceeded, ExitCode: &exit},
+			{State: agents.StateFailed, OutcomeCode: api.AgentOutcomeResultSchema, OutcomeMessage: "m", ExitCode: &exit}} {
+			last = endRun(t, s, agents.Admission{Agent: "scripted", Script: script}, func(c agents.Claim) { //nolint:contextcheck // the shared helper uses its own context
+				if _, err := pool.Exec(ctx, `INSERT INTO agent_run_usage (run_id,account_id,method,samples,expected_samples,measured_ms,paused_ms,private_mb_ms,
+					unpaused_private_mb_ms,billable_mb_ms,peak_private_mb,cold_boot) VALUES ($1,$2,1,10,10,1,0,1,1,1,$3,false)`,
+					c.RunID, account, map[bool]int{true: 40, false: 900}[script != ""]); err != nil {
+					t.Fatal(err)
+				}
+			}, f)
+			if f.State == agents.StateFailed {
+				wrong = append(wrong, last.ID)
+			}
+		}
+	}
+	q := sqlc.New()
+	stats, err := q.AgentVersionRunStats(ctx, pool, sqlc.AgentVersionRunStatsParams{AgentID: last.AgentID, Version: 1, MaxRows: 100, JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+	if err != nil || stats.Finished != 2 || stats.Failed != 1 {
+		t.Errorf("a rollout sees %+v %v, want the agent's own two runs", stats, err)
+	}
+	all, err := s.Stats(ctx, account, "scripted", time.Now().Add(-time.Hour))
+	if err != nil || len(all.Versions) != 1 || all.Versions[0].Runs != 4 || all.Versions[0].Succeeded != 1 || all.Versions[0].Failed != 1 {
+		t.Errorf("stats %+v %v", all.Versions, err)
+	}
+	peak, err := q.AgentVersionPrivatePeak(ctx, pool, sqlc.AgentVersionPrivatePeakParams{AccountID: account, AgentID: last.AgentID, AgentVersion: 1, WindowRuns: 20})
+	if err != nil || peak.Runs != 2 || peak.PeakMb != 900 {
+		t.Errorf("peak %+v %v, want that of the agent's own runs", peak, err)
+	}
+	for _, succeeded := range []bool{true, false} {
+		ids, err := q.ReplayableRuns(ctx, pool, sqlc.ReplayableRunsParams{AccountID: account, AgentID: last.AgentID, Days: 1, Succeeded: succeeded,
+			RunIds: wrong, Outcomes: api.AgentRunPromptOutcomes(), MaxRows: 10})
+		if err != nil || len(ids) != 1 {
+			t.Errorf("replayable (succeeded %v): %v %v, want one", succeeded, ids, err)
+		}
+	}
+	for _, table := range []string{"agent_run_memory_jobs", "agent_run_gradings"} {
+		var n, scripted int
+		if err := pool.QueryRow(ctx, `SELECT count(*), count(p.run_id) FROM `+table+` j LEFT JOIN agent_run_scripts p ON p.run_id=j.run_id`).Scan(&n, &scripted); err != nil || n != 1 || scripted != 0 {
+			t.Errorf("%s: %d jobs, %d of them for scripts, %v", table, n, scripted, err)
+		}
+	}
+}
+
+func TestScriptStoppedByTheSpendCapSaysSo(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	if _, _, err := s.CreateAgent(ctx, account, "scripted", "", scriptedSpec(), 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutScript(ctx, account, "scripted", "daily", "x", 10); err != nil {
+		t.Fatal(err)
+	}
+	for refused, want := range map[bool]string{true: api.AgentOutcomeBudgetExhausted, false: api.AgentOutcomeScriptStopped} {
+		run := endRun(t, s, agents.Admission{Agent: "scripted", Script: "daily", AIBudgetMillicents: 200_000}, //nolint:contextcheck // as above
+			func(c agents.Claim) { spend(t, pool, c.RunID, refused) }, //nolint:contextcheck // as above
+			agents.Finish{State: agents.StateFailed, OutcomeCode: api.AgentOutcomeScriptStopped, OutcomeMessage: "m", ScriptStep: "label"})
+		got, err := s.Run(ctx, account, run.ID)
+		if err != nil || got.OutcomeCode != want || got.Script == nil || got.Script.StoppedAtStep != "label" {
+			t.Errorf("refused %v: %s %q script %+v %v, want %s", refused, got.OutcomeCode, got.OutcomeMessage, got.Script, err, want)
+		}
+	}
+}
+
+func TestDeletedAgentLeavesNoScriptSource(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	for _, name := range []string{"scripted", "other"} {
+		if _, _, err := s.CreateAgent(ctx, account, name, "", scriptedSpec(), 10); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.PutScript(ctx, account, name, "daily", "secret", 10); err != nil {
+			t.Fatal(err)
+		}
+		endRun(t, s, agents.Admission{Agent: name, Script: "daily"}, nil, agents.Finish{State: agents.StateSucceeded}) //nolint:contextcheck // as above
+	}
+	if err := s.DeleteAgent(ctx, account, "scripted"); err != nil {
+		t.Fatal(err)
+	}
+	var kept, copies, runs int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM agent_scripts), (SELECT count(*) FROM agent_run_scripts WHERE source<>''), (SELECT count(*) FROM agent_run_scripts)`).
+		Scan(&kept, &copies, &runs); err != nil || kept != 1 || copies != 1 || runs != 2 {
+		t.Errorf("%d scripts, %d of %d run copies with a source, %v; want those of the other agent", kept, copies, runs, err)
 	}
 }

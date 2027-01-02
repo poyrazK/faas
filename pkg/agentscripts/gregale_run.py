@@ -15,7 +15,7 @@ import json
 import os
 import subprocess
 import sys
-import time
+import threading
 import urllib.error
 import urllib.request
 
@@ -27,7 +27,11 @@ _MARK = "gregale-script-stopped: "
 _STEPS_MAX = 500
 _STEP_CHARS = 80
 _REASON_CHARS = 500
-_ANSWER_TOKENS = 4096
+# A reasoning model's thinking counts as output.
+_ANSWER_TOKENS = 8000
+# Below the 8 MiB Gregale keeps of a run's log, whose end is dropped: the line
+# that says why the script stopped must fit after the script's own output.
+_LOG_BYTES = 7 << 20
 
 
 class Stopped(Exception):
@@ -66,23 +70,17 @@ def _read_inputs():
 inputs = _read_inputs()
 
 
-def _seconds_left():
-    try:
-        return max(1.0, float(os.environ["GREGALE_RUN_DEADLINE"]) - time.time())
-    except (KeyError, ValueError):
-        return 3600.0
-
-
 # The relay is on loopback: a proxy variable must not send a call elsewhere.
 _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _post(step, url, body, headers, what):
     """Sends once. A call whose answer was lost may have happened, so it is
-    never sent again."""
+    never sent again. It has no timeout of its own: a call can wait for a
+    person, which moves the run's deadline, and Gregale ends the run there."""
     request = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers})
     try:
-        with _http.open(request, timeout=_seconds_left()) as response:
+        with _http.open(request) as response:
             return json.load(response)
     except urllib.error.HTTPError as e:
         detail = e.read(2000).decode("utf-8", "replace")
@@ -143,14 +141,15 @@ def sh(step, command, cwd=None):
     return done.stdout
 
 
-def ask(step, prompt, schema, model):
+def ask(step, prompt, schema, model, max_tokens=_ANSWER_TOKENS):
     """Asks the agent's model for a JSON object of this schema: one model call,
-    and one more when the first answer does not match."""
+    and one more when the first answer does not match. max_tokens bounds each
+    answer with the model's thinking."""
     _begin(step)
     base = prompt + "\n\nAnswer with one JSON object only, no other text. It must match this JSON Schema:\n" + json.dumps(schema)
     asked, problem = base, ""
     for _ in range(2):
-        text = _complete(step, asked, model)
+        text = _complete(step, asked, model, max_tokens)
         try:
             value = json.loads(text[text.index("{") : text.rindex("}") + 1])
             problem = _mismatch(value, schema, "the answer")
@@ -162,7 +161,12 @@ def ask(step, prompt, schema, model):
     raise Stopped("the model's answer does not fit: " + problem, step)
 
 
-def _complete(step, prompt, model):
+def _whole(step, cut, max_tokens):
+    if cut:
+        raise Stopped("the model's answer was cut at %d tokens; give ask() a larger max_tokens" % max_tokens, step)
+
+
+def _complete(step, prompt, model, max_tokens):
     messages = [{"role": "user", "content": prompt}]
     base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
     if base:
@@ -171,10 +175,11 @@ def _complete(step, prompt, model):
         answer = _post(
             step,
             base + "/messages",
-            {"model": model, "max_tokens": _ANSWER_TOKENS, "messages": messages},
+            {"model": model, "max_tokens": max_tokens, "messages": messages},
             {"anthropic-version": "2023-06-01", "x-api-key": os.environ.get("ANTHROPIC_API_KEY", "")},
             "the model call",
         )
+        _whole(step, answer.get("stop_reason") == "max_tokens", max_tokens)
         return "".join(c.get("text", "") for c in answer.get("content") or [] if c.get("type") == "text")
     base = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")
     if not base:
@@ -182,11 +187,12 @@ def _complete(step, prompt, model):
     answer = _post(
         step,
         base + "/chat/completions",
-        {"model": model, "max_completion_tokens": _ANSWER_TOKENS, "messages": messages},
+        {"model": model, "max_completion_tokens": max_tokens, "messages": messages},
         {"Authorization": "Bearer " + os.environ.get("OPENAI_API_KEY", "")},
         "the model call",
     )
     choices = answer.get("choices") or [{}]
+    _whole(step, choices[0].get("finish_reason") == "length", max_tokens)
     return (choices[0].get("message") or {}).get("content") or ""
 
 
@@ -256,39 +262,98 @@ def finish(result):
     os.replace(path + ".tmp", path)
 
 
-def _report(step, reason):
-    """The last line of the log says why the script stopped; agentd reads it."""
+def _report(to, step, reason):
+    """Tells the parent why the script stopped."""
     line = json.dumps({"step": step[:_STEP_CHARS], "reason": " ".join(reason.split())[:_REASON_CHARS]})
-    print("\n" + _MARK + line, file=sys.stderr, flush=True)
+    os.write(to, line.encode())
 
 
-def _main(path):
+def _run(path, to):
+    """Runs the script, in a process of its own."""
     import runpy
     import traceback
 
     try:
         runpy.run_path(path, run_name="__main__")
     except Stopped as e:
-        _report(e.step or _last, e.reason)
+        _report(to, e.step or _last, e.reason)
         return 1
     except SystemExit as e:
         if e.code in (None, 0):
             pass
         else:
-            _report(_last, "the script exited with %s" % e.code)
+            _report(to, _last, "the script exited with %s" % e.code)
             return 1
     except Exception as e:
         traceback.print_exc()
-        _report(_last, "%s: %s" % (type(e).__name__, e))
+        _report(to, _last, "%s: %s" % (type(e).__name__, e))
         return 1
     if not os.path.exists(os.path.join(_OUTPUT, "result.json")):
-        _report(_last, "the script ended without finish()")
+        _report(to, _last, "the script ended without finish()")
         return 1
     return 0
 
 
+class _Log:
+    """Passes the script's output on, up to _LOG_BYTES."""
+
+    def __init__(self):
+        self.left, self.lock = _LOG_BYTES, threading.Lock()
+
+    def copy(self, source, to):
+        while chunk := source.read1(65536):
+            with self.lock:
+                if self.left <= 0:
+                    continue  # Read on, or the script would block.
+                to.write(chunk[: self.left])
+                self.left -= len(chunk)
+                if self.left <= 0:
+                    to.write(b"\ngregale-script: the log is full; the rest is left out\n")
+                to.flush()
+
+
+def _main(path):
+    """Runs the script and says why it stopped in the last line of the log,
+    which agentd reads: after all the script printed, however much it was."""
+    told, tell = os.pipe()
+    script = subprocess.Popen(
+        [sys.executable, "-B", "-u", os.path.abspath(__file__), path, str(tell)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        pass_fds=(tell,),
+    )
+    os.close(tell)
+    log = _Log()
+    copies = [
+        threading.Thread(target=log.copy, args=pipes, daemon=True)
+        for pipes in ((script.stdout, sys.stdout.buffer), (script.stderr, sys.stderr.buffer))
+    ]
+    for copy in copies:
+        copy.start()
+    code = script.wait()
+    for copy in copies:
+        copy.join(5)  # A process the script left behind can hold its output open.
+    if code == 0:
+        return 0
+    os.set_blocking(told, False)
+    try:
+        line = os.read(told, 65536).decode()
+    except BlockingIOError:
+        line = ""
+    with log.lock:
+        log.left = 0
+        if not line:
+            line = json.dumps({"step": "", "reason": "the script was ended by signal %d" % -code if code < 0 else "the script exited with %d" % code})
+        sys.stderr.buffer.write(("\n" + _MARK + line + "\n").encode())
+        sys.stderr.buffer.flush()
+    return 1
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 2:
+        sys.exit(_main(sys.argv[1]))
     # The script imports this module by name: give it this one, so that both
     # see the same steps and the same Stopped.
     sys.modules["gregale_run"] = sys.modules["__main__"]
-    sys.exit(_main(sys.argv[1]))
+    sys.exit(_run(sys.argv[1], int(sys.argv.pop())))

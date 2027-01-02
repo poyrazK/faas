@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/agentpresets"
-	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -51,12 +50,8 @@ func (s *Store) PutScript(ctx context.Context, accountID, agent, name, source st
 		if err != nil {
 			return err
 		}
-		n, err := s.q.CountOtherAgentScripts(ctx, tx, sqlc.CountOtherAgentScriptsParams{AccountID: accountID, AgentID: a.ID, Name: name})
-		if err != nil {
-			return fmt.Errorf("count scripts: %w", err)
-		}
-		if int(n) >= limit {
-			return &LimitError{Limit: "AgentScriptsMax", Max: limit, Observed: int(n)}
+		if err := s.roomForScript(ctx, tx, accountID, a.ID, name, limit); err != nil {
+			return err
 		}
 		row, err := s.q.PutAgentScript(ctx, tx, sqlc.PutAgentScriptParams{AgentID: a.ID, Name: name, AccountID: accountID, Source: source})
 		if err != nil {
@@ -66,6 +61,38 @@ func (s *Store) PutScript(ctx context.Context, accountID, agent, name, source st
 		return nil
 	})
 	return out, err
+}
+
+// roomForScript refuses a new script past the limit. An account that is over
+// it, after a change of plan, can still repair the scripts it has.
+func (s *Store) roomForScript(ctx context.Context, tx pgx.Tx, accountID, agentID, name string, limit int) error {
+	_, err := s.q.GetAgentScript(ctx, tx, sqlc.GetAgentScriptParams{AgentID: agentID, AccountID: accountID, Name: name})
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read script: %w", err)
+	}
+	n, err := s.q.CountOtherAgentScripts(ctx, tx, sqlc.CountOtherAgentScriptsParams{AccountID: accountID, AgentID: agentID, Name: name})
+	if err != nil {
+		return fmt.Errorf("count scripts: %w", err)
+	}
+	if int(n) >= limit {
+		return &LimitError{Limit: "AgentScriptsMax", Max: limit, Observed: int(n)}
+	}
+	return nil
+}
+
+// dropScripts deletes the scripts of an agent that is deleted, and the copies
+// its runs followed: nobody could read or delete them any more.
+func (s *Store) dropScripts(ctx context.Context, tx pgx.Tx, accountID, agentID string) error {
+	if err := s.q.DeleteAgentScripts(ctx, tx, sqlc.DeleteAgentScriptsParams{AgentID: agentID, AccountID: accountID}); err != nil {
+		return fmt.Errorf("delete scripts: %w", err)
+	}
+	if err := s.q.ForgetAgentRunScripts(ctx, tx, sqlc.ForgetAgentRunScriptsParams{AgentID: agentID, AccountID: accountID}); err != nil {
+		return fmt.Errorf("forget run scripts: %w", err)
+	}
+	return nil
 }
 
 func scriptFrom(row sqlc.GetAgentScriptRow) Script {
@@ -164,9 +191,9 @@ func (s *Store) runScript(ctx context.Context, db sqlc.DBTX, runID string) (*Run
 }
 
 // recordScriptStop keeps the step a script stopped at, in the finishing
-// transaction.
+// transaction, also when a cap or a loop is why it did.
 func (s *Store) recordScriptStop(ctx context.Context, tx pgx.Tx, runID string, f Finish) error {
-	if f.OutcomeCode != api.AgentOutcomeScriptStopped || f.ScriptStep == "" {
+	if f.ScriptStep == "" {
 		return nil
 	}
 	if err := s.q.StopAgentRunScript(ctx, tx, sqlc.StopAgentRunScriptParams{RunID: runID, Step: f.ScriptStep}); err != nil {

@@ -784,6 +784,9 @@ func (s *Store) DeleteAgent(ctx context.Context, accountID, name string) error {
 		if _, err := s.q.MarkAgentDeleted(ctx, tx, sqlc.MarkAgentDeletedParams{AgentID: agent.ID, AccountID: accountID}); err != nil {
 			return fmt.Errorf("delete agent: %w", err)
 		}
+		if err := s.dropScripts(ctx, tx, accountID, agent.ID); err != nil {
+			return err
+		}
 		_, err = s.forget(ctx, tx, accountID, agent.ID, MemoryTenant{})
 		return err
 	})

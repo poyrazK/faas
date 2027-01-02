@@ -25,7 +25,7 @@ const (
 	helperPath = dir + "/gregale_run.py"
 	scriptPath = dir + "/script.py"
 
-	// stopMark starts the line a stopped script ends its log with.
+	// stopMark starts the line the helper ends a stopped script's log with.
 	stopMark = "gregale-script-stopped: "
 	// maxStepRunes and maxReasonBytes bound what is kept of that line, which
 	// the guest wrote.
@@ -54,12 +54,16 @@ type Stop struct {
 	Reason string `json:"reason"`
 }
 
-// ParseStop reads the last line of a run's log. ok is false when the script
-// did not say why it ended, for example because it ran out of memory.
+// ParseStop reads the end of a failed run's log. ok is false when it does not
+// say why the script ended, for example because the VM ran out of memory. The
+// line need not be the last: stdout and stderr reach agentd as two streams.
 func ParseStop(log string) (stop Stop, ok bool) {
-	log = strings.TrimRight(log, "\n")
-	line, ok := strings.CutPrefix(log[strings.LastIndexByte(log, '\n')+1:], stopMark)
-	if !ok || json.Unmarshal([]byte(line), &stop) != nil {
+	at := strings.LastIndex("\n"+log, "\n"+stopMark)
+	if at < 0 {
+		return Stop{}, false
+	}
+	line, _, _ := strings.Cut(log[at+len(stopMark):], "\n")
+	if json.Unmarshal([]byte(line), &stop) != nil {
 		return Stop{}, false
 	}
 	stop.Step, stop.Reason = clean(stop.Step), clean(stop.Reason)
