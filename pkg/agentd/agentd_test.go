@@ -73,7 +73,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid,
 			status text NOT NULL DEFAULT 'pending');
-		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
+		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready',
+			name text NOT NULL DEFAULT '', scope text NOT NULL DEFAULT 'default');
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
 			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
@@ -286,6 +287,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
 		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
 		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
+		// ADR-20261231182920: buckets a session reads as folders.
+		"20270102085957100_sandbox_bucket_mounts.sql",
 		// ADR-20261230130000: a connector ticket may be an agent run's.
 		"20270101204933100_agent_private_access.sql",
 		// ADR-20261228185458: the sandbox traffic log.

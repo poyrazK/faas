@@ -7906,6 +7906,11 @@ type Querier interface {
 	// permission and key prefix, so revoking or narrowing it applies at once.
 	ObjectWorkloadCredentialResolve(ctx context.Context, db DBTX, accessKeyID string) (ObjectWorkloadCredentialResolveRow, error)
 	ObjectWorkloadJobCredentialInsert(ctx context.Context, db DBTX, arg ObjectWorkloadJobCredentialInsertParams) error
+	// One bucket folder's: a session may have several folders of one bucket.
+	ObjectWorkloadSandboxCredentialCountLive(ctx context.Context, db DBTX, arg ObjectWorkloadSandboxCredentialCountLiveParams) (int32, error)
+	// A sandbox session's credential for one of its bucket folders
+	// (ADR-20261231182920 §3).
+	ObjectWorkloadSandboxCredentialInsert(ctx context.Context, db DBTX, arg ObjectWorkloadSandboxCredentialInsertParams) error
 	ObjectWriteInsert(ctx context.Context, db DBTX, arg ObjectWriteInsertParams) error
 	ObjectWriteKeyFenced(ctx context.Context, db DBTX, arg ObjectWriteKeyFencedParams) (bool, error)
 	ObjectWriteProtectionBucketLock(ctx context.Context, db DBTX, id pgtype.UUID) error

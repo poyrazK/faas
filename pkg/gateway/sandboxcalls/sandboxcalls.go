@@ -81,6 +81,9 @@ type Server struct {
 	// agentstore.ErrNotFound for a session that may not reach it. checked is
 	// called once access is. Nil when connectors are not served.
 	Service func(ctx context.Context, conn net.Conn, d agentstore.SandboxPrivateDial, checked func()) error
+	// Bucket answers a request of a session's bucket mounts
+	// (ADR-20261231182920 §3). Nil when they are not served.
+	Bucket func(w http.ResponseWriter, r *http.Request, h sandboxprivate.Header)
 	// Runs is the access of hosted agent runs, and RunService carries conn to
 	// a connector's service for one whose access was checked. Nil when runs
 	// have no private access.
@@ -110,7 +113,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	httpCtx, endHTTP := context.WithCancel(context.WithoutCancel(ctx))
 	defer endHTTP()
 	conns := make(chan net.Conn)
-	srv := &http.Server{Handler: http.HandlerFunc(s.serveApp), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: idleTimeout,
+	srv := &http.Server{Handler: http.HandlerFunc(s.serveHTTP), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: idleTimeout,
 		MaxHeaderBytes: int(api.DefaultMaxHeaderBytes),
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			if a, ok := c.(*appConn); ok {
@@ -176,6 +179,15 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	return acceptErr
 }
 
+// serveHTTP answers a request on an app's or a bucket's connection.
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	if h, ok := r.Context().Value(headerKey{}).(sandboxprivate.Header); ok && h.Bucket {
+		s.Bucket(w, r, h)
+		return
+	}
+	s.serveApp(w, r)
+}
+
 // open reads who is calling and what they dialled. Not ok refuses the connection; closed, the guest sees a reset.
 func (s *Server) open(conn net.Conn) (h sandboxprivate.Header, name sandboxproto.PrivateName, ok bool) {
 	if uid, err := s.PeerUID(conn); err != nil || uid != s.AllowedUID {
@@ -188,6 +200,9 @@ func (s *Server) open(conn net.Conn) (h sandboxprivate.Header, name sandboxproto
 		return h, name, false
 	}
 	_ = conn.SetReadDeadline(time.Time{})
+	if h.Bucket {
+		return h, name, s.Bucket != nil
+	}
 	name, err = sandboxproto.ParsePrivateName(h.Name)
 	if err != nil {
 		return h, name, false

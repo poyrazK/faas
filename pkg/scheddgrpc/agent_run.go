@@ -193,10 +193,12 @@ func agentRunStatus(err error) error {
 		// (ADR-20261027090013 step 7): retrying cannot help it.
 		return status.Error(codes.DataLoss, problem.Detail)
 	case errors.As(err, &problem) && (problem.Code == api.CodeSandboxEgressProxyUnavailable || problem.Code == api.CodeSandboxCredentialBrokerUnsupported ||
-		problem.Code == api.CodeSandboxDockerUnavailable || problem.Code == api.CodeSandboxPrivateUnavailable):
+		problem.Code == api.CodeSandboxDockerUnavailable || problem.Code == api.CodeSandboxPrivateUnavailable ||
+		problem.Code == api.CodeSandboxBucketUnavailable):
 		// The node cannot use the session's customer egress proxy
 		// (ADR-20261202083459 §3) or broker its credentials
-		// (ADR-20261208174206 §6). The Problem travels so agentd ends the
+		// (ADR-20261208174206 §6), or its guest cannot show a bucket folder
+		// (ADR-20261231182920). The Problem travels so agentd ends the
 		// session with that outcome; an older agentd reads
 		// FailedPrecondition and ends it as rejected, never requeueing.
 		return grpcerr.ToStatus(problem)

@@ -126,6 +126,10 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, linkedAppAccessDenied())
 		return
 	}
+	if len(sb.Buckets) > 0 {
+		api.WriteProblem(w, api.ErrSandboxBucketAttached("published as a tool"))
+		return
+	}
 	if prob := identityCopyProblem(sb, "published as a tool"); prob != nil {
 		api.WriteProblem(w, prob)
 		return

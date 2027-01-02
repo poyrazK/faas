@@ -208,6 +208,9 @@ type Lease struct {
 	// SandboxPrivateBoot is /etc/faas/sandbox-private.json, staged beside
 	// sandbox.json when a cold boot's commands run before private_start.
 	SandboxPrivateBoot string
+	// SandboxBucketsBoot is /etc/faas/sandbox-buckets.json, staged the same
+	// way for commands that run before buckets_mount (ADR-20261231182920).
+	SandboxBucketsBoot string
 	// cacheExportManifest is a deferred cache export run's build.json
 	// (WakeRequest.CacheExportManifest), staged before boot. Only boot reads
 	// it, so the native launch journal does not carry it. A string keeps

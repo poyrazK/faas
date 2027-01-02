@@ -581,6 +581,7 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/sandbox-connectors/{name}":                                true,
 	"GET /v1/sandbox-connectors/connect":                                  true,
 	"GET /v1/sandbox-connectors/dial":                                     true,
+	"POST /v1/sandbox-buckets/credential":                                 true,
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,

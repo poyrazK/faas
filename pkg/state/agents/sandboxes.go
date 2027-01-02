@@ -170,6 +170,9 @@ type Sandbox struct {
 	// Private is what the session may reach privately (ADR-20261223130000
 	// §1), nil for nothing. A list leaves it out.
 	Private *api.SandboxPrivate
+	// Buckets are the buckets the session reads as folders
+	// (ADR-20261231182920 §1). A list leaves them out.
+	Buckets []api.SandboxBucket
 	// MCP is what the session may call through its MCP gateway (ADR-20261231093237),
 	// nil for nothing. A list leaves it out.
 	MCP *api.SandboxMCP
@@ -209,6 +212,12 @@ type SandboxAdmission struct {
 	// Private is the session's private access (ADR-20261223130000 §1). Its
 	// apps follow CLIApp's rules, CLIAppIssuerKeyID included.
 	Private *api.SandboxPrivate
+	// Buckets are the buckets the session reads as folders, granted by the key
+	// BucketsIssuerKeyID or, when that is empty, by an account session
+	// (ADR-20261231182920 §2). The session then requires app read, as one that
+	// holds app data does.
+	Buckets            []api.SandboxBucket
+	BucketsIssuerKeyID string
 	// MCP is the session's MCP servers (ADR-20261231093237). They follow CLIApp's
 	// rules, CLIAppIssuerKeyID included.
 	MCP *api.SandboxMCP
@@ -478,8 +487,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	sharesApps := a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers) > 0
 	// A platform tenant's session never reaches the customer's own network.
 	usesConnector := a.Private != nil && len(a.Private.Connectors) > 0
-	requiresAppRead := a.CLIApp != "" || sharesApps || usesConnector || a.MCP != nil
-	if (a.CLIApp != "" || usesConnector) && a.TenantID != "" || requiresAppRead && a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
+	readsBucket := len(a.Buckets) > 0
+	requiresAppRead := a.CLIApp != "" || sharesApps || usesConnector || readsBucket || a.MCP != nil
+	if (a.CLIApp != "" || usesConnector || readsBucket) && a.TenantID != "" || requiresAppRead && a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
 		return "", ErrSandboxCLIApp
 	}
 	if a.CLIApp != "" {
@@ -641,6 +651,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.insertSandboxPrivate(ctx, tx, a, id); err != nil {
 		return "", err
 	}
+	if err := s.insertSandboxBuckets(ctx, tx, a, id); err != nil {
+		return "", err
+	}
 	if err := s.insertSandboxMCP(ctx, tx, a, id); err != nil {
 		return "", err
 	}
@@ -719,6 +732,9 @@ func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id strin
 		return Sandbox{}, err
 	}
 	if sb.Private, err = s.sandboxPrivate(ctx, db, id); err != nil {
+		return Sandbox{}, err
+	}
+	if sb.Buckets, err = s.sandboxBuckets(ctx, db, id); err != nil {
 		return Sandbox{}, err
 	}
 	sb.MCP, err = s.sandboxMCP(ctx, db, id)

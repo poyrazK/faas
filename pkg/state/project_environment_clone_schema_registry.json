@@ -21633,6 +21633,32 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_bucket_mounts",
+    "columns": [
+      "bucket_id",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "key_prefix",
+      "last_error_at",
+      "last_error_code",
+      "mount_path",
+      "position",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_bucket_tickets",
+    "columns": [
+      "expires_at",
+      "instance_id",
+      "position",
+      "sandbox_id",
+      "ticket_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_mcp_grants",
     "columns": [
       "calls_count",
@@ -30726,6 +30752,7 @@
       "key_prefix",
       "kid",
       "permission",
+      "sandbox_id",
       "secret_sealed",
       "task_index",
       "write_key_prefix"

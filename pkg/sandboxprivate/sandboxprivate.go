@@ -36,8 +36,11 @@ type Header struct {
 	NodeID     string `json:"node_id"`
 	Instance   string `json:"instance"`
 	// Name and Port are the guest's.
-	Name string `json:"name"`
-	Port int    `json:"port"`
+	Name string `json:"name,omitempty"`
+	Port int    `json:"port,omitempty"`
+	// Bucket marks a stream of the session's bucket mounts
+	// (ADR-20261231182920 §3), which dials no name.
+	Bucket bool `json:"bucket,omitempty"`
 }
 
 func (h Header) validate() error {
@@ -51,6 +54,12 @@ func (h Header) validate() error {
 	}
 	if h.NodeID == "" || h.Instance == "" {
 		return errors.New("sandbox private header: missing placement")
+	}
+	if h.Bucket {
+		if h.Name != "" || h.Port != 0 {
+			return errors.New("sandbox private header: a bucket stream dials no name")
+		}
+		return nil
 	}
 	return sandboxproto.PrivateDial{Name: h.Name, Port: h.Port}.Validate()
 }

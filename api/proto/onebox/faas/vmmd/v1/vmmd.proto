@@ -4050,6 +4050,17 @@ message RunSandboxStart {
   // ADR-20261228185458 §4). A sender sets it only when it reads them, since
   // an older reader ends a session on a frame it does not know.
   bool traffic_log = 53;
+  // ADR-20261231182920: the bucket folders the session's guest shows; vmmd
+  // sends them with buckets_mount before any command runs. They grant nothing:
+  // gatewayd-internal checks each read.
+  repeated RunSandboxBucketMount bucket_mounts = 54;
+}
+
+// RunSandboxBucketMount is one bucket folder of a sandbox session. The guest
+// learns its number and path, never the bucket.
+message RunSandboxBucketMount {
+  int32 position = 1;
+  string mount_path = 2;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches

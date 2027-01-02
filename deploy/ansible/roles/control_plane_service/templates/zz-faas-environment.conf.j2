@@ -33,6 +33,11 @@ Environment=FAAS_SANDBOX_PRIVATE_APPS=1
 # ADR-20261223130000 §5: sandboxes of a named group reach each other.
 Environment=FAAS_SANDBOX_PRIVATE_GROUPS=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_bucket_mounts | default(false) | bool) %}
+# ADR-20261231182920 §9: buckets as read-only folders in sandboxes
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_SANDBOX_BUCKET_MOUNTS=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_connectors | default(false) | bool) %}
 # ADR-20261226073706 §6: connectors to a customer's own network. bridged gets
 # the same switch in dev-bridge.env.

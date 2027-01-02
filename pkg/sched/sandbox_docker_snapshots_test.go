@@ -145,11 +145,12 @@ func TestSandboxDockerCaptureFailureBacksOff(t *testing.T) {
 		if s := router.lastSpec(); (s.Snapshot != nil) != (i > 0) {
 			t.Fatalf("session %d was given %+v", i, s.Snapshot)
 		}
-		// A capture runs under its session's reservation.
+		// A capture holds a reservation until its outcome is recorded: its
+		// own beside a running session, or the session's after it.
 		deadline := time.Now().Add(5 * time.Second)
-		for ledger.ResidentFor(router.lastSpec().Instance) {
+		for ledger.ResidentRAM() > 0 {
 			if time.Now().After(deadline) {
-				t.Fatal("the reservation was not released")
+				t.Fatal("a reservation was not released")
 			}
 			time.Sleep(5 * time.Millisecond)
 		}

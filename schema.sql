@@ -70598,9 +70598,10 @@ CREATE TABLE public.object_storage_workload_credentials (
     job_run_id uuid,
     task_index integer,
     write_key_prefix text,
+    sandbox_id uuid,
     CONSTRAINT object_storage_workload_credentials_access_key_id_check CHECK ((access_key_id ~ '^GRGW[A-Z2-7]{16}$'::text)),
-    CONSTRAINT object_storage_workload_credentials_caller_check CHECK ((((caller_app_id IS NOT NULL) AND (job_run_id IS NULL) AND (task_index IS NULL) AND (write_key_prefix IS NULL)) OR ((caller_app_id IS NULL) AND (job_run_id IS NOT NULL) AND (task_index IS NOT NULL) AND (binding_id IS NULL)))),
     CONSTRAINT object_storage_workload_credentials_check CHECK (((expires_at > created_at) AND (expires_at <= (created_at + '01:05:00'::interval)))),
+    CONSTRAINT object_storage_workload_credentials_holder_check CHECK ((((caller_app_id IS NOT NULL) AND (job_run_id IS NULL) AND (task_index IS NULL) AND (write_key_prefix IS NULL) AND (sandbox_id IS NULL)) OR ((caller_app_id IS NULL) AND (job_run_id IS NOT NULL) AND (task_index IS NOT NULL) AND (binding_id IS NULL) AND (sandbox_id IS NULL)) OR ((caller_app_id IS NULL) AND (job_run_id IS NULL) AND (task_index IS NULL) AND (write_key_prefix IS NULL) AND (binding_id IS NULL) AND (sandbox_id IS NOT NULL) AND (permission = 'read'::text)))),
     CONSTRAINT object_storage_workload_credentials_instance_id_check CHECK (((octet_length(instance_id) >= 1) AND (octet_length(instance_id) <= 128))),
     CONSTRAINT object_storage_workload_credentials_job_scope_check CHECK ((((task_index IS NULL) OR (task_index >= 0)) AND ((write_key_prefix IS NULL) OR (((octet_length(write_key_prefix) >= 1) AND (octet_length(write_key_prefix) <= 512)) AND ("left"(write_key_prefix, 1) <> '/'::text))))),
     CONSTRAINT object_storage_workload_credentials_key_prefix_check CHECK (((key_prefix IS NULL) OR (((octet_length(key_prefix) >= 1) AND (octet_length(key_prefix) <= 512)) AND ("left"(key_prefix, 1) <> '/'::text)))),
@@ -82899,6 +82900,43 @@ CREATE TABLE public.sandbox_browser_run_schedules (
 --
 
 COMMENT ON TABLE public.sandbox_browser_run_schedules IS 'ADR-20261226110000 browser runs started by cron; apid owns every column.';
+
+
+--
+-- Name: sandbox_bucket_mounts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_bucket_mounts (
+    sandbox_id uuid NOT NULL,
+    "position" smallint NOT NULL,
+    bucket_id uuid NOT NULL,
+    key_prefix text DEFAULT ''::text NOT NULL,
+    mount_path text NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    last_error_code text,
+    last_error_at timestamp with time zone,
+    CONSTRAINT sandbox_bucket_mounts_check CHECK (((last_error_code IS NULL) = (last_error_at IS NULL))),
+    CONSTRAINT sandbox_bucket_mounts_key_prefix_check CHECK (((key_prefix = ''::text) OR ((octet_length(key_prefix) <= 512) AND ("left"(key_prefix, 1) <> '/'::text) AND ("right"(key_prefix, 1) = '/'::text)))),
+    CONSTRAINT sandbox_bucket_mounts_last_error_code_check CHECK ((last_error_code = ANY (ARRAY['denied'::text, 'limit'::text, 'unavailable'::text]))),
+    CONSTRAINT sandbox_bucket_mounts_mount_path_check CHECK ((("left"(mount_path, 1) = '/'::text) AND (octet_length(mount_path) <= 96))),
+    CONSTRAINT sandbox_bucket_mounts_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: sandbox_bucket_tickets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_bucket_tickets (
+    ticket_sha256 bytea NOT NULL,
+    sandbox_id uuid NOT NULL,
+    "position" smallint NOT NULL,
+    instance_id text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_bucket_tickets_instance_id_check CHECK (((octet_length(instance_id) >= 1) AND (octet_length(instance_id) <= 128))),
+    CONSTRAINT sandbox_bucket_tickets_ticket_sha256_check CHECK ((octet_length(ticket_sha256) = 32))
+);
 
 
 --
@@ -108089,6 +108127,30 @@ ALTER TABLE ONLY public.sandbox_browser_run_schedules
 
 
 --
+-- Name: sandbox_bucket_mounts sandbox_bucket_mounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_bucket_mounts
+    ADD CONSTRAINT sandbox_bucket_mounts_pkey PRIMARY KEY (sandbox_id, "position");
+
+
+--
+-- Name: sandbox_bucket_mounts sandbox_bucket_mounts_sandbox_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_bucket_mounts
+    ADD CONSTRAINT sandbox_bucket_mounts_sandbox_id_mount_path_key UNIQUE (sandbox_id, mount_path);
+
+
+--
+-- Name: sandbox_bucket_tickets sandbox_bucket_tickets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_bucket_tickets
+    ADD CONSTRAINT sandbox_bucket_tickets_pkey PRIMARY KEY (ticket_sha256);
+
+
+--
 -- Name: sandbox_cache_policies sandbox_cache_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -126688,6 +126750,27 @@ CREATE INDEX sandbox_browser_run_batches_due_idx ON public.sandbox_browser_run_b
 --
 
 CREATE INDEX sandbox_browser_run_schedules_due_idx ON public.sandbox_browser_run_schedules USING btree (try_at) WHERE (try_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_bucket_mounts_bucket_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_bucket_mounts_bucket_idx ON public.sandbox_bucket_mounts USING btree (bucket_id);
+
+
+--
+-- Name: sandbox_bucket_tickets_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_bucket_tickets_expires_idx ON public.sandbox_bucket_tickets USING btree (expires_at);
+
+
+--
+-- Name: sandbox_bucket_tickets_mount_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_bucket_tickets_mount_idx ON public.sandbox_bucket_tickets USING btree (sandbox_id, "position");
 
 
 --
@@ -160679,6 +160762,30 @@ ALTER TABLE ONLY public.sandbox_browser_run_batches
 
 ALTER TABLE ONLY public.sandbox_browser_run_schedules
     ADD CONSTRAINT sandbox_browser_run_schedules_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_bucket_mounts sandbox_bucket_mounts_bucket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_bucket_mounts
+    ADD CONSTRAINT sandbox_bucket_mounts_bucket_id_fkey FOREIGN KEY (bucket_id) REFERENCES public.object_buckets(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_bucket_mounts sandbox_bucket_mounts_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_bucket_mounts
+    ADD CONSTRAINT sandbox_bucket_mounts_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_bucket_tickets sandbox_bucket_tickets_sandbox_id_position_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_bucket_tickets
+    ADD CONSTRAINT sandbox_bucket_tickets_sandbox_id_position_fkey FOREIGN KEY (sandbox_id, "position") REFERENCES public.sandbox_bucket_mounts(sandbox_id, "position") ON DELETE CASCADE;
 
 
 --

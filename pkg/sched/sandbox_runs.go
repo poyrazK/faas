@@ -23,6 +23,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -113,6 +114,9 @@ type SandboxAdmission struct {
 	// PrivateDomains are the private names the guest resolves
 	// (ADR-20261223130000 §2).
 	PrivateDomains []string
+	// BucketMounts are the bucket folders the guest shows
+	// (ADR-20261231182920).
+	BucketMounts []sandboxproto.BucketMount
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -536,6 +540,9 @@ type SandboxSpec struct {
 	// PrivateDomains are the private names the guest resolves
 	// (ADR-20261223130000 §2).
 	PrivateDomains []string
+	// BucketMounts are the bucket folders the guest shows
+	// (ADR-20261231182920).
+	BucketMounts []sandboxproto.BucketMount
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -942,7 +949,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, TrafficLog: a.TrafficLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, SignedRequests: a.SignedRequests, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
+		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, SignedRequests: a.SignedRequests, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, BucketMounts: a.BucketMounts, Persistent: r.detachable(a),
 		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
@@ -1330,6 +1337,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		BrowserRequestRules:   sandboxRequestRulesForVMM(spec),
 		Docker:                spec.Docker,
 		PrivateDomains:        spec.PrivateDomains,
+		BucketMounts:          sandboxBucketMountsForVMM(spec.BucketMounts),
 		Task:                  sandboxTaskToProto(spec.Task),
 		EgressAllow:           spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog, TrafficLog: spec.TrafficLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
@@ -1770,6 +1778,14 @@ func desktopActionToVMMD(d *SandboxDesktopAction) *vmmdpb.RunSandboxDesktopActio
 	for _, st := range d.Steps {
 		out.Steps = append(out.Steps, &vmmdpb.RunSandboxDesktopStep{Kind: st.Kind, Text: st.Text, Direction: st.Direction,
 			Desktop: desktopActionToVMMD(st.Desktop)})
+	}
+	return out
+}
+
+func sandboxBucketMountsForVMM(in []sandboxproto.BucketMount) []*vmmdpb.RunSandboxBucketMount {
+	var out []*vmmdpb.RunSandboxBucketMount
+	for _, m := range in {
+		out = append(out, &vmmdpb.RunSandboxBucketMount{Position: int32(m.Position), MountPath: m.MountPath}) //nolint:gosec // G115: at most SandboxBucketMountsPerSession.
 	}
 	return out
 }

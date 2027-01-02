@@ -44,6 +44,7 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		prob = h.budgetGate(r.Context(), acct)
 	}
 	admission.CreatedByKeyID = creatorKeyID(r.Context())
+	admission.StorageReadAllowed, admission.BucketsIssuerKeyID = CanReadStorage(r, acct), bucketsIssuerKeyID(r)
 	if prob == nil {
 		admission.Caps, prob = h.creatorCaps(r.Context(), acct)
 	}

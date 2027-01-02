@@ -49,6 +49,13 @@ type SandboxForkAdmission struct {
 	// AllowWriters forks a session that writes named volumes too: each fork
 	// gets a private copy of each (ADR-20261227150000 §4).
 	AllowWriters bool
+	// StorageReadAllowed says the caller may read the account's storage, which
+	// forking a session with a bucket needs (ADR-20261231182920 §6).
+	StorageReadAllowed bool
+	// BucketsIssuerKeyID is the key that grants the forks the source's
+	// buckets, a sign-in's key included; empty for an account session. The
+	// forks stop reading when it is revoked.
+	BucketsIssuerKeyID string
 	// Rules are the current rules of the source's named network policy, or
 	// nil without one (ADR-20261230143000 §3).
 	Rules *SandboxPolicyRules
@@ -127,6 +134,9 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 			CreatedByRunTokenID: optText(a.Caps.RunTokenID)})
 		if err != nil {
 			return nil, fmt.Errorf("insert fork: %w", err)
+		}
+		if err := s.copySandboxBuckets(ctx, tx, a, id); err != nil {
+			return nil, err
 		}
 		if carried {
 			if _, err := s.q.CopySandboxSessionVolumeAttachments(ctx, tx, sqlc.CopySandboxSessionVolumeAttachmentsParams{

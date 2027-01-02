@@ -154,6 +154,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/releasemetrics"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
+	"github.com/onebox-faas/faas/pkg/sandboxbucket"
 	"github.com/onebox-faas/faas/pkg/session"
 	"github.com/onebox-faas/faas/pkg/state"
 	budgetstore "github.com/onebox-faas/faas/pkg/state/dataapibudget"
@@ -4678,6 +4679,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sandbox-connectors/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteConnector)))))
 	mux.HandleFunc("GET /v1/sandbox-connectors/connect", s.proxySandboxConnector)
 	mux.HandleFunc("GET /v1/sandbox-connectors/dial", s.proxySandboxConnector)
+	mux.HandleFunc("POST "+sandboxbucket.CredentialPath, s.sandboxBucketCredential)
 	// ADR-20261226103000: OpenTelemetry destinations.
 	mux.HandleFunc("GET /v1/sandbox-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListTelemetry)))))
 	mux.HandleFunc("POST /v1/sandbox-telemetry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateTelemetry))))))

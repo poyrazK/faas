@@ -84,6 +84,7 @@ func runSandboxGuest(log *slog.Logger) error {
 		return err // already mounted, so never
 	}
 	srv.docker.onVolume = volume
+	srv.buckets.reap = runner.reap
 	// A template's ready command gates the listener, so vmmd's wait for the
 	// sandbox port is the wait for the template (ADR-20261027090013).
 	started, err := startSandboxTemplate(srv, runner, log)
@@ -150,7 +151,7 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 			return false, err
 		}
 	}
-	if !srv.privateAtBoot("/") {
+	if !srv.privateAtBoot("/") || !srv.bucketsAtBoot("/") {
 		return false, nil
 	}
 	boot, docker, err := readSandboxDockerBoot("/")

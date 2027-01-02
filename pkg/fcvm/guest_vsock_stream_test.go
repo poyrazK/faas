@@ -135,7 +135,7 @@ func TestGuestVsockListenersPerVMKind(t *testing.T) {
 		}
 	}
 	const leaseAddedLater = 2000
-	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.DockerMirrorHostPort, leaseAddedLater} {
+	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort, sandboxproto.DockerMirrorHostPort, leaseAddedLater} {
 		if err := v.registerGuestVsockLeaseHandler(port, 0, func(Lease, net.Conn) (string, error) { return "", nil }); err != nil {
 			t.Fatal(err)
 		}
@@ -147,11 +147,11 @@ func TestGuestVsockListenersPerVMKind(t *testing.T) {
 	}{
 		"app":       {Lease{}, append(slices.Clone(apps), leaseAddedLater), false},
 		"agent run": {Lease{agentRun: true}, append(slices.Clone(apps), leaseAddedLater, sandboxproto.PrivateHostPort), false},
-		"session":   {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort}, false},
+		"session":   {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort}, false},
 		// ADR-20261231093237: the switch opens the relay to sessions and nothing else.
-		"mcp session":    {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{VsockOutboundRelayHostPort, sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort}, true},
+		"mcp session":    {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{VsockOutboundRelayHostPort, sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort}, true},
 		"mcp app":        {Lease{}, append(slices.Clone(apps), leaseAddedLater), true},
-		"docker session": {Lease{sandboxCLI: newSandboxCLIIdentity("s"), sandboxDocker: true}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.DockerMirrorHostPort}, false},
+		"docker session": {Lease{sandboxCLI: newSandboxCLIIdentity("s"), sandboxDocker: true}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort, sandboxproto.DockerMirrorHostPort}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v.WithSandboxMCPRelay(tc.mcp)

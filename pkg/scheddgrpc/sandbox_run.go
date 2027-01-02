@@ -12,6 +12,7 @@ import (
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -74,7 +75,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(), StaticEgress: start.GetStaticEgress(),
 		CredentialsSealed: start.GetCredentialsSealed(), CredentialsSet: start.GetCredentialsSet(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
-		CaptureBodies: start.GetBrowserCaptureBodies(), PaymentFrames: start.GetBrowserPaymentFrames(), SignedRequests: start.GetBrowserSignedRequests(), Dialogs: start.GetBrowserDialogs(), RequestRules: start.GetBrowserRequestRules(), Docker: start.GetDocker(), PrivateDomains: start.GetPrivateDomains(),
+		CaptureBodies: start.GetBrowserCaptureBodies(), PaymentFrames: start.GetBrowserPaymentFrames(), SignedRequests: start.GetBrowserSignedRequests(), Dialogs: start.GetBrowserDialogs(), RequestRules: start.GetBrowserRequestRules(), Docker: start.GetDocker(), PrivateDomains: start.GetPrivateDomains(), BucketMounts: sandboxBucketMounts(start.GetBucketMounts()),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -499,6 +500,14 @@ func sandboxTrafficToProto(t *vmmdpb.RunSandboxTraffic) *scheddpb.SandboxRunTraf
 	for _, r := range t.GetRefusals() {
 		out.Refusals = append(out.Refusals, &scheddpb.SandboxRunTrafficRefusal{AtUnixMs: r.GetAtUnixMs(), Host: r.GetHost(), Port: r.GetPort(),
 			Protocol: r.GetProtocol(), Reason: r.GetReason()})
+	}
+	return out
+}
+
+func sandboxBucketMounts(in []*scheddpb.SandboxRunBucketMount) []sandboxproto.BucketMount {
+	var out []sandboxproto.BucketMount
+	for _, m := range in {
+		out = append(out, sandboxproto.BucketMount{Position: int(m.GetPosition()), MountPath: m.GetMountPath()})
 	}
 	return out
 }

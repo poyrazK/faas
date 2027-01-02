@@ -67,6 +67,9 @@ func (h *Handler) listNamed(w http.ResponseWriter, r *http.Request, acct state.A
 			// The caller may know the session is there, not what it reaches.
 			item.Private, item.MCP = nil, nil
 		}
+		if !CanReadStorage(r, acct) {
+			item.Buckets = nil
+		}
 		out.Items = append(out.Items, item)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)

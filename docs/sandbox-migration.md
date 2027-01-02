@@ -391,6 +391,7 @@ A session that has ended answers `ended_in_error` and an `outcome` with a `code`
 | `browser_profile_unavailable` | `failed` | Its browser profile could not be read. |
 | `docker_unavailable` | `failed` | It asked for Docker, and Docker did not start. |
 | `private_unavailable` | `failed` | It asked for private access, and its node or guest could not give it. |
+| `bucket_unavailable` | `failed` | One of its buckets could not be shown as a folder on its node or in its guest. |
 | `credential_broker_unsupported` | `failed` | Its node could not keep its credentials outside the VM. |
 | `egress_policy_unsupported` | `failed` | Its node could not enforce its network rules. |
 | `egress_proxy_unavailable` | `failed` | Its egress proxy was deleted or could not be used. |
@@ -742,6 +743,8 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 ## Call internal apps and other sessions
 
 A session can call internal apps that allow it, and sessions of a named group can reach each other on any TCP port, in every network mode. A session can also reach services of your own network through a connector you run there. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
+
+A session can show one of your buckets as a read-only folder, without a storage key in the sandbox. See [Read a bucket as a folder in a sandbox](sandbox-buckets.md).
 
 ## Reach your own hosts and ports
 

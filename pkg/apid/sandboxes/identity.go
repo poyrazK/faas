@@ -49,6 +49,9 @@ func sessionAccess(r *http.Request, acct state.Account, sb agentstore.Sandbox) *
 	if sb.Identity != "" && !CanUseIdentity(r, acct) {
 		return identityAccessDenied()
 	}
+	if len(sb.Buckets) > 0 && !CanReadStorage(r, acct) {
+		return bucketAccessDenied()
+	}
 	return nil
 }
 
@@ -66,26 +69,38 @@ func linkedAppAccess(r *http.Request, acct state.Account, sb agentstore.Sandbox)
 // they had before identities, so a retry across that release still finds its
 // response instead of starting a second session.
 func IdentityIdempotencyKey(r *http.Request, acct state.Account, key string) string {
-	if !mayAnswerIdentity(r) {
+	identity, bucket, open := mayAnswerRestricted(r)
+	// A create that may answer with an open session may answer with one that
+	// reads a bucket. Only callers who may not read storage are kept apart for
+	// it, so that the others keep the key they had.
+	if allowed := CanReadStorage(r, acct); bucket || open && !allowed {
+		key = fmt.Sprintf("sandbox with bucket, allowed %t\n%s", allowed, key)
+	}
+	if !identity {
 		return key
 	}
 	return fmt.Sprintf("sandbox with identity, allowed %t\n%s", CanUseIdentity(r, acct), key)
 }
 
-// mayAnswerIdentity reports whether a create request's body names an identity
-// or asks for an open session, or cannot be read as one that does not. It leaves the body for
-// the handler.
-func mayAnswerIdentity(r *http.Request) bool {
+// mayAnswerRestricted reports whether a create request's body names an
+// identity or asks for an open session, or cannot be read as one that does
+// not; whether it names a bucket; and whether it asks for an open session. A
+// body past requestMaxBytes counts as naming an identity, as it did before
+// buckets. It leaves the body for the handler.
+func mayAnswerRestricted(r *http.Request) (identity, bucket, open bool) {
 	if r.Body == nil || r.Body == http.NoBody {
-		return false
+		return false, false, false
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, requestMaxBytes+1))
+	// The handler refuses a longer body, so there is no answer to store.
+	raw, err := io.ReadAll(io.LimitReader(r.Body, int64(api.SandboxCreateRequestMaxBytes)+1))
 	r.Body = peekedBody{Reader: io.MultiReader(bytes.NewReader(raw), r.Body), Closer: r.Body}
 	var body struct {
 		Identity    string `json:"identity"`
 		GetOrCreate bool   `json:"get_or_create"`
+		Buckets     []any  `json:"buckets"`
 	}
-	return err != nil || len(raw) > requestMaxBytes || json.Unmarshal(raw, &body) != nil || body.Identity != "" || body.GetOrCreate
+	unread := err != nil || json.Unmarshal(raw, &body) != nil
+	return unread || len(raw) > requestMaxBytes || body.GetOrCreate || body.Identity != "", len(body.Buckets) > 0, body.GetOrCreate
 }
 
 type peekedBody struct {

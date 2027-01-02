@@ -303,6 +303,9 @@ type SandboxWakeRequest struct {
 	// PrivateDomains are the private names the guest resolves, set with
 	// private_start before any command (ADR-20261223130000 §2).
 	PrivateDomains []string
+	// BucketMounts are the bucket folders the guest shows, made with
+	// buckets_mount before any command (ADR-20261231182920 §4).
+	BucketMounts []sandboxproto.BucketMount
 }
 
 // sandboxColdLayerKey is the drive a session capture restore cold boots on
@@ -427,6 +430,10 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if err != nil {
 		return nil, fmt.Errorf("fcvm: sandbox private boot: %w", err)
 	}
+	bucketsBoot, err := sandboxBucketsBoot(req.BucketMounts, manifest != "" && (req.StartCmd != "" || req.ReadyCmd != ""))
+	if err != nil {
+		return nil, fmt.Errorf("fcvm: sandbox bucket folders: %w", err)
+	}
 	// Every session restored from a snapshot tracks dirty pages
 	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
 	// session can be forked, and a persistent session (it has a volume) never
@@ -445,7 +452,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny, sandboxTrafficLog: req.TrafficLog,
-		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, sandboxPrivateBoot: privateBoot, AccountID: req.AccountID, Plan: req.Plan,
+		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, sandboxPrivateBoot: privateBoot, sandboxBucketsBoot: bucketsBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
@@ -493,6 +500,13 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// the names again.
 	if len(req.PrivateDomains) > 0 {
 		if err := startSandboxPrivate(ctx, dialer, req.Instance, req.PrivateDomains); err != nil {
+			return destroy(err)
+		}
+	}
+	// Before Docker, whose containers may bind them, and before any command. A
+	// restored pause capture still shows them, and forgets their old names.
+	if len(req.BucketMounts) > 0 {
+		if err := mountSandboxBuckets(ctx, dialer, req.Instance, req.BucketMounts); err != nil {
 			return destroy(err)
 		}
 	}
