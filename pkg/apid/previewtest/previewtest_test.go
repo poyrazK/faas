@@ -198,6 +198,9 @@ func TestWorkerEndsWhatCannotRun(t *testing.T) {
 			f.runs.run = sandboxes.PreviewRun{State: api.SandboxDesktopRunSucceeded, Data: json.RawMessage(`[]`)}
 		}, 2, api.PreviewTestFailed, "could not be read", 0},
 		"nothing could be done": {func(_ context.Context, f *fixture) {
+			f.w.ServerErrors = func(context.Context, state.Deployment, time.Time, time.Time) ([]api.PreviewServerError, error) {
+				return nil, nil
+			}
 			f.runs.run = sandboxes.PreviewRun{State: api.SandboxDesktopRunSucceeded, Data: json.RawMessage(`{"summary":"Blank page","tasks":[],"problems":[]}`)}
 		}, 2, api.PreviewTestFailed, "Blank page", 0},
 		"cancelled as it started": {func(ctx context.Context, f *fixture) {
