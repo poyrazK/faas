@@ -98,9 +98,9 @@ func (g *signupGeo) signupFacts(accountID, email, method, ip, userAgent string, 
 	return f
 }
 
-// openWebProxy reads the web tier's shared secret (FAAS_WEB_PROXY_SECRET,
-// ADR-20261129074240). Unset, or too short, trusts no forwarded visitor
-// address: sign-up records keep the edge's client address.
+// openWebProxy reads the secret Cloudflare sets on gregale.dev requests
+// (FAAS_WEB_PROXY_SECRET, ADR-20261129074240). Unset, or too short, trusts
+// no forwarded visitor address: sign-up records keep the edge's address.
 // FAAS_WEB_PROXY_TRUST_LIMITS=1 also keys per-address rate limits on the
 // vouched address (amendment 1).
 func openWebProxy(getenv func(string) string, log *slog.Logger) *webproxy.Trust {
@@ -122,8 +122,8 @@ func openWebProxy(getenv func(string) string, log *slog.Logger) *webproxy.Trust 
 
 // signupClientIP is the address the sign-up record keeps. A browser sign-up
 // on gregale.dev reaches apid through the web tier's proxy, whose egress
-// address says nothing about the visitor, so the visitor address the web
-// tier vouched for wins (ADR-20261129074240). Anything else keeps the
+// address says nothing about the visitor, so the visitor address Cloudflare
+// vouched for wins (ADR-20261129074240 amendment 2). Anything else keeps the
 // rate limits' middleware.ClientIP.
 func signupClientIP(r *http.Request) string {
 	if r == nil {

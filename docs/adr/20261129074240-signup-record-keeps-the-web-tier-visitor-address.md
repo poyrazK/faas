@@ -1,6 +1,7 @@
 # ADR-20261129074240 · The sign-up record keeps the visitor address the web tier vouches for
 
-- **Status:** accepted; amendment 1 accepted (owner 2026-11-29)
+- **Status:** accepted; amendment 1 accepted (owner 2026-11-29); amendment 2
+  accepted (owner 2026-12-25) and replaces decisions 1, 2 and 4 and the rollout
 - **Date:** 2026-11-29
 - **Amends:** ADR-20261113160000 decision 1 (the sign-up record's client
   address is `middleware.ClientIP`).
@@ -144,3 +145,71 @@ also no longer throttled as one address; the per-network caps and the fleet
 cap (`SignupAccountsPerDay`) still bound it. Turning the flag off restores
 the edge keys at once; in-memory buckets simply start fresh under the new
 keys.
+
+## Amendment 2 (2026-12-25): Cloudflare vouches for the visitor, not Vercel
+
+The secret was set on both sides on 2026-12-25 and the rollout check failed.
+Two sign-ups through gregale.dev, one plain and one with forged address
+headers, both recorded Amazon (AS16509); no forged value was recorded. The
+headers that reached apid show two wrong assumptions:
+
+- **`X-Real-IP` never arrives.** Cloudflare drops it in front of
+  `api.gregale.dev`, on requests from Vercel and on direct ones alike.
+- **Vercel does not know the visitor.** gregale.dev is itself proxied by
+  Cloudflare, so a browser request travels browser → Cloudflare → Vercel →
+  Cloudflare → apid. Vercel's peer, and so its `X-Vercel-Forwarded-For`, is
+  a Cloudflare address. Only the first Cloudflare hop knows the visitor.
+
+The check also showed that a header of our own name passes every hop, and
+that Vercel answers for gregale.dev when addressed directly, past
+Cloudflare. A client doing that had Vercel's transform add the secret next
+to an address header the client chose. Vercel must therefore not add it.
+
+1. **Cloudflare sets both headers.** A Request Header Transform Rule on the
+   gregale.dev zone, for host `gregale.dev` and the paths Vercel proxies to
+   apid, sets `X-Gregale-Visitor-IP` to `to_string(ip.src)` and
+   `X-Gregale-Web-Proxy-Secret` to the shared secret. "Set" replaces
+   whatever the visitor sent. Vercel forwards both unchanged.
+2. **faas-web adds nothing.** Its `x-gregale-web-proxy-secret` transforms
+   and the Vercel variable `GREGALE_WEB_PROXY_SECRET` go away. A client that
+   reaches Vercel directly has no secret, and its record keeps the edge
+   address. The one proxied route that leaves our systems (`/gust/*`, to
+   PostHog) deletes both headers, in case the rule is ever widened.
+3. **apid believes `X-Gregale-Visitor-IP` only with the secret.** The checks
+   of decision 2 are otherwise unchanged. `X-Real-IP` is no longer read, and
+   apid removes both headers from every request.
+4. **A Cloudflare address list is not enough.** Accepting the address
+   because Vercel's peer was Cloudflare would trust anyone who leaves
+   through Cloudflare's own ranges, such as a WARP client.
+5. **Amendment 1's flag waits for the new check** (step 5 below).
+
+Consequences: the secret is readable by anyone who can view the zone's
+rules, instead of sitting in Vercel's encrypted environment. Holding it
+allows choosing the address of one's own sign-up record and, with the flag,
+one's own rate-limit key; it grants no access. Without the rule, or with a
+different secret, sign-ups record the edge address, as today.
+
+Rollout, in this order:
+
+1. Merge the faas-web change. From then on Vercel no longer adds the secret.
+2. Release apid with this amendment.
+3. Put a new secret in `/etc/faas/sealed.env` and restart apid. Older Vercel
+   deployments still add the first one, so it must not be reused. Delete the
+   Vercel variable.
+4. Create the Cloudflare rule with the new secret. Expression:
+
+   ```
+   http.host eq "gregale.dev" and (
+     starts_with(http.request.uri.path, "/v1/") or
+     starts_with(http.request.uri.path, "/auth") or
+     starts_with(http.request.uri.path, "/login") or
+     starts_with(http.request.uri.path, "/signup") or
+     starts_with(http.request.uri.path, "/oauth") or
+     starts_with(http.request.uri.path, "/cli-auth") or
+     starts_with(http.request.uri.path, "/dashboard/"))
+   ```
+
+5. Check three sign-ups: a plain one and one with a forged
+   `X-Gregale-Visitor-IP`, both through gregale.dev, must record the sender's
+   real address; a forged one sent to Vercel past Cloudflare must record the
+   edge address. Only then consider `FAAS_WEB_PROXY_TRUST_LIMITS=1`.
