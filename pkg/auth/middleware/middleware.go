@@ -1416,8 +1416,18 @@ func SuspendedProblem() *api.Problem {
 		"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL)
 }
 
-// PendingDeletionProblem is the 402 for an account scheduled for deletion,
-// which owes nothing. The code stays billing_past_due, as for
+// PendingDeletionProblemFor is PendingDeletionProblem for an account its owner
+// scheduled for deletion; nil otherwise. A deletion for non-payment (PastDueAt)
+// ends by paying, and `account restore` refuses it.
+func PendingDeletionProblemFor(acct state.Account) *api.Problem {
+	if acct.Status != state.AccountDeletedPending || acct.PastDueAt != nil {
+		return nil
+	}
+	return PendingDeletionProblem()
+}
+
+// PendingDeletionProblem is the 402 for an account its owner scheduled for
+// deletion, which owes nothing. The code stays billing_past_due, as for
 // QuotaStoppedProblem.
 func PendingDeletionProblem() *api.Problem {
 	return api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
@@ -1467,8 +1477,8 @@ func (m *Middleware) inactiveProblem(r *http.Request, acct state.Account) *api.P
 	if p := QuotaStopProblemFor(r.Context(), m.Authn, acct); p != nil {
 		return p
 	}
-	if acct.Status == state.AccountDeletedPending {
-		return PendingDeletionProblem()
+	if p := PendingDeletionProblemFor(acct); p != nil {
+		return p
 	}
 	return SuspendedProblem()
 }

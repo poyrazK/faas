@@ -79,8 +79,10 @@ func TestPostgresOverageIsHiddenUntilReleased(t *testing.T) {
 	if _, help, _ := runCLI(t, "postgres", "--help"); !strings.Contains(help, "restore") || strings.Contains(help, "overage") {
 		t.Fatalf("postgres help with overage hidden must list the rest and not overage:\n%s", help)
 	}
-	if code, _, stderr := runCLI(t, "postgres", "overage", "--help"); code == 0 || !strings.Contains(stderr, "gregale postgres overage is part of Postgres compute overage") {
-		t.Fatalf("hidden overage help = %d %q, want its capability named", code, stderr)
+	for _, args := range [][]string{{"postgres", "overage", "--help"}, {"help", "postgres", "overage"}, {"postgres", "overage"}} {
+		if code, _, stderr := runCLI(t, args...); code == 0 || !strings.Contains(stderr, "gregale postgres overage is part of Postgres compute overage") {
+			t.Fatalf("%v with overage hidden = %d %q, want its capability named", args, code, stderr)
+		}
 	}
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
 	view.setHidden()

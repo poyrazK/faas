@@ -106,14 +106,43 @@ func TestNodeToolchainWarningNamesThePlanThatCannotHoldIt(t *testing.T) {
 		t.Fatalf("Node 22 on Free = %q", got)
 	}
 	for name, got := range map[string]string{
-		"Node 24 on Free":      main.NodeToolchainWarning(node24, "free", free.AppLayerMaxMB),
-		"no version on Free":   main.NodeToolchainWarning(pkg(`{}`), "free", free.AppLayerMaxMB),
-		"Node 22 on Hobby":     main.NodeToolchainWarning(node22, "hobby", hobby.AppLayerMaxMB),
-		"plan that is unknown": main.NodeToolchainWarning(node22, "", 0),
+		"Node 24 on Free":       main.NodeToolchainWarning(node24, "free", free.AppLayerMaxMB),
+		"no version on Free":    main.NodeToolchainWarning(pkg(`{}`), "free", free.AppLayerMaxMB),
+		"Node 22 on Hobby":      main.NodeToolchainWarning(node22, "hobby", hobby.AppLayerMaxMB),
+		"Python with an .nvmrc": main.NodeToolchainWarning(fstest.MapFS{".nvmrc": {Data: []byte("22")}, "requirements.txt": {Data: []byte("flask")}}, "free", free.AppLayerMaxMB),
+		"plan that is unknown":  main.NodeToolchainWarning(node22, "", 0),
 	} {
 		if got != "" {
 			t.Errorf("%s warned: %q", name, got)
 		}
+	}
+}
+
+// `deploy ./a --path ./b` must not ship b without a word.
+func TestSourceNamedTwiceIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	for name, tc := range map[string]struct {
+		rest    []string
+		refused bool
+	}{
+		"another path": {[]string{"--path", "other"}, true},
+		"same path":    {[]string{"--path", dir}, false},
+		"an image":     {[]string{"--image", "ghcr.io/acme/api"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, stderr, restore := main.SwapIO(t)
+			defer restore()
+			fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
+			fs.String("path", ".", "")
+			fs.String("image", "", "")
+			if err := fs.Parse(append([]string{dir}, tc.rest...)); err != nil {
+				t.Fatal(err)
+			}
+			err := main.AcceptSourceDirArgument(fs)
+			if (err != nil) != tc.refused || strings.Contains(stderr(), "named twice") != tc.refused {
+				t.Fatalf("err = %v, stderr = %q, want refused = %v", err, stderr(), tc.refused)
+			}
+		})
 	}
 }
 

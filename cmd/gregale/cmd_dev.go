@@ -364,7 +364,7 @@ func cmdDev(args []string) int {
 		return 1
 	}
 	if err := acceptSourceDirArgument(fs); err != nil {
-		return 1 // newFlagSet rendered it
+		return 1 // already rendered
 	}
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1

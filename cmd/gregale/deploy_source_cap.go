@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -83,11 +84,27 @@ func (c sourceUploadCap) explain(err error) error {
 // production (2027-01-01).
 const nodeOwnToolchainLayerMB = 340
 
+// warnNodeToolchain prints nodeToolchainWarning for an app's source directory.
+// A Dockerfile brings its own Node.
+func (c sourceUploadCap) warnNodeToolchain(sourceDir string) {
+	if dockerfileSource(sourceDir) {
+		return
+	}
+	if warning := c.nodeToolchainWarning(os.DirFS(sourceDir)); warning != "" {
+		PrintWarn(osStderr, "%s", warning)
+	}
+}
+
 // nodeToolchainWarning says before the upload that the declared Node version
 // cannot fit the plan's app filesystem; empty when it fits or is not known.
 // The build used to be the first to say so, after spending a deploy.
 func (c sourceUploadCap) nodeToolchainWarning(source fs.FS) string {
 	if c.layerMB == 0 || c.layerMB >= nodeOwnToolchainLayerMB {
+		return ""
+	}
+	// Only a Node build uses the version; a Python app may keep an .nvmrc for
+	// its frontend tooling.
+	if framework, err := markers.DetectFromFS(source); err != nil || framework != markers.FrameworkNode {
 		return ""
 	}
 	spec := markers.NodeVersionSpecFS(source)

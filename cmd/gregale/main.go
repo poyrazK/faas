@@ -1049,6 +1049,11 @@ func unavailableCommand(name, capabilityID string) int {
 // unavailableHelp answers a help request for a hidden tree topic, as running
 // args would be answered.
 func unavailableHelp(name string, args []string) int {
+	if old, ok := cliTreeOldPath(name); ok { // `gregale help` leaves the typed path as it is
+		args = strings.Fields(old)
+	} else if args[0] == "help" {
+		args = args[1:]
+	}
 	if _, capability, hidden := hiddenCommandCapability(args, true); hidden {
 		return unavailableCommand(name, capability)
 	}

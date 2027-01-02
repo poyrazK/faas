@@ -2657,7 +2657,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// source I/O; this prevents a stray token from bypassing --dry-run or
 	// changing the target app.
 	if err := acceptSourceDirArgument(fs); err != nil {
-		return 1 // newFlagSet rendered it
+		return 1 // already rendered
 	}
 	if fs.NArg() != 0 {
 		// Every other command names the app with --app <slug>; here --app is
@@ -4184,6 +4184,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 					}
 				}
 			}
+			if !projectRequested && !deployFunction && resolvedShape != shapeFunction {
+				sourceCap.warnNodeToolchain(sourceDir)
+			}
 			buildOnlyFiles, buildOnlyErr := gitArchiveGoBuildOnlyFiles(
 				gitArchivePath, sourceRoot, resolvedShape, deployRuntime,
 			)
@@ -4245,10 +4248,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				}
 				return printErr("No deployable source found in "+filepath.Base(sourceDir), err)
 			}
-			if detected != shapeFunction && !dockerfileSource(sourceDir) {
-				if warning := sourceCap.nodeToolchainWarning(os.DirFS(sourceDir)); warning != "" {
-					PrintWarn(osStderr, "%s", warning)
-				}
+			if detected != shapeFunction {
+				sourceCap.warnNodeToolchain(sourceDir)
 			}
 			switch detected {
 			case shapeFunction:

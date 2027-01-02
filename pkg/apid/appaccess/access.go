@@ -329,8 +329,8 @@ func personalSuspension(r *http.Request, store any, actor state.Account) *api.Pr
 	if p := authmw.QuotaStopProblemFor(r.Context(), store, actor); p != nil {
 		return p
 	}
-	if actor.Status == state.AccountDeletedPending {
-		return authmw.PendingDeletionProblem()
+	if p := authmw.PendingDeletionProblemFor(actor); p != nil {
+		return p
 	}
 	return authmw.SuspendedProblem()
 }

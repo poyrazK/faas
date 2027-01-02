@@ -63,7 +63,7 @@ func (s *PgStore) ScheduleAppDeletionWithActivity(ctx context.Context, id string
 		app      App
 		outboxID int64
 	)
-	err := retryTrafficAnalysisTimeout(ctx, func() error {
+	err := retryAppDeletion(ctx, func() error {
 		var err error
 		app, outboxID, err = s.scheduleAppDeletionWithActivityOnce(ctx, id, graceUntil, entry)
 		return err

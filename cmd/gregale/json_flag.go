@@ -152,10 +152,7 @@ func acceptSourceDirArgument(fs *flag.FlagSet) error {
 	}
 	sourceNamed := false
 	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "path", "image", "tarball", "template", "repo":
-			sourceNamed = true
-		}
+		sourceNamed = sourceNamed || sourceFlags[f.Name]
 	})
 	dir, rest := fs.Arg(0), fs.Args()[1:]
 	if sourceNamed || !isDirectory(dir) {
@@ -167,8 +164,26 @@ func acceptSourceDirArgument(fs *flag.FlagSet) error {
 	if err := fs.Set("path", dir); err != nil {
 		return err
 	}
-	return fs.Parse(rest)
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+	// A source named after the directory would silently replace it.
+	named := ""
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "path" && f.Value.String() != dir || f.Name != "path" && sourceFlags[f.Name] {
+			named = f.Name
+		}
+	})
+	if named != "" {
+		err := fmt.Errorf("the source is named twice: %s and --%s; keep one", dir, named)
+		_ = printErr("Invalid arguments", err)
+		return err
+	}
+	return nil
 }
+
+// sourceFlags name what a deploy ships.
+var sourceFlags = map[string]bool{"path": true, "image": true, "tarball": true, "template": true, "repo": true}
 
 // flagSetCommandName turns a hyphenated flag-set name such as
 // "workflows-list" into the command a customer types ("workflows list").

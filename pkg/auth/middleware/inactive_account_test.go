@@ -181,4 +181,18 @@ func TestPendingDeletionProblemNamesRestore(t *testing.T) {
 	if p.Status != http.StatusPaymentRequired || p.Code != api.CodeBillingPastDue || !strings.Contains(p.Detail, "gregale account restore") || strings.Contains(p.Detail, "resolve billing") {
 		t.Fatalf("problem = %+v", p)
 	}
+	// A deletion for non-payment ends by paying; restore refuses it.
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		acct state.Account
+		want bool
+	}{
+		"owner":       {state.Account{Status: state.AccountDeletedPending}, true},
+		"non-payment": {state.Account{Status: state.AccountDeletedPending, PastDueAt: &now}, false},
+		"suspended":   {state.Account{Status: state.AccountSuspended}, false},
+	} {
+		if got := middleware.PendingDeletionProblemFor(tc.acct) != nil; got != tc.want {
+			t.Errorf("%s: names restore = %v, want %v", name, got, tc.want)
+		}
+	}
 }

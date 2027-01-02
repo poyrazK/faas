@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -231,6 +232,7 @@ func Analyze(fsys fs.FS) (Profile, error) {
 			profile.StartCommand, profile.StartPinned, profile.GoBuiltStart = start, false, false
 		}
 	}
+	startOverridden := procfileWebCommand(fsys) != "" || railpackConfigStartCommand(fsys) != ""
 	// An unknown tree may be a home directory, not a project: do not scan it.
 	healthInferred := false
 	if framework != markers.FrameworkDocker && framework != markers.FrameworkUnknown {
@@ -250,6 +252,10 @@ func Analyze(fsys fs.FS) (Profile, error) {
 		if profile.HealthFromConfig && profile.HealthPath == "/" {
 			profile.Warnings = append(profile.Warnings, rootHealthPathWarning(profile.ConfigFile))
 		}
+	}
+	if startOverridden || profile.StartFromConfig {
+		// The warning is about the start command Gregale would have picked.
+		profile.Warnings = slices.DeleteFunc(profile.Warnings, func(w Warning) bool { return w.Code == "python_server_missing" })
 	}
 	profile.Warnings = append(profile.Warnings, loopbackWarnings(fsys)...)
 	profile.Inferred = profile.StartCommand != "" && profile.Framework != string(markers.FrameworkUnknown)
