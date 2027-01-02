@@ -1,0 +1,78 @@
+name: tmp-upload
+on:
+  push:
+    branches: [tmp/sandbox-upload-check]
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: |
+          set -uo pipefail
+          export PATH=/usr/lib/postgresql/16/bin:$HOME/.local/sqlc/bin:$PATH
+          mkdir -p ~/.local/sqlc/bin; V=$(grep -rhoE 'SQLC_VERSION[:=] *"?[0-9.]+' .github/workflows/ci-light.yml Makefile | grep -oE '[0-9]+\.[0-9.]+' | head -1)
+          curl -fsSL "https://github.com/sqlc-dev/sqlc/releases/download/v$V/sqlc_${V}_linux_amd64.tar.gz" | tar xz -C ~/.local/sqlc/bin
+          python3 scripts/migrations_land.py --no-merge || echo "GENFAIL migrations"
+          go run ./cmd/gregale man --markdown > "$RUNNER_TEMP/cli.md" && cp "$RUNNER_TEMP/cli.md" docs/cli-reference.md || echo "GENFAIL man"
+          GREGALE_UPDATE_CLI_TREE_GUIDE=1 GREGALE_UPDATE_CLI_TREE_MESSAGES=1 go test ./cmd/gregale -run 'CliTreeMigrationGuide|TestCliMessagesSpellCommandsInTheTree' | tail -20 || true
+          UPDATE_ENV_CONTRACT=1 go test ./pkg/daemonunitspec -run TestEnvContract | tail -20 || true
+          git add -A; git diff --cached --binary > "$RUNNER_TEMP/gen.patch"; git diff --cached --stat | tail -20
+      - uses: actions/upload-artifact@v4
+        with: {name: gen, path: "${{ runner.temp }}/gen.patch"}
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: agents, pkgs: ./pkg/state/agents, run: 'Sandbox|NetworkPolicy|Upload|Fork'}
+          - {name: refusals, pkgs: ./pkg/state, run: 'PgSandboxRefusals|CloneSchema|SchemaRegistry|AlertRule'}
+          - {name: agentd, pkgs: ./pkg/agentd, run: 'Sandbox|Network'}
+          - {name: fcvm, pkgs: ./pkg/fcvm, run: 'Sandbox|Upload|Network|Park'}
+          - {name: vmmd, pkgs: ./pkg/vmmdgrpc ./pkg/api ./pkg/alerts, run: 'Sandbox|Alert|Upload'}
+          - {name: apid, pkgs: ./pkg/apid/apidserver, run: 'AlertRule|Alerts'}
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env: {POSTGRES_USER: faas, POSTGRES_PASSWORD: faas, POSTGRES_DB: faas, POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512"}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U faas -d faas" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, ref: "${{ matrix.ref || github.sha }}"}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - env:
+          DATABASE_URL: postgres://faas:faas@localhost:5432/faas?sslmode=disable
+          FAAS_PGTEST_TEMPLATE_DATABASE: "1"
+        run: |
+          set -o pipefail
+          go test -count=1 -timeout 40m -run '${{ matrix.run }}' ${{ matrix.pkgs }} 2>&1 | grep -vE '^(time=|\{"|20[0-9]{2}/|=== )' | tail -150
+  vet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: |
+          go vet ./tests/journeys ./pkg/sched ./cmd/vmmd ./cmd/schedd || echo VETFAIL
+          go vet -tags metal ./pkg/netns ./pkg/fcvm || echo VETFAIL metal
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: make lint-changed 2>&1 | tail -80
