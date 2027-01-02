@@ -343,6 +343,23 @@ func PreviewRoutes() []string {
 	return out
 }
 
+// contextLiveRoutes change which version of a context package agents get:
+// what every agent that uses it is told. A person approves that whatever
+// categories the connection chose (ADR-20261218233807 amendment 17).
+// Packages are internal, so api/openapi.yaml does not carry them yet.
+var contextLiveRoutes = map[string]bool{
+	"POST /v1/agent-context-packages/{}/proposals/{}/promote": true,
+	"PUT /v1/agent-context-packages/{}/live":                  true,
+	"POST /v1/agent-context-packages/{}/rollback":             true,
+	"PUT /v1/agent-context-packages/{}/canary":                true,
+	// A followed branch makes what it holds live.
+	"PUT /v1/agent-context-packages/{}/git": true,
+}
+
+// ContextLiveRule is the rule of contextLiveRoutes, and of a push that goes
+// live at once, which its handler gates: the query tells it from a draft's.
+var ContextLiveRule = Rule{Category: api.AgentApprovalProduction, Required: true}
+
 // gatedReads are reads that hand an agent something a person should agree
 // to: the developer debugger tunnel evaluates code in, and reads the
 // environment of, a running app (ADR-20261111150000). A debugger opens one
@@ -433,6 +450,8 @@ func classify(pattern string) (Rule, bool) {
 		}
 	}
 	switch {
+	case contextLiveRoutes[key]:
+		return ContextLiveRule, true
 	case undoRoutes[key]:
 		return Rule{Category: api.AgentApprovalUndo}, true
 	case key == "DELETE /v1/apps/{}/issues/{}":

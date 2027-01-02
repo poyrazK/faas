@@ -76,7 +76,7 @@ func registerExperimentsSchemas(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_event_schemas", "List registered event schemas and their versions, optionally for one source and type. Read-only.", m.listEventSchemas)
 	register(s, m, "gregale_plan_event_schema_registration", "Review registering a new event schema version: shows which subscriptions accept or exclude it and validates samples and retained events against it. Changes nothing; apply with gregale_apply_reviewed_change, which asks a person first.", m.planEventSchemaRegistration)
 	if m.opts.AllowWrites {
-		registerTool(s, m, "gregale_apply_reviewed_change", "Apply a reviewed experiment change, event schema registration, AI comparison, AI task canary or agent improvement plan. Retry the same plan_id after an uncertain response.", false, m.applyReviewedChange)
+		registerTool(s, m, "gregale_apply_reviewed_change", "Apply a reviewed experiment change, event schema registration, AI comparison, AI task canary, agent improvement or context package plan. Retry the same plan_id after an uncertain response.", false, m.applyReviewedChange)
 	}
 }
 
@@ -292,6 +292,8 @@ func (m *management) applyReviewedChange(ctx context.Context, a applyArgs) (any,
 		out, err = m.runAITaskCanary(ctx, p)
 	case agentImprovementPlan:
 		out, err = m.runAgentImprovement(ctx, p)
+	case contextChangePlan:
+		out, err = m.runContextChange(ctx, p)
 	default:
 		err = invalid("invalid_plan", "unsupported plan kind")
 	}

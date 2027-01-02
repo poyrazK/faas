@@ -82,6 +82,7 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request", h.OpenProposalPullRequest)
 	route("POST /v1/agent-context-packages/{name}/proposals/{id}/redraft", h.RedraftProposal)
 	route("POST /v1/agent-context-packages/{name}/suggestions", h.Suggest)
+	route("POST /v1/agent-context-packages/{name}/suggestions/preview", h.PreviewSuggestion)
 	route("GET /v1/agent-context-packages/{name}/suggestions/{id}", h.Suggestion)
 	route("POST /v1/agent-context-packages/{name}/evaluations", h.CreateEvaluation)
 	route("GET /v1/agent-context-packages/{name}/evaluations", h.ListEvaluations)

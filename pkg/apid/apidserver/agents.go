@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -1218,6 +1220,19 @@ func (s *server) agentContextRoute(fn func(*agentcontextsapi.Handler, http.Respo
 		}
 		fn(h, w, r, acct)
 	}
+}
+
+// pushAgentContext stores a package version. An agent may push a draft by
+// itself; one that goes live needs a person's approval, as a promote does
+// (ADR-20261218233807 amendment 17). The query names it, so the gate runs
+// here and not by route.
+func (s *server) pushAgentContext(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if live, err := strconv.ParseBool(r.URL.Query().Get("live")); err == nil && live {
+		if actor, key, _, ok := authmw.PrincipalFrom(r); ok && s.authMw.RequireAgentApprovalForContextPush(w, r, actor, key) {
+			return
+		}
+	}
+	s.agentContextRoute((*agentcontextsapi.Handler).Push)(w, r, acct)
 }
 
 // Resolve resource-scoped results under the resolving key's app authority.

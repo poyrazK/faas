@@ -109,3 +109,37 @@ func TestSafePrefixesDoNotPassCredentialsGrantsOrMoney(t *testing.T) {
 		}
 	}
 }
+
+// ADR-20261218233807 amendment 17: a person approves what agents are told,
+// whatever the connection chose; drafts, searches and reports pass.
+func TestContextPackagesAskOnlyToGoLive(t *testing.T) {
+	const base = "/v1/agent-context-packages/{name}"
+	for _, pattern := range []string{"POST " + base + "/proposals/{id}/promote", "PUT " + base + "/live", "POST " + base + "/rollback",
+		"PUT " + base + "/canary", "PUT " + base + "/git"} {
+		rule, ok := Classify(pattern)
+		if !ok || !Asks(map[string]bool{}, rule) || ConnectApproves(rule, false, nil) {
+			t.Errorf("Classify(%q) = %+v, %v; want an approval from every agent", pattern, rule, ok)
+		}
+	}
+	for _, pattern := range []string{"POST " + base + "/versions", "POST " + base + "/versions/{version}/search", "POST " + base + "/proposals",
+		"POST " + base + "/proposals/{id}/discard", "POST " + base + "/suggestions/preview", "POST /v1/agent-context-runs/{key}/needs",
+		"POST /v1/agent-context-needs/answer"} {
+		if rule, ok := Classify(pattern); ok {
+			t.Errorf("Classify(%q) = %+v; want no approval", pattern, rule)
+		}
+	}
+	// What spends on a model asks only when the connection chose it.
+	if rule, ok := Classify("POST " + base + "/suggestions"); !ok || Asks(map[string]bool{}, rule) || !Asks(map[string]bool{api.AgentApprovalProduction: true}, rule) {
+		t.Errorf("suggestions = %+v, %v", rule, ok)
+	}
+}
+
+// An entry the spec carries belongs in safe or production, where the spec
+// guards it against renames.
+func TestRouteOnlyContextEntriesAreNotInTheSpec(t *testing.T) {
+	for _, op := range specMutations(t) {
+		if safeRouteOnly[op] || contextLiveRoutes[op] {
+			t.Errorf("%s is an operation of api/openapi.yaml; list it in the spec's tables", op)
+		}
+	}
+}

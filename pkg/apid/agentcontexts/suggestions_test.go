@@ -44,6 +44,11 @@ func TestSuggestRoutes(t *testing.T) {
 		out.State != "estimate" || out.Estimate == nil || out.Estimate.CostMillicentsMax != nil || out.Failures != 1 {
 		t.Fatalf("estimate = %d %s", resp.StatusCode, body)
 	}
+	// The preview never starts a request, whatever the body says.
+	out = api.AgentContextSuggestion{}
+	if resp, body := do(t, "POST", base+"/suggestions/preview", strings.NewReader(good), &out); resp.StatusCode != http.StatusOK || out.State != "estimate" || out.ID != "" {
+		t.Fatalf("preview = %d %s", resp.StatusCode, body)
+	}
 	if resp, body := do(t, "POST", base+"/suggestions", strings.NewReader(good), &out); resp.StatusCode != http.StatusAccepted || out.ID == "" {
 		t.Fatalf("start = %d %s", resp.StatusCode, body)
 	}

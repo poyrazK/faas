@@ -12804,6 +12804,26 @@ Apply a plan with `gregale_apply_reviewed_change`. Running a comparison spends
 money on your provider accounts, and a launch or promotion changes what your
 customers get, so by default a person approves each first.
 
+## Improve an agent context package
+
+With the `sandbox` toolset, an agent reads how a
+[context package](agent-context-packages.md) is used and drafts changes to it:
+
+- `gregale_get_context_usage` shows success rates, tokens, each file's use and
+  the questions nobody answered.
+- `gregale_list_context_proposals` and `gregale_get_context_proposal` show the
+  proposals, their changes as diffs, and their tests.
+- `gregale_propose_context_change` writes a correction or an answer as a
+  proposal, and `gregale_discard_context_proposal` discards one. Neither changes
+  the live version.
+
+With the `release` toolset, `gregale_plan_context_change` plans suggestions from a
+model, a test, a new draft, a pull request, a promotion or a rollback. Apply the
+plan with `gregale_apply_reviewed_change`, and read suggestions with
+`gregale_get_context_suggestion`. A person always approves a promotion or
+rollback, whatever approvals the connection asks for. The tools that change a
+package need a connection to every app of your own account.
+
 ## Read product analytics
 
 Five read-only tools in the `diagnose` toolset query product analytics (see

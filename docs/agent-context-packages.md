@@ -358,6 +358,23 @@ until you promote it.
 - After you accept one suggestion, the others are based on an old version. Draft
   one again with `gregale agent package proposals redraft shop <proposal id>`.
 
+### Let your AI assistant do it
+
+An assistant connected to [Gregale over MCP](mcp.md) can do the same work. Give
+its connection the `sandbox` and `release` toolsets, and ask it, for example,
+"why do runs with the shop package fail, and what should we change?".
+
+- It reads how runs used the package, the open questions, and the proposals with
+  their changes and tests.
+- It writes corrections and answers as proposals.
+- It plans what costs money or changes what agents get: suggestions from a model,
+  tests, pull requests, promotions and rollbacks. You see the cost or the changes
+  first.
+
+An assistant never makes a version live on its own. A promotion or rollback, a
+canary, a push with `--live` and following a branch wait until you approve them,
+also when its connection asks for no other approval.
+
 ### Send a proposal to your repository
 
 If the package follows a branch, `submit` puts the change into your

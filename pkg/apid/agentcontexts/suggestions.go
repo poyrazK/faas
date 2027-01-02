@@ -49,6 +49,10 @@ func (h *Handler) modelPrice(ctx context.Context, accountID, integrationID, mode
 // Suggest answers POST /v1/agent-context-packages/{name}/suggestions: 202
 // with the started request, or for a dry run 200 with the estimate.
 func (h *Handler) Suggest(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h.suggest(w, r, acct, false)
+}
+
+func (h *Handler) suggest(w http.ResponseWriter, r *http.Request, acct state.Account, preview bool) {
 	s, name, ok := h.suggestionTarget(w, r)
 	if !ok {
 		return
@@ -58,6 +62,7 @@ func (h *Handler) Suggest(w http.ResponseWriter, r *http.Request, acct state.Acc
 		problem(w, http.StatusBadRequest, api.CodeValidation, `The body must be {"integration", "model", "max_fixes"?, "test_calls"?, "dry_run"?}`)
 		return
 	}
+	req.DryRun = req.DryRun || preview
 	out, err := s.Suggest(r.Context(), acct.ID, name, req, h.modelPrice)
 	switch {
 	case errors.Is(err, store.ErrNoEvidence):
@@ -85,6 +90,13 @@ func (h *Handler) Suggest(w http.ResponseWriter, r *http.Request, acct state.Acc
 		status = http.StatusOK
 	}
 	httpkit.WriteJSON(w, status, out)
+}
+
+// PreviewSuggestion answers POST …/suggestions/preview like a dry run: what
+// a request would read and cost. Its own route tells an agent's estimate,
+// which needs no approval, from the request, which spends.
+func (h *Handler) PreviewSuggestion(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h.suggest(w, r, acct, true)
 }
 
 // Suggestion answers GET /v1/agent-context-packages/{name}/suggestions/{id}.
