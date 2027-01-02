@@ -48,9 +48,14 @@ type Pipeline struct {
 	Notes   []string               `json:"notes"`
 }
 
-// stage is a job's place in a pipeline. A pipeline has no matrix, so each
-// combination of values is a stage of its own.
+// stage is what a job of a whole workflow depends on.
 type stage struct {
+	// needs joins the conditions of the jobs that the job needs, and needed
+	// says that other jobs wait for it.
+	needs  test
+	needed bool
+	// matrix fixes the values of one combination. A pipeline has no matrix, so
+	// each combination is a stage of its own.
 	matrix map[string]string
 }
 
@@ -67,6 +72,7 @@ type member struct {
 	id    string
 	node  *yaml.Node
 	needs []string
+	stage stage
 }
 
 // ConvertAll converts every job of a workflow. Jobs that need each other
@@ -76,40 +82,39 @@ func ConvertAll(raw []byte, to Target) (Workflow, error) {
 	if err := yaml.Unmarshal(raw, &w); err != nil {
 		return Workflow{}, fmt.Errorf("read the workflow: %w", err)
 	}
-	groups, err := groupJobs(w.Jobs)
+	members, err := sortedJobs(w.Jobs)
 	if err != nil {
 		return Workflow{}, err
 	}
-	a := assembler{raw: raw, w: &w, to: to, names: map[string]bool{}, left: map[string]bool{},
+	a := assembler{raw: raw, w: &w, to: to, names: map[string]bool{},
 		out: Workflow{Jobs: []SavedJob{}, Pipelines: []Pipeline{}, Notes: []string{}}}
-	for _, group := range groups {
+	members = a.keep(members)
+	if len(members) == 0 {
+		return Workflow{}, fmt.Errorf("the workflow has no job that a sandbox can run:\n- %s", strings.Join(a.out.Notes, "\n- "))
+	}
+	// Only now: jobs that only a job which is left out connected stand alone.
+	for _, group := range groups(members) {
+		add := a.addPipeline
 		if len(group) == 1 {
-			a.addJob(group[0])
-			continue
-		}
-		if to.AppID == "" || to.Repository == "" {
+			add = a.addJob
+		} else if to.AppID == "" || to.Repository == "" {
 			return Workflow{}, ErrNeedsApp
 		}
-		if err := a.addPipeline(group); err != nil {
+		if err := add(group); err != nil {
 			return Workflow{}, err
 		}
-	}
-	if len(a.out.Jobs) == 0 {
-		return Workflow{}, fmt.Errorf("the workflow has no job that a sandbox can run:\n- %s", strings.Join(a.out.Notes, "\n- "))
 	}
 	a.shareNotes()
 	return a.out, nil
 }
 
-// groupJobs returns the jobs that need each other, directly or not, in an
-// order in which each follows what it needs. Groups and jobs otherwise keep the
-// order of the file.
-func groupJobs(jobs yaml.Node) ([][]member, error) {
+// sortedJobs reads the jobs in an order in which each follows what it needs.
+// They otherwise keep the order of the file.
+func sortedJobs(jobs yaml.Node) ([]member, error) {
 	if jobs.Kind != yaml.MappingNode || len(jobs.Content) == 0 {
 		return nil, fmt.Errorf("the file has no jobs: give a GitHub Actions workflow")
 	}
 	var members []member
-	group := map[string]string{} // A job's group is named after one of its jobs.
 	for i := 0; i < len(jobs.Content); i += 2 {
 		var j struct {
 			Needs stringList `yaml:"needs"`
@@ -118,14 +123,36 @@ func groupJobs(jobs yaml.Node) ([][]member, error) {
 		if err := jobs.Content[i+1].Decode(&j); err != nil {
 			return nil, fmt.Errorf("read job %s: %w", id, err)
 		}
-		members = append(members, member{id, jobs.Content[i+1], j.Needs})
-		group[id] = id
+		members = append(members, member{id: id, node: jobs.Content[i+1], needs: j.Needs})
 	}
 	for _, m := range members {
 		for _, need := range m.needs {
-			if group[need] == "" {
+			if !slices.ContainsFunc(members, func(m member) bool { return m.id == need }) {
 				return nil, fmt.Errorf("job %s needs %s, which the workflow does not have", m.id, need)
 			}
+		}
+	}
+	var out []member
+	done := map[string]bool{}
+	for len(out) < len(members) {
+		next := slices.IndexFunc(members, func(m member) bool {
+			return !done[m.id] && !slices.ContainsFunc(m.needs, func(need string) bool { return !done[need] })
+		})
+		if next < 0 {
+			return nil, fmt.Errorf("the workflow's jobs need each other in a circle")
+		}
+		done[members[next].id] = true
+		out = append(out, members[next])
+	}
+	return out, nil
+}
+
+// groups splits sorted jobs into those that need each other, directly or not.
+func groups(members []member) [][]member {
+	group := map[string]string{} // A job's group is named after one of its jobs.
+	for _, m := range members {
+		group[m.id] = m.id
+		for _, need := range m.needs {
 			from, to := group[m.id], group[need]
 			for id, g := range group {
 				if g == from {
@@ -134,28 +161,18 @@ func groupJobs(jobs yaml.Node) ([][]member, error) {
 			}
 		}
 	}
-	var order []string
-	sorted := map[string][]member{}
-	done := map[string]bool{}
-	for len(done) < len(members) {
-		next := slices.IndexFunc(members, func(m member) bool {
-			return !done[m.id] && !slices.ContainsFunc(m.needs, func(need string) bool { return !done[need] })
-		})
-		if next < 0 {
-			return nil, fmt.Errorf("the workflow's jobs need each other in a circle")
+	var out [][]member
+	index := map[string]int{}
+	for _, m := range members {
+		i, ok := index[group[m.id]]
+		if !ok {
+			i = len(out)
+			index[group[m.id]] = i
+			out = append(out, nil)
 		}
-		m := members[next]
-		done[m.id] = true
-		if g := group[m.id]; !slices.Contains(order, g) {
-			order = append(order, g)
-		}
-		sorted[group[m.id]] = append(sorted[group[m.id]], m)
+		out[i] = append(out[i], m)
 	}
-	out := make([][]member, 0, len(order))
-	for _, g := range order {
-		out = append(out, sorted[g])
-	}
-	return out, nil
+	return out
 }
 
 type assembler struct {
@@ -164,27 +181,54 @@ type assembler struct {
 	to    Target
 	out   Workflow
 	names map[string]bool
-	// left has the jobs that are left out.
-	left map[string]bool
 }
 
 func (a *assembler) note(format string, args ...any) {
 	a.out.Notes = append(a.out.Notes, fmt.Sprintf(format, args...))
 }
 
-func (a *assembler) leaveOut(id string, err error) {
-	a.left[id] = true
-	a.note("Job %s is left out: %s", id, strings.ReplaceAll(err.Error(), "\n- ", "; "))
+func (a *assembler) convert(m member) (*converter, api.SandboxJobMatrix, error) {
+	return convertJob(a.raw, a.w, m.id, m.node, a.to.Secrets, &m.stage)
 }
 
-func (a *assembler) addJob(m member) {
-	c, matrix, err := convertJob(a.raw, a.w, m.id, m.node, a.to.Secrets, &stage{})
+// keep returns the jobs that can be converted, with what each depends on. A
+// job that needs one which is left out is left out too.
+func (a *assembler) keep(members []member) []member {
+	var kept []member
+	conditions := map[string]test{}
+	for _, m := range members {
+		m.stage.needs = fixed(true)
+		m.stage.needed = slices.ContainsFunc(members, func(other member) bool { return slices.Contains(other.needs, m.id) })
+		missing := slices.IndexFunc(m.needs, func(need string) bool { _, ok := conditions[need]; return !ok })
+		if missing >= 0 {
+			a.note("Job %s is left out: it needs the job %s, which is left out too", m.id, m.needs[missing])
+			continue
+		}
+		for _, need := range m.needs {
+			m.stage.needs = and(m.stage.needs, conditions[need])
+		}
+		c, _, err := a.convert(m)
+		if err != nil {
+			a.note("Job %s is left out: %s", m.id, strings.ReplaceAll(err.Error(), "\n- ", "; "))
+			continue
+		}
+		conditions[m.id] = c.jobCondition
+		kept = append(kept, m)
+	}
+	for i, m := range kept {
+		kept[i].stage.needed = slices.ContainsFunc(kept, func(other member) bool { return slices.Contains(other.needs, m.id) })
+	}
+	return kept
+}
+
+func (a *assembler) addJob(group []member) error {
+	c, matrix, err := a.convert(group[0])
 	if err != nil {
-		a.leaveOut(m.id, err)
-		return
+		return err
 	}
 	c.convertTrigger(&a.w.On, matrix)
-	a.out.Jobs = append(a.out.Jobs, SavedJob{a.name(m.id), c.Result})
+	a.out.Jobs = append(a.out.Jobs, SavedJob{a.name(group[0].id), c.Result})
+	return nil
 }
 
 var notInDefinition = regexp.MustCompile(`[^a-z0-9]+`)
@@ -206,21 +250,13 @@ func (a *assembler) addPipeline(group []member) error {
 	var stages []SavedJob
 	side := false // Whether GitHub runs some of these jobs side by side.
 	for i, m := range group {
-		if i := slices.IndexFunc(m.needs, func(need string) bool { return a.left[need] }); i >= 0 {
-			a.leaveOut(m.id, fmt.Errorf("it needs the job %s, which is left out too", m.needs[i]))
-			continue
-		}
 		side = side || i > 0 && !slices.Contains(m.needs, group[i-1].id)
 		converted, err := a.stages(m, whole)
 		if err != nil {
-			a.leaveOut(m.id, err)
-			continue
+			return err
 		}
 		side = side || len(converted) > 1
 		stages = append(stages, converted...)
-	}
-	if len(stages) == 0 {
-		return nil
 	}
 	if len(stages) > api.SandboxJobPipelineStagesMax {
 		return fmt.Errorf("the jobs around %s make %d stages, and a pipeline holds %d. Each combination of a matrix is one. Import jobs one by one with --job", group[0].id, len(stages), api.SandboxJobPipelineStagesMax)
@@ -240,6 +276,10 @@ func (a *assembler) addPipeline(group []member) error {
 	whole.convertTrigger(&a.w.On, nil)
 	if p.Trigger = whole.Trigger; p.Trigger != nil {
 		p.Trigger.Workflow = p.Name
+		if p.Trigger.MergeResult {
+			p.Trigger.MergeResult = false
+			whole.note("On a pull request the pipeline tests its newest commit. GitHub Actions tests that commit merged into the base branch")
+		}
 	}
 	p.Notes = whole.Notes
 	a.out.Pipelines = append(a.out.Pipelines, p)
@@ -249,29 +289,33 @@ func (a *assembler) addPipeline(group []member) error {
 // stages converts one job of a pipeline, once per combination of its matrix.
 // whole collects what the pipeline's trigger depends on.
 func (a *assembler) stages(m member, whole *converter) ([]SavedJob, error) {
-	c, matrix, err := convertJob(a.raw, a.w, m.id, m.node, a.to.Secrets, &stage{})
+	c, matrix, err := a.convert(m)
 	if err != nil {
 		return nil, err
 	}
-	combinations := matrix.Combinations()
-	if len(combinations) > api.SandboxJobPipelineStagesMax {
-		return nil, fmt.Errorf("its matrix has %d combinations, and a pipeline holds %d stages", len(combinations), api.SandboxJobPipelineStagesMax)
-	}
 	var out []SavedJob
-	for _, combination := range combinations {
+	for _, combination := range matrix.Combinations() {
 		name := []string{m.id}
 		if combination != "" {
-			values := api.SandboxJobMatrixValues(combination)
-			if c, _, err = convertJob(a.raw, a.w, m.id, m.node, a.to.Secrets, &stage{values}); err != nil {
+			m.stage.matrix = api.SandboxJobMatrixValues(combination)
+			if c, _, err = a.convert(m); err != nil {
 				return nil, err
 			}
-			for _, key := range slices.Sorted(maps.Keys(values)) {
-				name = append(name, values[key])
+			for _, key := range slices.Sorted(maps.Keys(m.stage.matrix)) {
+				name = append(name, m.stage.matrix[key])
 			}
 		}
 		c.Spec.Workflow = &api.SandboxJobWorkflowBinding{AppID: a.to.AppID, Repository: a.to.Repository, Ref: defaultBranch}
 		whole.Spec.Secrets = append(whole.Spec.Secrets, c.Spec.Secrets...)
 		out = append(out, SavedJob{a.name(name...), c.Result})
+	}
+	if len(out) > 1 && len(c.Notes) > 0 { // Say it once.
+		var others []string
+		for i := range out[1:] {
+			others = append(others, out[i+1].Name)
+			out[i+1].Notes = []string{}
+		}
+		out[0].note("The same goes for the other values of the matrix: %s", strings.Join(others, ", "))
 	}
 	for _, what := range c.pullRequests {
 		whole.pullRequests = append(whole.pullRequests, what+" of "+m.id)

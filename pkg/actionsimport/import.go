@@ -166,7 +166,8 @@ func convertJob(raw []byte, w *workflow, name string, node *yaml.Node, secrets s
 	for i, s := range j.Steps {
 		c.convertStep(i, s)
 	}
-	if !slices.ContainsFunc(c.Spec.Steps, func(s api.SandboxJobStep) bool { return s.If != api.SandboxJobIfFailure }) {
+	runs := func(s api.SandboxJobStep) bool { return s.If != api.SandboxJobIfFailure }
+	if c.standIns == len(c.Spec.Steps) || !slices.ContainsFunc(c.Spec.Steps, runs) {
 		return nil, nil, fmt.Errorf("job %s has no step that a sandbox can run:\n- %s", name, strings.Join(c.Notes, "\n- "))
 	}
 	if n := len(c.Spec.Steps); n > api.SandboxJobStepsMax {
@@ -232,8 +233,10 @@ type converter struct {
 	// envFile and pathFile say that an earlier step writes GITHUB_ENV or
 	// GITHUB_PATH.
 	envFile, pathFile bool
-	// stage is set for a job that runs in a pipeline.
+	// stage is set for a job of a workflow that is converted as a whole.
 	stage *stage
+	// standIns counts the steps that only say what was not converted.
+	standIns int
 	// loose has the variables that only such a file can set.
 	loose map[string]bool
 }
@@ -286,6 +289,10 @@ func (c *converter) convertJobCondition(text string) error {
 	}
 	if status == api.SandboxJobIfFailure {
 		c.note("The job runs only after a failure in GitHub Actions. The saved job always runs")
+	}
+	if c.stage != nil && status != api.SandboxJobIfAlways {
+		// GitHub skips a job when it skipped one that the job needs.
+		condition = and(c.stage.needs, condition)
 	}
 	if condition.known && !condition.value {
 		return fmt.Errorf("job %s never runs in a sandbox: its condition is false there", c.Job)

@@ -180,3 +180,28 @@ jobs:
 		t.Errorf("a second import: exit %d: %s%s", code, stdout, stderr)
 	}
 }
+
+// Without an event that starts them, the commands end with a start by hand.
+func TestSandboxJobImportAllByHand(t *testing.T) {
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "0b8f5d3e-4c5a-4c57-9a65-0f3f4c6f2f11", Slug: "billing"})
+	})
+	dir := t.TempDir()
+	workflow := filepath.Join(dir, "ci.yml")
+	if err := os.WriteFile(workflow, []byte(`
+on: workflow_dispatch
+jobs:
+  test: {steps: [{run: make test}]}
+  pack: {needs: test, steps: [{run: make pack}]}
+  docs: {steps: [{run: make docs}]}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := main.Run([]string{"sandbox", "job", "definition", "import", "ci", "--file", workflow, "--all", "--repo", "acme/api", "--app", "billing", "--out", filepath.Join(dir, "jobs")}); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, stdout, stderr)
+	}
+	want := "  gregale sandbox job definition run ci-docs --repo acme/api\n  gregale workflow run ci --app billing\n"
+	if !strings.HasSuffix(stdout.String(), want) {
+		t.Errorf("commands:\n%s\nwant:\n%s", stdout, want)
+	}
+}

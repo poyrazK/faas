@@ -29,6 +29,23 @@ func convertAll(t *testing.T, workflow string) actionsimport.Workflow {
 			t.Fatalf("name %q: %+v", job.Name, prob)
 		}
 	}
+	triggers := []*api.SandboxJobTrigger{}
+	for _, job := range w.Jobs {
+		triggers = append(triggers, job.Trigger)
+	}
+	for _, p := range w.Pipelines {
+		triggers = append(triggers, p.Trigger)
+	}
+	for _, trigger := range triggers {
+		if trigger == nil {
+			continue
+		}
+		probe := *trigger
+		probe.Repository = "acme/api"
+		if prob := probe.Validate(); prob != nil {
+			t.Fatalf("trigger %+v is not valid: %+v", probe, prob)
+		}
+	}
 	return w
 }
 
@@ -38,6 +55,77 @@ func jobNames(w actionsimport.Workflow) []string {
 		names = append(names, job.Name)
 	}
 	return names
+}
+
+func TestConvertAllOnPullRequests(t *testing.T) {
+	w := convertAll(t, `
+on: pull_request
+jobs:
+  test: {steps: [{run: make test}]}
+  e2e: {needs: test, steps: [{run: make e2e}]}
+`)
+	p := w.Pipelines[0]
+	if p.Trigger == nil || p.Trigger.SkipPullRequests || p.Trigger.MergeResult || !strings.Contains(strings.Join(p.Notes, "\n"), "merged into the base branch") {
+		t.Errorf("trigger %+v, notes %q", p.Trigger, p.Notes)
+	}
+}
+
+// GitHub skips a job when it skipped one that the job needs.
+func TestConvertAllSkipsWhatASkippedJobHolds(t *testing.T) {
+	w := convertAll(t, `
+on: [pull_request, push]
+jobs:
+  build: {if: "github.event_name == 'push'", steps: [{run: echo build}]}
+  deploy: {needs: build, if: "github.ref == 'refs/heads/main'", steps: [{run: echo deploy}]}
+  smoke: {needs: deploy, steps: [{run: echo smoke}]}
+  report: {needs: smoke, if: always(), steps: [{run: echo report}]}
+`)
+	for _, tc := range []struct{ event, ref, want string }{
+		{"pull_request", "refs/pull/1/head", "report"},
+		{"push", "refs/heads/dev", "build report"},
+		{"push", "refs/heads/main", "build deploy smoke report"},
+	} {
+		var ran []string
+		for _, job := range w.Jobs {
+			out, err := runSteps(t, job.Result, "GITHUB_EVENT_NAME="+tc.event, "GITHUB_REF="+tc.ref)
+			if err != nil {
+				t.Fatalf("%s: %v\n%s", job.Name, err, out)
+			}
+			if !strings.Contains(out, "Skipped") {
+				ran = append(ran, strings.TrimSpace(out))
+			}
+		}
+		if got := strings.Join(ran, " "); got != tc.want {
+			t.Errorf("%s of %s ran %q, want %q", tc.event, tc.ref, got, tc.want)
+		}
+	}
+}
+
+// A deploy must not follow a test that lost a step.
+func TestConvertAllStopsAfterALostTest(t *testing.T) {
+	workflow := `
+on: pull_request
+jobs:
+  test:
+    strategy: {matrix: {v: "${{ fromJSON(inputs.v) }}"}}
+    steps:
+      - run: echo start
+      - {name: The real test, run: "make test V=${{ matrix.v }}"}
+      - {if: "false", run: echo never}
+      - uses: codecov/codecov-action@v4
+`
+	w := convertAll(t, workflow+"  deploy: {needs: test, steps: [{run: echo deploy}]}\n")
+	out, err := runSteps(t, w.Jobs[0].Result)
+	if err == nil || len(w.Jobs[0].Spec.Steps) != 2 || !strings.Contains(out, `Step "The real test" was not converted`) {
+		t.Errorf("steps %d, %v:\n%s", len(w.Jobs[0].Spec.Steps), err, out)
+	}
+	if !strings.Contains(strings.Join(w.Jobs[0].Notes, "\n"), "A step that fails stands in its place") {
+		t.Errorf("notes %q", w.Jobs[0].Notes)
+	}
+	// Nothing waits for it here, so its note is enough.
+	if out, err := runSteps(t, convertAll(t, workflow).Jobs[0].Result); err != nil || out != "start\n" {
+		t.Errorf("alone: %v:\n%s", err, out)
+	}
 }
 
 func TestConvertAllMakesAPipeline(t *testing.T) {
@@ -100,6 +188,10 @@ func TestConvertAllLeavesOut(t *testing.T) {
 		"a deploy whose condition is not known": {`
   test: {steps: [{run: make test}]}
   deploy: {needs: test, if: "needs.test.outputs.go == 'yes'", steps: [{run: make deploy}]}`, []string{"ci-test"}, "Job deploy is left out"},
+		"what only the job that is left out connected": {`
+  lint: {steps: [{run: make lint}]}
+  test: {steps: [{run: make test}]}
+  deploy: {needs: [lint, test], runs-on: macos-latest, steps: [{run: make deploy}]}`, []string{"ci-lint", "ci-test"}, "Job deploy is left out"},
 		"a job after a failure": {`
   test: {steps: [{run: make test}]}
   report: {needs: test, if: failure(), steps: [{run: make report}]}`, []string{"ci-test"}, "Job report is left out: it runs only after a failure"},
@@ -109,7 +201,7 @@ func TestConvertAllLeavesOut(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := convertAll(t, "on: pull_request\njobs:"+tc.workflow)
-			if !reflect.DeepEqual(jobNames(w), tc.jobs) || !strings.Contains(strings.Join(w.Notes, "\n"), tc.note) {
+			if len(w.Pipelines) != 0 || !reflect.DeepEqual(jobNames(w), tc.jobs) || !strings.Contains(strings.Join(w.Notes, "\n"), tc.note) {
 				t.Errorf("jobs %v, notes %q", jobNames(w), w.Notes)
 			}
 		})
@@ -131,6 +223,18 @@ jobs:
 	}
 	if len(w.Pipelines) != 0 {
 		t.Errorf("pipelines %+v", w.Pipelines)
+	}
+}
+
+func TestConvertAllNotesAMatrixOnce(t *testing.T) {
+	w := convertAll(t, `
+on: pull_request
+jobs:
+  a: {strategy: {matrix: {v: [1, 2, 3]}}, steps: [{uses: acme/scan@v1}, {run: "echo ${{ matrix.v }}"}]}
+  b: {needs: a, steps: [{run: make}]}
+`)
+	if notes := w.Jobs[0].Notes; len(notes) != 2 || !strings.Contains(notes[1], "ci-a-2, ci-a-3") || len(w.Jobs[1].Notes)+len(w.Jobs[2].Notes) != 0 {
+		t.Errorf("notes %q, %q, %q", notes, w.Jobs[1].Notes, w.Jobs[2].Notes)
 	}
 }
 

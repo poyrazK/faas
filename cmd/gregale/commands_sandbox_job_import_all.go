@@ -121,6 +121,8 @@ func sandboxWorkflowCommands(repo, app, dir string, w actionsimport.Workflow) []
 		definitions = append(definitions, job("definition", "set", j.Name, "--file", filepath.Join(dir, j.Name+".json")))
 		if j.Trigger != nil {
 			last = append(last, job(append([]string{"trigger", "set", j.Name, "--repo", repo}, sandboxJobTriggerFlags(*j.Trigger)...)...))
+		} else if j.Spec.Workflow == nil && !j.NeedsTrigger {
+			last = append(last, job("definition", "run", j.Name, "--repo", repo))
 		}
 	}
 	for _, p := range w.Pipelines {
@@ -130,9 +132,17 @@ func sandboxWorkflowCommands(repo, app, dir string, w actionsimport.Workflow) []
 			shellArgs(slices.Concat(stored, []string{"publish", "--app", app, "--name", p.Name, "--expected-version", "VERSION"})))
 		if p.Trigger != nil {
 			last = append(last, job(append([]string{"trigger", "set", p.Stages[0], "--repo", repo}, sandboxJobTriggerFlags(*p.Trigger)...)...))
+		} else if !pipelineHasSecrets(w, p) { // Only a trigger may start one that has.
+			last = append(last, shellArgs([]string{"gregale", "workflow", "run", p.Name, "--app", app}))
 		}
 	}
 	return slices.Concat(secrets, definitions, last)
+}
+
+func pipelineHasSecrets(w actionsimport.Workflow, p actionsimport.Pipeline) bool {
+	return slices.ContainsFunc(w.Jobs, func(j actionsimport.SavedJob) bool {
+		return slices.Contains(p.Stages, j.Name) && len(j.Spec.Secrets) > 0
+	})
 }
 
 func printSandboxWorkflow(w sandboxWorkflowImport) {

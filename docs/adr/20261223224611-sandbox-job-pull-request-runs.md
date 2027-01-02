@@ -661,6 +661,13 @@ Importing jobs one by one lost their order: a deploy no longer waited for the te
 - **A job that cannot be converted takes the jobs that need it with it.** In a single import, an
   unsupported job condition only gives a note and the job always runs. In `--all` such a job
   is left out, because nobody reviews each of many jobs as closely and it may be a deploy.
+- **A job takes over the conditions of the jobs it needs**, unless its own uses `always()`. GitHub
+  skips a job when it skipped one before it, and a skipped stage here counts as passed.
+- **A `run` step that is lost in a job that others need becomes a step that fails.** A note alone
+  would let a deploy follow half a test. Actions stay a note: most, such as an upload of
+  coverage, decide nothing, and the converter cannot tell which do.
+- **A pipeline tests a pull request's own commit**, because triggers with a workflow have no merge
+  result (amendment 7). The notes say so.
 - **It still changes nothing on the server.** It writes a directory of files and prints the
   commands. It asks the server only for the ID of the app that owns the pipeline.
 

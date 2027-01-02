@@ -96,7 +96,8 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
 
 ### Import every job at once
 
-`--all` converts the whole workflow into a new directory:
+`--all` converts the whole workflow into a new directory. It needs a CLI version after
+`v0.1.18-rc.426`:
 
 ```sh
 gregale sandbox job definition import ci --file .github/workflows/ci.yml \
@@ -114,6 +115,13 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
   pipeline holds 16 stages.
 - **Left out:** a job that a sandbox cannot run, one whose condition is not supported, and
   every job that needs one of these. The command says why.
+- **Skipped jobs:** a job whose condition is false passes, and so do the jobs that need it,
+  without running their steps. GitHub skips them too.
+- **Lost steps:** if a `run` step of a job that others need cannot be converted, a step that
+  fails takes its place. Replace it or remove it, so that a deploy never follows half a test.
+  An action that is left out, such as a linter, gives a note only.
+- **Pull requests:** a pipeline tests the newest commit of the pull request, not the
+  [merge result](#test-the-merge-result).
 - **Secrets:** if one stage uses a secret, pull requests do not start the pipeline. To test
   them, import the jobs without secrets a second time under another name, with `--job`.
 
