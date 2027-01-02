@@ -2815,6 +2815,16 @@ type AgentTaskCharge struct {
 	ChargedAt       pgtype.Timestamptz
 }
 
+type AgentTeamInvite struct {
+	AppID        pgtype.UUID
+	Team         string
+	Role         string
+	AccountID    pgtype.UUID
+	KeyPrincipal pgtype.UUID
+	InvitedBy    pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
 type AgentTeamVersion struct {
 	AppID      pgtype.UUID
 	Name       string

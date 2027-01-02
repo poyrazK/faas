@@ -24,14 +24,11 @@ CREATE TABLE IF NOT EXISTS agent_team_invites (
 CREATE UNIQUE INDEX IF NOT EXISTS agent_team_invites_key ON agent_team_invites (app_id, team, key_principal) WHERE key_principal IS NOT NULL;
 CREATE INDEX IF NOT EXISTS agent_team_invites_account_idx ON agent_team_invites (account_id);
 
-ALTER TABLE agent_mission_team_notices DROP CONSTRAINT IF EXISTS agent_mission_team_notices_reason_check;
-ALTER TABLE agent_mission_team_notices ADD CONSTRAINT agent_mission_team_notices_reason_check
+-- The next migrations validate this CHECK and drop the one it replaces.
+ALTER TABLE agent_mission_team_notices ADD CONSTRAINT agent_mission_team_notices_reason_v2_check
     CHECK (reason IN ('question', 'stopped', 'stuck', 'waiting')) NOT VALID;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
-DELETE FROM agent_mission_team_notices WHERE reason = 'waiting';
-ALTER TABLE agent_mission_team_notices DROP CONSTRAINT IF EXISTS agent_mission_team_notices_reason_check;
-ALTER TABLE agent_mission_team_notices ADD CONSTRAINT agent_mission_team_notices_reason_check
-    CHECK (reason IN ('question', 'stopped', 'stuck')) NOT VALID;
+ALTER TABLE agent_mission_team_notices DROP CONSTRAINT IF EXISTS agent_mission_team_notices_reason_v2_check;
 DROP TABLE IF EXISTS agent_team_invites;

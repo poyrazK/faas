@@ -43564,7 +43564,7 @@ CREATE TABLE public.agent_mission_team_notices (
     CONSTRAINT agent_mission_team_notices_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
     CONSTRAINT agent_mission_team_notices_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
     CONSTRAINT agent_mission_team_notices_last_error_check CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
-    CONSTRAINT agent_mission_team_notices_reason_check CHECK ((reason = ANY (ARRAY['question'::text, 'stopped'::text, 'stuck'::text]))),
+    CONSTRAINT agent_mission_team_notices_reason_v2_check CHECK ((reason = ANY (ARRAY['question'::text, 'stopped'::text, 'stuck'::text, 'waiting'::text]))),
     CONSTRAINT agent_mission_team_notices_review_url_check CHECK (((char_length(review_url) >= 1) AND (char_length(review_url) <= 2048))),
     CONSTRAINT agent_mission_team_notices_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text])))
 );
@@ -45592,6 +45592,23 @@ CREATE TABLE public.agent_task_charges (
     CONSTRAINT agent_task_charges_check1 CHECK (((allowance_id IS NULL) OR (caller_account_id IS NOT NULL))),
     CONSTRAINT agent_task_charges_price_cents_check CHECK (((price_cents >= 1) AND (price_cents <= 100000))),
     CONSTRAINT agent_task_charges_skill_check CHECK (((char_length(skill) >= 1) AND (char_length(skill) <= 64)))
+);
+
+
+--
+-- Name: agent_team_invites; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_team_invites (
+    app_id uuid NOT NULL,
+    team text NOT NULL,
+    role text NOT NULL,
+    account_id uuid NOT NULL,
+    key_principal uuid,
+    invited_by uuid NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_team_invites_role_check CHECK ((role ~ '^[a-z]([a-z0-9-]{0,58}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_team_invites_team_check CHECK ((team ~ '^[a-z][a-z0-9-]{0,62}$'::text))
 );
 
 
@@ -91171,6 +91188,14 @@ ALTER TABLE ONLY public.agent_task_charges
 
 
 --
+-- Name: agent_team_invites agent_team_invites_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_team_invites
+    ADD CONSTRAINT agent_team_invites_pkey PRIMARY KEY (app_id, team, role);
+
+
+--
 -- Name: agent_team_versions agent_team_versions_app_id_name_digest_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112790,6 +112815,20 @@ CREATE INDEX agent_task_charges_consumer_idx ON public.agent_task_charges USING 
 --
 
 CREATE INDEX agent_task_charges_mission_idx ON public.agent_task_charges USING btree (mission_id) WHERE (mission_id IS NOT NULL);
+
+
+--
+-- Name: agent_team_invites_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_team_invites_account_idx ON public.agent_team_invites USING btree (account_id);
+
+
+--
+-- Name: agent_team_invites_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_team_invites_key ON public.agent_team_invites USING btree (app_id, team, key_principal) WHERE (key_principal IS NOT NULL);
 
 
 --
@@ -140760,6 +140799,22 @@ ALTER TABLE ONLY public.agent_task_charges
 
 ALTER TABLE ONLY public.agent_task_charges
     ADD CONSTRAINT agent_task_charges_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_team_invites agent_team_invites_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_team_invites
+    ADD CONSTRAINT agent_team_invites_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_team_invites agent_team_invites_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_team_invites
+    ADD CONSTRAINT agent_team_invites_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
