@@ -263,7 +263,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql", "20270101235000100_agent_run_model_error.sql",
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql", "20270102102524100_agent_run_model_error.sql",
 		// ADR-20261224185300: filesystem pauses.
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
@@ -290,6 +290,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20270101204933100_agent_private_access.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
+		// ADR-20270101075000: the history of private calls.
+		"20270102073616100_sandbox_private_calls.sql",
 		"20261231205127100_sandbox_network_policies.sql",
 		"20270101071451593_sandbox_mcp.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.

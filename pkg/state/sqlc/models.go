@@ -24082,6 +24082,28 @@ type SandboxPrivateApp struct {
 	IssuedByAccountSession bool
 }
 
+// Sandbox sessions' private calls by minute, peer and port, from the session's side, written by gatewayd-internal. peer_id is an app's or a session's id. A refused row counts refusals past the kept ones.
+type SandboxPrivateCall struct {
+	ID           int64
+	SandboxID    pgtype.UUID
+	Minute       pgtype.Timestamptz
+	Direction    string
+	Kind         string
+	PeerID       string
+	Peer         string
+	Environment  string
+	Port         int32
+	Result       string
+	Calls        int64
+	Responses2xx int64
+	Responses3xx int64
+	Responses4xx int64
+	Responses5xx int64
+	BytesUp      int64
+	BytesDown    int64
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxPrivateCaller struct {
 	SandboxID              pgtype.UUID
 	AppID                  pgtype.UUID
@@ -24101,6 +24123,22 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+// Private calls of sandbox sessions that were refused, equal ones within a report together, written by gatewayd-internal.
+type SandboxPrivateRefusal struct {
+	ID          int64
+	SandboxID   pgtype.UUID
+	RefusedAt   pgtype.Timestamptz
+	Direction   string
+	Kind        string
+	PeerID      string
+	Peer        string
+	Environment string
+	Port        int32
+	Reason      string
+	Attempts    int64
+	ExpiresAt   pgtype.Timestamptz
 }
 
 type SandboxPrivateService struct {

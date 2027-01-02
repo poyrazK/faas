@@ -1825,6 +1825,43 @@ CREATE TABLE sandbox_traffic_refusals (
  expires_at timestamptz NOT NULL
 );
 
+CREATE TABLE sandbox_private_calls (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ sandbox_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ direction text NOT NULL,
+ kind text NOT NULL,
+ peer_id text NOT NULL,
+ peer text NOT NULL,
+ environment text NOT NULL,
+ port integer NOT NULL,
+ result text NOT NULL,
+ calls bigint NOT NULL,
+ responses_2xx bigint NOT NULL,
+ responses_3xx bigint NOT NULL,
+ responses_4xx bigint NOT NULL,
+ responses_5xx bigint NOT NULL,
+ bytes_up bigint NOT NULL,
+ bytes_down bigint NOT NULL,
+ expires_at timestamptz NOT NULL,
+ CONSTRAINT sandbox_private_calls_group_key UNIQUE (sandbox_id, minute, direction, kind, peer_id, peer, environment, port, result)
+);
+
+CREATE TABLE sandbox_private_refusals (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ sandbox_id uuid NOT NULL,
+ refused_at timestamptz NOT NULL,
+ direction text NOT NULL,
+ kind text NOT NULL,
+ peer_id text NOT NULL,
+ peer text NOT NULL,
+ environment text NOT NULL,
+ port integer NOT NULL,
+ reason text NOT NULL,
+ attempts bigint NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+
 CREATE TABLE agent_event_webhooks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,

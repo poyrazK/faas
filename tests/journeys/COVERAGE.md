@@ -515,12 +515,16 @@ port to a guest TCP echo server with `gregale sandbox session port-forward`;
 runs commands over the real ssh with `gregale sandbox session ssh`;
 and reaches that server through a public TCP port (`tcp: true`), which
 survives the port being exposed again without `tcp` and closes once the port
-is removed. Workspace sync (ADR-20261218140941) goes through the CLI: a two-way
-sync that sends only the changed chunks of a large file, conflicts and
-keep-both, merged edits, the bulk-delete stop, `undo`, and `sandbox dev`;
+is removed. Workspace sync (ADR-20261218140941) goes through the CLI, in
+`TestSandboxSync` on a session of its own, which `free-plan-journeys` runs daily
+on the Hobby fixture: a two-way sync that sends only the changed chunks of a large file, conflicts and
+keep-both, merged edits, the bulk-delete stop and `undo`; a Git repository;
+a push whose answer is lost, after which the next sync reports no conflict and
+overwrites nothing;
 `sync -- <program>` with a failing program's exit code and files, its time
 limit, and nothing run after a conflict; `--diff`, then `--only` with the
-reviewed version, refused once the file changed; and a fork's first sync
+reviewed version, refused once the file changed. `TestSandboxes` has
+`sandbox dev`, and a fork's first sync
 starting from its source's record, then `transfer` back into the source (dry
 run, the source's own edit kept, a conflict that changes nothing), with the
 conflict settled by `gregale_transfer_sandbox_files` over hosted MCP. On its own persistent session (ADR-20261122132055) it pauses,
@@ -596,6 +600,13 @@ the session has IPv6 (`GREGALE_E2E_IP6_ECHO_URL`). It also has the API refuse st
 session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
+
+The `private_app_calls` step of `TestSandboxes` also reads the history of the
+calls it made (ADR-20270101075000), from the session and from the app, with the
+refusal the app gave before it allowed sandboxes. It skips that part while the
+traffic log is off. Not covered: the history of calls between sessions, of
+connectors and of apps that connect to a session, and expiry (unit tests cover
+them).
 
 `TestSandboxTraffic` (ADR-20261228185458, full tier) gives a web session rules
 with `gregale sandbox session network update --report-only`, reaches a host
