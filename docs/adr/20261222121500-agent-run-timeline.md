@@ -385,3 +385,30 @@ is off, queued runs end as `expired` once it is on again.
 Rejected: grading failed runs, whose failure is already counted; and a fixed
 Gregale model at our cost, which reads customer content the customer did not send
 there.
+
+## Amendment 11 (2027-01-01): a refused model call is in the timeline
+
+A call that the gateway refuses reaches no provider and is never settled, so it
+left no event. On production, three parallel runs had 103 calls refused for the
+integration's daily cost limit, and their timelines only showed gaps.
+
+- **`model_call_refused`** is a new event type with the provider, the model when
+  the call names one, and the reason that the response's
+  `X-Gregale-Outbound-Rejection` header carries. Refusals of the AI plan checks,
+  of a call without a price and of the account's call rate now carry that header
+  too; for the few without it the reason is the problem's code. It has the
+  call's `step`, like `model_call`.
+- **Only calls that ask a model for work count**: generation, embeddings, media
+  and batches. Listing models or counting tokens is not one, and a provider that
+  cannot be reached (502) is not a refusal.
+- **`model_call` says when its conversation ended in a loop** (`loop`, with
+  `repeats` and `calls`). `loop_detected` is written once per tool, so it cannot
+  say that the run left a loop or came back to it.
+- **Once per refused call, and only then.** A call that the provider answered is
+  a `model_call`. On a route, the refusal of one target is left out when the
+  route goes on to the next.
+- **Best effort, and within the timeline's cap**, like every event of the gateway.
+- **The count** is `usage.refused_model_calls`, read from the timeline, and for a
+  fan-out the sum of its members. It goes with the timeline after its retention.
+- **Rollout:** the wider CHECK lands with the migration, before any writer. An
+  older CLI prints the type's name.

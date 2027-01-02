@@ -154,7 +154,11 @@ func printAgentRun(w io.Writer, run api.AgentRun) {
 			spend += " of " + financialMoney(u.ModelBudgetMillicents)
 		}
 		row("Model spend", spend)
-		row("Model calls", fmt.Sprint(u.ModelCalls))
+		calls := fmt.Sprint(u.ModelCalls)
+		if u.RefusedModelCalls > 0 {
+			calls += fmt.Sprintf(", and %d refused; gregale agent run trace %s says why", u.RefusedModelCalls, run.ID)
+		}
+		row("Model calls", calls)
 		row("Tool calls", fmt.Sprintf("%d, %d refused", u.ToolCalls, u.RefusedToolCalls))
 		if u.PeakMemoryMB != nil {
 			row("Peak memory", fmt.Sprintf("%d MB", *u.PeakMemoryMB))

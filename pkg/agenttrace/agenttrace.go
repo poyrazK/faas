@@ -176,6 +176,10 @@ func (b *builder) add(e api.AgentRunEvent, d eventData) {
 	switch e.Type {
 	case api.AgentRunEventModelCall:
 		b.modelCall(e, d)
+	case api.AgentRunEventModelCallRefused:
+		b.spans = append(b.spans, Span{TraceID: b.trace, ID: spanID(b.run.ID, "event:"+itoa(e.Seq)), ParentID: b.root, Name: strings.TrimSpace("chat " + d.Model),
+			Client: true, Start: e.At, End: e.At, Failed: true, Message: "refused: " + d.Reason,
+			Attrs: []Attr{{"gen_ai.operation.name", "chat"}, {"gen_ai.provider.name", d.Provider}, {"gen_ai.request.model", d.Model}, {"error.type", d.Reason}}})
 	case api.AgentRunEventToolStarted:
 		b.calls[d.CallID] = openStep{name: d.Tool, parent: b.root, start: e.At}
 	case api.AgentRunEventToolFinished:

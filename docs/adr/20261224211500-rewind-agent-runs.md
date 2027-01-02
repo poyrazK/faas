@@ -316,3 +316,29 @@ in the workspace it leaves. The size of the repository no longer counts toward
 - **New full copies along the way**, to keep restores short. The input drive bounds
   a run's checkpoints already, and small archives restore quickly.
 - **Keeping only the last N steps.** The wrong turn is often early.
+
+## Amendment 4 (2027-01-01): a step is suggested, and two runs are compared
+
+Choosing a step meant reading the whole timeline, and nothing said whether the
+second run did better.
+
+- **Both are read from what the API already returns**, in `pkg/agentrewind`, by
+  the CLI and the MCP server. Nothing is stored, and no model is asked.
+- **The suggestion** is for a run that did not succeed or failed its outcome
+  checks. In order: where a loop began that the run ended in, read from `loop` on
+  the last `model_call` of its conversation; the last step when
+  the gateway refused the run's last calls for a limit that a new run meets too;
+  the first failure, since it last worked, of the tool that failed last and never
+  worked again; the last step. The step is the one whose answer asked for the
+  call, or the last one kept before it. It is a place to start looking: a wrong
+  decision whose tools all worked is not found. A timeline that is gone or full
+  lacks the run's end, so it gives none.
+- **The comparison** has both runs' outcome, time and spend, the differing values
+  of `result.json`, output files by hash and changed paths by content and mode.
+  For a rewind it adds what the earlier run used from the step on, which is what
+  the later one did again, and leaves it out when the timeline is incomplete or
+  does not time the step. For step 0 it is the run's own totals.
+- **Over MCP** a run can be taken back: `gregale_list_agent_run_steps` lists the
+  tool calls that are not undone, `gregale_start_agent_run` takes `from_step`, and
+  `gregale_compare_agent_runs` compares. Starting needs what it needed before:
+  writes on, `deploy:write` and the whole account.

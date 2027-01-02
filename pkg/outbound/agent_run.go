@@ -199,6 +199,7 @@ func (h *Handler) reserveAgentRunSpend(ctx context.Context, w http.ResponseWrite
 		reserve = call.plan.reserve.cost
 		if !agentRunCallPriced(call.integration, call.plan) {
 			h.Metrics.ObserveRejection(call.metricID, ReasonAgentRunUnpriced)
+			w.Header().Set(outboundRejectionHeader, ReasonAgentRunUnpriced)
 			writeProblem(w, http.StatusForbidden, "outbound_agent_run_unpriced",
 				"The gateway cannot price this model, so the agent run's spend cap cannot bound it; add a price to the integration", "")
 			return false

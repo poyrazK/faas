@@ -436,6 +436,8 @@ func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
 		if d.Cached {
 			line += ", from the response cache"
 		}
+	case api.AgentRunEventModelCallRefused:
+		line = strings.Join(strings.Fields(fmt.Sprintf("model call %s refused: %s", d.Model, d.Reason)), " ")
 	default:
 		line = strings.ReplaceAll(e.Type, "_", " ")
 	}

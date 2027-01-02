@@ -170,7 +170,7 @@ func flush(w http.ResponseWriter) {
 
 func usageJSON(t agentstore.RunTotals) *api.AgentRunUsage {
 	return &api.AgentRunUsage{ModelSpendMillicents: t.ModelSpendMillicents, ModelBudgetMillicents: t.ModelBudgetMillicents,
-		ModelCalls: t.ModelCalls, ToolCalls: t.ToolCalls, RefusedToolCalls: t.RefusedToolCalls,
+		ModelCalls: t.ModelCalls, RefusedModelCalls: t.RefusedModelCalls, ToolCalls: t.ToolCalls, RefusedToolCalls: t.RefusedToolCalls,
 		BootMS: t.BootMillis, PeakMemoryMB: t.PeakMemoryMB}
 }
 

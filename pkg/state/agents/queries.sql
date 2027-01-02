@@ -10722,6 +10722,15 @@ SELECT coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(s.c
   LEFT JOIN agent_run_usage u ON u.run_id=r.id
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
+-- name: CountAgentRunRefusedModelCalls :one
+-- The model calls of a run, or of the runs it fanned out to, that the gateway
+-- refused (ADR-20261222121500 amendment 11).
+SELECT count(*)::bigint AS refused FROM agent_run_events e
+ WHERE e.type='model_call_refused'
+  AND e.run_id IN (SELECT r.id FROM agent_runs r WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+   UNION ALL SELECT m.run_id FROM agent_run_fanouts f JOIN agent_run_fanout_members m ON m.fanout_run_id=f.run_id
+    WHERE f.run_id=sqlc.arg(run_id)::text::uuid AND f.account_id=sqlc.arg(account_id)::text::uuid);
+
 -- name: GetCustomerPlanAgent :one
 -- What the plan a tenant has now says of an agent (ADR-20261222164500 §6).
 SELECT p.max_runs_per_day, p.max_concurrent FROM platform_tenant_plan_agents p

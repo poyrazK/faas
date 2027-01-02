@@ -4,6 +4,7 @@ package agenttrace_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +178,16 @@ func TestRootLoopAndCaller(t *testing.T) {
 	}
 	if called.Name != "execute_tool web_fetch" {
 		t.Errorf("the span ID a tool call sends is not the one of its step: %+v", called)
+	}
+}
+
+// adr: 20261222121500 — amendment 11: a refused model call is a failed step.
+func TestRefusedModelCall(t *testing.T) {
+	run, events := failedRun()
+	before := len(agenttrace.Build(run, events))
+	spans := agenttrace.Build(run, append(events, event(11, 16*time.Second, api.AgentRunEventModelCallRefused, `{"provider":"openai","model":"gpt-5","reason":"daily_cost_limit"}`)))
+	i := slices.IndexFunc(spans, func(s agenttrace.Span) bool { return s.Message == "refused: daily_cost_limit" })
+	if len(spans) != before+1 || i < 0 || !spans[i].Failed || spans[i].Name != "chat gpt-5" {
+		t.Errorf("spans %+v", spans)
 	}
 }

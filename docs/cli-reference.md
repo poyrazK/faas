@@ -25704,9 +25704,9 @@ gregale agent run get run_0123
 
 #### agent run compare
 
-Show the tries of a run side by side: verdict, time, spend, result and changed files
+Compare a run's tries, or a run with the one it continued or went back in
 
-`gregale agent run compare [--json] <run-id>`
+`gregale agent run compare [--json] <run-id> [other-run-id]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -25716,9 +25716,14 @@ Examples:
 
 ```sh
 gregale agent run compare run_0123
+gregale agent run compare run_0123 run_0456
 ```
 
-For a run that tried its task several times. Changed files are listed for agents that open pull requests.
+For a run that tried its task several times, it shows each try's verdict, time, spend, result and changed files.
+
+For a run that continues another, or with two run IDs, it shows how the second run differs from the first: state, time, spend, result, output files and changed paths. After a rewind it also shows what the earlier run used from that step on.
+
+Changed paths are listed for agents that open pull requests.
 
 #### agent run choose
 
@@ -25847,6 +25852,8 @@ gregale agent run steps run_0123
 ```
 
 A step is a model call. The agent version must set checkpoints, and steps are kept for up to 7 days.
+
+For a run that did not succeed, or failed its checks, it suggests a step: where a tool began to fail or a loop began, as far as the timeline shows.
 
 TOOLS CALLED AFTER IT are calls through Gregale, before the next step; what the agent ran inside its own machine is not listed.
 

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -282,5 +283,20 @@ func BenchmarkFindRunLoop(b *testing.B) {
 		if _, found := findRunLoop(body); !found {
 			b.Fatal("no loop")
 		}
+	}
+}
+
+// Each model call says whether its conversation ended in a loop, so a reader
+// sees that the run left one or came back to it.
+func TestModelCallEventNamesItsLoop(t *testing.T) {
+	test := step{"Bash", `{"command":"npm test"}`, "1 failed"}
+	store := &loopStore{}
+	h := &Handler{AgentRunSpend: store}
+	ctx := withRelayPrincipal(t.Context(), relayPrincipal{agentRun: &AgentRunIdentity{RunID: "run-1"}})
+	for _, steps := range [][]step{repeated(6, test), append(repeated(6, test), step{"Bash", `{"command":"ls"}`, "a"})} {
+		h.noteModelCall(ctx, Integration{}, time.Time{}, settledAIUsage{runRequest: []byte(conversation("chat", steps))}, 0, false)
+	}
+	if len(store.events) != 2 || !strings.HasSuffix(store.events[0], `"loop":{"repeats":6,"calls":1}}`) || strings.Contains(store.events[1], `"loop"`) {
+		t.Errorf("events %v", store.events)
 	}
 }

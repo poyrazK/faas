@@ -96,7 +96,8 @@ func TestRunToolCallIDs(t *testing.T) {
 func TestModelCallEventFits(t *testing.T) {
 	long := strings.Repeat("\"", 500)
 	event := modelCallEvent{Provider: "anthropic", Model: strings.Repeat("m", runEventModelMax), Outcome: "known", InputTokens: 1 << 40, OutputTokens: 1 << 40,
-		CostMillicents: 1 << 40, DurationMillis: 1 << 40, FirstByteMillis: 1 << 40, CachedInputTokens: 1 << 40, Cached: true, Thread: "01234567"}
+		CostMillicents: 1 << 40, DurationMillis: 1 << 40, FirstByteMillis: 1 << 40, CachedInputTokens: 1 << 40, Cached: true, Thread: "01234567",
+		Loop: &modelCallLoop{Repeats: api.AgentRunLoopLimitMax, Calls: api.AgentRunLoopCallsMax}}
 	var tools aiToolCalls
 	items := []string{}
 	for i := range api.OutboundAIToolCallsPerResponseMax + 5 {
