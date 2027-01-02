@@ -7,6 +7,7 @@
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -41250,6 +41251,8 @@ CREATE TABLE public.agent_context_proposals (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     pull_request_number bigint DEFAULT 0 NOT NULL,
     pull_request_url text DEFAULT ''::text NOT NULL,
+    tests_state text DEFAULT ''::text NOT NULL,
+    tests_error text DEFAULT ''::text NOT NULL,
     CONSTRAINT agent_context_proposals_base_version_check CHECK ((base_version >= 1)),
     CONSTRAINT agent_context_proposals_check CHECK (((((status = 'ready'::text) OR (status = 'promoted'::text)) = (version IS NOT NULL)) OR (status = 'discarded'::text))),
     CONSTRAINT agent_context_proposals_check1 CHECK (((status <> ALL (ARRAY['drafting'::text, 'drafted'::text])) OR (draft_with IS NOT NULL))),
@@ -41271,6 +41274,13 @@ CREATE TABLE public.agent_context_proposals (
 --
 
 COMMENT ON TABLE public.agent_context_proposals IS 'ADR-20261218233807 §8 proposed corrections as draft versions; apid writes, outboundd stores a draft_with diff.';
+
+
+--
+-- Name: COLUMN agent_context_proposals.tests_state; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_context_proposals.tests_state IS 'empty: saved tests were not started; started; skipped, with the reason in tests_error.';
 
 
 --
@@ -41329,6 +41339,26 @@ CREATE TABLE public.agent_context_run_outcomes (
 
 
 --
+-- Name: agent_context_run_pins; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_run_pins (
+    run_id uuid NOT NULL,
+    package text NOT NULL,
+    version integer NOT NULL,
+    CONSTRAINT agent_context_run_pins_package_check CHECK (((octet_length(package) >= 1) AND (octet_length(package) <= 63))),
+    CONSTRAINT agent_context_run_pins_version_check CHECK ((version >= 1))
+);
+
+
+--
+-- Name: TABLE agent_context_run_pins; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_run_pins IS 'ADR-20261218233807 amendment 18: the package version outboundd puts into every model call of a test run, in place of the agent''s binding; apid writes it with the run.';
+
+
+--
 -- Name: agent_context_runs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41357,6 +41387,28 @@ CREATE TABLE public.agent_context_runs (
     CONSTRAINT agent_context_runs_source_check CHECK ((source = ANY (ARRAY['header'::text, 'agent_run'::text, 'execution'::text]))),
     CONSTRAINT agent_context_runs_turn_count_check CHECK ((turn_count >= 0))
 );
+
+
+--
+-- Name: agent_context_saved_tests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_saved_tests (
+    package_id uuid NOT NULL,
+    suite jsonb NOT NULL,
+    max_cost_millicents bigint NOT NULL,
+    automatic_since timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_saved_tests_max_cost_millicents_check CHECK ((max_cost_millicents > 0)),
+    CONSTRAINT agent_context_saved_tests_suite_check CHECK ((jsonb_typeof(suite) = 'object'::text))
+);
+
+
+--
+-- Name: TABLE agent_context_saved_tests; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_saved_tests IS 'ADR-20261218233807 amendment 18: the suite saved for a package, and since when it runs on every suggested fix, proposal and pull request (null: only when asked); apid only.';
 
 
 --
@@ -41515,6 +41567,8 @@ CREATE TABLE public.agent_context_suites (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
+    automatic boolean DEFAULT false NOT NULL,
+    max_cost_millicents bigint DEFAULT 0 NOT NULL,
     CONSTRAINT agent_context_suites_base_version_check CHECK ((base_version >= 1)),
     CONSTRAINT agent_context_suites_candidate_version_check CHECK ((candidate_version >= 1)),
     CONSTRAINT agent_context_suites_check CHECK ((candidate_version <> base_version)),
@@ -89872,6 +89926,14 @@ ALTER TABLE ONLY public.agent_context_run_outcomes
 
 
 --
+-- Name: agent_context_run_pins agent_context_run_pins_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_run_pins
+    ADD CONSTRAINT agent_context_run_pins_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_context_runs agent_context_runs_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89885,6 +89947,14 @@ ALTER TABLE ONLY public.agent_context_runs
 
 ALTER TABLE ONLY public.agent_context_runs
     ADD CONSTRAINT agent_context_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_saved_tests agent_context_saved_tests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_saved_tests
+    ADD CONSTRAINT agent_context_saved_tests_pkey PRIMARY KEY (package_id);
 
 
 --
@@ -138999,6 +139069,14 @@ ALTER TABLE ONLY public.agent_context_run_outcomes
 
 
 --
+-- Name: agent_context_run_pins agent_context_run_pins_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_run_pins
+    ADD CONSTRAINT agent_context_run_pins_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_context_runs agent_context_runs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -139012,6 +139090,14 @@ ALTER TABLE ONLY public.agent_context_runs
 
 ALTER TABLE ONLY public.agent_context_runs
     ADD CONSTRAINT agent_context_runs_resolution_id_fkey FOREIGN KEY (resolution_id) REFERENCES public.agent_context_resolutions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_context_saved_tests agent_context_saved_tests_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_saved_tests
+    ADD CONSTRAINT agent_context_saved_tests_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
 
 
 --
