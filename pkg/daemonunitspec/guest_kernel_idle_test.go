@@ -1,4 +1,4 @@
-package fcvm
+package daemonunitspec
 
 import (
 	"crypto/sha256"
@@ -19,7 +19,10 @@ import (
 // bump could change them unnoticed. testdata/guest-kernel.config is a copy of
 // the config that fc_kernel_config_url names. The check lives here and not in
 // scripts/build-firecracker-kernel.sh because any edit to that script forces
-// a kernel rebuild (see scripts/reuse-release-kernel.sh).
+// a kernel rebuild (see scripts/reuse-release-kernel.sh). It is in this package
+// because pull request CI runs it when the role's defaults change
+// (TEXT_CONTRACT_PACKAGES in scripts/ci/affected_packages.py). pkg/fcvm checks
+// the boot arguments.
 func TestGuestKernelIdlesWithoutTick(t *testing.T) {
 	defaults, err := os.ReadFile(filepath.Join("..", "..", "deploy", "ansible", "roles", "firecracker", "defaults", "main.yml"))
 	if err != nil {
@@ -52,17 +55,5 @@ func TestGuestKernelIdlesWithoutTick(t *testing.T) {
 	}
 	if options["CONFIG_HZ_PERIODIC=y"] {
 		t.Error("the guest kernel config sets CONFIG_HZ_PERIODIC: idle vCPUs would keep waking the host")
-	}
-
-	for name, args := range map[string]string{
-		"cold boot": withGuestTimer(coldBootArgs),
-		"execution": withGuestTimer(executionBootArgs),
-	} {
-		for _, arg := range strings.Fields(args) {
-			switch arg {
-			case "nohz=off", "nohz=0", "highres=off", "highres=0", "idle=poll", "nolapic_timer":
-				t.Errorf("the %s arguments contain %q, which keeps idle vCPUs running", name, arg)
-			}
-		}
 	}
 }
