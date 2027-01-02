@@ -170,7 +170,7 @@ func usageResponse(usage state.OutboundAIUsage) api.OutboundAIUsageResponse {
 			EmptyRequests: item.EmptyRequests, InvalidJSONRequests: item.InvalidJSONRequests,
 			ToolErrorRequests: item.ToolErrorRequests, GoodFeedback: item.GoodFeedback, BadFeedback: item.BadFeedback,
 			EvaluatedRequests: item.EvaluatedRequests, EvaluationScoreSum: item.EvaluationScoreSum,
-			EvaluationErrors: item.EvaluationErrors,
+			EvaluationErrors: item.EvaluationErrors, FreeRequests: item.FreeRequests, Estimates: item.Estimates,
 		})
 	}
 	return out

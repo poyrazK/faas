@@ -86,7 +86,7 @@ func modelCallActs(r *http.Request, plan *aiCallPlan, ai *aiRequest, deferred bo
 		return true
 	}
 	if !plan.endpoint.metered() {
-		return !aiWriteOnlyAsks(plan.path)
+		return !aiFreeQuestion(plan.path)
 	}
 	if ai == nil {
 		return plan.hasBody
@@ -94,10 +94,10 @@ func modelCallActs(r *http.Request, plan *aiCallPlan, ai *aiRequest, deferred bo
 	return bodyActs(ai.body)
 }
 
-// aiWriteOnlyAsks reports a free write (aiWriteFree) that changes nothing at
+// aiFreeQuestion reports a free write (aiWriteFree) that changes nothing at
 // the provider: it counts tokens, moderates or polls. The others upload,
 // cancel, or edit what the account keeps there.
-func aiWriteOnlyAsks(path string) bool {
+func aiFreeQuestion(path string) bool {
 	switch _, verb := modelAndVerb(path); verb {
 	case "countTokens", "computeTokens", "fetchPredictOperation":
 		return true

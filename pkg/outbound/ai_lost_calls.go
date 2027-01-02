@@ -178,7 +178,7 @@ func (b *PostgresBackend) lostAICalls(ctx context.Context) ([]aiLostLease, error
 }
 
 func scanLostAICall(row pgx.CollectableRow) (aiLostLease, error) {
-	record := AIUsageRecord{Outcome: AIUsageOutcomeUnknown, lost: true}
+	record := AIUsageRecord{Outcome: AIUsageOutcomeUnknown, Estimate: api.OutboundAIEstimateReservedMaximum, lost: true}
 	var lost aiLostLease
 	var raw []byte
 	if err := row.Scan(&record.LeaseID, &record.IntegrationID, &record.CostMillicents, &record.EndUser, &record.Tags,
