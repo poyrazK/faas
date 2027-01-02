@@ -433,22 +433,6 @@ func (r *VMMRouter) Client(nodeID string) VMM {
 	return r.cache[nodeID]
 }
 
-// Refresh (Tier A3) drops the dialed client for nodeID and updates
-// the in-memory target_url from the live compute_nodes row. Called
-// by the router_watcher on every compute_node_changed pg_notify
-// payload; the next resolveFor lazy-dials against the fresh URL.
-//
-// targetURL is the canonical compute_nodes.target_url at notify
-// time. Pass an empty string when the row is no longer in the
-// table — Refresh writes targets[nodeID]="" so resolveFor returns
-// its normal ErrCapacity (no stale dial against an old URL).
-//
-// Concurrent resolves in flight when Refresh lands keep the client
-// they already hold (Close is a best-effort tear-down; the caller
-// will see the new URL on the next RPC and re-dial anyway). The
-// cache eviction is unconditional on entry — even a Refresh that
-// later errors out leaves an empty cache slot, so a transient PG
-// blip cannot prolong the use of a stale dialed client.
 // routerCloseGrace is how long an evicted vmmd client stays open before
 // Refresh closes it, so an RPC already in flight can finish.
 //
@@ -485,6 +469,26 @@ func maxPlanAppLayerMB() int {
 	return max
 }
 
+// Refresh (Tier A3) updates the in-memory target_url from the live
+// compute_nodes row and, when the target or the node's name changed,
+// drops the dialed client; the next resolveFor lazy-dials against the
+// fresh URL. Called by the router_watcher on every compute_node_changed
+// pg_notify payload.
+//
+// Most of those payloads change neither: a node under CPU pressure writes
+// cpu_pressure_until every 15 s. Its client stays. Dropping it closed the
+// connection routerCloseGrace later and cut every stream still open on it,
+// so no agent run outlived about five minutes on a busy node. gRPC reconnects
+// a broken connection by itself.
+//
+// targetURL is the canonical compute_nodes.target_url at notify
+// time. Pass an empty string when the row is no longer in the
+// table — Refresh writes targets[nodeID]="" so resolveFor returns
+// its normal ErrCapacity (no stale dial against an old URL).
+//
+// Concurrent resolves in flight when Refresh lands keep the client
+// they already hold (Close is a best-effort tear-down; the caller
+// will see the new URL on the next RPC and re-dial anyway).
 func (r *VMMRouter) Refresh(nodeID, targetURL string) {
 	r.mu.Lock()
 	name := r.names[nodeID]
@@ -498,6 +502,9 @@ func (r *VMMRouter) Refresh(nodeID, targetURL string) {
 func (r *VMMRouter) RefreshNode(nodeID, targetURL, name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if target, known := r.targets[nodeID]; known && target == targetURL && r.names[nodeID] == name {
+		return
+	}
 	r.names[nodeID] = name
 	if cli, ok := r.cache[nodeID]; ok && cli != nil {
 		delete(r.cache, nodeID)
@@ -541,56 +548,62 @@ func (r *VMMRouter) RefreshNode(nodeID, targetURL, name string) {
 	r.targets[nodeID] = targetURL
 }
 
-// resolveFor returns the dialed VMM for nodeID, dialing on first
-// use. The dial is serialised under the cache mutex for the same
-// node; concurrent dials for different nodes race freely. A lost
-// race (another goroutine dialled while we were dialling) closes
-// our client and returns the cached one — no leak.
+// resolveFor returns the dialed VMM for nodeID, dialing on first use. Dials
+// race freely. A lost race (another goroutine dialed the same node meanwhile)
+// closes our client and returns the cached one, so nothing leaks. A dial that
+// the node's target or name outran is closed and made again: RefreshNode
+// leaves the client of an unchanged node alone, so caching one for an old
+// address would keep the node out of reach.
 func (r *VMMRouter) resolveFor(ctx context.Context, nodeID string) (VMM, error) {
-	r.mu.Lock()
-	if c, ok := r.cache[nodeID]; ok && c != nil {
+	for {
+		r.mu.Lock()
+		cached := r.cache[nodeID]
+		target, name := r.targets[nodeID], r.names[nodeID]
 		r.mu.Unlock()
-		return c, nil
+		if cached != nil {
+			return cached, nil
+		}
+		// An empty target_url is the same as "row gone" for the
+		// resolveFor path: resolveFor's contract is to dial vmmd
+		// against a real URL. A blank URL would silently re-dial
+		// against today's default (`unix://` of the empty path) and
+		// either succeed (a real socket at the OS-default path) or
+		// fail with a confusing connection-refused error. Tier A3's
+		// Refresh writes "" precisely so resolveFor returns ErrCapacity
+		// here — the gateway's 503 mapping is consistent.
+		if target == "" {
+			return nil, api.ErrCapacity(fmt.Sprintf(
+				"vmm router: no target_url for node_id %q (compute_nodes row missing or target_url empty)", nodeID))
+		}
+		if r.dial == nil {
+			return nil, errors.New("vmm router: nil dial closure (constructor not called)")
+		}
+		// The dial accepts only the leaf of the node it means to reach; the
+		// target_url alone is a row compute nodes can write (ADR-20261108124106).
+		cli, err := r.dial(ctx, target, wire.ExpectPeerCN(r.tls, name))
+		if err != nil {
+			return nil, routerDialError{fmt.Errorf("vmm router: dial %s: %w", target, err)}
+		}
+		if kept := r.keepDialed(nodeID, target, name, cli); kept != nil {
+			return kept, nil
+		}
 	}
-	r.mu.Unlock()
+}
 
-	r.mu.Lock()
-	target, ok := r.targets[nodeID]
-	name := r.names[nodeID]
-	r.mu.Unlock()
-	// An empty target_url is the same as "row gone" for the
-	// resolveFor path: resolveFor's contract is to dial vmmd
-	// against a real URL. A blank URL would silently re-dial
-	// against today's default (`unix://` of the empty path) and
-	// either succeed (a real socket at the OS-default path) or
-	// fail with a confusing connection-refused error. Tier A3's
-	// Refresh writes "" precisely so resolveFor returns ErrCapacity
-	// here — the gateway's 503 mapping is consistent.
-	if !ok || target == "" {
-		return nil, api.ErrCapacity(fmt.Sprintf(
-			"vmm router: no target_url for node_id %q (compute_nodes row missing or target_url empty)", nodeID))
-	}
-	if r.dial == nil {
-		return nil, errors.New("vmm router: nil dial closure (constructor not called)")
-	}
-	// The dial accepts only the leaf of the node it means to reach; the
-	// target_url alone is a row compute nodes can write (ADR-20261108124106).
-	cli, err := r.dial(ctx, target, wire.ExpectPeerCN(r.tls, name))
-	if err != nil {
-		return nil, routerDialError{fmt.Errorf("vmm router: dial %s: %w", target, err)}
-	}
-
+// keepDialed caches cli, dialed for target and name, and returns the node's
+// client: the one cached meanwhile, if any, or nil when the node has moved.
+func (r *VMMRouter) keepDialed(nodeID, target, name string, cli VMM) VMM {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if existing, ok := r.cache[nodeID]; ok && existing != nil {
-		// Lost race. Close the duplicate and return the winner.
-		if closer, ok := cli.(io.Closer); ok {
-			_ = closer.Close()
-		}
-		return existing, nil
+	kept := r.cache[nodeID]
+	if kept == nil && r.targets[nodeID] == target && r.names[nodeID] == name {
+		r.cache[nodeID] = cli
+		return cli
 	}
-	r.cache[nodeID] = cli
-	return cli, nil
+	if closer, ok := cli.(io.Closer); ok {
+		_ = closer.Close()
+	}
+	return kept
 }
 
 // CreateColdBoot implements RoutedVMM.

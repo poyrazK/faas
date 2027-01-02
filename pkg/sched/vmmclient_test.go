@@ -13,9 +13,12 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -597,6 +600,47 @@ func TestVMMClient_Wake_ErrorLiftsToProblem(t *testing.T) {
 func TestDialVMM_EmptyPath(t *testing.T) {
 	if _, err := sched.DialVMM(""); err == nil {
 		t.Fatal("expected error for empty socket path")
+	}
+}
+
+// schedd keeps one connection per node, so it must try a vmmd that is down
+// often: gRPC's defaults would try three times in this window and then up to
+// two minutes apart, and every wake on the node fails until the next try.
+func TestDialVMM_ReconnectsSoon(t *testing.T) {
+	dir, err := os.MkdirTemp("", "vmmd") // a socket path under t.TempDir can be too long
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	var attempts atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			attempts.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	cli, err := sched.DialVMM(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	for end := time.Now().Add(2500 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, err := cli.Ping(t.Context()); err == nil {
+			t.Fatal("a vmmd that hangs up answered")
+		}
+	}
+	if got := attempts.Load(); got < 5 {
+		t.Fatalf("%d connection attempts in 2.5 s, want at least 5", got)
 	}
 }
 
