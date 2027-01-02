@@ -3247,11 +3247,25 @@ message RunAgentStart {
   // stages the agent run marker on the VM's private copy. Empty (or an older
   // schedd): the preset layer. It is refused together with a snapshot.
   string image_key = 18;
+  // egress gives the run a network (ADR-20261226200000 §6). Absent: the VM
+  // has no network device. It is refused together with a snapshot.
+  RunAgentEgress egress = 19;
   // setup_key is the storage key of the run's setup image
   // (ADR-20261231150500 §5): a read-only drive after the input drive. Empty
   // (or an older schedd): none. It needs input_key and is refused together
   // with a context or a snapshot.
-  string setup_key = 19;
+  string setup_key = 20;
+}
+
+// RunAgentEgress is what an agent run may reach (ADR-20261226200000 §6).
+message RunAgentEgress {
+  // allow holds the public domain names the run may reach, and every name
+  // below them, on ports 80 and 443.
+  repeated string allow = 1;
+  // credentials_sealed holds the run's secrets and broker CA, sealed by
+  // secretd to the fleet in credential_set's namespace. Empty: no secrets.
+  bytes credentials_sealed = 2;
+  string credential_set = 3;
 }
 
 // AgentRunSnapshot locates a preset snapshot CaptureAgentSnapshot made.
@@ -3366,6 +3380,9 @@ message SandboxReading {
 message RunAgentBooted {
   WakeMethod method = 1;
   int64 boot_ms = 2;
+  // egress confirms the network that start asked for. A vmmd that predates
+  // it boots the run without one and leaves this false.
+  bool egress = 3;
 }
 
 // RunAgentResult is the guest's agentrunproto.Result in JSON, without the

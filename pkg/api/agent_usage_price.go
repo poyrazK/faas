@@ -61,6 +61,7 @@ var agentRunOutcomes = map[string]bool{
 	"transport_failed":               true,
 	"lease_lost":                     true,
 	"rejected":                       true,
+	"secrets_unavailable":            true, // it never started; the message says what is missing (ADR-20261226200000 §6)
 	AgentOutcomeCheckUnavailableCode: true,
 
 	// The agent, its settings, the seller or the customer.

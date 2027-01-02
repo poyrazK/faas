@@ -113,6 +113,9 @@ type Claim struct {
 	// Deliveries what a succeeded run delivers (ADR-20261224190100).
 	ResultSchema json.RawMessage
 	Deliveries   []Delivery
+	// Egress is what the version may reach; nil: no network
+	// (ADR-20261226200000 §6).
+	Egress *api.AgentEgress
 	// FixesIssue is a run whose changes to its checkout are the fix of an
 	// issue (ADR-20261226173000).
 	FixesIssue bool
@@ -855,6 +858,9 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		if err := json.Unmarshal(row.CapabilityPolicy, c.CapabilityPolicy); err != nil {
 			return Claim{}, fmt.Errorf("decode capability policy: %w", err)
 		}
+	}
+	if c.Egress, err = decodeEgress(row.Egress); err != nil {
+		return Claim{}, err
 	}
 	return c, nil
 }

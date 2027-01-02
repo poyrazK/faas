@@ -199,6 +199,12 @@ type Request struct {
 	// Repair and Changes (ADR-20261224190100) are sent behind a switch too.
 	Repair  *Repair  `json:"repair,omitempty"`
 	Changes *Changes `json:"changes,omitempty"`
+	// EgressTrust is set by vmmd for a run with secrets (ADR-20261226200000
+	// §6). A guest-init that does not know it refuses the run.
+	EgressTrust *EgressTrust `json:"egress_trust,omitempty"`
+	// SecretEnv holds the secrets the agent's code exposes to itself, by
+	// variable. vmmd sets it too. Env wins over it.
+	SecretEnv map[string]string `json:"secret_env,omitempty"`
 	// PrivateHosts are the names of the internal apps and services the run may
 	// call (ADR-20261230130000 §2), which guest-init resolves and relays. The
 	// host checks every connection itself. Sent only for a version with
@@ -210,6 +216,26 @@ type Request struct {
 	// schedd or vmmd drops it; versions that need it are admitted behind the
 	// platform flag agent_environments.
 	PresetBase string `json:"preset_base,omitempty"`
+}
+
+// EgressTrust lets the run's requests carry secrets it never sees: the run
+// trusts CA, the certificate of its own broker, and finds the placeholders in
+// Env.
+type EgressTrust struct {
+	CA  string            `json:"ca"`
+	Env map[string]string `json:"env"`
+}
+
+func (t EgressTrust) validate() error {
+	if t.CA == "" || len(t.CA) > api.SandboxEgressTrustCAMaxBytes || len(t.Env) == 0 || len(t.Env) > api.SandboxCredentialsMax {
+		return fmt.Errorf("%w: egress_trust needs a CA and its placeholders", ErrInvalidRequest)
+	}
+	for name, value := range t.Env {
+		if !envName.MatchString(name) || !api.ValidSandboxCredentialPlaceholder(value) {
+			return fmt.Errorf("%w: egress_trust entry %q is not a placeholder", ErrInvalidRequest, name)
+		}
+	}
+	return nil
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.
@@ -290,6 +316,19 @@ func (r Request) Validate() error {
 	}
 	if r.Checkpoints != nil {
 		if err := r.Checkpoints.validate(r.KeepWorkspace); err != nil {
+			return err
+		}
+	}
+	if len(r.SecretEnv) > api.SandboxCredentialsMax {
+		return fmt.Errorf("%w: at most %d secrets", ErrInvalidRequest, api.SandboxCredentialsMax)
+	}
+	for name, value := range r.SecretEnv {
+		if !envName.MatchString(name) || !api.ValidAgentExposedValue(value) {
+			return fmt.Errorf("%w: secret_env entry %q is invalid", ErrInvalidRequest, name)
+		}
+	}
+	if r.EgressTrust != nil {
+		if err := r.EgressTrust.validate(); err != nil {
 			return err
 		}
 	}

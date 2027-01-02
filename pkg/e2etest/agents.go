@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/pki"
+	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
@@ -49,6 +52,22 @@ type AgentDaemons struct {
 	IdentityJWKS string
 }
 
+// FleetIdentityEnv names an existing fleet identity for the agent daemons to
+// use in place of a generated one: vmmd reads only the host's own keys.
+const FleetIdentityEnv = "FAAS_E2E_FLEET_AGE_IDENTITY"
+
+func fleetIdentity(d *AgentDaemons) (*agekey.Identity, error) {
+	if path := os.Getenv(FleetIdentityEnv); path != "" {
+		d.FleetIdentity = path
+		ids, err := sealdomain.LoadReaderIdentities("", path)
+		if err != nil {
+			return nil, err
+		}
+		return ids[0], nil
+	}
+	return secretbox.GenerateAndSaveHostKey(d.FleetIdentity)
+}
+
 const agentIdentityKeyID = "e2e-agent-relay"
 
 // prepareAgentDaemons fixes the agent daemons' keys and sockets before apid
@@ -77,7 +96,7 @@ func prepareAgentDaemons(t *testing.T, h *Harness, which Which) []string {
 			t.Fatalf("e2etest: mkdir agent keys: %v", err)
 		}
 		d.FleetIdentity, d.FleetRecipient = filepath.Join(keys, "fleet.age"), filepath.Join(keys, "fleet.age.pub")
-		identity, err := secretbox.GenerateAndSaveHostKey(d.FleetIdentity)
+		identity, err := fleetIdentity(d)
 		if err != nil {
 			t.Fatalf("e2etest: fleet identity: %v", err)
 		}
@@ -144,10 +163,52 @@ func startAgentDaemons(t *testing.T, h *Harness, bin, dbURL string, which Which,
 			"FAAS_AGENTD_METRICS_ADDR="+metrics,
 			"FAAS_AGENTD_LEASE_TTL=15s",
 		)
+		if which&AgentSecretd != 0 {
+			env = append(env, startAgentSecretd(t, h, bin, dbURL, extraEnv)...)
+		}
 		env = append(env, extraEnv...)
 		h.procs = append(h.procs, startProc(t, bin, "agentd", env))
 		waitTCP(t, metrics, 30*time.Second)
 	}
+}
+
+// startAgentSecretd boots secretd with the fleet key and returns what agentd
+// needs to ask it for a run's secrets.
+func startAgentSecretd(t *testing.T, h *Harness, bin, dbURL string, extraEnv []string) []string {
+	t.Helper()
+	if err := ensureSecretd(bin); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(h.TmpDir, "secretd-pki")
+	if _, _, err := pki.EnsureCA(root, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pki.EnsureFeatureLeaves(root, root, pki.FeatureSecretOpener, "control-plane"); err != nil {
+		t.Fatal(err)
+	}
+	ca, _ := pki.CARoot(root)
+	leaf := func(name string) (cert, key string) {
+		for _, role := range pki.FeatureRoles(pki.FeatureSecretOpener, "control-plane") {
+			if role.CommonName == name {
+				return pki.LeafPaths(root, role)
+			}
+		}
+		t.Fatalf("e2etest: no %s leaf", name)
+		return "", ""
+	}
+	serverCert, serverKey := leaf(pki.SecretdServerName)
+	clientCert, clientKey := leaf(pki.AgentdSecretdClient)
+	addr := freeTCPAddr(t)
+	env := append(testEnvCommon(dbURL),
+		"FAAS_SECRETD_LISTEN=tcp://"+addr,
+		"FAAS_SECRETD_TLS_CERT_PATH="+serverCert, "FAAS_SECRETD_TLS_KEY_PATH="+serverKey, "FAAS_SECRETD_TLS_CA_PATH="+ca,
+		"FAAS_SECRETD_RUNTIME_IDENTITY="+h.AgentDaemons.FleetIdentity,
+		"FAAS_SECRETD_SANDBOX_CREDENTIAL_RECIPIENT="+h.AgentDaemons.FleetRecipient,
+	)
+	h.procs = append(h.procs, startProc(t, bin, "secretd", append(env, extraEnv...)))
+	waitTCP(t, addr, 30*time.Second)
+	return []string{"FAAS_AGENTD_SECRETD_TARGET=tcp://" + addr, "FAAS_AGENTD_SECRETD_TLS_CA_PATH=" + ca,
+		"FAAS_AGENTD_SECRETD_TLS_CERT_PATH=" + clientCert, "FAAS_AGENTD_SECRETD_TLS_KEY_PATH=" + clientKey}
 }
 
 // StopAgentd stops agentd with sig and reaps it: SIGTERM as a release does,

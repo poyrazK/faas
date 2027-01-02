@@ -483,3 +483,22 @@ func TestLatestCreditKeepsTheLargest(t *testing.T) {
 	default:
 	}
 }
+
+// adr: 20261226200000 §6 — a run's network and its sealed secrets reach the
+// admission unread.
+func TestRunAgentCarriesItsNetwork(t *testing.T) {
+	runner := &fakeAgentRunner{}
+	stream, err := agentRunScheddClient(t, runner).RunAgent(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := agentRunStartFrame(t, "codex")
+	start.GetStart().Egress = &scheddpb.AgentRunEgress{Allow: []string{"api.example.com"}, CredentialsSealed: []byte("sealed"), CredentialSet: "set-1"}
+	_ = stream.Send(start)
+	if _, err := drainAgentRun(stream); err != nil {
+		t.Fatal(err)
+	}
+	if e := runner.admission.Egress; e == nil || len(e.Allow) != 1 || string(e.CredentialsSealed) != "sealed" || e.CredentialSet != "set-1" {
+		t.Fatalf("admission %+v", runner.admission)
+	}
+}

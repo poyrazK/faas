@@ -533,3 +533,48 @@ func TestRunAgentSendsUsageBeforeTheEnd(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261226200000 §6 — vmmd confirms the network it gave, and boots none
+// for names or sealed secrets it cannot check.
+func TestRunAgentGivesItsNetwork(t *testing.T) {
+	fake := &agentRunFake{fakeVMM: &fakeVMM{}}
+	cli := newAgentRunServer(t, fake, true)
+	for name, tc := range map[string]struct {
+		egress *vmmdpb.RunAgentEgress
+		want   codes.Code
+	}{
+		"none":            {nil, codes.OK},
+		"names":           {&vmmdpb.RunAgentEgress{Allow: []string{"api.example.com"}, CredentialsSealed: []byte("sealed"), CredentialSet: "set-1"}, codes.OK},
+		"a database port": {&vmmdpb.RunAgentEgress{Allow: []string{"db.example.com:5432"}}, codes.OK},
+		"secrets alone":   {&vmmdpb.RunAgentEgress{CredentialsSealed: []byte("sealed"), CredentialSet: "set-1"}, codes.OK},
+		"empty":           {&vmmdpb.RunAgentEgress{}, codes.InvalidArgument},
+		"an open range":   {&vmmdpb.RunAgentEgress{Allow: []string{"203.0.113.0/24"}}, codes.InvalidArgument},
+		"a mail port":     {&vmmdpb.RunAgentEgress{Allow: []string{"mail.example.com:25"}}, codes.InvalidArgument},
+		"an address":      {&vmmdpb.RunAgentEgress{Allow: []string{"10.0.0.1"}}, codes.InvalidArgument},
+		"secrets, no set": {&vmmdpb.RunAgentEgress{Allow: []string{"api.example.com"}, CredentialsSealed: []byte("sealed")}, codes.InvalidArgument},
+	} {
+		fake.woke = nil
+		stream, err := cli.RunAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := agentRunStart(t, "codex")
+		req.GetStart().Egress = tc.egress
+		_ = stream.Send(req)
+		_ = stream.CloseSend()
+		events, err := collect(t, stream)
+		if status.Code(err) != tc.want {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+			continue
+		}
+		if tc.want != codes.OK {
+			if len(fake.woke) != 0 {
+				t.Errorf("%s: booted %+v", name, fake.woke)
+			}
+			continue
+		}
+		if len(fake.woke) != 1 || (fake.woke[0].Egress != nil) != (tc.egress != nil) || events[0].GetBooted().GetEgress() != (tc.egress != nil) {
+			t.Errorf("%s: wake %+v, booted %+v", name, fake.woke, events[0])
+		}
+	}
+}

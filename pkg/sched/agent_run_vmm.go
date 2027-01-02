@@ -48,6 +48,8 @@ type AgentRunSpec struct {
 	// DeadlineSec is the seller's timeout when the run's timeout_sec is a
 	// guest ceiling above it (ADR-20261027090016 amendment 3); 0: none.
 	DeadlineSec int
+	// Egress gives the run a network; nil: none.
+	Egress *AgentRunEgress
 }
 
 // AgentRunSnapshot locates a preset snapshot vmmd captured (ADR-20261027090010 §2).
@@ -168,13 +170,14 @@ func (c *VMMClient) RunAgent(ctx context.Context, spec AgentRunSpec, run agentru
 		ContextSrcKey: spec.ContextSrcKey, ContextDepsKey: spec.ContextDepsKey, ContextPkgKey: spec.ContextPkgKey, SetupKey: spec.SetupKey,
 		ImageKey:              spec.ImageKey,
 		ModelWaitPauseAfterMs: int32(spec.ModelWaitPauseAfter / time.Millisecond), DeadlineSec: int32(spec.DeadlineSec),
+		Egress: egressToProto(spec.Egress),
 	}}}); err != nil {
 		return agentrunproto.Result{}, liftErr(err)
 	}
 	if cancel != nil || hooks.Extend != nil {
 		go forwardAgentRunControl(streamCtx, stream, cancel, hooks.Extend)
 	}
-	return receiveAgentRun(streamCtx, stream, run, hooks)
+	return receiveAgentRun(streamCtx, stream, run, spec.Egress != nil, hooks)
 }
 
 // agentRunConnectWait is how long a run waits for its node's vmmd to be
@@ -219,7 +222,7 @@ func forwardAgentRunControl(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClie
 	}
 }
 
-func receiveAgentRun(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClient, run agentrunproto.Request, hooks AgentRunHooks) (agentrunproto.Result, error) {
+func receiveAgentRun(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClient, run agentrunproto.Request, networked bool, hooks AgentRunHooks) (agentrunproto.Result, error) {
 	var stdout, stderr []byte
 	var saved int64
 	checkpoints := agentrunproto.CheckpointReceiver{Asked: run.Checkpoints}
@@ -233,6 +236,11 @@ func receiveAgentRun(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClient, run
 		}
 		switch {
 		case event.GetBooted() != nil:
+			if networked && !event.GetBooted().GetEgress() {
+				// The node's vmmd predates the network of a run: end the run
+				// instead of letting its tools fail one by one.
+				return agentrunproto.Result{}, errors.New("sched: the node cannot give an agent run a network yet")
+			}
 			if hooks.Booted != nil {
 				if err := hooks.Booted(ctx, event.GetBooted().GetMethod().String(), event.GetBooted().GetBootMs()); err != nil {
 					return agentrunproto.Result{}, err
@@ -333,6 +341,13 @@ func relayToProto(r *AgentRunRelay) *vmmdpb.RunAgentRelay {
 	}
 	return &vmmdpb.RunAgentRelay{RunId: r.RunID, LeaseToken: r.LeaseToken, TenantId: r.TenantID, AgentId: r.AgentID,
 		AgentVersion: int32(r.AgentVersion)}
+}
+
+func egressToProto(e *AgentRunEgress) *vmmdpb.RunAgentEgress {
+	if e == nil {
+		return nil
+	}
+	return &vmmdpb.RunAgentEgress{Allow: e.Allow, CredentialsSealed: e.CredentialsSealed, CredentialSet: e.CredentialSet}
 }
 
 // DeleteSandboxSnapshot removes a warm session snapshot's objects on vmmd

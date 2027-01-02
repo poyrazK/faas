@@ -40,8 +40,8 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   The Hobby fixture is complimentary (spend cap $0), so it is never billed
   and stops at Hobby's included amounts. The `free-plan-journeys` workflow does this daily for
   `TestJSFrameworkSourceDeploys` and also requires
-  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs` and
-  `TestSandboxTools`, where the fixture needs the `agents` and `sandbox_tools`
+  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs`,
+  `TestSandboxTools` and `TestSandboxSync`, where the fixture needs the `agents` and `sandbox_tools`
   capabilities (`docs/runbooks/SandboxBeta.md`).
 - **Session** (optional): steps only a person may take, such as approving an
   agent's request, need a signed-in dashboard session. Set

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -40,5 +42,19 @@ func TestAgentsOnlyAppShowsNoURL(t *testing.T) {
 	}
 	if got := appGetURL(app); got != "none (this app only releases agents)" {
 		t.Errorf("app get url = %q", got)
+	}
+}
+
+// Telling the developer to set an agent's secret in the app's env would put it
+// where the agent never reads it.
+func TestAgentsOnlySourceNeedsNoAppEnv(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{"gregale.yaml": agentsOnlyYAML, "agent.ts": "const key = process.env.PRICE_KEY;\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := doctorCheckEnvRequiredForApp(dir, nil); got.Status != "skipped" {
+		t.Errorf("env check = %+v, want skipped", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -91,11 +92,23 @@ type AgentRunWakeRequest struct {
 	// once it has waited this long on the relay and nothing else. Zero keeps
 	// it running.
 	ModelWaitPauseAfter time.Duration
+	// Egress gives the run a network (ADR-20261226200000 §6); nil: the VM has
+	// no network device. Such a run cold boots and is never paused.
+	Egress *AgentRunEgress
 	// Deadline is the seller's timeout when it is below the request's
 	// timeout_sec, which is then only the guest's ceiling
 	// (ADR-20261027090016 amendment 3). vmmd stops the run at Deadline plus
 	// the credit ExtendAgentRun grants. Zero: the request's timeout.
 	Deadline time.Duration
+}
+
+// AgentRunEgress is what a run may reach: a web-mode sandbox session's network
+// with Allow as its policy, and the secrets secretd sealed for the run. Allow
+// is empty for a run whose secrets are all exposed and that has no network.
+type AgentRunEgress struct {
+	Allow             []string
+	CredentialsSealed []byte
+	CredentialSet     string
 }
 
 // agentRunManifest is guest-init's agent.json, the marker the platform agent
@@ -129,9 +142,9 @@ func (r AgentRunRelay) Valid() bool {
 }
 
 // WakeAgentRun cold-boots one disposable agent run VM. It uses the
-// execution-only path: a fresh jail, cgroup and lease, no tenant network,
-// and no app readiness probe. The run's model calls use the vsock relay
-// (rollout step 7), never a TAP.
+// execution-only path: a fresh jail, cgroup and lease, no app readiness probe,
+// and no network unless the run has Egress. The run's model calls use the
+// vsock relay (rollout step 7), never a TAP.
 func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*Instance, error) {
 	if m == nil || m.vmm == nil {
 		return nil, ErrAgentRunNotConfigured
@@ -163,6 +176,14 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 		// §3): a run with a context cold boots (ADR-005).
 		req.Snapshot = nil
 	}
+	network, allow, creds, err := m.agentRunEgress(req)
+	if err != nil {
+		return nil, err
+	}
+	var broker *agentproxy.BrokerSpec
+	if creds != nil {
+		broker = creds.broker
+	}
 	layer, manifest := req.LayerKey, ""
 	if req.ImageKey != "" {
 		if req.Snapshot != nil {
@@ -183,6 +204,7 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 		agentRunContextSrcKey: req.ContextSrcKey, agentRunContextDepsKey: req.ContextDepsKey, agentRunContextPkgKey: req.ContextPkgKey,
 		agentRunSetupKey:       req.SetupKey,
 		agentRunWaitPauseAfter: req.ModelWaitPauseAfter, agentRunManifest: manifest,
+		sandboxNetwork: network, sandboxEgressAllow: allow, sandboxBroker: broker,
 		AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, Snapshot: req.Snapshot,
@@ -191,15 +213,54 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 	if err != nil {
 		return nil, err
 	}
-	if inst == nil || !inst.ExecutionOnly || !inst.AgentRunOnly || !inst.Lease.Networkless {
+	if inst == nil || !inst.ExecutionOnly || !inst.AgentRunOnly || !executionNetworkIs(inst, network != "") {
 		destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentRunDestroyTimeout)
 		defer cancel()
-		return nil, errors.Join(errors.New("fcvm: agent run wake did not produce a networkless agent VM"), m.Destroy(destroyCtx, req.Instance))
+		return nil, errors.Join(errors.New("fcvm: agent run wake did not produce an agent VM with the requested network"), m.Destroy(destroyCtx, req.Instance))
 	}
 	m.mu.Lock()
 	inst.AgentRunDeadline = req.Deadline
+	inst.agentRunTrust = agentRunTrust(creds)
+	if creds != nil {
+		inst.agentRunSecrets = creds.exposed
+	}
 	m.mu.Unlock()
 	return inst, nil
+}
+
+// agentRunEgress is the network a run boots with, and its opened secrets. A
+// run without Egress gets neither.
+func (m *Manager) agentRunEgress(req AgentRunWakeRequest) (network string, allow []string, creds *sandboxCredentials, err error) {
+	e := req.Egress
+	if e == nil {
+		return "", nil, nil, nil
+	}
+	if req.Snapshot != nil || req.ModelWaitPauseAfter != 0 {
+		return "", nil, nil, errors.New("fcvm: an agent run with a network or secrets cold boots and is never paused")
+	}
+	creds, err = m.openSandboxCredentials(SandboxWakeRequest{agentRun: true, Network: api.SandboxNetworkWeb,
+		CredentialsSealed: e.CredentialsSealed, CredentialsSet: e.CredentialSet})
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if len(e.Allow) == 0 {
+		// An empty policy would open every public name, so such a run has no
+		// network device.
+		if creds == nil || creds.broker != nil {
+			return "", nil, nil, errors.New("fcvm: an agent run's network needs its domain names")
+		}
+		return "", nil, creds, nil
+	}
+	return api.SandboxNetworkWeb, e.Allow, creds, nil
+}
+
+// agentRunTrust is what the guest gets of the run's secrets: the broker's CA
+// certificate and the placeholders.
+func agentRunTrust(creds *sandboxCredentials) *agentrunproto.EgressTrust {
+	if creds == nil || creds.broker == nil {
+		return nil
+	}
+	return &agentrunproto.EgressTrust{CA: creds.caPEM, Env: creds.env}
 }
 
 // agentRunDiskBytes is a run's drive1 size (ADR-20261027090010 amendment 3).
@@ -237,6 +298,8 @@ func (m *Manager) RunAgent(ctx context.Context, instance string, req agentrunpro
 	var deadline time.Duration
 	if ok && inst != nil {
 		deadline = inst.AgentRunDeadline
+		// Only vmmd knows them: what the caller sent does not count.
+		req.EgressTrust, req.SecretEnv = inst.agentRunTrust, inst.agentRunSecrets
 	}
 	m.mu.Unlock()
 	if !ok || inst == nil || !inst.AgentRunOnly {
@@ -272,14 +335,19 @@ func (m *Manager) agentRunExchange(ctx context.Context, instance string, inst *I
 		return agentrunproto.Result{}, fmt.Errorf("fcvm: dial agent run: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
+	mask := newAgentSecretMask(req.SecretEnv)
+	receive, flush := mask.receiver(receive)
 	// ADR-20261027090012: the VM may be paused while it waits on the model.
 	receive, cancel, stopWait := m.agentWaitRun(runCtx, instance, inst, time.Duration(req.TimeoutSec)*time.Second, receive, cancel)
 	defer stopWait()
 	result, err := agentrunproto.Run(runCtx, conn, req, receive, cancel)
+	if flushErr := flush(runCtx); err == nil {
+		err = flushErr
+	}
 	if err != nil {
 		return agentrunproto.Result{}, fmt.Errorf("fcvm: agent run exchange: %w", err)
 	}
-	return result, nil
+	return mask.result(result), nil
 }
 
 // DialAgentRun connects to the agent run listener of one live lease through

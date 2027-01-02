@@ -583,6 +583,11 @@ const (
 	Agentd
 	Outboundd
 	Githubd
+	// AgentSecretd boots secretd beside Outboundd and gives agentd its secretd
+	// leaf, so that runs may use secrets (ADR-20261226200000 §6). vmmd opens
+	// what secretd seals with the host's own fleet key, so the test names that
+	// key in FleetIdentityEnv.
+	AgentSecretd
 )
 
 // DeployWake is the daemon set the image deploy → snapshot → park → wake

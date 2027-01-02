@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/tarball"
 )
 
 // Images built from the repository (ADR-20261223120000 §6). An image is the
@@ -28,6 +29,7 @@ type ImageStore interface {
 	AddImage(ctx context.Context, accountID, digest, appID string) (bool, error)
 	SetImageBuild(ctx context.Context, accountID, digest, deploymentID string) error
 	SweepImages(ctx context.Context, cutoff time.Time, limit int, remove agentstore.ImageRemover) (int, error)
+	EvictImage(ctx context.Context, accountID string, cutoff time.Time, remove agentstore.ImageRemover) (bool, error)
 }
 
 // ImageBuilds are the operations on build apps that the API server owns.
@@ -38,7 +40,8 @@ type ImageBuilds struct {
 	// given: a gzip-compressed tar with the Dockerfile at its root.
 	Build     func(ctx context.Context, acct state.Account, appID string, pack func(path string) error) (deploymentID string, prob *api.Problem)
 	DeleteApp func(ctx context.Context, accountID, appID string) error
-	// Narrow writes the part of a source archive under dir to path.
+	// Narrow writes the part of a source archive under dir to path. It
+	// reports agentimage.ErrNoDockerfile, after writing, when dir has none.
 	Narrow func(archive, dir, path string) error
 }
 
@@ -56,13 +59,20 @@ func (h *Handler) BuildSourceImages(ctx context.Context, acct state.Account, m *
 	for i := range m.Agents {
 		a := &m.Agents[i]
 		digest, dir := a.Harness.BuildDigest, a.BuildDir()
-		if dir == "" || started[digest] {
+		pack := func(path string) error {
+			return h.ImageBuilds.Narrow(m.AgentSource.Archive, m.AgentSource.Path(dir), path)
+		}
+		if a.Code != "" {
+			digest = a.CodeSource.Digest
+			pack = func(path string) error { return h.packCode(m.AgentSource.Archive, a.CodeSource, path) }
+		} else if dir == "" {
+			continue
+		}
+		if started[digest] {
 			continue
 		}
 		started[digest] = true
-		if _, prob := h.ensureImage(ctx, acct, digest, func(path string) error {
-			return h.ImageBuilds.Narrow(m.AgentSource.Archive, m.AgentSource.Path(dir), path)
-		}); prob != nil {
+		if _, prob := h.ensureImage(ctx, acct, digest, pack); prob != nil {
 			prob.Detail = fmt.Sprintf("agents.%s: %s", a.Name, prob.Detail)
 			return prob
 		}
@@ -104,6 +114,15 @@ func (h *Handler) ensureImage(ctx context.Context, acct state.Account, digest st
 // first, that one is used.
 func (h *Handler) addImage(ctx context.Context, acct state.Account, store ImageStore, digest string) (agentstore.Image, *api.Problem) {
 	appID, prob := h.ImageBuilds.CreateApp(ctx, acct)
+	if prob != nil && prob.Code == api.CodeAgentLimit {
+		evicted, err := store.EvictImage(ctx, acct.ID, h.now().Add(-api.AgentImageEvictIdle), h.ImageBuilds.DeleteApp)
+		if err != nil {
+			return agentstore.Image{}, h.problem(acct, "agent.image", err)
+		}
+		if evicted {
+			appID, prob = h.ImageBuilds.CreateApp(ctx, acct)
+		}
+	}
 	if prob != nil {
 		return agentstore.Image{}, prob
 	}
@@ -129,17 +148,20 @@ func (h *Handler) addImage(ctx context.Context, acct state.Account, store ImageS
 
 // devImage answers a dev run whose agent has an image of its own: nil when
 // the image is ready.
-func (h *Handler) devImage(ctx context.Context, acct state.Account, spec agentstore.VersionSpec, source string) *api.Problem {
+func (h *Handler) devImage(ctx context.Context, acct state.Account, spec agentstore.VersionSpec, body api.CreateAgentDevRunRequest) *api.Problem {
 	digest, built := agentimage.Digest(spec.Harness.Image)
 	if !built {
 		return nil
 	}
 	var pack func(string) error
-	if source != "" {
+	if source := body.BuildSourceSHA256; source != "" {
 		if !validDigest(source) {
 			return api.ErrValidation("build_source_sha256 must be a lowercase SHA-256")
 		}
 		pack = func(path string) error { return h.unpackDevSource(ctx, acct.ID, source, digest, path) }
+		if body.CodeFile != "" {
+			pack = func(path string) error { return h.unpackDevCode(ctx, acct.ID, source, digest, body.CodeFile, path) }
+		}
 	}
 	image, prob := h.ensureImage(ctx, acct, digest, pack)
 	if prob != nil {
@@ -161,6 +183,37 @@ func (h *Handler) devImage(ctx context.Context, acct state.Account, spec agentst
 // unpackDevSource writes an uploaded build folder to path after checking
 // that it is the context digest names.
 func (h *Handler) unpackDevSource(ctx context.Context, accountID, source, digest, path string) error {
+	if err := h.fetchDevSource(ctx, accountID, source, path); err != nil {
+		return err
+	}
+	return checkContext(path, digest)
+}
+
+// unpackDevCode writes the build context of an agent in code from its
+// uploaded package folder.
+func (h *Handler) unpackDevCode(ctx context.Context, accountID, source, digest, file, path string) error {
+	folder := path + ".src"
+	defer func() { _ = os.Remove(folder) }()
+	if err := h.fetchDevSource(ctx, accountID, source, folder); err != nil {
+		return err
+	}
+	f, err := os.Open(folder) //nolint:forbidigo // written above.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	codes, err := agentimage.Codes(f, ".", []string{file})
+	if err != nil {
+		return err
+	}
+	if codes[file].Digest != digest {
+		return ErrImageContext
+	}
+	return writeCodeContext(folder, codes[file], path)
+}
+
+// fetchDevSource writes an uploaded folder to path as a gzip-compressed tar.
+func (h *Handler) fetchDevSource(ctx context.Context, accountID, source, path string) error {
 	if h.Files == nil {
 		return errors.New("agents: no artifact storage")
 	}
@@ -190,10 +243,16 @@ func (h *Handler) unpackDevSource(ctx context.Context, accountID, source, digest
 		return err
 	}
 	_, err = io.Copy(out, archive)
-	if err = errors.Join(err, out.Close()); err != nil {
+	if err := errors.Join(err, out.Close()); err != nil {
 		return err
 	}
-	return checkContext(path, digest)
+	return checkUploaded(path)
+}
+
+// checkUploaded refuses an uploaded folder that a deploy would refuse. It
+// runs before the folder is read, as a small upload can expand to a huge one.
+func checkUploaded(path string) error {
+	return tarball.ValidateShape(path, api.SourceArchiveMaxEntries, api.SourceArchiveMaxExpandedBytes)
 }
 
 // ErrImageContext is an uploaded build folder with other files than the

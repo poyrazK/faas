@@ -27,7 +27,7 @@ import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAl
 import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
 import { createEngineBatching, engineBatchingReport, engineBatchingSupported } from './engine-batching.mjs'
-import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
+import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverTenant, utf8Header, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety, isKnowledgeTable, namesKnowledgeTable } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { createJobs, jobRequest } from './jobs.mjs'
@@ -174,8 +174,9 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       const raw = req.url.slice('/rest/v1/'.length).split('?')[0]
       let path
       try { path = decodeURIComponent(raw) } catch { return problem(res, 400, 'invalid_path') }
-      // Only the change event relay reads its tables, over loopback.
-      if ([...relayTables, ...embedTables, uploadTable].includes(path)) return problem(res, 404, 'not_found')
+      // Only the change event relay reads its tables, over loopback, and only
+      // a knowledge base's functions read its tables.
+      if ([...relayTables, ...embedTables, uploadTable].includes(path) || isKnowledgeTable(path) || namesKnowledgeTable(req.url)) return problem(res, 404, 'not_found')
       if (path.includes('/')) {
         const match = /^rpc\/([a-z][a-z0-9_]{0,62})$/.exec(path)
         const read = ['GET', 'HEAD'].includes(req.method)
@@ -191,7 +192,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     if (!storage && !['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(req.method)) return problem(res, 405, 'method_not_allowed')
     if ((indexes || ['/__gregale/schema', '/openapi.json', '/openapi-3.1.json'].includes(req.url)) && req.method !== 'GET') return problem(res, 405, 'method_not_allowed')
     const token = req.headers.authorization?.match(/^Bearer ([^\s]+)$/i)?.[1]
-    let access = 'user', serverKeySlot = null, serverKeyPermissions = null, subject = null, agent = null, publicCache = null
+    let access = 'user', serverKeySlot = null, serverKeyPermissions = null, subject = null, tenant = null, agent = null, publicCache = null
     if (req.headers.authorization === undefined) {
       // Never downgrade a present but invalid credential to anonymous access.
       const target = storage ? storageAnonymousTarget(storage, config) : rpc ? publicRpcTarget(req, config, rpc) : publicReadTarget(req, config)
@@ -204,10 +205,12 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       access = 'server'
       if (req.headers.origin !== undefined) return problem(res, 403, 'server_key_browser_forbidden')
       serverKeySlot = matchServerKey(config.serverKeys, token)
-      const named = serverSubject(req.headers['x-gregale-subject'])
+      const customer = serverTenant(req.headers['x-gregale-tenant'])
+      const named = serverSubject(customer.tenant ? utf8Header(req.headers['x-gregale-subject']) : req.headers['x-gregale-subject'])
       const listed = serverAgent(req.headers['x-gregale-agent'])
-      if (!serverKeySlot || named.invalid || listed.invalid) return problem(res, 401, 'token_invalid')
+      if (!serverKeySlot || named.invalid || customer.invalid || listed.invalid) return problem(res, 401, 'token_invalid')
       subject = named.subject
+      tenant = customer.tenant
       agent = listed.agent
       serverKeyPermissions = config.serverKeys.find(entry => entry.slot === serverKeySlot).permissions
     }
@@ -364,6 +367,9 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         // user's JWT can never claim to be an agent.
         delete claims.gregale_agent
         if (agent !== null) claims.gregale_agent = agent
+        // The tenant a server key names (ADR-20270101112429), never a user's.
+        delete claims.gregale_server_tenant
+        if (tenant !== null) claims.gregale_server_tenant = tenant
         // A caller cannot extend or enable the internal SQL retry deadline.
         delete claims.gregale_sql_deadline
         delete claims.gregale_pipeline_request
@@ -567,8 +573,8 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
       delete document.schemes
       document.basePath = restBasePath
       const schema = response.req.getHeader('accept-profile') ?? config.schemas[0]
-      // The change event and embedding tables are the runtime's, never part of the API.
-      for (const table of [...relayTables, ...embedTables, uploadTable]) {
+      // The change event, embedding and knowledge base tables are the runtime's, never part of the API.
+      for (const table of [...relayTables, ...embedTables, uploadTable, ...Object.keys(document.definitions ?? {}).filter(isKnowledgeTable)]) {
         delete document.paths?.[`/${table}`]
         delete document.definitions?.[table]
         for (const name of Object.keys(document.parameters ?? {})) if (name === `body.${table}` || name.startsWith(`rowFilter.${table}.`)) delete document.parameters[name]

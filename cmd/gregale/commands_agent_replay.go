@@ -64,7 +64,9 @@ func cmdAgentReplay(args []string) int {
 		PrintUsage(os.Stderr, agentReplayUsage, "agents")
 		return 1
 	}
-	req, err := agentDevRequest(agentDevOptions{name: fs.Arg(0), dir: *dir, app: *app, noFiles: true})
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	req, err := agentDevRequest(ctx, agentDevOptions{name: fs.Arg(0), dir: *dir, app: *app, noFiles: true})
 	if err != nil {
 		return printErr("Could not read the agent", err)
 	}
@@ -73,8 +75,6 @@ func cmdAgentReplay(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	past, err := runsToReplay(ctx, client, fs.Arg(0), runs, *last)
 	if err != nil {
 		return printErr("Could not read the past runs", err)

@@ -109,6 +109,10 @@ const (
 	// CodeAgentBucketNotFound: a bucket delivery names a bucket the account
 	// does not have.
 	CodeAgentBucketNotFound = "agent_bucket_not_found"
+	// CodeAgentSecretNotLinked: an agent names a secret group value that is
+	// missing, or whose group is not linked to the agent's app
+	// (ADR-20261226200000 §6).
+	CodeAgentSecretNotLinked = "agent_secret_not_linked"
 	// CodeAgentManaged: an app's gregale.yaml manages the agent, so only a
 	// deploy of that app changes it (ADR-20261223120000 §3).
 	CodeAgentManaged = "agent_managed"
@@ -454,6 +458,10 @@ type AgentCapabilityPolicy struct {
 	// or a limit would hold is refused. The platform sets it; a version that
 	// carries it is refused.
 	Unattended bool `json:"unattended,omitempty"`
+	// CodeTools are the tools of an agent written in code, which run in its
+	// own microVM (ADR-20261226200000 §5). The build says what they are; a
+	// version sent to the API that carries them is refused.
+	CodeTools []AgentCodeTool `json:"code_tools,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
@@ -505,6 +513,9 @@ func (p *AgentCapabilityPolicy) Mode(tool string) string {
 		return t.EffectiveMode()
 	}
 	if t, ok := p.CallerTool(tool); ok {
+		return t.EffectiveMode()
+	}
+	if t, ok := p.CodeTool(tool); ok {
 		return t.EffectiveMode()
 	}
 	return AgentCapabilityDeny

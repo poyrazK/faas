@@ -141,7 +141,9 @@ CREATE TABLE deployments (
     build_registry_scope text[],
     inferred_profile     jsonb,
     status               text NOT NULL,
-    scope                text NOT NULL
+    scope                text NOT NULL,
+    agents               jsonb,
+    serving_ended_at     timestamptz
 );
 
 -- Projections of job_registry_credentials and jobs: a job's registry
@@ -236,13 +238,18 @@ CREATE TABLE agent_runs (
     agent_id      uuid    NOT NULL,
     agent_version integer NOT NULL,
     state         text    NOT NULL,
-    node_id       text
+    node_id       text,
+    trigger       text    NOT NULL,
+    lease_token   text,
+    lease_expires_at timestamptz,
+    workflow_run_id  uuid
 );
 
 CREATE TABLE agent_versions (
     agent_id      uuid    NOT NULL,
     version       integer NOT NULL,
     harness_image text,
+    egress        jsonb,
     PRIMARY KEY (agent_id, version)
 );
 
@@ -332,9 +339,11 @@ CREATE TABLE mcp_listings (
 -- project, whether that project's environment is protected, and secretd's
 -- record of every developer open.
 CREATE TABLE apps (
-    id         uuid  NOT NULL PRIMARY KEY,
-    project_id uuid,
-    manifest   jsonb NOT NULL
+    id              uuid  NOT NULL PRIMARY KEY,
+    account_id      uuid,
+    project_id      uuid,
+    manifest        jsonb NOT NULL,
+    preview_of_slug text
 );
 
 CREATE TABLE project_environments (
@@ -400,3 +409,38 @@ CREATE TABLE sandbox_registry_credential_seal_audit (
     created_by     text        NOT NULL,
     sealed_at      timestamptz NOT NULL DEFAULT now()
 );
+
+-- What secretd reads to seal an agent run's secrets (ADR-20261226200000 §6),
+-- beside agent_runs and agent_versions above.
+CREATE TABLE secret_group_links (
+    group_id   uuid NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid,
+    app_id     uuid
+);
+
+CREATE TABLE agents (
+    id     uuid NOT NULL,
+    app_id uuid,
+    name   text NOT NULL,
+    state  text NOT NULL
+);
+
+CREATE TABLE agent_run_fanout_members (
+    run_id        uuid NOT NULL PRIMARY KEY,
+    fanout_run_id uuid NOT NULL
+);
+
+CREATE TABLE workflow_runs (
+    id            uuid NOT NULL PRIMARY KEY,
+    app_id        uuid NOT NULL,
+    deployment_id uuid
+);
+
+CREATE TABLE agent_rollouts (
+    agent_id   uuid    NOT NULL,
+    to_version integer NOT NULL,
+    state      text    NOT NULL
+);
+
+CREATE FUNCTION agent_version_content(p_agent uuid, p_version integer) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;

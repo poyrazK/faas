@@ -736,8 +736,8 @@ func (s ColdBootSpec) Validate() error {
 		return fmt.Errorf("fcvm: cold boot: invalid execution_mode %q", s.ExecutionMode)
 	case s.InputKey != "" && !s.AgentInput:
 		return fmt.Errorf("fcvm: cold boot: an input image needs the agent input drive")
-	case s.AgentInput && (!s.Networkless || len(s.Workloads) > 0):
-		return fmt.Errorf("fcvm: cold boot: an input drive needs a networkless single-layer guest")
+	case s.AgentInput && (!s.Networkless && !s.ExecutionGuest || len(s.Workloads) > 0):
+		return fmt.Errorf("fcvm: cold boot: an input drive needs a single-layer disposable guest")
 	case s.SetupKey != "" && (!s.AgentInput || s.ContextSrcKey != ""):
 		return fmt.Errorf("fcvm: cold boot: a setup image needs an agent run guest without context drives")
 	case s.ContextSrcKey != "" && !s.AgentInput:
