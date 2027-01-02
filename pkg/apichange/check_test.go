@@ -149,6 +149,18 @@ func TestRunComparesWithTheServingRelease(t *testing.T) {
 		t.Fatalf("an addition: %+v", got)
 	}
 
+	// The serving release requires a key for one operation. Dropping it breaks
+	// no client; adding a second one does.
+	login := shopV1 + "  /me:\n    get:\n      security: [{key: []}]\n      responses: {200: {description: ok}}\ncomponents:\n  securitySchemes: {key: {type: apiKey, in: header, name: X-Key}}\n"
+	release(run(app.ID, login, false))
+	if got := run(app.ID, strings.Replace(login, "security: [{key: []}]", "security: []", 1), false); got.Status != api.APIChangesClear || got.Unclassified != 0 || got.Total != 0 {
+		t.Fatalf("a dropped login: %+v", got)
+	}
+	if got := run(app.ID, strings.Replace(login, "    post:\n", "    post:\n      security: [{key: []}]\n", 1), false); got.Status != api.APIChangesBreaking || got.Total != 1 {
+		t.Fatalf("a new login: %+v", got)
+	}
+	serving = release(run(app.ID, shopV1, true))
+
 	v2 := strings.NewReplacer("    delete:\n      responses: {204: {description: gone}}\n", "",
 		"{type: object, properties: {sku", "{type: object, required: [color], properties: {sku",
 		"properties: {total: {type: integer}", "properties: {total: {type: string}").Replace(shopV1)

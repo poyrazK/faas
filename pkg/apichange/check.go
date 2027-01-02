@@ -135,13 +135,15 @@ func compare(baseline, target *openapidiff.Spec, out *state.APIChangeRecord) {
 	var diff api.ReleaseDiffAPIContract
 	openapidiff.CompareDeploymentContracts(baseline, target, true, &diff)
 	out.Total, out.Unclassified = diff.BreakingCount, diff.UnknownCount
+	for _, finding := range diff.Unknowns {
+		// A looser login breaks no client; `release diff` shows it. Those past
+		// the list's limit stay unclassified.
+		if finding.AuthenticationWeakened() {
+			out.Unclassified--
+		}
+	}
 	out.BasePath = basePath(baseline)
 	for _, finding := range diff.Breaking {
-		// A looser login breaks no client; `release diff` shows it.
-		if finding.AuthenticationWeakened() {
-			out.Total--
-			continue
-		}
 		out.Changes = append(out.Changes, api.APIChange{Kind: finding.Kind, Method: finding.Method, Path: finding.Path,
 			ResponseStatus: finding.ResponseStatus, Location: finding.Location, Summary: summary(finding)})
 		if literals := literalSiblings(baseline, finding.Path); len(literals) > 0 {
@@ -154,7 +156,7 @@ func compare(baseline, target *openapidiff.Spec, out *state.APIChangeRecord) {
 	switch {
 	case out.Total > 0:
 		out.Status = api.APIChangesBreaking
-	case diff.Status != api.ReleaseDiffContractComplete:
+	case out.Unclassified > 0: // what makes a comparison partial is in its unknowns
 		out.Status = api.APIChangesIncomplete
 	default:
 		out.Status = api.APIChangesClear
