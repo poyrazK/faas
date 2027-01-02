@@ -184,6 +184,25 @@ agents:
 - `gregale agent validate` builds the bundle and reads the definition on the
   developer's machine.
 
+**All settings (amendment 2027-01-02).** `defineAgent` takes every setting of
+a yaml agent, in camel case: `sensitive`, `toolRules`, `toolLimits`,
+`loopLimit`, `webSearch`, `connections`, `callerTools`, `privateAccess`,
+`memory`, `scoring`, `outcomeChecks`, `fanout` and `pauseDuringModelCalls`. The
+same checks and account gates apply as for yaml. Rules and limits also govern
+the agent's own tools, because the gateway decides about those too (§5). An
+own tool may not have the name of a caller tool or a connection's tool.
+
+Left out: `checkpoints`, and a judge or other presets in `fanout`, which need a
+preset's own session or command; and `offer`, which is not decided.
+
+What a run is told beside its prompt (facts of earlier runs, why an earlier try
+failed) is in `/input/notes.txt`, and the runner adds it to the first message.
+In `prompt.txt` it would take the place of the run's inputs.
+
+One file, `sdk/node/test/fixtures/agent-definition.json`, holds the names of
+all of them. The SDK's tests compare it with what `agentDefinition` writes, and
+the server's tests with the same agent in yaml.
+
 ### 4. Two machines when the agent needs a shell
 
 - **Text from a model is never run as code in the agent's own VM.** There is no

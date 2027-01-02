@@ -76,6 +76,32 @@ does not run.
 A tool that is not `readOnly` runs in a test case only when the case lists it in
 `allowTools`.
 
+### Decide by the input
+
+```ts
+toolRules: [
+  { tool: 'refund', when: [{ argument: 'amount', op: 'more_than', value: 100 }], mode: 'approve', reason: 'over 100' },
+],
+toolLimits: [{ tool: 'refund', calls: 5, sum: { argument: 'amount', max: 200 }, over: 'approve' }],
+```
+
+A rule changes the mode of the calls whose input meets every condition, and a
+limit bounds what one run may do. Both work for your own tools, platform tools,
+and the tools below. They apply outside your code, so the model cannot talk its
+way around them.
+
+### Use tools that run elsewhere
+
+| Setting | Gives the agent |
+|---|---|
+| `platformTools` | Gregale's sandbox, browser and desktop |
+| `webSearch` | a web search, with the key in one of your integrations |
+| `connections` | the tools of an MCP server: your own, or one your customers sign in to |
+| `callerTools` | tools that your own server answers |
+
+[Keep agents in your repository](agents-as-code.md) explains each of them. The
+settings are the same there, written `web_search` instead of `webSearch`.
+
 ## Reach your own services
 
 A run has no network until the agent asks for it.
@@ -90,10 +116,31 @@ A run has no network until the agent asks for it.
   cannot do, such as a database password. Gregale then cannot limit where the
   code sends it.
 
+- `privateAccess` opens your internal apps and the services behind a connector.
+
 Previews, tests, replays and `agent dev` get the value of `testFrom`, never the
 live one.
 
 A run with a network or secrets is also billed while it waits for the model.
+
+## Keep results good
+
+| Setting | Does |
+|---|---|
+| `tests` | test cases that a new version must pass before it is released |
+| `rollout` | gives a new version a share of the runs first |
+| `outcomeChecks` | fails a run unless a query, a file or a page shows the work was done |
+| `scoring` | has a model grade a sample of the runs |
+| `memory` | gives later runs the facts that earlier ones found |
+| `fanout` | tries each task several times and keeps the best result |
+| `loopLimit` | stops a run that repeats the same tool calls |
+
+Each works as described for
+[agents declared in YAML](agents-as-code.md). Some must be enabled for your
+account; a deploy with one that is not fails and says which.
+
+Three settings exist only in YAML: `checkpoints`, `offer`, and comparing
+results with a judge or with other presets in `fanout`.
 
 ## Try it
 

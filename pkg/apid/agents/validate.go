@@ -70,6 +70,9 @@ func (h *Handler) apiVersionSpec(in api.AgentVersionSpec, plan api.Plan, first b
 	if len(in.OutcomeChecks) > 0 {
 		return agentstore.VersionSpec{}, api.ErrValidation("outcome_checks cannot be set through the API; declare them in gregale.yaml, and run `gregale agent adopt` to let an app manage an agent made through the API")
 	}
+	if in.CapabilityPolicy != nil && len(in.CapabilityPolicy.CodeTools) > 0 {
+		return agentstore.VersionSpec{}, api.ErrValidation("capability_policy.code_tools comes from the agent's code; leave it out")
+	}
 	return h.versionSpec(in, plan, first)
 }
 

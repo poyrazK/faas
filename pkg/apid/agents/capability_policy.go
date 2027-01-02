@@ -111,6 +111,9 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 	if out.Private, problem = api.NormalizeAgentPrivate(in.Private); problem != nil {
 		return nil, problem
 	}
+	if out.CodeTools, problem = validCodeTools(in.CodeTools, out); problem != nil {
+		return nil, problem
+	}
 	for i, name := range in.Sensitive {
 		switch {
 		case !out.Lists(name):
@@ -139,9 +142,6 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		}
 		out.Budgets = &api.AgentCapabilityBudgets{ToolCalls: b.ToolCalls}
 	}
-	if len(in.CodeTools) > 0 {
-		return nil, api.ErrValidation("capability_policy.code_tools comes from the agent's code; leave it out")
-	}
 	if in.Unattended {
 		return nil, api.ErrValidation("capability_policy.unattended is set by Gregale for test runs; leave it out")
 	}
@@ -149,8 +149,21 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		return nil, api.ErrValidation("capability_policy: " + err.Error())
 	}
 	out.Rules, out.Limits = in.Rules, in.Limits
-	if len(out.Tools) == 0 && out.Data == nil && len(out.CallerTools) == 0 && out.Private == nil && out.Budgets == nil {
+	if len(out.Tools) == 0 && out.Data == nil && len(out.CallerTools) == 0 && len(out.CodeTools) == 0 && out.Private == nil && out.Budgets == nil {
 		return nil, nil
 	}
 	return out, nil
+}
+
+// validCodeTools refuses a tool of the agent's own with the name of a tool
+// others run: one of them would decide about the calls of both. The names
+// themselves were checked with the agent's definition.
+func validCodeTools(tools []api.AgentCodeTool, policy *api.AgentCapabilityPolicy) ([]api.AgentCodeTool, *api.Problem) {
+	for _, t := range tools {
+		_, _, connection := policy.ConnectionTool(t.Name)
+		if _, caller := policy.CallerTool(t.Name); caller || connection {
+			return nil, api.ErrValidation(fmt.Sprintf("tools: %s is also a tool of a connection or of caller_tools; rename one of them", t.Name))
+		}
+	}
+	return tools, nil
 }

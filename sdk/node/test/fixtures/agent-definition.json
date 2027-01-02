@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "model": { "provider": "openai", "model": "gpt-5", "integration": "main" },
+  "agent_tools": [{ "name": "refund", "description": "Pays back." }],
+  "tools": { "gregale_browse": "allow", "web_search": "approve" },
+  "sensitive": ["gregale_browse"],
+  "record_content": true,
+  "loop_limit": 5,
+  "pause_during_model_calls": false,
+  "web_search": { "provider": "tavily", "integration": "search-tavily", "max_results": 3, "allow_domains": ["example.com"] },
+  "connections": [{ "name": "billing", "integration": "billing-mcp", "path": "/mcp", "trusted": true,
+    "tools": [{ "name": "lookup" }, { "name": "save", "read_only": true, "mode": "approve" }] }],
+  "caller_tools": [{ "name": "notify", "description": "Tells the user.",
+    "input_schema": { "type": "object", "properties": { "userName": { "type": "string" } } }, "mode": "allow", "timeout": "30s" }],
+  "private": { "apps": [{ "app": "orders", "read_only": true }], "connectors": [{ "connector": "office", "services": ["orders-db"] }] },
+  "tool_rules": [
+    { "tool": "refund", "when": [{ "argument": "amount", "op": "more_than", "value": 100 }], "mode": "approve", "reason": "over 100" },
+    { "tool": "gregale_browse", "when": [{ "argument": "url", "op": "in", "value": ["https://a.example"] }], "mode": "deny" }
+  ],
+  "tool_limits": [{ "tool": "refund", "calls": 5, "sum": { "argument": "amount", "max": 200.5 }, "over": "approve" }],
+  "memory": { "model": "gpt-5-mini" },
+  "scoring": { "model": "gpt-5-mini", "sample": 20, "monthly_budget_usd": "5.00", "criteria": [{ "name": "helpful", "rubric": "It answers." }] },
+  "outcome_checks": [
+    { "name": "paid", "within": "90s", "sql": { "database": "main", "query": "select 1", "expect": { "value": "1" } } },
+    { "name": "report", "advisory": true, "object": { "bucket": "reports", "key": "r.json", "min_bytes": 1, "any_age": true } },
+    { "name": "page", "http": { "path": "/orders",
+      "expect": { "status": 200, "body_contains": ["ok"], "headers": { "X-Total": "1" }, "json": { "/orderId": 7 } } } }
+  ],
+  "fanout": { "count": 2, "checks": [{ "pointer": "/reply", "exists": true }], "pick": "escalate", "retry": "feedback", "budget_usd": "1.00" }
+}

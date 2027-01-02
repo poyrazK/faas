@@ -56,8 +56,11 @@ export function runAgentLocally<I, O>(agent: HostedAgent<I, O>, options: LocalAg
   return runAgentLoop(agent, options, (tool) => askLocally(tool, options.approve));
 }
 
-/** The loop of one run. `guard` wraps each tool of the agent's own. */
-export async function runAgentLoop<I, O>(agent: HostedAgent<I, O>, options: LocalAgentOptions, guard: (tool: Tool<any>) => Tool<any>): Promise<HostedAgentResult<O>> {
+/**
+ * The loop of one run. `guard` wraps each tool of the agent's own. `notes`
+ * are what Gregale tells the run, such as what earlier runs remembered.
+ */
+export async function runAgentLoop<I, O>(agent: HostedAgent<I, O>, options: LocalAgentOptions & { notes?: string }, guard: (tool: Tool<any>) => Tool<any>): Promise<HostedAgentResult<O>> {
   const o = agent.options;
   const adapter = options.model ?? o.model;
   const wf = processContext(options.runId ?? randomUUID());
@@ -84,7 +87,7 @@ export async function runAgentLoop<I, O>(agent: HostedAgent<I, O>, options: Loca
 
   const usage: ModelUsage = { inputTokens: 0, outputTokens: 0 };
   let turns = 0;
-  let messages: unknown[] = [...(options.messages ?? []), adapter.userMessage(firstMessage(o.prompt, options))];
+  let messages: unknown[] = [...(options.messages ?? []), adapter.userMessage([firstMessage(o.prompt, options), options.notes].filter(Boolean).join('\n\n'))];
   for (let attempt = 0; ; attempt++) {
     const left = (o.maxTurns ?? DEFAULT_MAX_TURNS) - turns;
     if (left <= 0) throw new Error(`the agent did not finish within ${turns} model calls (maxTurns)`);

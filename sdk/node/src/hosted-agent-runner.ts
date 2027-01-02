@@ -36,11 +36,12 @@ export async function runHosted(hosted: HostedAgent, paths: RunnerPaths = GUEST,
   const agent = maskExposed(hosted, env);
   const inputs = JSON.parse(await readOr(path.join(paths.input, 'event.json'), '{}')) as Record<string, unknown>;
   const prompt = (await readOr(path.join(paths.input, 'prompt.txt'), '')).trim();
+  const notes = (await readOr(path.join(paths.input, 'notes.txt'), '')).trim();
   const provider = agent.options.model.name;
   const state = path.join(paths.work, '.gregale', 'messages.json');
   const save = (messages: unknown[]) => writeWhole(state, JSON.stringify({ version: 1, provider, messages }));
   const options = {
-    inputs, ...(prompt ? { prompt } : {}), ...(env[RUN_ID_ENV] ? { runId: env[RUN_ID_ENV] } : {}),
+    inputs, ...(prompt ? { prompt } : {}), ...(notes ? { notes } : {}), ...(env[RUN_ID_ENV] ? { runId: env[RUN_ID_ENV] } : {}),
     messages: env[CONTINUED_ENV] ? await savedMessages(state, provider) : [],
     tools: await platformTools(agent, env[TOOLS_URL_ENV]),
     onMessages: save,

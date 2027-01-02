@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -59,14 +60,6 @@ func (h *Handler) definedAgent(name, file, digest string, definition []byte, pla
 		return declared, prob
 	}
 	declared.Spec.Egress = a.Egress
-	if len(a.CodeTools) > 0 {
-		policy := api.AgentCapabilityPolicy{TaintMode: a.TaintMode}
-		if declared.Spec.CapabilityPolicy != nil {
-			policy = *declared.Spec.CapabilityPolicy
-		}
-		policy.CodeTools = a.CodeTools
-		declared.Spec.CapabilityPolicy = &policy
-	}
 	return declared, nil
 }
 
@@ -127,6 +120,21 @@ func (h *Handler) defineCodeVersions(ctx context.Context, store CodeStore) {
 	}
 }
 
+// appProblem refuses settings that the agent's app cannot have.
+func appProblem(app state.App, d agentstore.DeployedAgent) *api.Problem {
+	if app.PlatformTenantRequired && len(d.Spec.Triggers) > 0 {
+		return api.ErrValidation(TenantTriggersRefused)
+	}
+	if app.Type == state.AppTypeAgents {
+		for _, c := range d.Spec.OutcomeChecks {
+			if c.SQL != nil || c.HTTP != nil {
+				return api.ErrValidation(fmt.Sprintf("agents.%s: %s", d.Name, gregalemanifest.ErrAgentsOnlyCheck))
+			}
+		}
+	}
+	return nil
+}
+
 // defineCodeVersion fills in one version, or records why its settings cannot
 // be used. An error that is not about the settings leaves it for the next pass.
 func (h *Handler) defineCodeVersion(ctx context.Context, store CodeStore, v agentstore.CodeVersion) error {
@@ -137,16 +145,14 @@ func (h *Handler) defineCodeVersion(ctx context.Context, store CodeStore, v agen
 	digest, _ := agentimage.Digest(v.Image)
 	declared, prob := h.definedAgent(v.Agent, v.Code.File, digest, []byte(v.Definition), acct.Plan)
 	if prob == nil {
-		prob = h.runWorkspaceProblem(acct, declared.Spec.KeepWorkspace, declared.Spec.Checkpoints)
+		prob = h.releaseProblem(acct, declared.Spec)
 	}
-	if prob == nil && len(declared.Spec.Triggers) > 0 {
+	if prob == nil && len(declared.Spec.Triggers)+len(declared.Spec.OutcomeChecks) > 0 {
 		app, err := h.App(ctx, v.Code.AppID)
 		if err != nil {
 			return fmt.Errorf("read app: %w", err)
 		}
-		if app.PlatformTenantRequired {
-			prob = api.ErrValidation(TenantTriggersRefused)
-		}
+		prob = appProblem(app, declared)
 	}
 	if prob == nil {
 		if err := store.DefineCodeVersion(ctx, v, declared); err != nil {

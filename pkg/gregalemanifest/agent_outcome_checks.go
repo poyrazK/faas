@@ -150,6 +150,6 @@ func (a *AgentConfig) delivers(c api.AgentOutcomeObjectCheck) bool {
 	return false
 }
 
-// errAgentsOnlyCheck: an app without a process has no database bindings and
+// ErrAgentsOnlyCheck: an app without a process has no database bindings and
 // no URL.
-var errAgentsOnlyCheck = errors.New("agents_only: an sql or http outcome check needs the app's database or URL, and an app without a process has neither; use an object check, or remove agents_only")
+var ErrAgentsOnlyCheck = errors.New("agents_only: an sql or http outcome check needs the app's database or URL, and an app without a process has neither; use an object check, or remove agents_only")

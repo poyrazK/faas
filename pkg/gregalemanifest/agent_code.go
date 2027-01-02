@@ -78,6 +78,20 @@ type AgentDefinition struct {
 	Triggers      []AgentTriggerConfig  `yaml:"triggers,omitempty"`
 	Tests         []AgentTestConfig     `yaml:"tests,omitempty"`
 	Rollout       *AgentRolloutConfig   `yaml:"rollout,omitempty"`
+
+	Sensitive             []string                  `yaml:"sensitive,omitempty"`
+	PauseDuringModelCalls *bool                     `yaml:"pause_during_model_calls,omitempty"`
+	WebSearch             *AgentWebSearchConfig     `yaml:"web_search,omitempty"`
+	Connections           []AgentConnectionConfig   `yaml:"connections,omitempty"`
+	CallerTools           []AgentCallerToolConfig   `yaml:"caller_tools,omitempty"`
+	Private               *AgentPrivateConfig       `yaml:"private,omitempty"`
+	ToolRules             []AgentToolRuleConfig     `yaml:"tool_rules,omitempty"`
+	ToolLimits            []AgentToolLimitConfig    `yaml:"tool_limits,omitempty"`
+	LoopLimit             int                       `yaml:"loop_limit,omitempty"`
+	Memory                *AgentMemoryConfig        `yaml:"memory,omitempty"`
+	Scoring               *AgentScoringConfig       `yaml:"scoring,omitempty"`
+	OutcomeChecks         []AgentOutcomeCheckConfig `yaml:"outcome_checks,omitempty"`
+	Fanout                *AgentFanoutConfig        `yaml:"fanout,omitempty"`
 }
 
 // agentCodeModelVars are the variables the SDK's models read their
@@ -186,7 +200,11 @@ func (d *AgentDefinition) config(name string) (AgentConfig, error) {
 		Harness: AgentHarnessConfig{Run: agentcode.RunCommand(), Models: map[string]string{d.Model.Provider: variable}},
 		RAMMB:   d.RAMMB, Timeout: d.Timeout, BudgetUSD: d.BudgetUSD, Tools: d.Tools, ToolCalls: d.ToolCalls, TaintMode: d.TaintMode, CodeTools: tools, Egress: egress, Deliver: d.Deliver,
 		RecordContent: d.RecordContent, KeepWorkspace: d.KeepWorkspace, ResultSchema: d.ResultSchema,
-		Triggers: d.Triggers, Tests: d.Tests, Rollout: d.Rollout}, nil
+		Triggers: d.Triggers, Tests: d.Tests, Rollout: d.Rollout,
+		Sensitive: d.Sensitive, PauseDuringModelCalls: d.PauseDuringModelCalls,
+		WebSearch: d.WebSearch, Connections: d.Connections, CallerTools: d.CallerTools, Private: d.Private,
+		ToolRules: d.ToolRules, ToolLimits: d.ToolLimits, LoopLimit: d.LoopLimit,
+		Memory: d.Memory, Scoring: d.Scoring, OutcomeChecks: d.OutcomeChecks, Fanout: d.Fanout}, nil
 }
 
 // egress is what the agent may reach, or nil for no network.

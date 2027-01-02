@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  agentDefinition, anthropic, customModel, defineAgent, defineTool, NonRetryableError, runAgentLocally,
+  agentDefinition, anthropic, customModel, defineAgent, defineTool, NonRetryableError, openai, runAgentLocally,
   type ModelRequest, type ModelTurn, type StandardSchema,
 } from '../src/hosted-agents.js';
 import { runHosted } from '../src/hosted-agent-runner.js';
@@ -63,6 +63,37 @@ test('the settings are written with the names of gregale.yaml', () => {
   });
 });
 
+// pkg/apid/agents reads the same file and compares it with a gregale.yaml.
+test('every setting has the name that the server reads', async () => {
+  const agent = defineAgent({
+    model: openai({ model: 'gpt-5' }), integration: 'main',
+    tools: [defineTool({ name: 'refund', description: 'Pays back.', inputSchema: schema, run: () => 'x' })],
+    platformTools: ['browse'], sensitive: ['browse'], recordContent: true, loopLimit: 5, pauseDuringModelCalls: false,
+    webSearch: { provider: 'tavily', integration: 'search-tavily', mode: 'approve', maxResults: 3, allowDomains: ['example.com'] },
+    connections: [{ name: 'billing', integration: 'billing-mcp', path: '/mcp', trusted: true, tools: ['lookup', { name: 'save', readOnly: true, mode: 'approve' }] }],
+    callerTools: [{ name: 'notify', description: 'Tells the user.', inputSchema: { type: 'object', properties: { userName: { type: 'string' } } }, mode: 'allow', timeout: '30s' }],
+    privateAccess: { apps: [{ app: 'orders', readOnly: true }], connectors: [{ connector: 'office', services: ['orders-db'] }] },
+    toolRules: [{ tool: 'refund', when: [{ argument: 'amount', op: 'more_than', value: 100 }], mode: 'approve', reason: 'over 100' },
+      { tool: 'browse', when: [{ argument: 'url', op: 'in', value: ['https://a.example'] }], mode: 'deny' }],
+    toolLimits: [{ tool: 'refund', calls: 5, sum: { argument: 'amount', max: 200.5 }, over: 'approve' }],
+    memory: { model: 'gpt-5-mini' },
+    scoring: { model: 'gpt-5-mini', sample: 20, monthlyBudgetUsd: '5.00', criteria: [{ name: 'helpful', rubric: 'It answers.' }] },
+    outcomeChecks: [{ name: 'paid', within: '90s', sql: { database: 'main', query: 'select 1', expect: { value: '1' } } },
+      { name: 'report', advisory: true, object: { bucket: 'reports', key: 'r.json', minBytes: 1, anyAge: true } },
+      { name: 'page', http: { path: '/orders', expect: { status: 200, bodyContains: ['ok'], headers: { 'X-Total': '1' }, json: { '/orderId': 7 } } } }],
+    fanout: { count: 2, checks: [{ pointer: '/reply', exists: true }], pick: 'escalate', retry: 'feedback', budgetUsd: '1.00' },
+  });
+  assert.deepEqual(agentDefinition(agent), JSON.parse(await readFile('test/fixtures/agent-definition.json', 'utf8')));
+});
+
+test('what Gregale tells a run is added to its first message', async () => {
+  const { paths } = await guest('', { a: 1 });
+  await writeFile(path.join(paths.input, 'notes.txt'), 'Notes from earlier runs.');
+  const { model, seen } = scripted({ text: 'ok' });
+  await runHosted(defineAgent({ model }), paths, {});
+  assert.equal(last(seen[0]!), '{"a":1}\n\nNotes from earlier runs.');
+});
+
 test('mistakes in a definition are refused by name', () => {
   const model = anthropic({ model: 'm' });
   const tool = (name: string, more = {}) => defineTool({ name, description: '', inputSchema: schema, run: () => '', ...more });
@@ -70,6 +101,8 @@ test('mistakes in a definition are refused by name', () => {
   assert.throws(() => defineAgent({ model, sytem: 'x' } as any), /sytem is not a setting/);
   assert.throws(() => defineAgent({} as any), /model is required/);
   assert.throws(() => defineAgent({ model, budgetUsd: 0.5 } as any), /budgetUsd must be text/);
+  assert.throws(() => defineAgent({ model, fanout: { count: 2, budgetUsd: 1 } } as any), /fanout\.budgetUsd must be text/);
+  assert.throws(() => defineAgent({ model, memory: { model: 'm' } }), /memory needs recordContent/);
   assert.throws(() => defineAgent({ model, platformTools: ['shell'] } as any), /"shell" is not one of/);
   assert.throws(() => defineAgent({ model, tools: [tool('submit_result')] }), /taken by Gregale/);
   assert.throws(() => defineAgent({ model, tools: [tool('a'), tool('a')] }), /must be unique/);

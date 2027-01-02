@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/agentcode"
 	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentimage"
@@ -501,6 +502,33 @@ func TestPrepareLongestPrompt(t *testing.T) {
 		if !strings.HasSuffix(string(req.Files[0].Content), prompt) {
 			t.Errorf("%s: prompt.txt lost the prompt", preset.Name)
 		}
+	}
+}
+
+// An agent in code finds its notes in a file: in prompt.txt they would take
+// the place of the run's inputs.
+func TestPrepareCodeNotes(t *testing.T) {
+	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: agentcode.PromptTemplate,
+		Harness: agentstore.Harness{Image: "image", Run: agentcode.RunCommand()}, Memories: []string{"Orders start with 7."},
+		EarlierTries: []agentfanout.EarlierTry{{Ordinal: 1, Reason: "it failed"}}}
+	files := func(claim agentstore.Claim) map[string]string {
+		_, req, err := prepare(claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, f := range req.Files {
+			out[f.Path] = string(f.Content)
+		}
+		return out
+	}
+	got := files(claim)
+	if notes := got[agentcode.NotesFile]; got["prompt.txt"] != "" || !strings.Contains(notes, "Orders start with 7.") || !strings.Contains(notes, "/input/earlier-tries/1") {
+		t.Errorf("files %q", got)
+	}
+	claim.EarlierTries, claim.Continue = nil, &agentstore.Continuation{FromRunID: "run-0"}
+	if _, noted := files(claim)[agentcode.NotesFile]; noted {
+		t.Error("a continued conversation holds the facts already")
 	}
 }
 

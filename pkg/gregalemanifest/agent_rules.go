@@ -156,6 +156,7 @@ func (a *AgentConfig) ToolPolicy() *api.AgentCapabilityPolicy {
 	// The manifest was validated, so its caller tools and rules decode.
 	policy.CallerTools, _ = a.AgentCallerTools()
 	policy.Private = a.Private.Access()
+	policy.CodeTools = a.CodeTools
 	policy.Rules, policy.Limits, _ = a.AgentToolRules()
 	return policy
 }

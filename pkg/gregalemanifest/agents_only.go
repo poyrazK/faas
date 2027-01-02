@@ -27,7 +27,7 @@ func (m *Manifest) validateAgentsOnly() error {
 	for _, a := range m.Agents {
 		for _, c := range a.OutcomeChecks {
 			if c.SQL != nil || c.HTTP != nil {
-				return errAgentsOnlyCheck
+				return ErrAgentsOnlyCheck
 			}
 		}
 	}

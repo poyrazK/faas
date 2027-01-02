@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agentcode"
 	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentimage"
@@ -129,7 +130,8 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		notes = append(notes, agentharness.PrivateNote(private))
 	}
 	args := withPrompt(command, agentharness.PromptArgument(prompt, notes...))
-	if !presetCommand && triesNote != "" {
+	inCode := slices.Equal(claim.Harness.Run, agentcode.RunCommand())
+	if !presetCommand && !inCode && triesNote != "" {
 		// Such a command may hold the prompt inside a longer argument, or more
 		// than once: without room for the note only prompt.txt has it.
 		prompt += "\n\n" + triesNote
@@ -149,6 +151,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if _, built := agentimage.Digest(claim.Harness.Image); built && isPreset && claim.Override.TestCommand == "" {
 		req.PresetBase = preset.Name // a test command starts no harness
 	}
+	if note := codeNotes(claim, triesNote); inCode && note != "" {
+		req.Files = append(req.Files, agentrunproto.File{Path: agentcode.NotesFile, Content: []byte(note)})
+	}
 	if len(claim.ResultSchema) > 0 {
 		req.Files = append(req.Files, agentrunproto.File{Path: api.AgentResultSchemaFile, Content: claim.ResultSchema})
 	}
@@ -159,6 +164,20 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		return Machine{}, agentrunproto.Request{}, err
 	}
 	return machine, req, nil
+}
+
+// codeNotes is what an agent in code is told beside its prompt. The program
+// around it adds them to the first message: in prompt.txt they would take the
+// place of the run's inputs.
+func codeNotes(claim agentstore.Claim, triesNote string) string {
+	var notes []string
+	if triesNote != "" {
+		notes = append(notes, triesNote)
+	}
+	if len(claim.Memories) > 0 && claim.Continue == nil { // a continued conversation already holds them
+		notes = append(notes, agentharness.MemoryNote(claim.Memories))
+	}
+	return strings.Join(notes, "\n\n")
 }
 
 // privateAccess is what the run may reach privately. A platform tenant's run

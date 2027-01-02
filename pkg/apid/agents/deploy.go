@@ -38,19 +38,7 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 	for i := range m.Agents {
 		agent, prob := h.deployedAgent(&m.Agents[i], acct.Plan)
 		if prob == nil {
-			prob = h.fanoutProblem(acct, agent.Spec.Fanout)
-		}
-		if prob == nil {
-			prob = h.runWorkspaceProblem(acct, agent.Spec.KeepWorkspace, agent.Spec.Checkpoints)
-		}
-		if prob == nil {
-			prob = h.environmentProblem(acct, agent.Spec.Harness)
-		}
-		if prob == nil {
-			prob = firstProblem(h.memoryProblem(acct, agent.Spec.Memory != nil), h.scoringProblem(acct, agent.Spec.Scoring != nil))
-		}
-		if prob == nil {
-			prob = h.outcomeChecksProblem(acct, agent.Spec)
+			prob = h.releaseProblem(acct, agent.Spec)
 		}
 		if prob != nil {
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
@@ -72,6 +60,17 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 		return nil, h.problem(acct, "agent.deploy", err)
 	}
 	return raw, nil
+}
+
+// releaseProblem refuses a setting that is not released to the account.
+func (h *Handler) releaseProblem(acct state.Account, spec agentstore.VersionSpec) *api.Problem {
+	return firstProblem(
+		h.fanoutProblem(acct, spec.Fanout),
+		h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints),
+		h.environmentProblem(acct, spec.Harness),
+		h.memoryProblem(acct, spec.Memory != nil),
+		h.scoringProblem(acct, spec.Scoring != nil),
+		h.outcomeChecksProblem(acct, spec))
 }
 
 // declaredOffers is how each agent of the file is sold, nil for one that is

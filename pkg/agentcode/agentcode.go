@@ -25,6 +25,9 @@ const (
 	// PromptTemplate gives the runner a run's prompt as it is; the inputs are
 	// in a file of their own.
 	PromptTemplate = "{{prompt}}"
+	// NotesFile is where the runner finds what a run is told beside its prompt,
+	// under /input.
+	NotesFile = "notes.txt"
 	// InputDirEnv and WorkDirEnv replace /input and /work outside a run.
 	InputDirEnv = "GREGALE_AGENT_INPUT_DIR"
 	WorkDirEnv  = "GREGALE_AGENT_WORK_DIR"

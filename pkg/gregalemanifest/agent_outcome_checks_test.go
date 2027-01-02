@@ -149,7 +149,7 @@ func TestAgentsOnlyOutcomeChecks(t *testing.T) {
 		if err == nil {
 			err = m.ValidateForPlan(api.PlanPro)
 		}
-		if refused != errors.Is(err, errAgentsOnlyCheck) || !refused && err != nil {
+		if refused != errors.Is(err, ErrAgentsOnlyCheck) || !refused && err != nil {
 			t.Errorf("%s: %v", check, err)
 		}
 	}
