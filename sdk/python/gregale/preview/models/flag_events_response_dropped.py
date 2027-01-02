@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="FlagEventsResponseDropped")
 
 
@@ -19,6 +21,8 @@ class FlagEventsResponseDropped:
     """A new event name over the environment's name bound."""
     invalid: int
     """Invalid name or value, or a time outside the accepted window."""
+    bot: int | Unset = UNSET
+    """Browser events of a visitor that says it is automated. Left out when 0."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -30,6 +34,8 @@ class FlagEventsResponseDropped:
 
         invalid = self.invalid
 
+        bot = self.bot
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -40,6 +46,8 @@ class FlagEventsResponseDropped:
                 "invalid": invalid,
             }
         )
+        if bot is not UNSET:
+            field_dict["bot"] = bot
 
         return field_dict
 
@@ -54,11 +62,14 @@ class FlagEventsResponseDropped:
 
         invalid = d.pop("invalid")
 
+        bot = d.pop("bot", UNSET)
+
         flag_events_response_dropped = cls(
             quota=quota,
             unknown_customer=unknown_customer,
             name_limit=name_limit,
             invalid=invalid,
+            bot=bot,
         )
 
         flag_events_response_dropped.additional_properties = d

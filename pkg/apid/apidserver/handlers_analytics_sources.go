@@ -281,6 +281,14 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, problem)
 		return
 	}
+	if key.Kind == state.AnalyticsIngestKeyBrowser {
+		bot := api.DeclaredBot(r.UserAgent())
+		s.analyticsBrowserMetrics.received(len(req.Events), bot)
+		if bot {
+			writeJSON(w, http.StatusOK, api.FlagEventsResponse{Dropped: api.FlagEventsDropped{Bot: len(req.Events)}})
+			return
+		}
+	}
 	now := time.Now().UTC()
 	anonymous := key.Kind == state.AnalyticsIngestKeyBrowser &&
 		s.platformFlagFor(platformflags.AnalyticsAnonymousVisitors, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})

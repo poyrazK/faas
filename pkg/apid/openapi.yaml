@@ -119524,6 +119524,7 @@ components:
             unknown_customer: { type: integer, description: Not an active platform tenant of the account. }
             name_limit: { type: integer, description: A new event name over the environment's name bound. }
             invalid: { type: integer, description: "Invalid name or value, or a time outside the accepted window." }
+            bot: { type: integer, description: "Browser events of a visitor that says it is automated. Left out when 0." }
         month:
           type: object
           required: [limit, accepted, dropped]

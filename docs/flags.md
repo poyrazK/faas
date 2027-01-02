@@ -1150,6 +1150,12 @@ Browser events never count as experiment conversions and never put a customer
 in a [cohort](#target-a-cohort) or take one out: a publishable key can be
 copied by anyone on the page. Trends, funnels and retention count them.
 
+Events from crawlers, monitors and headless browsers that say so in their
+`User-Agent` are not counted: they are dropped as `bot`, use no quota and
+change no profile. This includes your own headless browser tests. A bot that
+pretends to be a normal browser is still counted, so start a funnel at
+something only a person does, such as a click.
+
 #### Visitors who have not signed up
 
 A browser key can also record what people do before they belong to a customer,

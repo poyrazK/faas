@@ -86,6 +86,14 @@ differences:
 - Each key is rate limited (`api.AnalyticsIngestKeyRequestsPerSecond`, 20/s,
   burst 40) in apid memory; over the limit answers 429 with `Retry-After`.
 
+Browser events are dropped as `bot` when the `User-Agent` says the visitor
+is automated: a crawler, an AI assistant, a monitor or a headless browser
+(2027-01-02). They use no quota and link or change no user. In the first 17
+hours on gregale.dev, 363 of 391 visitors sent one event, and 149 arrived in
+one hour. `faas_analytics_browser_events_total{visitor}` shows the share. A bot
+that copies a normal browser's `User-Agent` still counts; finding those needs a
+sign of a person, such as a click, and is left to the site.
+
 `sdk/browser/gregale-track.js` is a dependency-free snippet (`init`,
 `track`, `flush`) that batches events and sends the last batch with
 `fetch(..., { keepalive: true })` when the page is hidden.

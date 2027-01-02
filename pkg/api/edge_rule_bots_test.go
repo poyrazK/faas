@@ -18,15 +18,34 @@ func TestClassifyUserAgent(t *testing.T) {
 		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)":      UAFamilyBot,
 		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 HeadlessChrome/129.0 Safari/537.36":                              UAFamilyBot,
 		"facebookexternalhit/1.1": UAFamilyBot,
-		"curl/8.7.1":              UAFamilyTool,
-		"python-requests/2.32.3":  UAFamilyTool,
-		"Go-http-client/2.0":      UAFamilyTool,
-		"Wget/1.21.4":             UAFamilyTool,
-		"okhttp/4.12.0":           UAFamilyTool,
-		"MyCustomApp/1.0":         UAFamilyOther,
+		"Mozilla/5.0 (Linux; Android 11; CUBOT KING KONG 7) AppleWebKit/537.36 Chrome/129.0 Mobile Safari/537.36": UAFamilyMobile,
+		"curl/8.7.1":             UAFamilyTool,
+		"python-requests/2.32.3": UAFamilyTool,
+		"Go-http-client/2.0":     UAFamilyTool,
+		"Wget/1.21.4":            UAFamilyTool,
+		"okhttp/4.12.0":          UAFamilyTool,
+		"MyCustomApp/1.0":        UAFamilyOther,
 	} {
 		if got := ClassifyUserAgent(ua); got != want {
 			t.Errorf("ClassifyUserAgent(%q) = %q, want %q", ua, got, want)
+		}
+	}
+}
+
+// adr: 20261205221000 — browser events from visitors that say they are
+// automated are not counted.
+func TestDeclaredBot(t *testing.T) {
+	for ua, want := range map[string]bool{
+		"": false,
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36": false,
+		"Mozilla/5.0 (Linux; Android 11; CUBOT KING KONG 7) AppleWebKit/537.36 Chrome/129.0 Mobile Safari/537.36":     false,
+		"curl/8.7.1": false,
+		"Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X) Chrome/129.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot)": true,
+		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 HeadlessChrome/129.0 Safari/537.36":                                                  true,
+		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0)":                                                    true,
+	} {
+		if got := DeclaredBot(ua); got != want {
+			t.Errorf("DeclaredBot(%q) = %v, want %v", ua, got, want)
 		}
 	}
 }

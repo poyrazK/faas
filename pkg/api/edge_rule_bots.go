@@ -100,8 +100,10 @@ func ClassifyUserAgent(userAgent string) string {
 	if ua == "" {
 		return ""
 	}
+	// CUBOT is a phone brand, not a crawler.
+	claim := strings.ReplaceAll(ua, "cubot", "")
 	for _, m := range uaBotMarkers {
-		if strings.Contains(ua, m) {
+		if strings.Contains(claim, m) {
 			return UAFamilyBot
 		}
 	}
@@ -119,6 +121,17 @@ func ClassifyUserAgent(userAgent string) string {
 		return UAFamilyBrowser
 	}
 	return UAFamilyOther
+}
+
+// DeclaredBot reports whether a User-Agent says it is automated: a crawler,
+// an AI assistant fetching a page, a monitor or a headless browser. A bot
+// that pretends to be a person's browser is not found.
+func DeclaredBot(userAgent string) bool {
+	if ClassifyUserAgent(userAgent) == UAFamilyBot {
+		return true
+	}
+	_, ok := ClaimedAICrawler(userAgent)
+	return ok
 }
 
 // clipUA bounds classification work on oversized headers.

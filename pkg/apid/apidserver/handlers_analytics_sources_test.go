@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -234,4 +235,41 @@ func TestAnalyticsIngestAnonymousVisitors(t *testing.T) {
 	}
 	send("browser key", web, 1, 1, 1)
 	send("server key", backend, 0, 1, 2)
+}
+
+// adr: 20261205221000 — a browser event of a visitor that says it is
+// automated is dropped as bot and changes nothing; a server key's events
+// count whatever client sends them.
+func TestAnalyticsIngestDropsDeclaredBots(t *testing.T) {
+	e, _, customer := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	server := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Name: "backend", Kind: "server"})
+	browser := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Name: "web", Kind: "browser", AllowedOrigins: []string{"https://shop.example"}})
+	const person = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36"
+	const crawler = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/129.0 Safari/537.36"
+	batch := api.IngestEventsRequest{
+		Events:     []api.IngestEvent{{FlagEvent: api.FlagEvent{Name: "landing", CustomerID: customer, Subject: "user-1", At: time.Now().UTC()}}},
+		Identities: []api.AnalyticsIdentify{{AnonymousID: "anon-1", Subject: "user-1"}},
+	}
+	web := map[string]string{"Authorization": "Bearer " + browser.Key, "Origin": "https://shop.example"}
+	backend := map[string]string{"Authorization": "Bearer " + server.Key}
+	for _, tc := range []struct {
+		name, agent   string
+		headers       map[string]string
+		accepted, bot int
+	}{
+		{"crawler in a page", crawler, web, 0, 1},
+		{"person in a page", person, web, 1, 0},
+		{"no user agent", "", web, 1, 0},
+		{"server key", crawler, backend, 1, 0},
+	} {
+		headers := maps.Clone(tc.headers)
+		headers["User-Agent"] = tc.agent
+		res := e.Do(t, http.MethodPost, "/v1/events", batch, headers)
+		var got api.FlagEventsResponse
+		if err := json.Unmarshal(res.Body.Bytes(), &got); res.Code != http.StatusOK || err != nil ||
+			got.Accepted != tc.accepted || got.Dropped.Bot != tc.bot || (got.Identities == nil) != (tc.bot > 0) {
+			t.Errorf("%s = %d %s; want %d accepted, %d bot", tc.name, res.Code, res.Body.String(), tc.accepted, tc.bot)
+		}
+	}
 }

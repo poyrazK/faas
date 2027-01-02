@@ -32,6 +32,10 @@ export type FlagEventsResponse = {
      * Invalid name or value, or a time outside the accepted window.
      */
     invalid: number;
+    /**
+     * Browser events of a visitor that says it is automated. Left out when 0.
+     */
+    bot?: number;
   };
   month?: {
     limit: number;

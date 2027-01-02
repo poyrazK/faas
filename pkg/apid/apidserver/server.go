@@ -326,20 +326,22 @@ type server struct {
 
 	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
 	analyticsIngestLimit analyticsIngestLimiter
-	statementInvoices    statementinvoices.Service // ADR-1502; Host wired in newServer
-	billingRuns          billingruns.Service       // ADR-1503; Host wired in newServer
-	billingSync          billingsync.Service       // ADR-20261029094512; Host wired in newServer
-	consumerBilling      consumerbilling.Service   // ADR-1506; Host wired in newServer
-	consumerCredits      consumercredits.Service   // ADR-1306; Host wired in newServer
-	consumerControls     consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
-	consumerSignup       consumersignup.Service    // ADR-20261021143000; Host wired in newServer
-	consumerCreds        consumercreds.Service     // ADR-20261206150000; Host wired in newServer
-	consumerTeam         consumerteam.Service      // ADR-20261209184216; Host wired in newServer
-	tenantPlans          tenantplans.Service       // ADR-1307; Host wired in newServer
-	agentOffers          agentoffers.Service       // ADR-20261222164500 slice 2; Host wired in newServer
-	customers            customers.Service         // ADR-20261209093623; Host wired in newServer
-	outreach             outreach.Service          // ADR-20261224150000; Host wired in newServer
-	authCustomers        authcustomers.Service     // ADR-20261209093623 slice 2; Host wired in newServer
+	// analyticsBrowserMetrics counts browser events, bots apart.
+	analyticsBrowserMetrics *analyticsBrowserMetrics
+	statementInvoices       statementinvoices.Service // ADR-1502; Host wired in newServer
+	billingRuns             billingruns.Service       // ADR-1503; Host wired in newServer
+	billingSync             billingsync.Service       // ADR-20261029094512; Host wired in newServer
+	consumerBilling         consumerbilling.Service   // ADR-1506; Host wired in newServer
+	consumerCredits         consumercredits.Service   // ADR-1306; Host wired in newServer
+	consumerControls        consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
+	consumerSignup          consumersignup.Service    // ADR-20261021143000; Host wired in newServer
+	consumerCreds           consumercreds.Service     // ADR-20261206150000; Host wired in newServer
+	consumerTeam            consumerteam.Service      // ADR-20261209184216; Host wired in newServer
+	tenantPlans             tenantplans.Service       // ADR-1307; Host wired in newServer
+	agentOffers             agentoffers.Service       // ADR-20261222164500 slice 2; Host wired in newServer
+	customers               customers.Service         // ADR-20261209093623; Host wired in newServer
+	outreach                outreach.Service          // ADR-20261224150000; Host wired in newServer
+	authCustomers           authcustomers.Service     // ADR-20261209093623 slice 2; Host wired in newServer
 	// platformFlagBootstrap holds the boot-time fallbacks for platform flags
 	// (ADR-1700): customer Flags and the AI gateway gate and rollout.
 	platformFlagBootstrap map[string]platformflags.Definition
@@ -1174,6 +1176,11 @@ func (s *server) WithOpsMetrics(ctx context.Context, ops *wire.OpsMetrics) *serv
 		s.honeytokenMetrics = nil
 	} else if s.honeytokenMetrics == nil || s.honeytokenMetrics.registry != ops.Registry() {
 		s.honeytokenMetrics = newHoneytokenMetrics(ops.Registry())
+	}
+	if ops == nil {
+		s.analyticsBrowserMetrics = nil
+	} else if s.analyticsBrowserMetrics == nil || s.analyticsBrowserMetrics.registry != ops.Registry() {
+		s.analyticsBrowserMetrics = newAnalyticsBrowserMetrics(ops.Registry())
 	}
 	if ops != nil && (s.statusMetrics == nil || s.statusMetrics.registry != ops.Registry()) {
 		s.statusMetrics = newStatusMetrics(ops.Registry(), ops.MetricPrefix())
