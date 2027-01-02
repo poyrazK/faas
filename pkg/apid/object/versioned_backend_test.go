@@ -28,6 +28,7 @@ type versioningStub struct {
 	mu      sync.Mutex
 	status  map[string]string
 	puts    int
+	lists   int
 	lagging bool
 }
 
@@ -47,6 +48,10 @@ func (s *versioningStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !s.lagging && strings.Contains(string(body), "<Status>Enabled</Status>") {
 			s.status[bucket] = "Enabled"
 		}
+	case r.Method == http.MethodGet && r.URL.Query().Has("versions"):
+		s.lists++
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>`)
 	case r.Method == http.MethodGet && versioning:
 		w.Header().Set("Content-Type", "application/xml")
 		status := ""
@@ -60,6 +65,12 @@ func (s *versioningStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func versionedProvisionRegistry(t *testing.T, endpoint string) *objectstorage.Registry {
+	return provisionRegistry(t, endpoint, objectstorage.BackendVersioningUnsupported)
+}
+
+// provisionRegistry has a default backend with the given versioning support
+// beside the always-versioned one.
+func provisionRegistry(t *testing.T, endpoint, defaultVersioning string) *objectstorage.Registry {
 	t.Helper()
 	since := time.Now().UTC().Add(-time.Hour)
 	policy := api.ObjectStoragePolicy{AccountingMode: api.ObjectStorageGatewaySafetyV1, GatewayMeteringSince: &since, MaxAccountBytes: 100, MaxBucketBytes: 100, MaxAccountKeys: 10, MaxMonthlyRequests: 100, MaxMonthlyEgressBytes: 100, MaxMonthlyAuthorizations: 100, MaxReportAgeSeconds: 60}
@@ -70,7 +81,7 @@ func versionedProvisionRegistry(t *testing.T, endpoint string) *objectstorage.Re
 		Accounting: &policy, PublicEndpoint: "https://s3.gregale.dev", Transfer: objectstorage.ObjectTransferConfig{Profile: "proxied"},
 		DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "ovh"},
 		VersionedPools: map[string][]string{"us-east-1": {"ovh-versioned"}},
-		Backends:       []objectstorage.BackendConfig{backend("ovh", objectstorage.BackendVersioningUnsupported), backend("ovh-versioned", objectstorage.BackendVersioningAlways)},
+		Backends:       []objectstorage.BackendConfig{backend("ovh", defaultVersioning), backend("ovh-versioned", objectstorage.BackendVersioningAlways)},
 	}, func(string) string { return "value" }, map[string]objectstorage.Factory{"s3": objectstorage.NewS3})
 	if err != nil {
 		t.Fatal(err)

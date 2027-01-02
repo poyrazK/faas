@@ -17668,6 +17668,7 @@
       "evaluation_errors",
       "evaluation_score_sum",
       "file_searches",
+      "free_requests",
       "good_feedback",
       "images",
       "input_audio_tokens",
@@ -17687,6 +17688,19 @@
       "usage_unknown_requests",
       "video_seconds",
       "web_searches"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_usage_estimates_daily",
+    "columns": [
+      "caller",
+      "cost_millicents",
+      "integration_id",
+      "model",
+      "reason",
+      "requests",
+      "usage_date"
     ],
     "kind": "operational"
   },
@@ -21722,11 +21736,53 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_private_calls",
+    "columns": [
+      "bytes_down",
+      "bytes_up",
+      "calls",
+      "direction",
+      "environment",
+      "expires_at",
+      "id",
+      "kind",
+      "minute",
+      "peer",
+      "peer_id",
+      "port",
+      "responses_2xx",
+      "responses_3xx",
+      "responses_4xx",
+      "responses_5xx",
+      "result",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_members",
     "columns": [
       "account_id",
       "group_name",
       "name",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_refusals",
+    "columns": [
+      "attempts",
+      "direction",
+      "environment",
+      "expires_at",
+      "id",
+      "kind",
+      "peer",
+      "peer_id",
+      "port",
+      "reason",
+      "refused_at",
       "sandbox_id"
     ],
     "kind": "operational"
