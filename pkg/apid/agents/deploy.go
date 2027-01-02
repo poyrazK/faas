@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -108,6 +109,9 @@ func (h *Handler) deployedOffer(ctx context.Context, acct state.Account, agent s
 // deployedAgent validates one declared agent as the API validates a version.
 // Integrations and buckets stay names; the store resolves them.
 func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (agentstore.DeployedAgent, *api.Problem) {
+	if a.Code != "" {
+		return h.codeAgent(a, plan)
+	}
 	timeout, err := a.TimeoutSeconds()
 	if err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
@@ -132,7 +136,8 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	if in.ResultSchema, err = a.ResultSchemaJSON(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
-	if a.Harness.Build != "" {
+	inCode := a.Harness.Build == "" && a.Harness.BuildDigest != ""
+	if a.Harness.Build != "" || inCode {
 		if !agentimage.ValidDigest(a.Harness.BuildDigest) {
 			return agentstore.DeployedAgent{}, api.ErrValidation("harness.build: the content of the build folder is unknown")
 		}
@@ -143,7 +148,7 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	if len(a.Models) > 0 {
 		in.Integrations = make(map[string]string, len(a.Models))
 		for provider, name := range a.Models {
-			if name == "" {
+			if name == "" && !inCode {
 				return agentstore.DeployedAgent{}, api.ErrValidation(fmt.Sprintf("models.%s must name an AI integration", provider))
 			}
 			in.Integrations[provider] = placeholder
@@ -237,6 +242,9 @@ func manifestSection(team bool) string {
 }
 
 func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
+	if e.Name == "" {
+		return unnamedIntegrationProblem(e)
+	}
 	detail := fmt.Sprintf("%s.%s: the account has no usable %s named %q", manifestSection(e.Team), e.Agent, e.Kind, e.Name)
 	if e.Ambiguous {
 		detail = fmt.Sprintf("agents.%s: more than one %s is named %q; rename one", e.Agent, e.Kind, e.Name)
@@ -245,11 +253,26 @@ func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEndpointNotFound, "Inbound endpoint not found",
 			fmt.Sprintf("%s.%s: the app has no inbound webhook endpoint named %q", manifestSection(e.Team), e.Agent, e.Name))
 	}
+	if e.Kind == agentstore.ReferenceSecret {
+		group, _, _ := strings.Cut(e.Name, "/")
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentSecretNotLinked, "Secret not linked", fmt.Sprintf(
+			"agents.%s: secret %s cannot be used: the group must hold the key and be linked to the agent's app; run `gregale secret-group link %s --app <app> --env <environment>`", e.Agent, e.Name, group))
+	}
 	if e.Kind == agentstore.ReferenceBucket {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound, "Bucket not found", detail)
 	}
 	if e.Kind == agentstore.ReferenceIntegration {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Connection integration not usable", detail)
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable", detail)
+}
+
+// unnamedIntegrationProblem is an agent in code that relies on the account
+// having one integration of its model's provider.
+func unnamedIntegrationProblem(e *agentstore.ReferenceError) *api.Problem {
+	detail := fmt.Sprintf("agents.%s: the account has no usable %s; add one", e.Agent, e.Kind)
+	if e.Ambiguous {
+		detail = fmt.Sprintf("agents.%s: the account has more than one %s; name the one to use in the model's integration setting", e.Agent, e.Kind)
 	}
 	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable", detail)
 }
