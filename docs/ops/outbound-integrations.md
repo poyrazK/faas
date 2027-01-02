@@ -2135,6 +2135,15 @@ server itself. Nothing is written to the read-only agent-base drive.
   outboundd back below that release while such a version exists. What a run used of a
   limited tool is in `agent_run_tool_usage`. A refusal is a `tool_refused` event with
   `reason` `rule` or `limit`.
+- **Private access** (ADR-20261230130000). `faas_agent_private_access` sets
+  `FAAS_AGENT_PRIVATE_ACCESS=1` on apid only: off, apid refuses a version with
+  `private`, and stored versions keep theirs. Turn it on only once agentd, bridged and every
+  node's schedd, vmmd, gatewayd-internal and agent base image run a release with it.
+  outboundd takes no part: gatewayd-internal checks and refuses the calls, over the
+  sandbox sessions' socket, so `faas_sandbox_connectors` must be on for connectors. Its log
+  has `agent run private call` lines with the run's ID. To stop one app's calls, clear its
+  `agent_caller_environments`; to stop one run, cancel it. What brought a run outside
+  content is `taint_source` in `agent_run_capability_summaries`.
 
 Read a run's refusals:
 

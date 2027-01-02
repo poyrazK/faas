@@ -29,10 +29,11 @@ const (
 // Connector is a registered connector a token opens.
 type Connector struct{ ID, AccountID string }
 
-// Dial is what a ticket allows: one connection of a session to a service.
+// Dial is what a ticket allows: one connection of a session, or of a hosted
+// agent run, to a service.
 type Dial struct {
-	ConnectorID, AccountID, SandboxID, Service string
-	ExpiresAt                                  time.Time
+	ConnectorID, AccountID, SandboxID, AgentRunID, Service string
+	ExpiresAt                                              time.Time
 }
 
 // Store is what the relay reads. Both answer ErrUnauthorized for a digest that

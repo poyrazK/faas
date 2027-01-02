@@ -79,6 +79,9 @@ func (r *Recorder) session(id string) *session {
 // add counts c for p in the minute of at. A session's groups past the cap are
 // counted without their port: it is the one part its own code chooses freely.
 func (r *Recorder) add(p Party, result string, c agentstore.SandboxPrivateCallCounts, at time.Time) {
+	if p.SandboxID == "" {
+		return
+	}
 	s := r.session(p.SandboxID)
 	k := agentstore.SandboxPrivateCallKey{Minute: at.UTC().Truncate(time.Minute), SandboxPrivateParty: p, Result: result}
 	if s.groups[k] == nil && len(s.groups) >= api.SandboxPrivateCallGroupsPerReport {
@@ -98,6 +101,9 @@ func (r *Recorder) Refuse(reason string, parties ...Party) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, p := range parties {
+		if p.SandboxID == "" {
+			continue
+		}
 		s := r.session(p.SandboxID)
 		k := refusalKey{Party: p, reason: reason}
 		if e := s.refusals[k]; e != nil {

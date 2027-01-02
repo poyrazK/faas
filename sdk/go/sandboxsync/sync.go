@@ -292,12 +292,16 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	statePath := BasePath(stateDir, sandboxID, local, rel)
 	kept := loadBase(statePath, sandboxID, local, rel)
-	inherited := ""
+	inherited, basesFrom := "", kept.BasesFrom
 	if kept.SandboxID == "" && len(remoteEntries) > 0 {
 		kept, inherited = s.inheritBase(ctx, stateDir, local, rel, remoteEntries, remoteDirs)
+		if inherited != "" {
+			basesFrom = wsync.RecordName(BasePath(stateDir, inherited, local, rel))
+		}
 	}
 	agreed, gitHead := wsync.NewIndex(kept.Entries), kept.GitHead
 	before, remoteIdx := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
+	kept.Dirs = kept.Sending.Landed(agreed, kept.Dirs, remoteIdx, remoteDirs)
 	if state != nil {
 		state.tree = scanned.Tree()
 		state.matcher.Store(matcher)
@@ -312,9 +316,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	before, remoteIdx, leftOut := only.Narrow(agreed, before, remoteIdx)
 	bases := wsync.OpenBases(statePath)
-	if inherited != "" {
-		bases.Inherit(BasePath(stateDir, inherited, local, rel))
-	}
+	bases.InheritRecord(statePath, basesFrom)
 	merges := !o.NoMerge && direction == DirectionBoth && (policy == OnConflictFail || policy == OnConflictKeepBoth)
 	var m merged
 	if merges {
@@ -374,13 +376,14 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	// savePulled keeps a base that records what the sync changed here, when
 	// it stops after that: the next one would otherwise see those paths as
 	// changed on both sides.
+	sending := kept.Sending
 	savePulled := func(base, here wsync.Index) error {
 		if res.Pulled.Written+res.Pulled.Deleted == 0 {
 			return nil
 		}
 		pulled := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, here, remoteIdx)
 		if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, LocalID: localID, Remote: rel,
-			Entries: sortedIndex(pulled), Dirs: kept.Dirs, GitHead: gitHead}); err != nil {
+			Entries: sortedIndex(pulled), Dirs: kept.Dirs, GitHead: gitHead, Sending: sending, BasesFrom: basesFrom}); err != nil {
 			return fmt.Errorf("the pulled files were written, but the sync's record could not be saved: %w", err)
 		}
 		return nil
@@ -414,6 +417,14 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	state.dirs(dirs)
 	if push := append(plan.Push, dirs.PushOps()...); len(push) > 0 {
+		// Saved before the push, so that one whose answer is lost is known for
+		// this sync's own.
+		sending = sending.With(plan, dirs)
+		sent := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, localIdx, remoteIdx)
+		if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, LocalID: localID, Remote: rel,
+			Entries: sortedIndex(sent), Dirs: kept.Dirs, GitHead: gitHead, Sending: sending, BasesFrom: basesFrom}); err != nil {
+			return res, fmt.Errorf("save the sync's record (nothing was sent to the sandbox): %w", err)
+		}
 		pushed, err := s.push(ctx, rel, root, push, remoteIdx)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Code == codeMissingChunks {
@@ -432,9 +443,12 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	res.Applied = true
 	next := plan.NextBase(base, localIdx, remoteIdx)
+	if merges {
+		basesFrom = "" // kept below
+	}
 	if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, LocalID: localID, Remote: rel,
-		Entries: sortedIndex(next), Dirs: dirs.Base, GitHead: gitHead}); err != nil {
-		return res, fmt.Errorf("the sync finished, but its record could not be saved (the next sync compares the trees afresh): %w", err)
+		Entries: sortedIndex(next), Dirs: dirs.Base, GitHead: gitHead, BasesFrom: basesFrom}); err != nil {
+		return res, fmt.Errorf("the sync finished, but its record could not be saved (the next sync checks again what both sides hold): %w", err)
 	}
 	if merges {
 		bases.Keep(root, next)
@@ -739,7 +753,7 @@ func (s *session) readManifest(ctx context.Context, rel string, ignore []string,
 	}
 	defer func() { _ = body.Close() }()
 	var entries []wsync.Entry
-	dirs := wsync.Dirs{}
+	dirs, kept := wsync.Dirs{}, matcher.Walk()
 	var end *struct {
 		Dirs bool `json:"dirs"`
 	}
@@ -767,10 +781,10 @@ func (s *session) readManifest(ctx context.Context, rel string, ignore []string,
 			return nil, nil, fmt.Errorf("the sandbox directory holds more than %d files", MaxEntries)
 		}
 		if l.Type == wsync.TypeDir {
-			if wsync.SyncableRemoteDir(l.Path, matcher) {
+			if wsync.SyncableRemoteDir(l.Path, kept) {
 				dirs[l.Path] = l.Size > 0
 			}
-		} else if wsync.SyncableRemoteEntry(l.Entry, matcher) {
+		} else if wsync.SyncableRemoteEntry(l.Entry, kept) {
 			entries = append(entries, l.Entry)
 		}
 	}
@@ -802,6 +816,12 @@ type baseFile struct {
 	LocalID string `json:"local_id,omitempty"`
 	// SyncedAt is when the record was saved, in Unix milliseconds.
 	SyncedAt int64 `json:"synced_at_ms,omitempty"`
+	// Sending is what was pushed since the last sync known to have ended well.
+	Sending *wsync.Sending `json:"sending,omitempty"`
+	// BasesFrom names the record whose kept contents (wsync.Bases) this one's
+	// entries still need: the session's source, or the directory before it was
+	// moved. A sync that ended well has kept its own.
+	BasesFrom string `json:"bases_from,omitempty"`
 }
 
 // BasePath names the base file of one local and sandbox directory pair in

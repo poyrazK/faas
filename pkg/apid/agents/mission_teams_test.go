@@ -35,6 +35,9 @@ teams:
       - {key: check, agent: reviewer, brief: teams/check.md, reviews: write, rounds: 1, approve: {pointer: /approved, equals: true}}
 `
 
+// teamBuckets is where the fixture's teams look up bucket names.
+var teamBuckets = agentstore.DeployTarget{AppID: eventApp, Scope: "default"}
+
 type teamFixture struct {
 	*taskFixture
 	app state.App
@@ -62,7 +65,7 @@ func (f *teamFixture) deploy(t *testing.T, yaml string) (teams string) {
 	if prob != nil {
 		t.Fatal(prob)
 	}
-	pins, prob := f.h.ResolveTeams(t.Context(), acct, eventApp, m)
+	pins, prob := f.h.ResolveTeams(t.Context(), acct, eventApp, teamBuckets, m)
 	if prob != nil {
 		t.Fatal(prob)
 	}
@@ -304,7 +307,7 @@ func TestTeamStart(t *testing.T) {
 	if err := parsed.ResolveAgents(func(string, int) ([]byte, error) { return []byte("x"), nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, prob := f.h.ResolveTeams(t.Context(), state.Account{ID: callbackAccount, Plan: api.PlanPro}, eventApp, parsed); prob == nil || prob.Status != 422 || !strings.Contains(prob.Detail, "reviewer") {
+	if _, prob := f.h.ResolveTeams(t.Context(), state.Account{ID: callbackAccount, Plan: api.PlanPro}, eventApp, teamBuckets, parsed); prob == nil || prob.Status != 422 || !strings.Contains(prob.Detail, "reviewer") {
 		t.Fatalf("deployed without its agent: %+v", prob)
 	}
 }

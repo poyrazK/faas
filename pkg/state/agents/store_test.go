@@ -282,9 +282,11 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261226073706: connectors to a customer's network.
 		"20261228030022200_sandbox_connectors.sql",
+		// ADR-20261230130000: a connector ticket may be an agent run's.
+		"20270101204933100_agent_private_access.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
-		"20270101184322100_sandbox_private_calls.sql",
+		"20270102073616100_sandbox_private_calls.sql",
 		"20261231205127100_sandbox_network_policies.sql",
 		"20270101071451593_sandbox_mcp.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
@@ -294,7 +296,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026200_agent_mission_teams.sql",
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026100_agent_team_versions.sql", "20261230115026200_agent_mission_teams.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
@@ -327,6 +329,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
+		"20270101184203123_sandbox_desktop_run_goal_reached.sql", "20270101184204123_sandbox_desktop_run_goal_reached_validate.sql",
 		"20261229191105100_agent_customer_ratings.sql", "20261229191105200_agent_customer_ratings_source.sql",
 		// ADR-20261225110748: outcome checks.
 		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql", "20261231090000100_agent_outcome_check_kinds.sql",

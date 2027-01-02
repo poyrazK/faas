@@ -229,6 +229,22 @@ func TestRefusalsCountedTogetherKeepACheckedPeer(t *testing.T) {
 	}
 }
 
+// A hosted agent run takes the same path and has no session to record for.
+func TestACallerWithoutASessionIsNotRecorded(t *testing.T) {
+	r, _ := recorder()
+	run := toApp
+	run.SandboxID = ""
+	_, server := pipe(t)
+	conn := r.Conn(server)
+	conn.Carry(run)
+	r.Request(run, r.now(), http.StatusOK)
+	r.Refuse(api.SandboxPrivateAppRefuses, run)
+	conn.End(false)
+	if got := r.take(); len(got.Groups) != 0 || len(got.Refusals) != 0 || len(r.open) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
 // An upgrade writes its own answer on the connection it takes over.
 func TestAnUpgradeIsCounted(t *testing.T) {
 	r, _ := recorder()

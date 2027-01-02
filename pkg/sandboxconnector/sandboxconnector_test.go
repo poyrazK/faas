@@ -178,6 +178,32 @@ func TestSessionReachesAListedService(t *testing.T) {
 	r.idle(t)
 }
 
+// adr: 20261230130000 §3 — the connector's log names the run that called.
+func TestAgentRunReachesAListedService(t *testing.T) {
+	r := newRig(t)
+	events := r.run(t, Services{"echo": service(t, echo)})
+	ticket := r.store.ticket(t, "echo", accountID)
+	r.store.mu.Lock()
+	d := r.store.tickets[string(Hash(ticket))]
+	d.SandboxID, d.AgentRunID = "", sandboxID
+	r.store.tickets[string(Hash(ticket))] = d
+	r.store.mu.Unlock()
+	guest, result := r.connect(t, ticket)
+	if _, err := io.WriteString(guest, "ping"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(guest, make([]byte, 4)); err != nil {
+		t.Fatal(err)
+	}
+	_ = guest.Close()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if e := <-events; e.Err != nil || e.AgentRunID != sandboxID || e.SandboxID != "" {
+		t.Fatalf("event = %+v", e)
+	}
+}
+
 // idle waits until the relay counts no connection.
 func (r *rig) idle(t *testing.T) {
 	t.Helper()

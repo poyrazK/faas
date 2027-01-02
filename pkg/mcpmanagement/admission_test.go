@@ -77,14 +77,14 @@ func TestAdmissionSharedMethodsSessionsAndCancellation(t *testing.T) {
 				}
 			}
 			// A separate SDK session on the same management instance shares admission.
-			// It speaks the last protocol that has ping.
 			ct, st := mcp.NewInMemoryTransports()
 			ss, err := h.manager.resourceServer.Connect(h.ctx, st, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = ss.Close() })
-			other, err := mcp.NewClient(&mcp.Implementation{Name: "admission-second-session", Version: "1"}, nil).Connect(h.ctx, ct, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+			other, err := mcp.NewClient(&mcp.Implementation{Name: "admission-second-session", Version: "1"}, nil).Connect(h.ctx, ct,
+				&mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"}) // the last one with ping
 			if err != nil {
 				t.Fatal(err)
 			}
