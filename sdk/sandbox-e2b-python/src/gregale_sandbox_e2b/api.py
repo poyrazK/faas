@@ -96,6 +96,11 @@ class ApiError(Exception):
         self.headers = headers
 
 
+def problem_code(err: BaseException) -> str:
+    """The API's stable code for a refusal; empty for any other error."""
+    return err.__cause__.code if isinstance(err.__cause__, ApiError) else ""
+
+
 def to_sandbox_error(err: BaseException, what: str) -> BaseException:
     """An API refusal as the E2B-style exception a caller catches."""
     if not isinstance(err, ApiError):

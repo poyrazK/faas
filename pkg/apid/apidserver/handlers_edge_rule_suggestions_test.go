@@ -128,7 +128,7 @@ func TestEdgeRuleSuggestionsRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("status %d, err %v: %s", rec.Code, err, rec.Body.String())
 	}
-	if out.Window != "7d" || len(out.Suggestions) != 3 || out.Suggestions[1].Params["path"] != "/login" {
+	if out.Window != "7d" || len(out.Suggestions) != 4 || out.Suggestions[1].Recipe != api.EdgeRuleRecipeInspectAttacks || out.Suggestions[2].Params["path"] != "/login" {
 		t.Fatalf("suggestions = %+v", out)
 	}
 	if rec := e.Do(t, "GET", "/v1/apps/missing/edge-rules/suggestions", nil, nil); rec.Code != http.StatusNotFound {

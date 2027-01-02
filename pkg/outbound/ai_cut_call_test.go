@@ -32,6 +32,7 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 	chat := func(model string) string {
 		return `{"model":"` + model + `","choices":[{"index":0,"delta":{"content":"` + cutText + `"}}],"usage":null}`
 	}
+	const overTime = -1 // what the call's time allows, here its first second
 	for _, tc := range []struct {
 		name, provider, path, model, body, stream string
 		input, output                             int64 // input 0: the estimate from the request
@@ -41,9 +42,9 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 		{"Claude past its ceiling", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":300`,
 			start + repeatEvent(claude, 50), 125, 300},
 		{"Claude that thought", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
-			start + cutEvents(`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`) + repeatEvent(claude, 50), 125, 32000},
+			start + cutEvents(`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`) + repeatEvent(claude, 50), 125, overTime},
 		{"Claude before any text", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
-			start, 125, 32000},
+			start, 125, overTime},
 		{"gpt-4o", api.OutboundAIProviderOpenAI, "/v1/chat/completions", "gpt-4o", `"n":1`,
 			repeatEvent(chat("gpt-4o"), 50), 0, 300},
 		{"a background response", api.OutboundAIProviderOpenAI, "/v1/responses", "gpt-4o", `"background":true,"max_output_tokens":9000`,
@@ -90,6 +91,9 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 			var got AIUsageTotals
 			for deadline := time.Now().Add(10 * time.Second); got.Requests == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 				got, _ = backend.AIUsageRollup("integration-1", "app-1", tc.model)
+			}
+			if tc.output == overTime && got.OutputTokens >= api.OutboundAIClaudeMaxTokensPerSecond && got.OutputTokens < 16000 {
+				tc.output = got.OutputTokens
 			}
 			if got.Requests != 1 || got.UsageUnknownRequests != 1 || got.OutputTokens != tc.output || got.CostMillicents <= 0 {
 				t.Fatalf("settled at %+v, want %d output tokens and a cost", got, tc.output)
@@ -178,7 +182,8 @@ func TestCutAIUsage(t *testing.T) {
 			o.answer.ended = o.answer.ended || tc.ended
 			settlement := aiSettlement{status: http.StatusOK, billable: true,
 				reserve: aiReservation{tokens: 1, estimate: AIUsage{InputTokens: 40, OutputTokens: reserved}}}
-			usage, cut := o.cutAIUsage(settlement, o.Finish())
+			usage, estimate := o.cutAIUsage(settlement, o.Finish())
+			cut := estimate != ""
 			if !cut {
 				if tc.output != -1 {
 					t.Fatalf("not estimated, want %d output tokens", tc.output)
@@ -197,9 +202,140 @@ func TestCutAIUsageKeepsTheSearchFee(t *testing.T) {
 	o := newAIUsageObserverFormat(aiFormatOpenAI, "text/event-stream", nil)
 	o.chatSearch = true
 	_, _ = o.Write([]byte(cutEvents(`{"model":"gpt-4o-search-preview","choices":[{"delta":{"content":"a"}}]}`)))
-	usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true,
+	usage, estimate := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true,
 		reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 5000, WebSearches: 1}}}, o.Finish())
+	cut := estimate != ""
 	if !cut || usage.OutputTokens != 1 || usage.WebSearches != 1 {
 		t.Fatalf("settled at %+v, estimated %v; want one token and one search", usage, cut)
+	}
+}
+
+// What a Claude stream does not show is bounded by how long the call ran.
+func TestCutClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
+	start := `{"type":"message_start","message":{"model":"claude-opus-5-6","usage":{"input_tokens":7,"output_tokens":1}}}`
+	block := func(kind string) string {
+		return `{"type":"content_block_start","index":0,"content_block":{"type":"` + kind + `"}}`
+	}
+	text := `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"` + strings.Repeat(cutText, 300) + `"}}`
+	const reserved = 32000
+	for _, tc := range []struct {
+		name     string
+		model    string
+		ran      time.Duration
+		outlives bool
+		events   []string
+		output   int64
+	}{
+		{"thought", "", 4 * time.Second, false, []string{start, block("thinking")}, 2000},
+		{"thought, then wrote more than the time allows", "", 2 * time.Second, false, []string{start, block("thinking"), text}, 3000},
+		{"writing a tool call", "", 4 * time.Second, false, []string{start, block("tool_use")}, 2000},
+		{"provider tool, whose results are billed as input", "", 4 * time.Second, false, []string{start, block("thinking"), block("server_tool_use")}, reserved},
+		{"nothing yet", "", 1500 * time.Millisecond, false, []string{start}, 750},
+		{"cut at once", "", 0, false, []string{start}, 500},
+		{"clock stepped back", "", -time.Hour, false, []string{start}, 500},
+		{"long call", "", time.Hour, false, []string{start, block("thinking")}, reserved},
+		{"body not read", "", 4 * time.Second, true, []string{start, block("thinking")}, reserved},
+		{"another model on this format", "kimi-k3", 4 * time.Second, false, []string{start, block("thinking")}, reserved},
+		{"shown in full", "", 4 * time.Second, false, []string{start, block("text"), strings.Replace(text, strings.Repeat(cutText, 300), cutText, 1)}, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+			o := newAIUsageObserverFormat(aiFormatAnthropic, "text/event-stream", func() time.Time { return now })
+			for _, event := range tc.events {
+				if tc.model != "" {
+					event = strings.ReplaceAll(event, "claude-opus-5-6", tc.model)
+				}
+				_, _ = o.Write([]byte(cutEvents(event)))
+			}
+			usage, estimate := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, outlivesCaller: tc.outlives, started: now.Add(-tc.ran),
+				reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: reserved}}}, o.Finish())
+			cut := estimate != ""
+			if !cut || usage.OutputTokens != tc.output || usage.InputTokens != 7 {
+				t.Fatalf("settled at %+v, estimated %v; want %d output tokens", usage, cut, tc.output)
+			}
+			want := api.OutboundAIEstimateRunTime
+			switch tc.name {
+			case "provider tool, whose results are billed as input", "body not read", "another model on this format":
+				want = api.OutboundAIEstimateReservedMaximum
+			case "shown in full":
+				want = api.OutboundAIEstimateReceivedText
+			}
+			if estimate != want {
+				t.Fatalf("estimated by %q, want %q", estimate, want)
+			}
+		})
+	}
+}
+
+// Converse reports nothing before its end: the input is the reservation's.
+func TestCutConverseClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	for model, want := range map[string]int64{"us.anthropic.claude-opus-5-6-v1:0": 2000, "amazon.nova-pro-v1:0": -1} {
+		o := newAIUsageObserverFormat(aiFormatBedrockConverse, awsEventStreamMediaType, func() time.Time { return now })
+		_, _ = o.Write(encodeAWSEventMessage(awsEventStreamStringHeader(":message-type", "event"), []byte(`{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"x"}}}`)))
+		usage, estimate := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, requestModel: model, started: now.Add(-4 * time.Second),
+			reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 32000}}}, o.Finish())
+		cut := estimate != ""
+		if cut != (want >= 0) || (cut && (usage.OutputTokens != want || usage.InputTokens != 40)) {
+			t.Fatalf("%s settled at %+v, estimated %v; want %d output tokens", model, usage, cut, want)
+		}
+	}
+}
+
+// An OpenAI-compatible API can serve Claude: several answers run at once, and
+// a provider tool has a fee of its own.
+func TestCutClaudeBehindOpenAIFormats(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	chat := `{"model":"anthropic/claude-opus-5-6","choices":[{"index":0,"delta":{"content":"a"}}]}`
+	item := func(kind string) string {
+		return `{"type":"response.output_item.added","item":{"type":"` + kind + `"}}`
+	}
+	for _, tc := range []struct {
+		name    string
+		choices int64
+		event   string
+		search  int64
+		output  int64 // -1: the whole reservation, fees included
+	}{
+		{"one answer", 1, chat, 0, 2000},
+		{"answers not counted", 0, chat, 0, 2000},
+		{"four answers", 4, chat, 0, 8000},
+		{"twenty answers", 20, chat, 0, 32000},
+		{"chat that may have searched", 1, chat, 1, -1},
+		{"reasoning", 1, item("reasoning"), 1, 2000},
+		{"file search", 1, item("file_search_call"), 0, -1},
+		{"code interpreter", 1, item("code_interpreter_call"), 0, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newAIUsageObserverFormat(aiFormatOpenAI, "text/event-stream", func() time.Time { return now })
+			_, _ = o.Write([]byte(cutEvents(tc.event)))
+			usage, estimate := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, requestModel: "anthropic/claude-opus-5-6",
+				started: now.Add(-4 * time.Second), choices: tc.choices,
+				reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 32000, WebSearches: tc.search}}}, o.Finish())
+			cut := estimate != ""
+			if cut != (tc.output >= 0) || (cut && (usage.OutputTokens != tc.output || usage.InputTokens != 40)) {
+				t.Fatalf("settled at %+v, estimated %v; want %d output tokens", usage, cut, tc.output)
+			}
+		})
+	}
+}
+
+// A provider can end its stream cleanly because the call was cut; the answer
+// is still a cut one.
+func TestObservedBodyCleanEndAfterACut(t *testing.T) {
+	cutCall, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name  string
+		call  context.Context
+		ended bool
+	}{{"whole answer", t.Context(), true}, {"cut call", cutCall, false}, {"no provider request", nil, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newAIUsageObserverFormat(aiFormatOpenAI, "text/event-stream", nil)
+			_, err := io.ReadAll(&observedBody{ReadCloser: io.NopCloser(strings.NewReader(cutEvents(`{"model":"gpt-4o","choices":[{"delta":{"content":"a"}}]}`))), observer: o, call: tc.call})
+			if err != nil || o.answer.ended != tc.ended || o.answer.bytes() != 1 {
+				t.Fatalf("ended %v with %d bytes, %v; want ended %v", o.answer.ended, o.answer.bytes(), err, tc.ended)
+			}
+		})
 	}
 }

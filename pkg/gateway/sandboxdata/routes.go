@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -155,6 +156,8 @@ type streamOpts struct {
 	// any output, such as an op an older guest does not know; false keeps
 	// the failure.
 	fallback func(*api.Problem) (sandboxproto.Request, bool)
+	// explain, when set, rewords a failure before it is answered.
+	explain func(*api.Problem) *api.Problem
 }
 
 func (h *Handler) streamCallWith(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, req sandboxproto.Request,
@@ -202,6 +205,9 @@ func (h *Handler) streamCallWith(w http.ResponseWriter, r *http.Request, c sandb
 		if again, ok := opts.fallback(prob); ok {
 			raw, prob = h.call(r.Context(), c, again, nil, onFrame)
 		}
+	}
+	if opts.explain != nil {
+		prob = opts.explain(prob)
 	}
 	switch {
 	case prob != nil && !started:
@@ -631,13 +637,44 @@ func (h *Handler) fileRead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.streamFile(w, r, c, r.URL.Query().Get("path"), "")
+	q := r.URL.Query()
+	h.streamFile(w, r, c, anywhereInGuest(sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: q.Get("path"), RunAs: q.Get("run_as")}), "")
+}
+
+// anywhereInGuest lets a files request whose path is absolute and outside the
+// workspace name any file in the guest (ADR-20270101094500), as the session's
+// user or, with run_as, as root: what the same caller's commands can reach.
+// A rename with one end outside names both absolutely. run_as is dropped
+// inside the workspace, whose files always belong to the session's user.
+func anywhereInGuest(req sandboxproto.Request) sandboxproto.Request {
+	outside := func(p string) bool {
+		_, inside := sandboxproto.WorkspacePath(sandboxWorkspace, p)
+		return !inside && path.IsAbs(p)
+	}
+	rename := req.Op == sandboxproto.OpFileRename
+	if !outside(req.Path) && (!rename || !outside(req.To)) {
+		req.RunAs = ""
+		return req
+	}
+	req.Filesystem = true
+	if rename {
+		req.Path, req.To = inWorkspace(req.Path), inWorkspace(req.To)
+	}
+	return req
+}
+
+// inWorkspace is a path as the guest's root sees it: a relative one is the
+// workspace's.
+func inWorkspace(p string) string {
+	if p == "" || path.IsAbs(p) {
+		return p
+	}
+	return path.Join(sandboxWorkspace, p)
 }
 
 // streamFile streams one file's contents; disposition, when set, is the
 // answer's Content-Disposition.
-func (h *Handler) streamFile(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, path, disposition string) {
-	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: path}
+func (h *Handler) streamFile(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, req sandboxproto.Request, disposition string) {
 	started := false
 	_, prob := h.call(r.Context(), c, req, nil, func(_ uint32, chunk []byte) error {
 		if !started {
@@ -672,7 +709,7 @@ func (h *Handler) fileWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	req := sandboxproto.Request{Op: sandboxproto.OpFileWrite, Path: q.Get("path"), Parents: q.Get("parents") == "true"}
+	req := sandboxproto.Request{Op: sandboxproto.OpFileWrite, Path: q.Get("path"), Parents: q.Get("parents") == "true", RunAs: q.Get("run_as")}
 	if raw := q.Get("mode"); raw != "" {
 		mode, err := strconv.ParseUint(raw, 8, 32)
 		if err != nil {
@@ -682,7 +719,7 @@ func (h *Handler) fileWrite(w http.ResponseWriter, r *http.Request) {
 		req.Mode = uint32(mode)
 	}
 	body := http.MaxBytesReader(w, r.Body, sandboxproto.MaxWriteBytes)
-	raw, prob := h.call(r.Context(), c, req, body, nil)
+	raw, prob := h.call(r.Context(), c, anywhereInGuest(req), body, nil)
 	writeResult(w, http.StatusOK, raw, prob)
 }
 
@@ -691,8 +728,9 @@ func (h *Handler) fileList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	req := sandboxproto.Request{Op: sandboxproto.OpFileList, Path: r.URL.Query().Get("path")}
-	if raw := r.URL.Query().Get("depth"); raw != "" {
+	q := r.URL.Query()
+	req := sandboxproto.Request{Op: sandboxproto.OpFileList, Path: q.Get("path"), RunAs: q.Get("run_as")}
+	if raw := q.Get("depth"); raw != "" {
 		depth, err := strconv.Atoi(raw)
 		if err != nil {
 			api.WriteProblem(w, api.ErrValidation("depth must be a number"))
@@ -700,12 +738,13 @@ func (h *Handler) fileList(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Depth = depth
 	}
-	h.run(w, r, c, req)
+	h.run(w, r, c, anywhereInGuest(req))
 }
 
 func (h *Handler) fileStat(w http.ResponseWriter, r *http.Request) {
 	if c, ok := h.claims(w, r); ok {
-		h.run(w, r, c, sandboxproto.Request{Op: sandboxproto.OpFileStat, Path: r.URL.Query().Get("path")})
+		q := r.URL.Query()
+		h.run(w, r, c, anywhereInGuest(sandboxproto.Request{Op: sandboxproto.OpFileStat, Path: q.Get("path"), RunAs: q.Get("run_as")}))
 	}
 }
 
@@ -717,6 +756,8 @@ type changeBody struct {
 	Recursive bool   `json:"recursive,omitempty"`
 	Parents   bool   `json:"parents,omitempty"`
 	Mode      uint32 `json:"mode,omitempty"`
+	// RunAs is the user whose permissions apply outside the workspace.
+	RunAs string `json:"run_as,omitempty"`
 }
 
 func (h *Handler) fileChange(op string) http.HandlerFunc {
@@ -729,11 +770,11 @@ func (h *Handler) fileChange(op string) http.HandlerFunc {
 		if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 			return
 		}
-		req := sandboxproto.Request{Op: op, Path: body.Path, Recursive: body.Recursive, Parents: body.Parents, Mode: body.Mode}
+		req := sandboxproto.Request{Op: op, Path: body.Path, Recursive: body.Recursive, Parents: body.Parents, Mode: body.Mode, RunAs: body.RunAs}
 		if op == sandboxproto.OpFileRename {
 			req.Path, req.To = body.From, body.To
 		}
-		h.run(w, r, c, req)
+		h.run(w, r, c, anywhereInGuest(req))
 	}
 }
 

@@ -56,6 +56,7 @@ type memoryState struct {
 	usageMonth               string
 	monthlyAICost            int64
 	aiUsage                  map[memoryAIUsageKey]AIUsageTotals
+	aiEstimates              map[memoryAIEstimateKey]AIEstimateTotals
 	// aiCostFractions are each caller/model rollup's cost remainders below
 	// one millicent (ADR-20261207081550).
 	aiCostFractions map[memoryAIUsageKey]int64
@@ -102,6 +103,15 @@ const memoryAIRequestLogMax = 10_000
 
 type memoryAIUsageKey struct{ caller, model string }
 
+type memoryAIEstimateKey struct {
+	memoryAIUsageKey
+	reason string
+}
+
+// AIEstimateTotals is a caller and model's UTC day of calls estimated for
+// one reason.
+type AIEstimateTotals struct{ Requests, CostMillicents int64 }
+
 // AIUsageTotals is one UTC-day rollup for a caller and model.
 type AIUsageTotals struct {
 	Requests, ErrorRequests, UsageUnknownRequests                  int64
@@ -117,6 +127,8 @@ type AIUsageTotals struct {
 	CachedRequests, CacheSavedMillicents, PromptCacheSavedMillicents int64
 	// Audio tokens (ADR 20261019072722).
 	InputAudioTokens, OutputAudioTokens int64
+	// FreeRequests are calls the provider does not charge for.
+	FreeRequests int64
 }
 
 // AIUserUsageTotals is one end user's UTC-day rollup (ADR-994).
@@ -652,7 +664,7 @@ func (s *memoryState) rollDay(today string) {
 		s.bindingDailyCounts = make(map[string]int64)
 		s.bindingAITokenCounts = make(map[string]int64)
 		s.aiUsage = make(map[memoryAIUsageKey]AIUsageTotals)
-		s.aiCostFractions = nil
+		s.aiCostFractions, s.aiEstimates = nil, nil
 		s.userUsage = make(map[string]AIUserUsageTotals)
 		s.tagUsage = make(map[string]AIUserUsageTotals)
 		s.customerUsage = nil
@@ -758,7 +770,9 @@ func (b *MemoryBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsageR
 	row.PromptCacheSavedMillicents += record.PromptCacheSavedMillicents
 	row.InputAudioTokens += record.Usage.InputAudioTokens
 	row.OutputAudioTokens += record.Usage.OutputAudioTokens
+	row.FreeRequests += freeRequests(record)
 	state.aiUsage[key] = row
+	state.addAIEstimate(key, record)
 	crossings := []aiBudgetCrossing{
 		{api.OutboundAIBudgetDailyTokens, "", utcDayStart(utcNow), state.aiLimits.dailyTokens, before.dailyTokens, state.dailyAITokenCount, "", ""},
 		{api.OutboundAIBudgetDailyCost, "", utcDayStart(utcNow), state.aiLimits.dailyCost, before.dailyCost, state.dailyAICost, "", ""},
@@ -1074,6 +1088,36 @@ func (b *MemoryBackend) AIUsageRollup(integrationID, caller, model string) (AIUs
 	}
 	row, ok := state.aiUsage[memoryAIUsageKey{caller: caller, model: model}]
 	return row, ok
+}
+
+func (s *memoryState) addAIEstimate(key memoryAIUsageKey, record AIUsageRecord) {
+	if record.Estimate == "" {
+		return
+	}
+	if s.aiEstimates == nil {
+		s.aiEstimates = make(map[memoryAIEstimateKey]AIEstimateTotals)
+	}
+	estimate := memoryAIEstimateKey{key, record.Estimate}
+	row := s.aiEstimates[estimate]
+	row.Requests++
+	row.CostMillicents += record.CostMillicents
+	s.aiEstimates[estimate] = row
+}
+
+// AIUsageEstimates reports one caller/model UTC day's estimated calls by
+// reason for tests.
+func (b *MemoryBackend) AIUsageEstimates(integrationID, caller, model string) map[string]AIEstimateTotals {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]AIEstimateTotals{}
+	if state := b.states[integrationID]; state != nil {
+		for key, row := range state.aiEstimates {
+			if key.caller == caller && key.model == model {
+				out[key.reason] = row
+			}
+		}
+	}
+	return out
 }
 
 var _ CircuitBreakerBackend = (*MemoryBackend)(nil)

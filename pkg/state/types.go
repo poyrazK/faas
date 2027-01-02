@@ -2275,6 +2275,10 @@ type AppManifest struct {
 	// source does not name it keeps it; the first one that names it clears
 	// the mark (ADR-20261219113705 amendment 4).
 	AddedToProject bool `json:"added_to_project,omitempty"`
+	// OwnerStartCommand is the start command the app had when it joined its
+	// project. Project deploys keep it while their source declares none
+	// (ADR-20261219113705 amendment 5).
+	OwnerStartCommand string `json:"owner_start_command,omitempty"`
 	// DockerfileBuild is the Compose build.args and build.target for the
 	// Dockerfile build (ADR-20261019142544); project-managed like
 	// BuildDockerfile and captured per deployment at enqueue.
@@ -2351,7 +2355,10 @@ type AppManifest struct {
 	// code may connect to sessions that let this app in (ADR-20261225075804).
 	// A project apply keeps both.
 	TenantSandboxCallerEnvironments []string `json:"tenant_sandbox_caller_environments,omitempty"`
-	SandboxTargetEnvironments       []string `json:"sandbox_target_environments,omitempty"`
+	// AgentCallerEnvironments are the ones that accept calls from the
+	// account's hosted agent runs (ADR-20261230130000 §1).
+	AgentCallerEnvironments   []string `json:"agent_caller_environments,omitempty"`
+	SandboxTargetEnvironments []string `json:"sandbox_target_environments,omitempty"`
 	// AllowedServiceCallScopes is an optional, target-owned method/path policy.
 	// A non-nil empty map denies all callers; map keys are logical app names.
 	AllowedServiceCallScopes *api.ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -2468,7 +2475,7 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && len(m.TenantSandboxCallerEnvironments) == 0 && len(m.SandboxTargetEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
+	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && len(m.AgentCallerEnvironments) == 0 && len(m.TenantSandboxCallerEnvironments) == 0 && len(m.SandboxTargetEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject && m.OwnerStartCommand == "" &&
 		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.IssueCapture == "" && m.Profiling == nil && m.Tracing == nil &&
@@ -9144,7 +9151,7 @@ const (
 	// EdgeRuleKindWAF inspects matched requests with the OWASP Core Rule
 	// Set (ADR-831 step 1). Observe-only: inspection runs off the request
 	// path and reports detections without blocking. Quota via
-	// Limits.EdgeRulesWAFPerApp (Free 0 / Hobby 0 / Pro 5 / Scale 20). See
+	// Limits.EdgeRulesWAFPerApp (Free 1 / Hobby 2 / Pro 5 / Scale 20). See
 	// migrations/20261009172820417_edge_rules_kind_waf.sql.
 	EdgeRuleKindWAF EdgeRuleKind = "waf"
 	// EdgeRuleKindChallenge asks browsers on matched routes to solve a

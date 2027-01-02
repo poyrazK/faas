@@ -83,7 +83,7 @@ func cmdInsightSaved(args []string) int {
 	// Literal counts, so the positional guard sees the check before any call.
 	if *f.project == "" || (want == 0 && len(positionals) != 0) || (want == 1 && len(positionals) != 1) {
 		needs := map[bool]string{true: "", false: " and a saved insight KEY"}[want == 0]
-		PrintUsage(os.Stderr, fmt.Sprintf("gregale %s needs --project%s", cliTreeSpellPath("insights saved "+verb), needs), "insights")
+		PrintUsage(os.Stderr, needsProjectUsage(cliTreeSpellPath("insights saved "+verb), *f.project, needs), "insights")
 		return 1
 	}
 	var req api.SavedInsightRequest

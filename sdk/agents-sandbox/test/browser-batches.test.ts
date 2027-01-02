@@ -49,10 +49,13 @@ test('a run is saved as a recipe and repeated with other inputs', async () => {
 
 test('a batch starts a run for each input and is read to its last page', async () => {
   const item = (n: number, sku: string) => ({ n, inputs: { sku }, state: 'succeeded', run_id: `run-${n}`, answer: `$${n}` });
-  const { runs, calls } = runsAnswering(batch, { ...batch, items: [item(1, '41')], next_after: 1 }, { ...batch, items: [item(2, '77')] });
-  await runs.batches.create({ recipe: 'price' }, [{ sku: '41' }, { sku: '77' }]);
+  const { runs, calls } = runsAnswering(batch, { ...batch, items: [item(1, '41')], next_after: 1 }, 
+    { ...batch, runs: { ...batch.runs, goal_not_reached: 1 }, items: [{ ...item(2, '77'), goal_reached: false, goal_problem: 'out of stock' }] });
+  const created = await runs.batches.create({ recipe: 'price' }, [{ sku: '41' }, { sku: '77' }]);
   const read = await runs.batches.get('b-1');
   assert.deepEqual(read.items.map((i) => [i.n, i.runId, i.answer]), [[1, 'run-1', '$1'], [2, 'run-2', '$2']]);
+  assert.equal(created.runs.goalNotReached, 0);
+  assert.deepEqual(read.items.map((i) => [i.goalReached, i.goalProblem]), [[undefined, undefined], [false, 'out of stock']]);
   assert.deepEqual(calls[0]?.json, { run: { recipe: 'price' }, inputs: [{ sku: '41' }, { sku: '77' }] });
   assert.deepEqual(calls[2]?.query, { after: 1 });
 });

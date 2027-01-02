@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // modelRelay serves a relay in front of handler and returns its URL and a
@@ -92,6 +94,7 @@ func TestModelCallsAreHeldAndTheRestIsNot(t *testing.T) {
 
 func TestHeldModelCallStreamsItsAnswer(t *testing.T) {
 	next := make(chan struct{})
+	defer close(next) // a failed test must not leave the host waiting
 	url := modelRelay(t, func(string) {}, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		for i := range 3 {
@@ -111,5 +114,38 @@ func TestHeldModelCallStreamsItsAnswer(t *testing.T) {
 			t.Fatalf("line %d: %q %v", i, lines.Text(), lines.Err())
 		}
 		next <- struct{}{}
+	}
+}
+
+// The answer may begin before the host has read the prompt.
+func TestHeldModelCallIsAnsweredBeforeItsPromptEnds(t *testing.T) {
+	url := modelRelay(t, func(string) {}, func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		_, _ = fmt.Fprintln(w, "early")
+		w.(http.Flusher).Flush()
+		prompt, err := io.ReadAll(r.Body)
+		_, _ = fmt.Fprintln(w, string(prompt), err)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	body, prompt := io.Pipe()
+	defer func() { _ = prompt.Close() }()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url+"/i/ab/v1/messages", body)
+	req.ContentLength = int64(len("first second"))
+	go func() { _, _ = io.WriteString(prompt, "first ") }()
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	lines := bufio.NewScanner(res.Body)
+	if !lines.Scan() || lines.Text() != "early" {
+		t.Fatalf("first line %q %v", lines.Text(), lines.Err())
+	}
+	if _, err := io.WriteString(prompt, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if !lines.Scan() || lines.Text() != "first second <nil>" {
+		t.Fatalf("the host read %q %v", lines.Text(), lines.Err())
 	}
 }

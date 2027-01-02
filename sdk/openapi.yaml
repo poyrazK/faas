@@ -337,6 +337,33 @@ tags:
 security:
   - bearerAuth: []
 paths:
+  /v1/projects/create:
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Create an empty project without a deploy.
+      description: |
+        Creates the project and its protected production environment. The first
+        deploy into the same slug reuses the project. Answers 409 when the slug
+        is taken (project_exists) or the account holds the most projects it may
+        (project_limit).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateProjectRequest'}
+      responses:
+        '201':
+          description: The created project, without workloads.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/projects/apply-plan:
     post:
       tags: [projects]
@@ -42877,6 +42904,33 @@ paths:
         '422': {$ref: '#/components/responses/ValidationError'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/event-names:
+    post:
+      tags: [flags]
+      operationId: registerProjectInsightEventNames
+      summary: Register event names and property keys before their first event.
+      description: "An event of a visitor who has not signed up can only use registered names and keys. An event that names a customer registers its own; this registers them without one. All or nothing: 409 analytics_event_name_limit or analytics_property_key_limit registers none. Registering a known name changes nothing. Requires product analytics on a plan that keeps analytics."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterInsightEventNamesRequest'}
+      responses:
+        '200':
+          description: The registered names and keys, sorted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightEventNamesRegistered'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/projects/{slug}/environments/{environment}/insights/keys:
     get:
       tags: [flags]
@@ -46564,6 +46618,31 @@ paths:
         '413': {$ref: '#/components/responses/SourceTooLarge'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/orgs/{organization}/projects/create:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    post:
+      tags: [projects]
+      operationId: createOrgProject
+      summary: Create an empty company project without a deploy.
+      description: "Creates the project and its protected production environment in the organization. Requires the deploy role. Answers 409 when the slug is taken (project_exists) or the organization holds the most projects it may (project_limit)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateProjectRequest'}
+      responses:
+        '201':
+          description: The created company project, without workloads.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/orgs/{organization}/projects/apply-plan:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -50104,7 +50183,7 @@ paths:
       tags: [flags]
       operationId: putFunnelReleaseMonitor
       summary: Configure the production funnel release monitor.
-      description: Configure one saved funnel and one notification channel. New release activations are checked after one full entry day and conversion window.
+      description: Configure one saved funnel and one notification channel. New releases or deploys are checked after one full entry day and conversion window.
       parameters:
         - {$ref: '#/components/parameters/FlagsProjectSlug'}
         - {$ref: '#/components/parameters/FlagsEnvironment'}
@@ -51727,7 +51806,7 @@ paths:
       tags: [flags]
       operationId: orgPutFunnelReleaseMonitor
       summary: "Configure the production funnel release monitor in a company project."
-      description: "Configure one saved funnel and one notification channel. New release activations are checked after one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company project)."
+      description: "Configure one saved funnel and one notification channel. New releases or deploys are checked after one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company project)."
       parameters:
         - $ref: '#/components/parameters/OrgProjectOrganization'
         - {$ref: '#/components/parameters/FlagsProjectSlug'}
@@ -59808,6 +59887,28 @@ components:
         funnel: {$ref: '#/components/schemas/InsightFunnel'}
         retention: {$ref: '#/components/schemas/InsightRetention'}
         period_comparison: {$ref: '#/components/schemas/InsightTrendPeriodComparison'}
+    RegisterInsightEventNamesRequest:
+      description: Event names and property keys to register; at least one of either.
+      type: object
+      additionalProperties: false
+      properties:
+        events:
+          type: array
+          maxItems: 100
+          description: Event names. Names starting gregale. are reserved.
+          items: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        properties:
+          type: array
+          maxItems: 50
+          description: Property keys.
+          items: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$'}
+    InsightEventNamesRegistered:
+      description: The registered event names and property keys of a request, sorted.
+      type: object
+      required: [events, properties]
+      properties:
+        events: {type: array, items: {type: string}}
+        properties: {type: array, items: {type: string}}
     CreateAnalyticsIngestKeyRequest:
       description: Creates an analytics ingest key.
       type: object
@@ -60499,7 +60600,7 @@ components:
         model: {type: string, maxLength: 128, description: 'Provider-reported model; "other" collects models beyond the daily distinct-model cap and "unknown" covers responses without one.'}
         requests: {type: integer, format: int64, minimum: 0}
         error_requests: {type: integer, format: int64, minimum: 0}
-        usage_unknown_requests: {type: integer, format: int64, minimum: 0, description: 'Successful calls whose response reported no usage, such as an OpenAI stream without stream_options.include_usage.'}
+        usage_unknown_requests: {type: integer, format: int64, minimum: 0, description: 'Calls whose usage the provider did not report, such as an answer cut before its end. Those in estimates count at an estimate; the rest count zero tokens and cost.'}
         input_tokens: {type: integer, format: int64, minimum: 0}
         cached_input_tokens: {type: integer, format: int64, minimum: 0}
         cache_write_tokens: {type: integer, format: int64, minimum: 0}
@@ -60527,6 +60628,22 @@ components:
         evaluated_requests: {type: integer, format: int64, minimum: 0, description: 'Calls an online evaluation scored.'}
         evaluation_score_sum: {type: integer, format: int64, minimum: 0, description: 'Sum of their scores from 1 to 5; divide by evaluated_requests for the mean.'}
         evaluation_errors: {type: integer, format: int64, minimum: 0, description: 'Sampled calls the judge could not score.'}
+        free_requests: {type: integer, format: int64, minimum: 0, description: 'Calls the provider does not charge for, such as counting tokens or a moderation check. Left out when zero.'}
+        estimates:
+          type: array
+          description: The part of usage_unknown_requests counted at an estimate, by reason. Its cost is already in cost_millicents. Left out when nothing was estimated.
+          items: {$ref: '#/components/schemas/OutboundAIUsageEstimate'}
+    OutboundAIUsageEstimate:
+      type: object
+      description: Calls of one rollup estimated for the same reason.
+      required: [reason, requests, cost_millicents]
+      properties:
+        reason:
+          type: string
+          enum: [received_text, run_time, no_answer, reserved_maximum]
+          description: 'received_text: the answer was cut, and counts at the text that arrived. run_time: a Claude answer was cut while it hid output such as thinking, and counts at how long it ran. no_answer: the provider never answered, and the call counts at the most it could have used. reserved_maximum: the answer does not show what was used, and the call counts at the most it could have used.'
+        requests: {type: integer, format: int64, minimum: 1}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
     OutboundAIUsageResponse:
       type: object
       description: One UTC day of AI gateway usage for an integration.
@@ -66126,6 +66243,11 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
+        agent_caller_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose deployments accept private calls from the account's hosted agents that name this app. Omitted when none do."
         tenant_sandbox_caller_environments:
           type: array
           maxItems: 20
@@ -66953,6 +67075,11 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
+        agent_caller_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose deployments accept private calls from the account's hosted agents that name this app. Omit or [] to accept none."
         tenant_sandbox_caller_environments:
           type: array
           maxItems: 20
@@ -68923,6 +69050,11 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        agent_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: {type: string}
+          description: "Replace the environments whose deployments accept private calls from the account's hosted agents that name this app. Omit or null to keep unchanged; [] accepts none."
         tenant_sandbox_caller_environments:
           type: [array, "null"]
           maxItems: 20
@@ -84649,6 +84781,12 @@ components:
         routing_committed_at: {type: string, format: date-time}
         gateways_applied_at: {type: string, format: date-time}
         first_success_at: {type: string, format: date-time}
+    CreateProjectRequest:
+      description: Names the empty project to create.
+      type: object
+      required: [slug]
+      properties:
+        slug: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$', description: Slug of the new project.}
     AddProjectAppRequest:
       description: Names the standalone app to move into the project.
       type: object
@@ -89166,8 +89304,10 @@ components:
         block answers it with 403. Request bodies are never blocked. When the
         app's in-path budget is exhausted a request passes unchecked (counted
         as inline_skipped). Detections appear in the edge-protection summary
-        and the edge_waf_detections alert preset. Pro and above. Omitted
-        values are stored as their defaults.
+        and the edge_waf_detections alert preset (Pro and above). Every plan
+        has waf rules; the plan sets how many and the check budget.
+        paranoia_level 2 is on Pro and above. Omitted values are stored as
+        their defaults.
       type: object
       properties:
         mode:

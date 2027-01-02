@@ -85,6 +85,8 @@ var routeActions = map[string]authz.OrgAction{
 	"DELETE /v1/projects/{slug}/registry-credentials": authz.OrgActionManageProjectSecrets,
 	"POST /v1/projects":                               authz.OrgActionDeployProject,
 	"POST /v1/projects/scan":                          authz.OrgActionDeployProject,
+	// An empty project; a first deploy creates the same row (ADR-20261231200000).
+	"POST /v1/projects/create": authz.OrgActionDeployProject,
 	// Compose local images staged for a project apply (ADR-20261130140000).
 	"POST /v1/projects/_image-uploads":   authz.OrgActionDeployProject,
 	"GET /v1/projects/_image-uploads":    authz.OrgActionDeployProject,
@@ -183,6 +185,7 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/projects/{slug}/environments/{environment}/insights/keys":                          authz.OrgActionReadProject,
 	"POST /v1/projects/{slug}/environments/{environment}/insights/keys":                         authz.OrgActionManageProjectSecrets,
 	"DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}":                  authz.OrgActionManageProjectSecrets,
+	"POST /v1/projects/{slug}/environments/{environment}/insights/event-names":                  authz.OrgActionConfigureProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/settings":                      authz.OrgActionReadProject,
 	"PATCH /v1/projects/{slug}/environments/{environment}/insights/settings":                    authz.OrgActionConfigureProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/export":                        authz.OrgActionReadProject,

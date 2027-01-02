@@ -1,0 +1,4 @@
+functions:
+  - name: embed
+    root: embed
+    handler: handler.py
