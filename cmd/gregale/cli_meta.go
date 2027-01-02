@@ -6754,6 +6754,12 @@ var cliCommands = []cliCommand{
 				{Name: "cursor", Short: "the page after this cursor", Value: "CURSOR"},
 			}, Notes: []string{"Newest first. The log shows hostnames, never paths or query strings, and is kept for your plan's days."},
 				Examples: []string{"gregale sandbox session traffic list $SANDBOX_ID", "gregale sandbox session traffic list $SANDBOX_ID --refusals"}},
+			{Name: "calls", Short: "List a session's private calls by minute, or each one that was refused", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "refusals", Short: "list each refused call with its reason", Bool: true},
+				{Name: "limit", Short: "the most entries in the page", Value: "N"},
+				{Name: "cursor", Short: "the page after this cursor", Value: "CURSOR"},
+			}, Notes: []string{"Newest first: calls to and from apps and other sessions, and to connectors. Calls to apps are requests, the others are connections. Paths are never kept."},
+				Examples: []string{"gregale sandbox session calls list $SANDBOX_ID", "gregale sandbox session calls list $SANDBOX_ID --refusals"}},
 			{Name: "watch", Short: "Print a desktop session's live view link to watch or take over", Positionals: []string{"<id>"},
 				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
 				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},

@@ -290,3 +290,37 @@ func TestDashboardEdgeWAFExcludeField(t *testing.T) {
 		t.Fatalf("rule after exclude = %+v", waf)
 	}
 }
+
+// adr: 831 amendment 31 — a level 2 rule kept through a downgrade still takes
+// exclusions and edits; raising a level 1 rule is refused.
+func TestEdgeWAFLevelTwoRuleAfterDowngrade(t *testing.T) {
+	ctx := context.Background()
+	e := apidserver.Setup(t, api.PlanHobby)
+	slug := apidserver.MustSeedEdgeRuleApp(t, e, "wafdowngrade")
+	store := *e.Store()
+	app, err := store.AppBySlug(ctx, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(level int) string {
+		t.Helper()
+		params := wafReviewRuleParams(app.AccountID, app.ID)
+		params.Action.WAF.ParanoiaLevel = level
+		rule, err := store.CreateEdgeRule(ctx, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rule.ID
+	}
+	kept, levelOne := create(2), create(1)
+	levelTwo := map[string]any{"action": map[string]any{"mode": "observe", "paranoia_level": 2, "anomaly_threshold": 7}}
+	if rec := e.Do(t, "POST", "/v1/edge-rules/"+kept+"/waf-exclusions", api.EdgeWAFExclusionsRequest{Add: []int{942100}}, nil); rec.Code != http.StatusOK {
+		t.Errorf("exclusion on the kept rule: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.Do(t, "PATCH", "/v1/edge-rules/"+kept, levelTwo, nil); rec.Code != http.StatusOK {
+		t.Errorf("edit of the kept rule: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.Do(t, "PATCH", "/v1/edge-rules/"+levelOne, levelTwo, nil); rec.Code == http.StatusOK {
+		t.Errorf("a level 1 rule was raised to level 2 on Hobby: %s", rec.Body.String())
+	}
+}

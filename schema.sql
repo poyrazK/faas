@@ -72463,18 +72463,47 @@ CREATE TABLE public.outbound_ai_usage_daily (
     evaluation_score_sum bigint DEFAULT 0 NOT NULL,
     evaluation_errors bigint DEFAULT 0 NOT NULL,
     cost_fraction bigint DEFAULT 0 NOT NULL,
+    free_requests bigint DEFAULT 0 NOT NULL,
     CONSTRAINT outbound_ai_usage_daily_audio_chk CHECK ((((input_audio_tokens >= 0) AND (input_audio_tokens <= input_tokens)) AND ((output_audio_tokens >= 0) AND (output_audio_tokens <= output_tokens)))),
     CONSTRAINT outbound_ai_usage_daily_cache_chk CHECK ((((cached_requests >= 0) AND (cached_requests <= requests)) AND (cache_saved_millicents >= 0))),
     CONSTRAINT outbound_ai_usage_daily_caller_chk CHECK (((caller = ANY (ARRAY['runs'::text, 'replay'::text, 'moderation'::text, 'evaluation'::text, 'semantic_cache'::text, 'sandbox_extract'::text, 'sandbox_desktop_run'::text])) OR (caller ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT outbound_ai_usage_daily_cost_chk CHECK ((cost_millicents >= 0)),
     CONSTRAINT outbound_ai_usage_daily_cost_fraction_check CHECK (((cost_fraction >= 0) AND (cost_fraction < 60000000))),
     CONSTRAINT outbound_ai_usage_daily_counts_chk CHECK (((requests >= 0) AND (error_requests >= 0) AND (usage_unknown_requests >= 0) AND ((error_requests + usage_unknown_requests) <= requests) AND (input_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (output_tokens >= 0))),
+    CONSTRAINT outbound_ai_usage_daily_free_chk CHECK (((free_requests >= 0) AND (free_requests <= requests))),
     CONSTRAINT outbound_ai_usage_daily_media_chk CHECK (((images >= 0) AND (audio_seconds >= 0) AND (characters >= 0))),
     CONSTRAINT outbound_ai_usage_daily_model_chk CHECK ((((length(model) >= 1) AND (length(model) <= 128)) AND (model ~ '^[ -~]+$'::text))),
     CONSTRAINT outbound_ai_usage_daily_quality_chk CHECK (((truncated_requests >= 0) AND (refused_requests >= 0) AND (empty_requests >= 0) AND (invalid_json_requests >= 0) AND (tool_error_requests >= 0) AND (good_feedback >= 0) AND (bad_feedback >= 0) AND (evaluated_requests >= 0) AND ((evaluation_score_sum >= evaluated_requests) AND (evaluation_score_sum <= (5 * evaluated_requests))) AND (evaluation_errors >= 0))),
     CONSTRAINT outbound_ai_usage_daily_tools_chk CHECK (((web_searches >= 0) AND (file_searches >= 0) AND (code_session_gb >= 0))),
     CONSTRAINT outbound_ai_usage_daily_video_chk CHECK ((video_seconds >= 0))
 );
+
+
+--
+-- Name: outbound_ai_usage_estimates_daily; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_usage_estimates_daily (
+    integration_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    caller text NOT NULL,
+    model text NOT NULL,
+    reason text NOT NULL,
+    requests bigint NOT NULL,
+    cost_millicents bigint NOT NULL,
+    CONSTRAINT outbound_ai_usage_estimates_daily_caller_check CHECK (((length(caller) >= 1) AND (length(caller) <= 64))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT outbound_ai_usage_estimates_daily_model_check CHECK (((length(model) >= 1) AND (length(model) <= 128))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_reason_check CHECK ((reason = ANY (ARRAY['received_text'::text, 'run_time'::text, 'no_answer'::text, 'reserved_maximum'::text]))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_requests_check CHECK ((requests >= 1))
+);
+
+
+--
+-- Name: TABLE outbound_ai_usage_estimates_daily; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.outbound_ai_usage_estimates_daily IS 'ADR-20261231150000 amendment 3: the part of outbound_ai_usage_daily whose usage the provider did not report, by how it was estimated; outboundd only.';
 
 
 --
@@ -84034,6 +84063,67 @@ CREATE TABLE public.sandbox_private_callers (
 
 
 --
+-- Name: sandbox_private_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_calls (
+    id bigint NOT NULL,
+    sandbox_id uuid NOT NULL,
+    minute timestamp with time zone NOT NULL,
+    direction text NOT NULL,
+    kind text NOT NULL,
+    peer_id text NOT NULL,
+    peer text NOT NULL,
+    environment text NOT NULL,
+    port integer NOT NULL,
+    result text NOT NULL,
+    calls bigint NOT NULL,
+    responses_2xx bigint NOT NULL,
+    responses_3xx bigint NOT NULL,
+    responses_4xx bigint NOT NULL,
+    responses_5xx bigint NOT NULL,
+    bytes_up bigint NOT NULL,
+    bytes_down bigint NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_private_calls_bytes_down_check CHECK ((bytes_down >= 0)),
+    CONSTRAINT sandbox_private_calls_bytes_up_check CHECK ((bytes_up >= 0)),
+    CONSTRAINT sandbox_private_calls_calls_check CHECK ((calls >= 0)),
+    CONSTRAINT sandbox_private_calls_direction_check CHECK ((direction = ANY (ARRAY['out'::text, 'in'::text]))),
+    CONSTRAINT sandbox_private_calls_environment_check CHECK ((char_length(environment) <= 253)),
+    CONSTRAINT sandbox_private_calls_kind_check CHECK ((kind = ANY (ARRAY['app'::text, 'sandbox'::text, 'connector'::text]))),
+    CONSTRAINT sandbox_private_calls_peer_check CHECK ((char_length(peer) <= 253)),
+    CONSTRAINT sandbox_private_calls_peer_id_check CHECK ((char_length(peer_id) <= 64)),
+    CONSTRAINT sandbox_private_calls_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_private_calls_responses_2xx_check CHECK ((responses_2xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_3xx_check CHECK ((responses_3xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_4xx_check CHECK ((responses_4xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_5xx_check CHECK ((responses_5xx >= 0)),
+    CONSTRAINT sandbox_private_calls_result_check CHECK ((result = ANY (ARRAY['allowed'::text, 'failed'::text, 'refused'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_private_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_private_calls IS 'Sandbox sessions'' private calls by minute, peer and port, from the session''s side, written by gatewayd-internal. peer_id is an app''s or a session''s id. A refused row counts refusals past the kept ones.';
+
+
+--
+-- Name: sandbox_private_calls_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_private_calls ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_private_calls_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sandbox_private_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -84044,6 +84134,55 @@ CREATE TABLE public.sandbox_private_members (
     name text NOT NULL,
     CONSTRAINT sandbox_private_members_group_name_check CHECK ((group_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_private_members_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: sandbox_private_refusals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_refusals (
+    id bigint NOT NULL,
+    sandbox_id uuid NOT NULL,
+    refused_at timestamp with time zone NOT NULL,
+    direction text NOT NULL,
+    kind text NOT NULL,
+    peer_id text NOT NULL,
+    peer text NOT NULL,
+    environment text NOT NULL,
+    port integer NOT NULL,
+    reason text NOT NULL,
+    attempts bigint NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_private_refusals_attempts_check CHECK ((attempts > 0)),
+    CONSTRAINT sandbox_private_refusals_direction_check CHECK ((direction = ANY (ARRAY['out'::text, 'in'::text]))),
+    CONSTRAINT sandbox_private_refusals_environment_check CHECK ((char_length(environment) <= 253)),
+    CONSTRAINT sandbox_private_refusals_kind_check CHECK ((kind = ANY (ARRAY['app'::text, 'sandbox'::text, 'connector'::text]))),
+    CONSTRAINT sandbox_private_refusals_peer_check CHECK ((char_length(peer) <= 253)),
+    CONSTRAINT sandbox_private_refusals_peer_id_check CHECK ((char_length(peer_id) <= 64)),
+    CONSTRAINT sandbox_private_refusals_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_private_refusals_reason_check CHECK ((reason = ANY (ARRAY['not_granted'::text, 'app_refuses'::text, 'not_running'::text, 'not_connected'::text, 'port'::text, 'rate_limit'::text, 'connection_limit'::text, 'unavailable'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_private_refusals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_private_refusals IS 'Private calls of sandbox sessions that were refused, equal ones within a report together, written by gatewayd-internal.';
+
+
+--
+-- Name: sandbox_private_refusals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_private_refusals ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_private_refusals_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -103436,6 +103575,14 @@ ALTER TABLE ONLY public.outbound_ai_usage_daily
 
 
 --
+-- Name: outbound_ai_usage_estimates_daily outbound_ai_usage_estimates_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_usage_estimates_daily
+    ADD CONSTRAINT outbound_ai_usage_estimates_daily_pkey PRIMARY KEY (integration_id, usage_date, caller, model, reason);
+
+
+--
 -- Name: outbound_ai_user_usage_daily outbound_ai_user_usage_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -108484,11 +108631,35 @@ ALTER TABLE ONLY public.sandbox_private_callers
 
 
 --
+-- Name: sandbox_private_calls sandbox_private_calls_group_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_group_key UNIQUE (sandbox_id, minute, direction, kind, peer_id, peer, environment, port, result);
+
+
+--
+-- Name: sandbox_private_calls sandbox_private_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_private_refusals sandbox_private_refusals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_refusals
+    ADD CONSTRAINT sandbox_private_refusals_pkey PRIMARY KEY (id);
 
 
 --
@@ -123069,6 +123240,13 @@ CREATE INDEX outbound_ai_usage_daily_usage_date_idx ON public.outbound_ai_usage_
 
 
 --
+-- Name: outbound_ai_usage_estimates_daily_usage_date_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_usage_estimates_daily_usage_date_idx ON public.outbound_ai_usage_estimates_daily USING btree (usage_date);
+
+
+--
 -- Name: outbound_ai_user_usage_daily_prune_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -126877,10 +127055,45 @@ CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON public.sandbox_priva
 
 
 --
+-- Name: sandbox_private_calls_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_calls_app_idx ON public.sandbox_private_calls USING btree (peer_id, minute, id) WHERE (kind = 'app'::text);
+
+
+--
+-- Name: sandbox_private_calls_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_calls_expires_idx ON public.sandbox_private_calls USING btree (expires_at);
+
+
+--
 -- Name: sandbox_private_members_group_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX sandbox_private_members_group_idx ON public.sandbox_private_members USING btree (account_id, group_name, name);
+
+
+--
+-- Name: sandbox_private_refusals_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_app_idx ON public.sandbox_private_refusals USING btree (peer_id, id) WHERE (kind = 'app'::text);
+
+
+--
+-- Name: sandbox_private_refusals_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_expires_idx ON public.sandbox_private_refusals USING btree (expires_at);
+
+
+--
+-- Name: sandbox_private_refusals_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_sandbox_idx ON public.sandbox_private_refusals USING btree (sandbox_id, id);
 
 
 --
@@ -154717,6 +154930,14 @@ ALTER TABLE ONLY public.outbound_ai_usage_daily
 
 
 --
+-- Name: outbound_ai_usage_estimates_daily outbound_ai_usage_estimates_daily_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_usage_estimates_daily
+    ADD CONSTRAINT outbound_ai_usage_estimates_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
 -- Name: outbound_ai_user_usage_daily outbound_ai_user_usage_daily_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -161109,6 +161330,14 @@ ALTER TABLE ONLY public.sandbox_private_callers
 
 
 --
+-- Name: sandbox_private_calls sandbox_private_calls_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -161122,6 +161351,14 @@ ALTER TABLE ONLY public.sandbox_private_members
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_refusals sandbox_private_refusals_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_refusals
+    ADD CONSTRAINT sandbox_private_refusals_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --
