@@ -49,7 +49,10 @@ func TestToolVersions(t *testing.T) {
 		"python exact":     {"setup-python@v5, with: {python-version: 3.12.4}", "python", []string{"--python 3.12 "}, false},
 		"python any minor": {"setup-python@v5, with: {python-version: 3.x}", "python", []string{"--python 3 "}, false},
 		"python range":     {"setup-python@v5, with: {python-version: '>=3.10.2'}", "python", []string{"--python >=3.10.2 "}, false},
-		"python file":      {"setup-python@v5, with: {python-version-file: pyproject.toml}", "python", []string{"uv venv -q --clear --seed /"}, false},
+		"python file":      {"setup-python@v5, with: {python-version-file: pyproject.toml}", "python", []string{"--python >=3.11 "}, false},
+		"python own file":  {"setup-python@v5, with: {python-version-file: web/.python-version}", "python", []string{"--python 3.11 "}, false},
+		"python default":   {"setup-python@v5", "python", []string{"--python 3.9 "}, false},
+		"home directory":   {"setup-python@v5, with: {python-version: 3}", "python; echo $PATH", []string{"/.setup/python/bin:"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := convert(t, `
@@ -61,10 +64,12 @@ jobs:
     steps:
       - run: mkdir -p web; printf 'v23.1\r\n' > .nvmrc; echo lts/iron > .node-version
         working-directory: .
+      - run: printf '# ours\r\n3.9.18\r\n' > .python-version; echo 3.11.9 > web/.python-version; printf '[project]\nrequires-python = ">=3.11"\n' > pyproject.toml
+        working-directory: .
       - {uses: actions/`+tc.uses+`}
       - run: `+tc.run+`
 `, "")
-			if len(r.Spec.Steps) != 3 {
+			if len(r.Spec.Steps) != 4 {
 				t.Fatalf("steps %d, notes %q", len(r.Spec.Steps), r.Notes)
 			}
 			out, err := runSteps(t, r, path, "MATRIX_V=20")
@@ -83,17 +88,41 @@ jobs:
 func TestToolVersionsLeftOut(t *testing.T) {
 	for uses, want := range map[string]string{
 		"setup-node@v4": "",
-		"setup-node@v4, with: {node-version: 22.x}":                     "",
-		"setup-node@v4, with: {node-version: 18}":                       "Node.js 18 is not available",
-		"setup-node@v4, with: {node-version: lts/*}":                    "is not a number",
-		"setup-node@v4, with: {node-version-file: package.json}":        "does not read a version from package.json",
-		"setup-node@v4, with: {node-version: '${{ inputs.node }}'}":     "is left out",
-		"setup-python@v5, with: {python-version-file: api/runtime.txt}": "does not read a version from api/runtime.txt",
-		"setup-python@v5, with: {python-version: \"3.11\\n3.12\"}":      "installs several versions",
+		"setup-node@v4, with: {node-version: 22.x}":                                           "",
+		"setup-node@v4, with: {node-version: 18}":                                             `Node.js "18" is not available`,
+		"setup-node@v4, with: {node-version: lts/*}":                                          `Node.js "lts/*" is not available`,
+		"setup-node@v4, with: {node-version-file: package.json}":                              "does not read a version from package.json",
+		"setup-node@v4, with: {node-version: '${{ inputs.node }}'}":                           "is left out",
+		"setup-python@v5, with: {python-version-file: api/runtime.txt}":                       "does not read a version from api/runtime.txt",
+		"setup-python@v5, with: {python-version: \"3.11\\n3.12\"}":                            "installs several versions",
+		"setup-python@v5, with: {python-version: pypy3.10}":                                   `Python "pypy3.10" is not available`,
+		"setup-python@v5, with: {python-version: 3.15-dev}":                                   `Python "3.15-dev" is not available`,
+		"setup-node@v4, with: {node-version: 22, registry-url: 'https://registry.npmjs.org'}": "registry-url is not converted",
+		"setup-node@v4, with: {registry-url: 'https://registry.npmjs.org'}":                   "registry-url is not converted",
 	} {
 		r := convert(t, "on: workflow_dispatch\njobs:\n  a:\n    steps:\n      - {uses: actions/"+uses+"}\n      - run: make\n", "")
 		if len(r.Spec.Steps) != 1 || (want == "") != (len(r.Notes) == 0) || want != "" && (len(r.Notes) != 1 || !hasNote(r, want)) {
 			t.Errorf("%s: steps %d, notes %q", uses, len(r.Spec.Steps), r.Notes)
 		}
+	}
+}
+
+func TestToolVersionsOfAMatrix(t *testing.T) {
+	r := convert(t, `
+on: pull_request
+jobs:
+  a:
+    strategy: {matrix: {node: [18, 20, 22], py: [3.12.4, pypy3.10, 3.13]}}
+    steps:
+      - {uses: actions/setup-node@v4, with: {node-version: "${{ matrix.node }}"}}
+      - {uses: actions/setup-python@v5, with: {python-version: "${{ matrix.py }}"}}
+`, "")
+	for _, want := range []string{"Node.js 18 is not available", "Python pypy3.10 is not available", "newest Python 3.12, not 3.12.4"} {
+		if !hasNote(r, want) {
+			t.Errorf("no note %q in %q", want, r.Notes)
+		}
+	}
+	if len(r.Spec.Steps) != 2 || len(r.Notes) != 4 {
+		t.Errorf("steps %d, notes %q", len(r.Spec.Steps), r.Notes)
 	}
 }
