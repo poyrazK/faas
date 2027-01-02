@@ -17880,6 +17880,18 @@ type OutboundAiUsageDaily struct {
 	EvaluationScoreSum         int64
 	EvaluationErrors           int64
 	CostFraction               int64
+	FreeRequests               int64
+}
+
+// ADR-20261231150000 amendment 3: the part of outbound_ai_usage_daily whose usage the provider did not report, by how it was estimated; outboundd only.
+type OutboundAiUsageEstimatesDaily struct {
+	IntegrationID  pgtype.UUID
+	UsageDate      pgtype.Date
+	Caller         string
+	Model          string
+	Reason         string
+	Requests       int64
+	CostMillicents int64
 }
 
 type OutboundAiUserUsageDaily struct {
@@ -24101,6 +24113,28 @@ type SandboxPrivateApp struct {
 	IssuedByAccountSession bool
 }
 
+// Sandbox sessions' private calls by minute, peer and port, from the session's side, written by gatewayd-internal. peer_id is an app's or a session's id. A refused row counts refusals past the kept ones.
+type SandboxPrivateCall struct {
+	ID           int64
+	SandboxID    pgtype.UUID
+	Minute       pgtype.Timestamptz
+	Direction    string
+	Kind         string
+	PeerID       string
+	Peer         string
+	Environment  string
+	Port         int32
+	Result       string
+	Calls        int64
+	Responses2xx int64
+	Responses3xx int64
+	Responses4xx int64
+	Responses5xx int64
+	BytesUp      int64
+	BytesDown    int64
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxPrivateCaller struct {
 	SandboxID              pgtype.UUID
 	AppID                  pgtype.UUID
@@ -24120,6 +24154,22 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+// Private calls of sandbox sessions that were refused, equal ones within a report together, written by gatewayd-internal.
+type SandboxPrivateRefusal struct {
+	ID          int64
+	SandboxID   pgtype.UUID
+	RefusedAt   pgtype.Timestamptz
+	Direction   string
+	Kind        string
+	PeerID      string
+	Peer        string
+	Environment string
+	Port        int32
+	Reason      string
+	Attempts    int64
+	ExpiresAt   pgtype.Timestamptz
 }
 
 type SandboxPrivateService struct {

@@ -6483,6 +6483,11 @@ SELECT b.* FROM object_buckets b WHERE b.account_id = $1 AND b.app_id = $2 AND b
         AND clone_owner.target_environment = b.scope AND clone_owner.status = 'ready'
   ));
 
+-- name: ObjectBucketGetForMaintenance :one
+-- Recovery only: unlike ObjectBucketGet this includes an environment clone's
+-- target before the clone is ready.
+SELECT * FROM object_buckets WHERE account_id = $1 AND app_id = $2 AND id = $3 AND state <> 'deleted';
+
 -- name: ObjectBucketAccessGrantList :many
 SELECT g.account_id, g.bucket_id, g.api_key_id, g.permission,
        coalesce(k.label, '')::text AS key_label, k.status AS key_status,

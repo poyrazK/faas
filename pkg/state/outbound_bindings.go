@@ -158,6 +158,10 @@ type OutboundAIUsageItem struct {
 	EvaluatedRequests   int64
 	EvaluationScoreSum  int64
 	EvaluationErrors    int64
+	// FreeRequests are calls the provider does not charge for.
+	FreeRequests int64
+	// Estimates are the calls settled at an estimate, by reason.
+	Estimates []api.OutboundAIUsageEstimate
 }
 
 // OutboundAIUsage is one UTC day of AI usage for an integration.

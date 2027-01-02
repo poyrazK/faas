@@ -290,6 +290,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20270101204933100_agent_private_access.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
+		// ADR-20270101075000: the history of private calls.
+		"20270102073616100_sandbox_private_calls.sql",
 		"20261231205127100_sandbox_network_policies.sql",
 		"20270101071451593_sandbox_mcp.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
@@ -306,7 +308,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 		"20261224201203800_agent_page_sessions.sql", "20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql",
 		// ADR-20261231150500: agent setups.
-		"20270101222301100_agent_setups.sql", "20270101222301200_agent_setup_events.sql",
+		"20270102102000100_agent_setups.sql", "20270102102000200_agent_setup_events.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

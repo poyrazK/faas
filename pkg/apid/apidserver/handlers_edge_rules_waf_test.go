@@ -44,8 +44,8 @@ func TestCreateEdgeRuleWAFRejections(t *testing.T) {
 		action   string
 		wantCode string
 	}{
-		{name: "free plan", plan: api.PlanFree, action: `{}`, wantCode: api.CodePlanEdgeRuleKindQuotaReached},
-		{name: "hobby plan", plan: api.PlanHobby, action: `{}`, wantCode: api.CodePlanEdgeRuleKindQuotaReached},
+		{name: "paranoia level 2 on Free", plan: api.PlanFree, action: `{"paranoia_level":2}`, wantCode: api.CodeValidation},
+		{name: "paranoia level 2 on Hobby", plan: api.PlanHobby, action: `{"paranoia_level":2}`, wantCode: api.CodeValidation},
 		{name: "block at paranoia level 2", plan: api.PlanPro, action: `{"mode":"block","paranoia_level":2}`, wantCode: api.CodeValidation},
 		{name: "unknown mode", plan: api.PlanPro, action: `{"mode":"deny"}`, wantCode: api.CodeValidation},
 		{name: "paranoia level 3", plan: api.PlanPro, action: `{"paranoia_level":3}`, wantCode: api.CodeValidation},
@@ -58,6 +58,25 @@ func TestCreateEdgeRuleWAFRejections(t *testing.T) {
 			rec := e.Do(t, http.MethodPost, "/v1/apps/"+slug+"/edge-rules", wafEdgeRuleRequest(tc.action), nil)
 			if rec.Code == http.StatusCreated || !strings.Contains(rec.Body.String(), `"code":"`+tc.wantCode+`"`) {
 				t.Fatalf("status = %d, body = %s; want code %s", rec.Code, rec.Body.String(), tc.wantCode)
+			}
+		})
+	}
+}
+
+// adr: 831 amendment 31 — every plan has WAF rules, up to its own count.
+func TestCreateEdgeRuleWAFPerPlanCount(t *testing.T) {
+	for plan, limit := range map[api.Plan]int{api.PlanFree: 1, api.PlanHobby: 2} {
+		t.Run(string(plan), func(t *testing.T) {
+			e := apidserver.Setup(t, plan)
+			slug := apidserver.MustSeedEdgeRuleApp(t, e, "waf-count")
+			for n := range limit + 1 {
+				rec := e.Do(t, http.MethodPost, "/v1/apps/"+slug+"/edge-rules", wafEdgeRuleRequest(`{}`), nil)
+				if n < limit && rec.Code != http.StatusCreated {
+					t.Fatalf("rule %d: status = %d, want 201; body = %s", n+1, rec.Code, rec.Body.String())
+				}
+				if n == limit && !strings.Contains(rec.Body.String(), `"code":"`+api.CodePlanEdgeRuleKindQuotaReached+`"`) {
+					t.Fatalf("rule %d: status = %d, body = %s; want the kind quota", n+1, rec.Code, rec.Body.String())
+				}
 			}
 		})
 	}
