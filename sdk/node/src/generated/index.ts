@@ -3297,6 +3297,7 @@ export type { OutboundAITrace } from './models/OutboundAITrace.js';
 export type { OutboundAITraceCall } from './models/OutboundAITraceCall.js';
 export type { OutboundAITraceList } from './models/OutboundAITraceList.js';
 export type { OutboundAITraceResponse } from './models/OutboundAITraceResponse.js';
+export type { OutboundAIUsageEstimate } from './models/OutboundAIUsageEstimate.js';
 export type { OutboundAIUsageItem } from './models/OutboundAIUsageItem.js';
 export type { OutboundAIUsageResponse } from './models/OutboundAIUsageResponse.js';
 export type { OutboundAIUserUsageExportRow } from './models/OutboundAIUserUsageExportRow.js';

@@ -48,7 +48,7 @@ func (h *Handler) taskCall(i Integration, s aiSettlement, r AIUsageRecord) *task
 		attempts = 0
 	} else if r.Outcome == AIUsageOutcomeKnown {
 		_, priced := aiSettledCost(i, r.Usage, s.requestModel)
-		uncertain = !priced
+		uncertain = !priced && !r.Free
 	}
 	return &taskCall{trace: s.taskTrace, route: s.routeID, instance: s.instanceID, model: model,
 		prompt: s.prompt, started: s.started, attempts: attempts, uncertain: uncertain}

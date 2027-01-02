@@ -9151,7 +9151,7 @@ const (
 	// EdgeRuleKindWAF inspects matched requests with the OWASP Core Rule
 	// Set (ADR-831 step 1). Observe-only: inspection runs off the request
 	// path and reports detections without blocking. Quota via
-	// Limits.EdgeRulesWAFPerApp (Free 0 / Hobby 0 / Pro 5 / Scale 20). See
+	// Limits.EdgeRulesWAFPerApp (Free 1 / Hobby 2 / Pro 5 / Scale 20). See
 	// migrations/20261009172820417_edge_rules_kind_waf.sql.
 	EdgeRuleKindWAF EdgeRuleKind = "waf"
 	// EdgeRuleKindChallenge asks browsers on matched routes to solve a
