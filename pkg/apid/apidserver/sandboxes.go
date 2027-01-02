@@ -49,6 +49,17 @@ var _ sandboxes.PreviewDomainStore = (*agentstore.Store)(nil)
 // sandboxPreviewDomains wires previews on customers' own domains
 // (ADR-20261225220552 §7), on once gatewayd-public, every gatewayd-internal,
 // edgednsd and the edge's Caddy site carry them.
+// sandboxPackageMalwareDefault is the malware mode of accounts without
+// package rules of their own (ADR-20270101150000 §6); anything but report or
+// block is off.
+func sandboxPackageMalwareDefault(getenv func(string) string) string {
+	switch mode := strings.TrimSpace(getenv("FAAS_SANDBOX_PACKAGE_MALWARE_DEFAULT")); mode {
+	case api.SandboxPackageMalwareReport, api.SandboxPackageMalwareBlock:
+		return mode
+	}
+	return api.SandboxPackageMalwareOff
+}
+
 func sandboxPreviewDomains(getenv func(string) string) sandboxes.PreviewDomainOptions {
 	target := api.CustomDomainTarget()
 	if target == "" {
@@ -253,6 +264,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			}
 			return secretbox.SealBytesTo(recipients, namespace, plain, api.SandboxTelemetryHeadersMaxBytes)
 		},
+		// ADR-20270101150000 §6: package rules are on once agentproxyd and
+		// vmmd carry them; the default mode is for accounts without rules.
+		PackageRules:          strings.TrimSpace(getenv("FAAS_SANDBOX_PACKAGE_RULES")) == "1",
+		PackageMalwareDefault: sandboxPackageMalwareDefault(getenv),
 		// ADR-20261208174206 rollout: brokered credentials are on once
 		// agentproxyd, vmmd, schedd and agentd carry them.
 		Credentials: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1",

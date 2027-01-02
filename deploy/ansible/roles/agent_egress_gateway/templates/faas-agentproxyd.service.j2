@@ -12,6 +12,11 @@ StartLimitBurst=5
 Type=simple
 User=faas-agentproxyd
 Group=faas-agentproxyd
+{% if faas_agentproxyd_malware_list | default(false) | bool %}
+# ADR-20270101150000 §4: in the environment, since a release from before it
+# refuses flags it does not know.
+Environment=AGENTPROXYD_MALWARE_LIST=/var/lib/faas-malware-list/malware.list
+{% endif %}
 ExecStart=/opt/faas/current/bin/agentproxyd \
   -tunnel-cidr {{ faas_agent_egress_tunnel_cidr }} \
   -node-prefix {{ faas_agent_egress_node_prefix }} \

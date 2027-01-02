@@ -151,6 +151,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-handoff` | `gregale sandbox handoff` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-network-policy` | `gregale sandbox network policy` |
+| `gregale sandbox-package-policy` | `gregale sandbox package policy` |
 | `gregale sandbox-preview-domains` | `gregale sandbox preview domain` |
 | `gregale sandbox-preview-policy` | `gregale sandbox preview policy` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |

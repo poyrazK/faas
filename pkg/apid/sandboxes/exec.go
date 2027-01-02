@@ -84,6 +84,9 @@ func (h *Handler) AdmitRunExecSession(ctx context.Context, acct state.Account, o
 	if prob != nil {
 		return sb, false, prob
 	}
+	if prob := h.credentials(ctx, acct, nil, credentialCaller{}, &a); prob != nil {
+		return sb, false, prob
+	}
 	limit := api.AgentRunToolSessionsMax[acct.Plan.PlanIndex()]
 	if room, ok := h.Store.(RunSessionRoom); ok && image != "" {
 		// Before the image: caching one may evict another.

@@ -28,7 +28,7 @@ import {
   type WriteStdinArgs,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, type SandboxApi, type SandboxPortView, type SandboxView } from './api.js';
-import type { GregaleSandboxCredential } from './client.js';
+import { packageRulesWire, type GregalePackageRules, type GregaleSandboxCredential } from './client.js';
 import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 import { checkpoint as checkpointOf, type CheckpointView, type GregaleCheckpoint } from './storage.js';
 import { gzipped, tar, type TarEntry } from './tar.js';
@@ -870,14 +870,16 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    * Gregale only: changes the session's domain rules or brokered
    * credentials while it lives (ADR-20261210094342). allow and deny replace
    * the session's rules whole when either is given; credentials replace its
-   * credentials whole, and [] removes them. What is not given is kept. policy
+   * credentials whole, and [] removes them; packages replaces its own package
+   * rules, and needs credentials given again when the session has any. What is
+   * not given is kept. policy
    * moves the session to a named network policy, or off it with 'none', and
    * drops the session's own rules unless allow or deny give them again. A
    * running session applies the change before this resolves, cutting
    * connections to addresses it no longer allows; a paused one takes it
    * when it resumes. Resolves to 'live' or 'next_start'.
    */
-  async updateNetwork(update: { policy?: string; allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+  async updateNetwork(update: { policy?: string; allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[]; packages?: GregalePackageRules }): Promise<'live' | 'next_start'> {
     // An unset variable passed as '' must not clear the session's own rules.
     if (update.policy === '') throw new TypeError("updateNetwork: policy is empty; name a network policy, or give 'none' to leave it");
     const json: Record<string, unknown> = {};
@@ -885,7 +887,8 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       json.network = { policy: update.policy, allow: update.allow ?? [], deny: update.deny ?? [] };
     }
     if (update.credentials !== undefined) json.credentials = update.credentials;
-    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give policy, allow, deny or credentials');
+    if (update.packages !== undefined) json.packages = packageRulesWire(update.packages);
+    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give policy, allow, deny, credentials or packages');
     const out = await this.#api.control<{ applied: 'live' | 'next_start' }>('PATCH', `/v1/sandboxes/${this.sandboxId}/network`, { json });
     return out.applied;
   }

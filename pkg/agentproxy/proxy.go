@@ -15,6 +15,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/net/publicsuffix"
+
+	"github.com/onebox-faas/faas/pkg/packagefirewall"
 )
 
 // Proxy is the politeness proxy. nftables on the gateway redirects agent
@@ -49,6 +51,10 @@ type Proxy struct {
 	// Traffic counts what each session's node collects for its traffic log;
 	// nil counts nothing.
 	Traffic *Traffic
+	// Malware is the current malware list, or nil before one is loaded, and
+	// PackageMemory bounds what package indexes take (ADR-20270101150000).
+	Malware       func() *packagefirewall.List
+	PackageMemory *packagefirewall.Budget
 	// now is the clock; nil is time.Now.
 	now func() time.Time
 
@@ -341,6 +347,8 @@ func validHostname(h string) bool {
 // Metrics are the proxy's series (ADR-20261117185346 §Metrics).
 type Metrics struct {
 	connections *prometheus.CounterVec
+	packages    *prometheus.CounterVec
+	unlisted    prometheus.Counter
 	active      prometheus.Gauge
 }
 
@@ -352,7 +360,12 @@ func NewMetrics(reg prometheus.Registerer, registry *Registry) *Metrics {
 		active: prometheus.NewGauge(prometheus.GaugeOpts{Name: "agent_egress_active_connections",
 			Help: "Agent egress connections the proxy is carrying."}),
 	}
-	reg.MustRegister(m.connections, m.active, prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "agent_egress_registrations",
+	m.packages = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agent_egress_packages_total",
+		Help: "Packages the package rules acted on, by ecosystem, action (blocked, hidden from an index, or reported only) and reason."},
+		[]string{"ecosystem", "action", "reason"})
+	m.unlisted = prometheus.NewCounter(prometheus.CounterOpts{Name: "agent_egress_package_checks_without_list_total",
+		Help: "Package requests checked for malware with no malware list loaded, so nothing could match."})
+	reg.MustRegister(m.connections, m.active, m.packages, m.unlisted, prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "agent_egress_registrations",
 		Help: "Agent VMs registered with the proxy."}, func() float64 { return float64(registry.Len()) }))
 	return m
 }

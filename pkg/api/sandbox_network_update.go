@@ -14,6 +14,10 @@ type UpdateSandboxNetworkRequest struct {
 	// Credentials replaces every brokered credential; an empty list
 	// removes them all.
 	Credentials *[]SandboxCredential `json:"credentials,omitempty"`
+	// Packages replaces the session's own package rules; the account's are
+	// merged in as at create (ADR-20270101150000). A session with credentials
+	// needs them given again with it.
+	Packages *SandboxPackages `json:"packages,omitempty"`
 }
 
 // When an update takes effect (ADR-20261210094342 §2).
@@ -42,4 +46,6 @@ type UpdateSandboxNetworkResponse struct {
 	// Credentials are the session's credentials now, with their new
 	// placeholders when they were replaced; values are never returned.
 	Credentials []SandboxCredentialView `json:"credentials"`
+	// Packages are the session's package rules now; absent without any.
+	Packages *SandboxPackages `json:"packages,omitempty"`
 }

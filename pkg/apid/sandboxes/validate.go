@@ -113,6 +113,12 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})
 		},
 		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
+		func() *api.Problem {
+			if body.platform {
+				return nil // The platform's own sessions run its own code.
+			}
+			return h.applyPackages(ctx, acct, &a, in.Packages)
+		},
 		func() *api.Problem { return h.validVolumes(acct, &a, in.Volumes) },
 		func() *api.Problem { return h.validPausedRetention(&a, in.PausedRetentionS) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },

@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "80b24f708566478890d679b010a743369c72bfdd3fd063687eb1599ea2483218",
+      "revision": "d0dcb231dc6c7d9a90359a3d260cbd2875a686fd85c73c5e2c0910386ecf2a71",
       "files": [
         "faas.rules.yml"
       ],
@@ -2298,6 +2298,19 @@
           }
         },
         {
+          "id": "4500c6252cca584dc3d649074f949e71eeeec52252e70e7e8ada514cf62e6b20",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentEgressMalwareListMissing",
+          "definition": {
+            "expression_hash": "cbbf2b7a38f264884dbd7f8a77b163bef382bf22deb9767aa0d555f54bbd1e3c",
+            "labels_hash": "a02112033a654ee4c5704b509c6846ba6046e906d3c603e35d25e25c7d23d164",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "d78a08de72deea39a9965be5b6b07beaeeab69314c0e948398971d88b0f44c5c"
+          }
+        },
+        {
           "id": "451e2ceb844aa71fd860a86f020b501802a64b97748f4fe52cea182b9a9da209",
           "file_name": "faas.rules.yml",
           "group_name": "faas_host_resources",
@@ -4011,6 +4024,19 @@
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
             "fingerprint": "2c580ae86402be389974a283fd1974fef4bdbba04033b570137010d65e61e30d"
+          }
+        },
+        {
+          "id": "7bc9d0d43536d1363558c5943ca374d6527cf347ce1ae231c1d323193b3ba704",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentEgressMalwareListStale",
+          "definition": {
+            "expression_hash": "ce891f05ae4ebd7f4c28ff36fb79d91703f646de1528283b97f4d4983d32e2d8",
+            "labels_hash": "a02112033a654ee4c5704b509c6846ba6046e906d3c603e35d25e25c7d23d164",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "ea5a491b136b0eacf1cb102d315a4545bec60847e30fafb89e0d60f8e134d72b"
           }
         },
         {
@@ -8177,7 +8203,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "550f65085d245ef4b357efb01fa01f2802b81765dcc8d74956e944da82d44ad2",
+      "revision": "ae65218913b218e5a93c07f993cad1f604362b61f29929df43a047838f60e304",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -10566,6 +10592,19 @@
           }
         },
         {
+          "id": "4500c6252cca584dc3d649074f949e71eeeec52252e70e7e8ada514cf62e6b20",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentEgressMalwareListMissing",
+          "definition": {
+            "expression_hash": "cbbf2b7a38f264884dbd7f8a77b163bef382bf22deb9767aa0d555f54bbd1e3c",
+            "labels_hash": "a02112033a654ee4c5704b509c6846ba6046e906d3c603e35d25e25c7d23d164",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "d78a08de72deea39a9965be5b6b07beaeeab69314c0e948398971d88b0f44c5c"
+          }
+        },
+        {
           "id": "451e2ceb844aa71fd860a86f020b501802a64b97748f4fe52cea182b9a9da209",
           "file_name": "faas.rules.yml",
           "group_name": "faas_host_resources",
@@ -12344,6 +12383,19 @@
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
             "fingerprint": "2c580ae86402be389974a283fd1974fef4bdbba04033b570137010d65e61e30d"
+          }
+        },
+        {
+          "id": "7bc9d0d43536d1363558c5943ca374d6527cf347ce1ae231c1d323193b3ba704",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentEgressMalwareListStale",
+          "definition": {
+            "expression_hash": "ce891f05ae4ebd7f4c28ff36fb79d91703f646de1528283b97f4d4983d32e2d8",
+            "labels_hash": "a02112033a654ee4c5704b509c6846ba6046e906d3c603e35d25e25c7d23d164",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "ea5a491b136b0eacf1cb102d315a4545bec60847e30fafb89e0d60f8e134d72b"
           }
         },
         {

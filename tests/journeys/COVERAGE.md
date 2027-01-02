@@ -629,6 +629,11 @@ checks the signature as the docs say; a service that does not exist gives a
 502. Both skip while credential rules are off. Not covered: npm tokens and
 model credentials.
 
+`TestSandboxPackageRules` (ADR-20270101150000, full tier) starts a sandbox with
+package rules of its own and checks that npm, pnpm, yarn, bun, pip, uv and
+poetry install an allowed package and are refused a denied one, from the index
+and from a lockfile. It skips while package rules are off.
+
 `TestSandboxNetworkPolicy` (ADR-20261230143000, full tier) makes a named
 network policy with the CLI, starts a session on it, checks what the session
 reaches, edits the policy and waits for the running session to lose one host

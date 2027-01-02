@@ -409,6 +409,12 @@ type Handler struct {
 	Telemetry            bool
 	SealTelemetryHeaders func(namespace string, plain []byte) ([]byte, error)
 	CheckTelemetryEgress func(ctx context.Context, endpoint string) *api.Problem
+	// PackageRules is FAAS_SANDBOX_PACKAGE_RULES: package rules for sessions
+	// (ADR-20270101150000), on once agentproxyd and vmmd carry them. They need
+	// SealCredentials. PackageMalwareDefault is the malware mode of accounts
+	// that chose none (FAAS_SANDBOX_PACKAGE_MALWARE_DEFAULT); "" is off.
+	PackageRules          bool
+	PackageMalwareDefault string
 	// Credentials is FAAS_SANDBOX_CREDENTIALS: brokered credentials
 	// (ADR-20261208174206), on once agentproxyd, vmmd, schedd and agentd
 	// carry them. SealCredentials seals a session's credentials to the
@@ -1116,7 +1122,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.SignedRequests = sb.SignedRequests
 	out.Dialogs = sb.Dialogs
 	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
-	out.Credentials = sb.Credentials
+	out.Credentials, out.Packages = sb.Credentials, sb.Packages
 	out.Docker = sb.Docker
 	out.Private = privateView(sb.Private)
 	out.MCP = mcpView(sb.MCP)

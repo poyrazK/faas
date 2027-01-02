@@ -67,6 +67,10 @@
       release that carries agentproxyd, then re-run.
   when: not faas_agentproxyd_binary.stat.exists
 
+- name: agentproxyd — the malware list of the package rules
+  ansible.builtin.include_role:
+    name: malware_list
+
 - name: agentproxyd — enable and start
   ansible.builtin.systemd_service:
     name: faas-agentproxyd.service

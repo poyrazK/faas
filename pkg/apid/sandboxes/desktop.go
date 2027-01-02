@@ -105,6 +105,9 @@ func (h *Handler) AdmitRunDesktopSession(ctx context.Context, acct state.Account
 	if prob != nil {
 		return sb, false, prob
 	}
+	if prob := h.credentials(ctx, acct, nil, credentialCaller{}, &a); prob != nil {
+		return sb, false, prob
+	}
 	limit := api.AgentRunToolSessionsMax[acct.Plan.PlanIndex()]
 	sb, existing, err := store.CreateRunActionSession(ctx, a, "desktop_screenshot", first, call, limit)
 	if err != nil {

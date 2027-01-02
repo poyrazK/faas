@@ -83756,6 +83756,25 @@ COMMENT ON TABLE public.sandbox_network_policies IS 'ADR-20261230143000 named eg
 
 
 --
+-- Name: sandbox_package_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_package_policies (
+    account_id uuid NOT NULL,
+    policy jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_package_policies_policy_check CHECK ((jsonb_typeof(policy) = 'object'::text))
+);
+
+
+--
+-- Name: TABLE sandbox_package_policies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_package_policies IS 'ADR-20270101150000 account default package rules for sandbox sessions, written by apid.';
+
+
+--
 -- Name: sandbox_pipeline_app_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -84608,6 +84627,7 @@ CREATE TABLE public.sandbox_sessions (
     own_egress_allow text[],
     own_egress_deny text[],
     own_egress_report boolean DEFAULT false NOT NULL,
+    packages jsonb,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -84872,6 +84892,13 @@ COMMENT ON COLUMN public.sandbox_sessions.network_policy_id IS 'ADR-202612301430
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.own_egress_allow IS 'ADR-20261230143000 the allow rules the session gave itself, kept to compute its policy again when the named one changes.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.packages; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.packages IS 'ADR-20270101150000 the package rules in credentials_sealed, as GET shows them; NULL for none.';
 
 
 --
@@ -108446,6 +108473,14 @@ ALTER TABLE ONLY public.sandbox_network_policies
 
 ALTER TABLE ONLY public.sandbox_network_policies
     ADD CONSTRAINT sandbox_network_policies_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_package_policies sandbox_package_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_package_policies
+    ADD CONSTRAINT sandbox_package_policies_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -161031,6 +161066,14 @@ ALTER TABLE ONLY public.sandbox_named_volumes
 
 ALTER TABLE ONLY public.sandbox_network_policies
     ADD CONSTRAINT sandbox_network_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_package_policies sandbox_package_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_package_policies
+    ADD CONSTRAINT sandbox_package_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

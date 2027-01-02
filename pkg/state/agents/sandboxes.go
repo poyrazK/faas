@@ -165,6 +165,9 @@ type Sandbox struct {
 	// Credentials are the session's brokered credentials as GET shows
 	// them, never a value (ADR-20261208174206 §1).
 	Credentials []api.SandboxCredentialView
+	// Packages are the package rules in the session's sealed set
+	// (ADR-20270101150000), nil for none.
+	Packages *api.SandboxPackages
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool
 	// Private is what the session may reach privately (ADR-20261223130000
@@ -256,6 +259,9 @@ type SandboxAdmission struct {
 	CredentialsSealed []byte
 	CredentialsSet    string
 	Credentials       []api.SandboxCredentialView
+	// Packages are the package rules CredentialsSealed holds
+	// (ADR-20270101150000).
+	Packages *api.SandboxPackages
 	// Docker starts a Docker Engine in the session (ADR-20261207161113 §1).
 	Docker         bool
 	AccountID      string
@@ -572,12 +578,19 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 		params.BrowserRequestRules = rules
 	}
+	if a.Packages != nil && len(a.CredentialsSealed) == 0 {
+		// Nothing would enforce them.
+		return "", errors.New("sandbox package rules were not sealed")
+	}
 	if len(a.CredentialsSealed) > 0 {
 		views, err := json.Marshal(a.Credentials)
 		if err != nil {
 			return "", fmt.Errorf("encode sandbox credentials: %w", err)
 		}
 		params.CredentialsSealed, params.CredentialsSet, params.Credentials = a.CredentialsSealed, optText(a.CredentialsSet), views
+		if params.Packages, err = packagesJSON(a.Packages); err != nil {
+			return "", err
+		}
 	}
 	if requiresAppRead && a.ImageJobID != "" {
 		key, err := s.q.LockReadySandboxRegistryImage(ctx, tx, sqlc.LockReadySandboxRegistryImageParams{
@@ -982,6 +995,9 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		if err := json.Unmarshal(row.Credentials, &sb.Credentials); err != nil {
 			return Sandbox{}, fmt.Errorf("decode sandbox credentials: %w", err)
 		}
+	}
+	if err := json.Unmarshal(row.Packages, &sb.Packages); err != nil {
+		return Sandbox{}, fmt.Errorf("decode sandbox package rules: %w", err)
 	}
 	return sb, nil
 }

@@ -152,6 +152,11 @@
     path: /opt/faas/current/bin/agentproxyd
   register: faas_agentproxyd_binary
 
+- name: agentproxyd — the malware list of the package rules
+  ansible.builtin.include_role:
+    name: malware_list
+  when: faas_agentproxyd_binary.stat.exists
+
 - name: agentproxyd — enable and start
   ansible.builtin.systemd_service:
     name: faas-agentproxyd.service

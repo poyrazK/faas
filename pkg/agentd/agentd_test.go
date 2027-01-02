@@ -294,6 +294,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20270102073616100_sandbox_private_calls.sql",
 		"20261231205127100_sandbox_network_policies.sql",
 		"20270101071451593_sandbox_mcp.sql",
+		// ADR-20270101150000: package rules.
+		"20270102095350100_sandbox_package_policies.sql",
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",

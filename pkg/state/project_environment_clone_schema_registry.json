@@ -22294,6 +22294,7 @@
       "own_egress_allow",
       "own_egress_deny",
       "own_egress_report",
+      "packages",
       "pause_disk_only",
       "pause_requested_at",
       "paused_at",
@@ -30865,6 +30866,15 @@
       "kind",
       "observed_at",
       "payload"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_package_policies",
+    "columns": [
+      "account_id",
+      "policy",
+      "updated_at"
     ],
     "kind": "operational"
   },

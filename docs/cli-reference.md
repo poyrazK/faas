@@ -5984,7 +5984,7 @@ Change a running session&#39;s domain rules and brokered credentials
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--report-only] [--clear-rules] [--policy <NAME>] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
+`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--report-only] [--clear-rules] [--policy <NAME>] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--malware <MODE>] [--min-package-age <DAYS>] [--age-exempt-package <PACKAGE>] [--deny-package <PACKAGE>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5998,6 +5998,10 @@ Change a running session&#39;s domain rules and brokered credentials
 | `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
 | `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
 | `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
+| `--malware <MODE>` | packages on the public malware list: off, report or block | one of `off` · `report` · `block` |
+| `--min-package-age <DAYS>` | refuse package versions published less than this many days ago (3 is a good start) |  |
+| `--age-exempt-package <PACKAGE>` | skip the age rule for a package: npm:NAME[@VERSION] or pypi:NAME[@VERSION] (repeatable) |  |
+| `--deny-package <PACKAGE>` | refuse a package: npm:NAME[@VERSION] or pypi:NAME[@VERSION] (repeatable) |  |
 | `--clear-credentials` | remove every brokered credential |  |
 
 Examples:
@@ -6300,7 +6304,7 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--policy <NAME>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--paused-retention <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--connector <NAME:SERVICE[,SERVICE]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--policy <NAME>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--paused-retention <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--connector <NAME:SERVICE[,SERVICE]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--malware <MODE>] [--min-package-age <DAYS>] [--age-exempt-package <PACKAGE>] [--deny-package <PACKAGE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6353,6 +6357,10 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
 | `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
 | `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
+| `--malware <MODE>` | packages on the public malware list: off, report or block | one of `off` · `report` · `block` |
+| `--min-package-age <DAYS>` | refuse package versions published less than this many days ago (3 is a good start) |  |
+| `--age-exempt-package <PACKAGE>` | skip the age rule for a package: npm:NAME[@VERSION] or pypi:NAME[@VERSION] (repeatable) |  |
+| `--deny-package <PACKAGE>` | refuse a package: npm:NAME[@VERSION] or pypi:NAME[@VERSION] (repeatable) |  |
 | `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a browser&#39;s or desktop&#39;s typed credential from a secret group: its agent types it by NAME into a page on SITES and never sees it; :totp types the seed&#39;s current code |  |
 | `--type-credential-value <NAME=ENV@SITES[:totp]>` | a browser&#39;s or desktop&#39;s typed credential from the local variable ENV, the same way |  |
 | `--idempotency-key <KEY>` | a key of your own; run again with the same key after a timeout and it returns the first run&#39;s sessions instead of starting more (24 h) |  |
@@ -8285,6 +8293,50 @@ gregale sandbox egress address list --json
 ```
 
 A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
+
+### sandbox package
+
+Read or change the account&#39;s rules for npm and PyPI packages in sandboxes
+
+#### sandbox package policy
+
+Read or change the account&#39;s rules for npm and PyPI packages in sandboxes
+
+`gregale sandbox package policy <get|set|clear>`
+
+##### sandbox package policy get
+
+Show the package rules new sessions start with
+
+`gregale sandbox package policy get`
+
+##### sandbox package policy set
+
+Replace the account&#39;s package rules
+
+`gregale sandbox package policy set [--malware <MODE>] [--min-package-age <DAYS>] [--age-exempt-package <PACKAGE>] [--deny-package <PACKAGE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--malware <MODE>` | packages on the public malware list: off, report or block | one of `off` · `report` · `block` |
+| `--min-package-age <DAYS>` | refuse package versions published less than this many days ago (3 is a good start) |  |
+| `--age-exempt-package <PACKAGE>` | skip the age rule for a package: npm:NAME[@VERSION] or pypi:NAME[@VERSION] (repeatable) |  |
+| `--deny-package <PACKAGE>` | refuse a package: npm:NAME[@VERSION] or pypi:NAME[@VERSION] (repeatable) |  |
+
+Examples:
+
+```sh
+gregale sandbox package policy set --malware block --min-package-age 3
+gregale sandbox package policy set --malware block --min-package-age 3 --age-exempt-package npm:@acme/ui --deny-package pypi:example@1.2
+```
+
+The rules replace the policy whole. Sessions with network access that start afterwards take them; running ones keep theirs. A session&#39;s own rules can only be stricter. npm, pnpm, yarn, bun, pip, uv and poetry see a refused version as one that does not exist, or get a 403 that says why. The rules cover the public npm and PyPI registries; a git dependency or another host is not checked, so close those with the egress policy. In a Docker session the containers must trust /etc/gregale/egress-ca.pem to install packages.
+
+##### sandbox package policy clear
+
+Remove the account&#39;s package rules, so the platform&#39;s default applies
+
+`gregale sandbox package policy clear`
 
 ### sandbox network
 

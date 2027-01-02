@@ -125,6 +125,9 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 				scrubResponse(resp.Header, used)
 				scrubResponse(resp.Trailer, used)
 			}
+			if check, ok := resp.Request.Context().Value(packageCheckKey{}).(func(*http.Response)); ok {
+				check(resp)
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { //nolint:contextcheck // the choice travels in the request's own context.
@@ -135,6 +138,10 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		},
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
+	packages := p.packageRules(ctx, reg, func() {
+		refused.Add(1)
+		p.Traffic.End(reg, host, dst, OutcomeBrokerPlainHTTP)
+	})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !sameHost(r.Host, host) {
 			// Domain fronting: a swap goes only to the host the VM named.
@@ -147,6 +154,17 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			p.Traffic.End(reg, host, dst, OutcomeBrokerPlainHTTP)
 			writeNotAllowed(w, r, host, d.refused)
 			return
+		}
+		if d.forward == nil {
+			// A forward goes to the customer's own service, not a registry.
+			check, no := packages.Request(r, host) //nolint:bodyclose,contextcheck // the reverse proxy closes the response; the context is the request's
+			if no != nil {
+				no.Write(w)
+				return
+			}
+			if check != nil {
+				r = r.WithContext(context.WithValue(r.Context(), packageCheckKey{}, check))
+			}
 		}
 		var used []scrubPair
 		if d.forward != nil {

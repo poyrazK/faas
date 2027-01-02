@@ -44,6 +44,9 @@ type SandboxNetworkChange struct {
 	CredentialsSealed  []byte
 	CredentialsSet     string
 	Credentials        []api.SandboxCredentialView
+	// Packages are the package rules CredentialsSealed holds; they change
+	// with ReplaceCredentials (ADR-20270101150000).
+	Packages *api.SandboxPackages
 }
 
 // SandboxNetworkState is what apid waits on after a change.
@@ -89,12 +92,18 @@ func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, 
 		AddsCredentials: c.ReplaceCredentials && len(c.CredentialsSealed) > 0,
 		OwnEgressAllow:  optRules(c.OwnEgress.Allow), OwnEgressDeny: optRules(c.OwnEgress.Deny), OwnEgressReport: c.OwnEgress.Report}
 	params.NetworkPolicyID, params.NetworkPolicyRevision = c.NetworkPolicy.params()
+	if c.Packages != nil && (!c.ReplaceCredentials || len(c.CredentialsSealed) == 0) {
+		return 0, "", errors.New("sandbox package rules were not sealed")
+	}
 	if c.ReplaceCredentials && len(c.CredentialsSealed) > 0 {
 		views, err := json.Marshal(c.Credentials)
 		if err != nil {
 			return 0, "", fmt.Errorf("encode sandbox credentials: %w", err)
 		}
 		params.CredentialsSealed, params.CredentialsSet, params.Credentials = c.CredentialsSealed, optText(c.CredentialsSet), views
+		if params.Packages, err = packagesJSON(c.Packages); err != nil {
+			return 0, "", err
+		}
 	}
 	row, err := s.updateSandboxNetwork(ctx, accountID, c.NetworkPolicy, params)
 	if errors.Is(err, ErrNetworkPolicyGone) {

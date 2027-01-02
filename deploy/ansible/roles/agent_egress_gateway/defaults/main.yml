@@ -38,6 +38,12 @@ faas_agentproxyd_log_max_use: 4G
 faas_agentproxyd_log_keep_free: 2G
 faas_agent_egress_node_prefix: 22
 
+# ADR-20270101150000 §4: the malware list the package rules read. On, a timer
+# keeps it in /var/lib/faas-malware-list and the proxy is told where it is.
+# Turning it on or off restarts the proxy, which cuts open agent connections.
+# Turn it on only once the gateway runs a release with -refresh-malware-list.
+faas_agentproxyd_malware_list: false
+
 # Release carrying agentproxyd. Paths on the Ansible controller: the signed
 # release tarball, its cosign bundle and the release's git SHA, as for a
 # database node. Empty keeps the release already installed.

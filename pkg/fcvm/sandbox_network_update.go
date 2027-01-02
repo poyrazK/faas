@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
+	"github.com/onebox-faas/faas/pkg/packagefirewall"
 )
 
 // SandboxNetworkUpdate is a running session's new network policy. It
@@ -269,7 +270,8 @@ func (p sandboxNetworkPlan) commands(nc netns.Config) [][]string {
 	return cmds
 }
 
-// brokerHosts lists a broker's credential hosts.
+// brokerHosts lists the hosts whose TLS a broker ends: its credentials' and,
+// with package rules, the registries.
 func brokerHosts(b *agentproxy.BrokerSpec) []string {
 	if b == nil {
 		return nil
@@ -277,6 +279,9 @@ func brokerHosts(b *agentproxy.BrokerSpec) []string {
 	var hosts []string
 	for _, c := range b.Credentials {
 		hosts = append(hosts, c.Hosts...)
+	}
+	if b.Packages != nil {
+		hosts = append(hosts, packagefirewall.Hosts()...)
 	}
 	return hosts
 }

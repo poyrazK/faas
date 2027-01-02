@@ -238,6 +238,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   credentials?: (GregaleSandboxCredential | GregaleTypedCredential)[];
   /**
+   * Rules for the npm and PyPI packages the session installs
+   * (ADR-20270101150000). They can only be stricter than the account's
+   * (gregale sandbox package policy).
+   */
+  packages?: GregalePackageRules;
+  /**
    * A name the account's other open sessions do not have
    * (ADR-20261224200000 §1); free again once this session closes.
    * createMany names its sessions name-1, name-2 and so on. getOrCreate
@@ -770,6 +776,24 @@ function profileView(p: BrowserProfileView): GregaleBrowserProfile {
   };
 }
 
+/** Rules for the npm and PyPI packages a session installs (ADR-20270101150000). */
+export interface GregalePackageRules {
+  /** Packages on the public malware list: 'report' records them, 'block' refuses them. */
+  malware?: 'off' | 'report' | 'block';
+  /** Refuse versions published less than this many days ago, at most 90. */
+  minAgeDays?: number;
+  /** Packages the age rule skips: 'npm:@acme/ui', 'pypi:example@1.2'. */
+  ageExempt?: string[];
+  /** Packages refused whatever their age, in the same form. */
+  deny?: string[];
+}
+
+/** rules as the API takes them. */
+export function packageRulesWire(rules: GregalePackageRules | undefined): Record<string, unknown> | undefined {
+  if (rules === undefined) return undefined;
+  return { malware: rules.malware, min_age_days: rules.minAgeDays, age_exempt: rules.ageExempt, deny: rules.deny };
+}
+
 /** The create request for options, as POST /v1/sandboxes takes it. */
 function createBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
   // ADR-20261206194509: logins load into a browser, so refuse before a VM boots.
@@ -835,6 +859,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     request_rules: requestRulesWire(options.requestRules),
     block_resource_types: options.blockResourceTypes?.length ? options.blockResourceTypes : undefined,
     credentials: options.credentials?.length ? options.credentials : undefined,
+    packages: packageRulesWire(options.packages),
   };
 }
 

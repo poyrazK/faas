@@ -100,6 +100,8 @@ func (h *Handler) admitBrowse(ctx context.Context, acct state.Account, url strin
 	}
 	// A task is read by its result, not over a preview.
 	a.Ports = nil
+	// It opens one page and installs nothing.
+	a.Packages = nil
 	a.Task = &agentstore.SandboxTask{Kind: agentstore.SandboxTaskBrowse, URL: url, MaxChars: maxChars}
 	sb, existing, err := create(a)
 	if err != nil {

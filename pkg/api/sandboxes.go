@@ -559,6 +559,10 @@ type CreateSandboxRequest struct {
 	// docker pull authenticates with placeholders the egress proxy swaps.
 	// Needs Docker.
 	RegistryCredentials *SandboxRegistryCredentials `json:"registry_credentials,omitempty"`
+	// Packages are rules for the npm and PyPI packages the session installs
+	// (ADR-20270101150000), which make the account's stricter. They need
+	// network web or registries.
+	Packages *SandboxPackages `json:"packages,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -1447,6 +1451,9 @@ type Sandbox struct {
 	// Credentials are the session's brokered credentials, never their
 	// values (ADR-20261208174206 §1).
 	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
+	// Packages are the package rules in force in the session, the account's
+	// included; absent without any (ADR-20270101150000).
+	Packages *SandboxPackages `json:"packages,omitempty"`
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool `json:"docker,omitempty"`
 	// Private is what the session may reach privately (ADR-20261223130000

@@ -273,9 +273,6 @@ func (h *Handler) jobCredentials(r *http.Request, acct state.Account, req *agent
 		creds = append(creds, *binding.SandboxCredential(string(value)))
 		clear(value)
 	}
-	if len(creds) == 0 && req.RegistryCredentials == nil {
-		return nil
-	}
 	caller := credentialCaller{By: sessionCreator(r, acct), Check: check, Registry: req.RegistryCredentials}
 	if req.RegistryCredentials != nil {
 		// Checked against whoever starts this run, a rerun included.

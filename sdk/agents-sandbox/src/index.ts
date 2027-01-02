@@ -1,4 +1,4 @@
-export { GregaleSandboxClient, type GregaleBrowserProfile, type GregaleSandboxClientOptions, type GregaleSandboxCredential, type GregaleTypedCredential } from './client.js';
+export { GregaleSandboxClient, type GregaleBrowserProfile, type GregalePackageRules, type GregaleSandboxClientOptions, type GregaleSandboxCredential, type GregaleTypedCredential } from './client.js';
 export { VOLUME_VERSION_BEHIND, type GregaleCheckpoint, type GregaleVolume, type GregaleVolumeAttach, type GregaleVolumeVersion } from './storage.js';
 export { VolumeFiles, type GregaleVolumeChange, type GregaleVolumeDiff, type GregaleVolumeEdit, type GregaleVolumeFile, type VolumeWaitOptions } from './volume-files.js';
 export { type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';

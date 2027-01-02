@@ -435,6 +435,11 @@ CREATE TABLE sandbox_preview_certificates (
  not_before timestamptz,
  not_after timestamptz
 );
+CREATE TABLE sandbox_package_policies (
+ account_id uuid PRIMARY KEY,
+ policy jsonb NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE sandbox_egress_policies (
  account_id uuid PRIMARY KEY,
  allow_rules text[] NOT NULL DEFAULT '{}',
@@ -493,6 +498,7 @@ CREATE TABLE sandbox_sessions (
  own_egress_allow text[],
  own_egress_deny text[],
  own_egress_report boolean NOT NULL DEFAULT false,
+ packages jsonb,
  browser boolean NOT NULL DEFAULT false,
  record boolean NOT NULL DEFAULT false,
  record_recipient text,
