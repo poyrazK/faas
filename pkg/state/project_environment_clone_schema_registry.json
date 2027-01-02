@@ -28479,6 +28479,7 @@
       "search",
       "source_run_id",
       "state",
+      "superseded",
       "tenant_id"
     ],
     "kind": "operational"
@@ -28624,6 +28625,8 @@
       "dedupe_key",
       "error_code",
       "question",
+      "replaced_by",
+      "replaces",
       "role",
       "run_id",
       "seq",

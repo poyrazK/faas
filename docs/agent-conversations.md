@@ -34,10 +34,57 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 Every field of the first request is optional: `message`, `version`, `tenant`,
 `inputs`, `checkout`, `input_untrusted`, `ai_budget_millicents` and `dedupe_key`. They hold for the whole
 conversation. The agent version is fixed when it starts, so a new release does
-not change an agent halfway. Send a `dedupe_key` to make a retry safe: the
+not change an agent halfway; you can [move it](#move-to-another-agent-version) yourself. Send a `dedupe_key` to make a retry safe: the
 same key returns the first message.
 
 One turn runs at a time. A message sent while the agent works waits its turn.
+
+## Edit the last message or ask again
+
+`replaces` puts a message in the place of the user's last one. Give the `seq` of that
+message:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agent-conversations/$ID/messages \
+  -d '{"replaces": 3, "content": "I meant the web app."}'
+```
+
+Without `content` the same text is sent again. The message keeps its files, unless you
+name others in `files`; an empty list sends none.
+
+The agent forgets the turn it had for the old message: the new turn starts from the
+files and messages before it. An agent with memory also forgets what it first learned in
+the old turn, and knows again what that replaced. A fact that a person accepted or edited
+stays. What its tools did elsewhere, such as a sent email, stays done.
+
+- Only the last message can be replaced, and only while the agent does not work. Otherwise
+  the answer is `agent_message_not_last` or `agent_conversation_busy`.
+- The new message has its own `seq` and says in `replaces` which one it stands for. Remove
+  the messages from that `seq` on, and the replies to them, from what you show. The
+  message list leaves them out.
+- The new turn costs like any other, and what the old one cost stays on the bill and in
+  the conversation's budget.
+- When the files before the last turn are gone, the new turn starts from the messages
+  alone.
+
+From a terminal, use `gregale agent conversation retry <id>`, with a message to change it.
+
+## Move to another agent version
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agent-conversations/$ID -d '{"agent_version": 0}'
+```
+
+`0` is the version that a new conversation gets now; you can also name one. While a new
+version rolls out step by step, `0` keeps the conversation on the version it has if that is
+the old or the new one, and moves it to the old one otherwise. Name the number to move it to
+the new version before the rollout ends.
+
+A turn that runs keeps its version, and the next one uses the new one. It has the files and
+the messages so far, but starts a new session of the harness, so that the new instructions
+apply. From a terminal: `gregale agent conversation move <id> latest`.
 
 ## Send files
 
@@ -222,7 +269,7 @@ conversation ID:
 |---|---|
 | `GET /v1/agent-chat` | State, and how many messages the token has left |
 | `GET /v1/agent-chat/messages` | Messages and replies |
-| `POST /v1/agent-chat/messages` | Send a message |
+| `POST /v1/agent-chat/messages` | Send a message, or replace the last one with `replaces` |
 | `GET /v1/agent-chat/stream` | Follow it live |
 | `POST /v1/agent-chat/stop` | Stop the agent |
 | `POST /v1/agent-chat/files?name=` | Upload a file, with a token made with `"files": true` |
@@ -238,7 +285,8 @@ Use `fetch` for the stream, because `EventSource` cannot send the header.
 
 `gregale init --template agent-chat-node` gives you a working chat page: a small
 server that makes the tokens, and a client that follows the stream, reconnects,
-shows drafts and what the agent does, and turns choices into buttons. `gregale agent conversation token create` makes a token by hand.
+shows drafts and what the agent does, turns choices into buttons, and lets the visitor
+edit the last message or try it again. `gregale agent conversation token create` makes a token by hand.
 
 - Anyone who has the token can read the whole conversation and send its remaining
   messages. `allowed_origins` stops other sites in a browser, not a copied token
@@ -274,7 +322,10 @@ The next turn gets the files of the last one: the working directory, `output/`
 and the checkout. A preset harness with its own command also resumes its own
 session. Installed system packages and running processes are lost.
 
-Files are kept for the newest turn only, and for as many conversations as your plan
+A reply does not wait for the turn's files to be stored. A message sent in the moment
+after it does.
+
+Files are kept for the newest two turns, and for as many conversations as your plan
 allows; the longest idle ones lose theirs first. Such a conversation goes on from
 its messages: up to 24 KiB of the latest ones are put before the new one. The same
 happens after a turn whose machine failed, and with an image or a command of your

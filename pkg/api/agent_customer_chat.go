@@ -87,8 +87,12 @@ type CreateCustomerAgentConversationRequest struct {
 // SendCustomerAgentMessageRequest is the body of
 // POST /v1/platform-tenant-self/agent-conversations/{id}/messages.
 type SendCustomerAgentMessageRequest struct {
+	// Message may be empty only with Replaces: the same text again.
 	Message   string `json:"message"`
 	DedupeKey string `json:"dedupe_key,omitempty"`
+	// Replaces is the seq of the customer's last message. This one takes its
+	// place, and is a new message for the offer's price.
+	Replaces int64 `json:"replaces,omitempty"`
 }
 
 // CustomerAgentConversation is a conversation as its customer sees it. State
@@ -124,7 +128,10 @@ type CustomerAgentMessage struct {
 	Content   string `json:"content"`
 	Truncated bool   `json:"truncated,omitempty"`
 	ReplyTo   int64  `json:"reply_to,omitempty"`
-	RunID     string `json:"run_id,omitempty"`
+	// Replaces: this message took the place of the user's messages from that
+	// seq on, and of the replies to them. Those are no longer listed.
+	Replaces int64  `json:"replaces,omitempty"`
+	RunID    string `json:"run_id,omitempty"`
 	// Question is what the reply asks. The next message is its answer.
 	Question  *AgentConversationQuestion `json:"question,omitempty"`
 	Error     *AgentRunOutcome           `json:"error,omitempty"`

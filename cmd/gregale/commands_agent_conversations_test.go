@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,6 +96,60 @@ func TestAgentConversationSendWithoutReply(t *testing.T) {
 	}
 }
 
+// A message that somebody else edits gets no reply: send says so, and does not
+// wait for one.
+func TestAgentConversationSendReplaced(t *testing.T) {
+	const own = `{"seq":3,"role":"user","state":"working","content":"two","run_id":"r1"}`
+	const edit = `{"seq":5,"role":"user","state":"working","content":"2","run_id":"r2","replaces":3}`
+	for name, script := range map[string]map[string][]string{
+		"seen on the stream": {"GET /v1/agent-conversations/c1/stream": {sse("message", 3, own) + sse("message", 5, edit)}},
+		"gone from the list": {"GET /v1/agent-conversations/c1/stream": {sse("state", 0, `{"state":"working","run_id":"r2"}`)},
+			"GET " + conversationMessages: {`{"items":[` + edit + `]}`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			script["POST "+conversationMessages] = []string{own}
+			_, _ = conversationAPI(t, script)
+			errOut := &bytes.Buffer{}
+			osStderr = errOut
+			if code := cmdAgentConversations([]string{"send", "c1", "two"}); code != 1 || !strings.Contains(errOut.String(), "took the place of message 3") {
+				t.Fatalf("exit %d: %s", code, errOut)
+			}
+		})
+	}
+}
+
+// retry names the user's last message, which replies to earlier ones may
+// follow, and prints the new reply.
+func TestAgentConversationRetry(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		body string
+	}{
+		"the same message": {[]string{"retry", "c1"}, `{"content":"","replaces":2}`},
+		"another one":      {[]string{"retry", "c1", "I meant web"}, `{"content":"I meant web","replaces":2}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, calls := conversationAPI(t, map[string][]string{
+				"GET /v1/agent-conversations/c1": {`{"id":"c1","state":"idle","message_count":4}`},
+				"GET " + conversationMessages: {`{"items":[{"seq":1,"role":"user","state":"done"},{"seq":2,"role":"user","state":"done"},
+					{"seq":3,"role":"assistant","state":"done","reply_to":1},{"seq":4,"role":"assistant","state":"done","reply_to":2}]}`},
+				"POST " + conversationMessages: {`{"seq":5,"role":"user","state":"working","replaces":2,"run_id":"r5"}`},
+				"GET /v1/agent-conversations/c1/stream": {sse("message", 5, `{"seq":5,"role":"user","state":"working","run_id":"r5","replaces":2}`) +
+					sse("message", 6, `{"seq":6,"role":"assistant","state":"done","content":"Better.","reply_to":5}`)},
+			})
+			if code := cmdAgentConversations(tc.args); code != 0 {
+				t.Fatalf("exit %d", code)
+			}
+			if want := "POST " + conversationMessages + " " + tc.body; !slices.Contains(*calls, want) {
+				t.Errorf("called %q, want %q", *calls, want)
+			}
+			if !strings.Contains(out.String(), "Better.") {
+				t.Errorf("printed %q", out)
+			}
+		})
+	}
+}
+
 func TestAgentConversationCommands(t *testing.T) {
 	const conv = `{"id":"c1","agent":"support","agent_version":2,"state":"working","message_count":1}`
 	out, calls := conversationAPI(t, map[string][]string{
@@ -131,6 +186,10 @@ func TestAgentConversationCommands(t *testing.T) {
 		{args: []string{"start", "support", "--budget", "2.5"}, call: `POST /v1/agents/support/conversations {"ai_budget_millicents":250000}`},
 		{args: []string{"budget", "c1", "2.5"}, call: `PATCH /v1/agent-conversations/c1 {"ai_budget_millicents":250000}`, print: "Model calls $0.0123 of $2.5000"},
 		{args: []string{"budget", "c1", "none"}, call: `PATCH /v1/agent-conversations/c1 {"ai_budget_millicents":0}`},
+		{args: []string{"move", "c1", "3"}, call: `PATCH /v1/agent-conversations/c1 {"agent_version":3}`, print: "support, version 2"},
+		{args: []string{"move", "c1", "latest"}, call: `PATCH /v1/agent-conversations/c1 {"agent_version":0}`},
+		{args: []string{"move", "c1", "0"}, code: 1},
+		{args: []string{"retry", "c1", " "}, code: 1},
 		{args: []string{"budget", "c1", "0"}, code: 1},
 		{args: []string{"budget", "c1", "x"}, code: 1},
 		{args: []string{"start", "support", "--file", "x"}, code: 1},

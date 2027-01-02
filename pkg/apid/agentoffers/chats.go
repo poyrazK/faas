@@ -131,7 +131,10 @@ func (s *Service) SendSelfMessage(w http.ResponseWriter, r *http.Request, acct s
 		return
 	}
 	_, prob := customerInputs(api.CreateCustomerAgentRunRequest{Inputs: json.RawMessage(`{}`), DedupeKey: body.DedupeKey})
-	if prob == nil {
+	if prob == nil && body.Replaces < 0 {
+		prob = api.ErrValidation("replaces must be the seq of your last message")
+	}
+	if prob == nil && (body.Message != "" || body.Replaces == 0) {
 		prob = customerMessage(body.Message)
 	}
 	if prob != nil {
@@ -142,7 +145,7 @@ func (s *Service) SendSelfMessage(w http.ResponseWriter, r *http.Request, acct s
 	if !ok || !c.visitorMessage(body.Message) {
 		return
 	}
-	msg, existing, err := c.store.SendMessage(r.Context(), acct.ID, conv.ID, agentstore.NewMessage{Content: body.Message, DedupeKey: body.DedupeKey, TenantID: c.tenantID},
+	msg, existing, err := c.store.SendMessage(r.Context(), acct.ID, conv.ID, agentstore.NewMessage{Content: body.Message, DedupeKey: body.DedupeKey, TenantID: c.tenantID, Replaces: body.Replaces},
 		agentstore.ConversationPlanLimits(acct.Plan))
 	if err != nil {
 		c.limitReached(r.Context(), err)
@@ -299,7 +302,7 @@ var customerMessageErrors = map[string]string{
 }
 
 func customerMessageJSON(m agentstore.Message) api.CustomerAgentMessage {
-	out := api.CustomerAgentMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated, ReplyTo: m.ReplyTo, RunID: m.RunID,
+	out := api.CustomerAgentMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated, ReplyTo: m.ReplyTo, Replaces: m.Replaces, RunID: m.RunID,
 		Question: m.Question, CreatedAt: m.CreatedAt}
 	if out.State != api.AgentMessageFailed {
 		return out

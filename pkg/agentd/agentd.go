@@ -90,6 +90,10 @@ type Config struct {
 	// node's schedd, vmmd and guest know the request field of a run that goes
 	// on from such files.
 	SaveSinceCheckout bool
+	// ReplyBeforeFiles ends a conversation's turn, which shows its reply,
+	// before its files are stored (ADR-20261224213000 amendment 8). It stays
+	// off until every apid and agentd waits for them before the next turn.
+	ReplyBeforeFiles bool
 	// RunResults lets a preset's agent fix a result its schema refuses, and
 	// collects a checkout's changes for a pull request (ADR-20261224190100).
 	// It stays off for the same reason.
@@ -1064,8 +1068,14 @@ func (r *run) finish(ctx context.Context, f agentstore.Finish) {
 	r.mu.Lock()
 	placedAt := r.placedAt
 	r.mu.Unlock()
-	if r.a.finish(ctx, r.claim, f) && !placedAt.IsZero() {
+	if !r.a.finish(ctx, r.claim, f) {
+		return
+	}
+	if !placedAt.IsZero() {
 		r.a.metrics.ran(time.Since(placedAt))
+	}
+	if f.Workspace != nil && f.Workspace.Storing {
+		r.storeAfterEnd(ctx, f)
 	}
 }
 

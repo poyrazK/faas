@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 const stored = "agent-chat";
 let chat;
 let current = null; // the conversation on the page
+let editing = 0; // the message that the visitor edits, by seq
 
 // getAccess returns the token of the visitor's conversation. It is kept until
 // the tab closes, so a reload does not make another: a conversation has at
@@ -60,6 +61,7 @@ function render() {
   if (chat.draft.trim()) rows.push(bubble("draft", chat.draft));
   const choices = chat.question()?.choices;
   if (choices) rows.push(answers(choices));
+  if (!chat.working && chat.last()) rows.push(again());
   log.replaceChildren(...rows);
   if (atEnd) log.scrollTop = log.scrollHeight;
   $("stop").hidden = !chat.working;
@@ -68,6 +70,7 @@ function render() {
 
 function doing() {
   if (!chat.online) return "Connecting…";
+  if (editing) return "Editing your last message. Press Escape to leave it as it is.";
   if (!chat.working) return "";
   if (chat.waitingFor === "approval") return "Waiting for our team to approve a step…";
   return activities[chat.activity] ?? (chat.draft ? "" : "Thinking…");
@@ -116,13 +119,39 @@ function answers(choices) {
   return row;
 }
 
-// send returns whether the message was sent.
-async function send(text, files) {
+// again has the buttons that replace the last message, with itself or with
+// what the visitor makes of it.
+function again() {
+  const row = document.createElement("div");
+  row.className = "again";
+  for (const [label, act] of [["Try again", () => send("", [], chat.last().seq)], ["Edit", () => edit(true)]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", act);
+    row.append(button);
+  }
+  return row;
+}
+
+function edit(on) {
+  if (Boolean(editing) === on) return;
+  editing = on ? chat.last().seq : 0;
+  $("input").value = on ? chat.last().content : "";
+  $("input").focus();
+  render();
+}
+
+// send returns whether the message was sent. It takes the place of the message
+// replaces, if given. Whatever was sent, an edit ends: its message is not the
+// last one any more.
+async function send(text, files, replaces = 0) {
   if ($("send").disabled) return false;
   $("send").disabled = true;
   try {
     if (files?.length) $("status").textContent = "Sending your files…";
-    await chat.send(text, files);
+    await (replaces ? chat.retry(text, files, replaces) : chat.send(text, files));
+    edit(false);
     return true;
   } catch (err) {
     $("status").textContent = err.message;
@@ -136,6 +165,7 @@ async function send(text, files) {
 function open() {
   chat?.close();
   current = null;
+  editing = 0;
   chat = new Chat({ getAccess, changed() { if (this === chat) render(); } });
   render();
   chat.run();
@@ -144,7 +174,7 @@ function open() {
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
-  if (text && await send(text, picked())) { // else it stays, to send again
+  if (text && await send(text, picked(), editing)) { // else it stays, to send again
     $("input").value = $("files").value = "";
     showPicked();
   }
@@ -154,6 +184,7 @@ $("input").addEventListener("keydown", (e) => {
     e.preventDefault();
     $("form").requestSubmit();
   }
+  if (e.key === "Escape") edit(false);
 });
 $("attach").addEventListener("click", () => $("files").click());
 $("files").addEventListener("change", showPicked);

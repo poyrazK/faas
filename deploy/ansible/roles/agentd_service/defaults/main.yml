@@ -55,6 +55,11 @@ faas_agentd_run_restarts: false
 # node's schedd, vmmd and agent guest run a release that saves workspaces, and
 # before the agent_run_workspaces platform flag.
 faas_agentd_run_workspaces: false
+# ADR-20261224213000 amendment 8: a conversation shows its reply before the
+# turn's files are stored. Needs run_workspaces. Turn on only after every apid
+# and agentd runs a release with it: an older one starts the next turn without
+# waiting for those files.
+faas_agentd_reply_before_files: false
 # ADR-20261224211500 amendment 3: a run that started from a commit keeps only
 # what changed since. Needs run_workspaces. Turn on only after every agent
 # node's schedd, vmmd and agent guest run a release with it. What was kept while

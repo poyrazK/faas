@@ -138,7 +138,7 @@ func setAgentConversationBudget(ctx context.Context, client *Client, f *agentCon
 			return printErr("Could not change the budget", errors.New("give an amount in US dollars, or none"))
 		}
 	}
-	got, err := client.UpdateAgentConversation(ctx, f.fs.Arg(0), millicents)
+	got, err := client.UpdateAgentConversation(ctx, f.fs.Arg(0), api.UpdateAgentConversationRequest{AIBudgetMillicents: &millicents})
 	return showAgentConversation(got, err, "Could not change the budget")
 }
 

@@ -281,3 +281,55 @@ names no conversation, holds no reply, and is not sent for a message that got no
 
 There is no switch of its own: nothing is sent until a receiver names the events, only
 accounts with hosted agents may name them, and only conversations cause them.
+
+## Amendment 8 (2026-12-31): edit and retry, faster replies, another version
+
+A bad answer stayed in the conversation and shaped every later turn. A conversation could
+not leave the version it started with. And short replies took about a second longer once
+conversations kept their files (amendment 3).
+
+- **A message can replace the last one.** `replaces` names the user's last message that
+  got a turn, or one after it. It and the messages after it get `replaced_by`, with the
+  replies to them. A reply to an earlier message can have a higher `seq`, and stays. The
+  history, the choice of the workspace, the files of later turns, the taint and the message
+  list leave replaced messages out. The rows and runs stay: the turn was paid for, and what
+  it cost counts in the budget, the message limits and an offer's price.
+- **Memory.** What an agent with memory first learned in the turn is deleted, unless a
+  person accepted or edited it. A fact that the turn replaced comes back: the fact that
+  replaced it holds a copy in `superseded`, only while its run is the conversation's last
+  turn. The copy goes when the next turn starts, when a person decides on the fact, and when
+  the conversation that taught it is deleted.
+- **Two workspaces.** To start from the files before the last turn, a conversation keeps
+  those of its newest two turns instead of one. `AgentConversationWorkspacesKept` still
+  counts conversations, so the storage they use can double. Only the last message can be
+  replaced, because older files are gone.
+- **Clients.** The new message's `replaces` is the first message that it stands for, also
+  over several edits in a row, so that a client that missed one still drops the right ones.
+- **Not while it works.** A replacement is refused with `agent_conversation_busy` while a
+  turn runs or a message waits. Taking back a turn that still acts would race with it.
+- **Trust.** The new message is untrusted when the old one was, also when the owner sends
+  it again. A turn that was taken back no longer taints the next, which knows nothing of it.
+- **Everyone who sends may replace:** the owner, a page's token, and the customer of a sold
+  agent. Each time is a message for the token's count and the offer's price.
+- **Replies before files.** On production, turns ended 0.05 to 0.18 s after their last model
+  call before workspaces were kept, and 0.26 to 1.25 s after it since: agentd stored the
+  archive in the object store before it ended the run. It now ends the run first and stores
+  the archive after that. The workspace is `saving` meanwhile, and the next turn waits for
+  it, for at most `AgentConversationFilesSaveSec` after the turn's end. A replica that dies in
+  between costs that turn the files of the last one: it starts from those before it and the
+  messages. Runs outside a conversation end as before, because a follow-up needs the files
+  at once.
+  `agent_run_workspace_store_seconds` measures the storing.
+- **Another version.** `PATCH` with `agent_version` moves the next turns; 0 is the
+  version of a new conversation. A move is no run, so a gradual rollout does not count it:
+  meanwhile 0 keeps the version the conversation has if it is one of the two, and is the old
+  one otherwise. The first turn on a version starts a new session of the harness: a
+  resumed one holds the old version's instructions, and its prompt would not have the new
+  ones. It gets the workspace, and the messages as history. A conversation that a customer
+  started keeps its version.
+
+Replies before files have a switch, `FAAS_AGENTD_REPLY_BEFORE_FILES` (agentd, off): an apid
+or agentd of the release before this one does not wait for a `saving` workspace, and would
+start the next turn without the files. Turn it on once every apid and agentd runs this
+release. The rest has no switch. Older replicas ignore the new columns: until they are
+replaced, a waiting message may start from a replaced turn's files.

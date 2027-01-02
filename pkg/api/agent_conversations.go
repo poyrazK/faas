@@ -23,6 +23,11 @@ const (
 	// CodeAgentConversationFileNotFound: a message names a file that was not
 	// uploaded to its conversation, was sent already, or waited too long.
 	CodeAgentConversationFileNotFound = "agent_conversation_file_not_found"
+	// CodeAgentConversationBusy: a message cannot be replaced while the agent
+	// works or a message waits.
+	CodeAgentConversationBusy = "agent_conversation_busy"
+	// CodeAgentMessageNotLast: only a user's last message can be replaced.
+	CodeAgentMessageNotLast = "agent_message_not_last"
 )
 
 // States of an AgentConversation.
@@ -81,17 +86,26 @@ type CreateAgentConversationRequest struct {
 // /v1/agent-conversations/{id}/messages. Sending the same dedupe_key again
 // returns the first message.
 type SendAgentMessageRequest struct {
+	// Content may be empty only with Replaces: the same text again.
 	Content   string `json:"content"`
 	DedupeKey string `json:"dedupe_key,omitempty"`
-	// Files are the IDs of files uploaded to the conversation.
+	// Files are the IDs of files uploaded to the conversation. A message that
+	// replaces another keeps the files of that one when Files is omitted.
 	Files []string `json:"files,omitempty"`
+	// Replaces is the seq of the user's last message. This one takes its
+	// place: the agent forgets that turn and starts from the files before it.
+	Replaces int64 `json:"replaces,omitempty"`
 }
 
 // UpdateAgentConversationRequest is the body of PATCH
-// /v1/agent-conversations/{id}. A budget of 0 removes the limit; a turn that
-// runs keeps the one it started with.
+// /v1/agent-conversations/{id}. An omitted field stays as it is. A turn that
+// runs keeps the version and the budget it started with.
 type UpdateAgentConversationRequest struct {
-	AIBudgetMillicents *int64 `json:"ai_budget_millicents"`
+	// AIBudgetMillicents of 0 removes the limit.
+	AIBudgetMillicents *int64 `json:"ai_budget_millicents,omitempty"`
+	// AgentVersion is the version of the next turns; 0 is the one that a new
+	// conversation would get now.
+	AgentVersion *int `json:"agent_version,omitempty"`
 }
 
 // AgentConversationUpload is a file to send with a message, by its ID.
@@ -149,8 +163,11 @@ type AgentConversationMessage struct {
 	// Truncated: the start of a long reply is missing.
 	Truncated bool `json:"truncated,omitempty"`
 	// ReplyTo is the seq of the message a reply answers.
-	ReplyTo int64  `json:"reply_to,omitempty"`
-	RunID   string `json:"run_id,omitempty"`
+	ReplyTo int64 `json:"reply_to,omitempty"`
+	// Replaces: this message took the place of the user's messages from that
+	// seq on, and of the replies to them. Those are no longer listed.
+	Replaces int64  `json:"replaces,omitempty"`
+	RunID    string `json:"run_id,omitempty"`
 	// Files are what the user sent, or what the agent wrote to output/.
 	Files []AgentConversationFile `json:"files,omitempty"`
 	// Question is what the reply asks. The next message is its answer.
@@ -269,6 +286,7 @@ type AgentChatMessage struct {
 	Content   string                     `json:"content"`
 	Truncated bool                       `json:"truncated,omitempty"`
 	ReplyTo   int64                      `json:"reply_to,omitempty"`
+	Replaces  int64                      `json:"replaces,omitempty"`
 	Files     []AgentConversationFile    `json:"files,omitempty"`
 	Question  *AgentConversationQuestion `json:"question,omitempty"`
 	ErrorCode string                     `json:"error_code,omitempty"`

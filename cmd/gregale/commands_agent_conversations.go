@@ -21,7 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
-const agentConversationsUsage = "usage: gregale agent conversation start <agent> [MESSAGE|-] | list | get <id> | message list <id> | send <id> <MESSAGE|-> | file get <id> <SEQ> <NAME> | budget <id> <USD|none> | watch <id> | stop <id> | delete <id> | token create <id> --origin ORIGIN | token revoke <id> [--json]"
+const agentConversationsUsage = "usage: gregale agent conversation start <agent> [MESSAGE|-] | list | get <id> | message list <id> | send <id> <MESSAGE|-> | retry <id> [MESSAGE|-] | version <id> <N|latest> | file get <id> <SEQ> <NAME> | budget <id> <USD|none> | watch <id> | stop <id> | delete <id> | token create <id> --origin ORIGIN | token revoke <id> [--json]"
 
 // agentConversationFlags is every flag of the group; each command takes its own.
 type agentConversationFlags struct {
@@ -83,6 +83,11 @@ var agentConversationCommands = map[string]agentConversationCommand{
 		f.fs.StringVar(&f.output, "output", "", "where to save it; - prints it")
 	}},
 	"budget": {min: 2, max: 2, run: setAgentConversationBudget},
+	"retry": {min: 1, max: 2, run: retryAgentConversation, flags: func(f *agentConversationFlags) {
+		f.fs.Var(&f.files, "file", "file to send instead of the message's files")
+		f.fs.BoolVar(&f.noWait, "no-wait", false, "do not wait for the reply")
+	}},
+	"move": {min: 2, max: 2, run: moveAgentConversation},
 	"token-create": {min: 1, max: 1, run: createAgentConversationToken, flags: func(f *agentConversationFlags) {
 		f.fs.Var(&f.origins, "origin", "web origin that may use the token")
 		f.fs.DurationVar(&f.ttl, "ttl", 0, "how long the token lasts")
@@ -225,7 +230,13 @@ func sendAgentConversation(ctx context.Context, client *Client, f *agentConversa
 	if err != nil {
 		return printErr("Could not send the message", err)
 	}
-	sent, err := client.SendAgentConversationMessage(ctx, id, api.SendAgentMessageRequest{Content: content, Files: files})
+	return sendAgentMessage(ctx, client, f, id, api.SendAgentMessageRequest{Content: content, Files: files})
+}
+
+// sendAgentMessage sends the message and, unless --no-wait is set, waits for
+// its reply.
+func sendAgentMessage(ctx context.Context, client *Client, f *agentConversationFlags, id string, req api.SendAgentMessageRequest) int {
+	sent, err := client.SendAgentConversationMessage(ctx, id, req)
 	if err != nil {
 		return printErr("Could not send the message", err)
 	}
@@ -279,6 +290,10 @@ func awaitAgentReply(ctx context.Context, client *Client, id string, seq int64, 
 	if err != nil {
 		return nil, printErr("Could not follow the conversation", err)
 	}
+	if w.replaced {
+		w.print.endLine()
+		return nil, printErr("No reply", fmt.Errorf("another message took the place of message %d; see them with `gregale agent conversation message list %s`", seq, id))
+	}
 	m := w.end
 	if !jsonOutput && m.Role == agentConversationAssistant {
 		w.print.reply(*m)
@@ -318,6 +333,7 @@ type agentReplyWaiter struct {
 	approvals agentTurnApprovals
 	held      []agentConversationEvent // what came while a question about a call is open
 	end       *api.AgentConversationMessage
+	replaced  bool // another message took its place, so nothing answers it
 }
 
 func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) (bool, error) {
@@ -325,8 +341,8 @@ func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) 
 		w.held = append(w.held, e)
 		return false, nil
 	}
-	if err := w.take(ctx, e); err != nil || w.end != nil {
-		return w.end != nil, err
+	if err := w.take(ctx, e); err != nil || w.end != nil || w.replaced {
+		return w.end != nil || w.replaced, err
 	}
 	if w.approvals.asked == nil {
 		held := w.held
@@ -346,6 +362,8 @@ func (w *agentReplyWaiter) take(ctx context.Context, e agentConversationEvent) e
 		w.approvals.answer(ctx, *e.Answer)
 	case e.Message != nil && e.Message.Role == agentConversationAssistant && e.Message.ReplyTo == w.seq:
 		w.end = e.Message
+	case e.Message != nil && e.Message.Seq > w.seq && e.Message.Replaces != 0 && e.Message.Replaces <= w.seq:
+		w.replaced = true
 	case e.Message != nil && e.Message.Seq == w.seq:
 		w.own(*e.Message)
 	case e.State != nil && w.runID == "":
@@ -370,6 +388,10 @@ func (w *agentReplyWaiter) take(ctx context.Context, e agentConversationEvent) e
 }
 
 func (w *agentReplyWaiter) own(m api.AgentConversationMessage) {
+	if m.Seq != w.seq { // the list leaves replaced messages out
+		w.replaced = true
+		return
+	}
 	w.runID = m.RunID
 	// One that never got a run gets no reply either.
 	if m.RunID == "" && (m.State == api.AgentMessageFailed || m.State == api.AgentMessageCancelled) {
@@ -780,6 +802,9 @@ func (w *agentConversationWatcher) event(ctx context.Context, e agentConversatio
 		w.print.next()
 	case e.Message != nil:
 		w.print.next()
+		if e.Message.Replaces != 0 {
+			_, _ = fmt.Fprintf(w.print.w, "In place of message %d and its reply:\n", e.Message.Replaces)
+		}
 		_ = printTerminalSafeLines(w.print.w, "> ", e.Message.Content)
 		printConversationFiles(w.print.w, "> ", e.Message.Files)
 	case e.State != nil:

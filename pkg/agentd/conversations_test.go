@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -69,6 +70,103 @@ func TestConversationTurnsFollowEachOther(t *testing.T) {
 	}
 	if out, err := store.RunOutputs(ctx, account, found[2].RunID); !errors.Is(err, agentstore.ErrNotFound) {
 		t.Errorf("outputs left %+v %v", out, err)
+	}
+}
+
+// slowStorage stores a workspace only once stored returns.
+type slowStorage struct {
+	storage.StorageBackend
+	stored func(key string) error
+}
+
+func (s slowStorage) Put(ctx context.Context, key string, r io.Reader) error {
+	if strings.Contains(key, "workspace") {
+		if err := s.stored(key); err != nil {
+			return err
+		}
+	}
+	return s.StorageBackend.Put(ctx, key, r)
+}
+
+// adr: 20261224213000 amendment 8 — the reply is there before the turn's files
+// are stored, and the next turn starts after that, with them or without.
+func TestReplyComesBeforeTheFiles(t *testing.T) {
+	for name, failure := range map[string]error{"stored": nil, "not stored": errors.New("the store is down")} {
+		t.Run(name, func(t *testing.T) {
+			_, store := openStore(t)
+			ctx := context.Background()
+			local, err := storage.NewLocalStorageBackend(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			queueRun(t, store, "ok") // creates the agent, and is claimed first
+			limits := agentstore.ConversationLimits{Open: 5, Runs: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}}
+			conv, _, err := store.StartConversation(ctx, agentstore.NewConversation{AccountID: account, Agent: "ok", Limits: limits,
+				Message: &agentstore.NewMessage{Content: "one"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := 0
+			backend := slowStorage{StorageBackend: local, stored: func(string) error {
+				if seen++; seen > 1 {
+					return nil
+				}
+				found, err := store.ConversationMessages(ctx, account, conv.ID, 0, 10)
+				if err != nil || len(found) != 2 || found[1].Role != agentstore.RoleAssistant || found[1].RunState != agentstore.StateSucceeded {
+					t.Errorf("no reply while the files are stored: %+v %v", found, err)
+				}
+				if m, _, err := store.SendMessage(ctx, account, conv.ID, agentstore.NewMessage{Content: "two"}, limits); err != nil || m.RunID != "" {
+					t.Errorf("the next turn did not wait: %+v %v", m, err)
+				}
+				return failure
+			}}
+			fake := &fakeSchedd{workspace: []byte("the archive")}
+			replica := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.ReplyBeforeFiles = true }).
+				WithWorkspaces(&agentd.Workspaces{Store: store, Storage: backend}).
+				WithConversations(store, func(context.Context) (storage.StorageBackend, error) { return backend, nil })
+			for i := range 3 {
+				if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed {
+					t.Fatalf("claim %d: %v %v", i, claimed, err)
+				}
+			}
+			if restored := fake.run.Restore != nil; restored != (failure == nil) {
+				t.Errorf("the next turn restored files: %v", restored)
+			}
+		})
+	}
+}
+
+// Without the switch the files are stored first, as an older apid needs.
+func TestFilesComeBeforeTheReply(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	local, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	queueRun(t, store, "ok")
+	conv, _, err := store.StartConversation(ctx, agentstore.NewConversation{AccountID: account, Agent: "ok", Message: &agentstore.NewMessage{Content: "one"},
+		Limits: agentstore.ConversationLimits{Open: 5, Runs: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := 0
+	backend := slowStorage{StorageBackend: local, stored: func(string) error {
+		stored++
+		if found, err := store.ConversationMessages(ctx, account, conv.ID, 0, 10); err != nil || len(found) != 1 {
+			t.Errorf("the reply came first: %+v %v", found, err)
+		}
+		return nil
+	}}
+	replica := newAgentd(t, store, &fakeSchedd{workspace: []byte("the archive")}).WithWorkspaces(&agentd.Workspaces{Store: store, Storage: backend}).
+		WithConversations(store, func(context.Context) (storage.StorageBackend, error) { return backend, nil })
+	for i := range 2 {
+		if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim %d: %v %v", i, claimed, err)
+		}
+	}
+	if found, err := store.ConversationMessages(ctx, account, conv.ID, 0, 10); err != nil || len(found) != 2 || stored == 0 {
+		t.Errorf("stored %d times, messages %+v %v", stored, found, err)
 	}
 }
 

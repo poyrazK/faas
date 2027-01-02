@@ -33,6 +33,9 @@ const (
 	// workspaceStoreTimeout bounds the upload: the run is not finished
 	// until its workspace is kept or given up.
 	workspaceStoreTimeout = time.Minute
+	// workspaceSettleTimeout bounds recording that. Both together are shorter
+	// than api.AgentConversationFilesSaveSec.
+	workspaceSettleTimeout = 15 * time.Second
 	// continuedFromEnv names the continued run to the harness.
 	continuedFromEnv = "GREGALE_CONTINUED_FROM"
 )
@@ -40,6 +43,7 @@ const (
 // WorkspaceStore records kept workspaces; *agentstore.Store implements it.
 type WorkspaceStore interface {
 	ReserveWorkspace(ctx context.Context, accountID, runID, token, key string) error
+	SettleWorkspace(ctx context.Context, accountID, runID string, succeeded bool, w agentstore.SavedWorkspace) error
 	ExpiredWorkspaces(ctx context.Context) ([]agentstore.ExpiredWorkspace, error)
 	DeleteWorkspace(ctx context.Context, runID string) error
 	ReserveWorkspaceImage(ctx context.Context, accountID, runID, key string) error
@@ -189,7 +193,9 @@ func (r *run) dropWorkspaceSpool() {
 }
 
 // keepWorkspace stores the archive the guest reported and returns what to
-// record: nil when the run was not asked for one.
+// record: nil when the run was not asked for one. A conversation's turn only
+// reserves the object here: its user waits for the reply, so storeAfterEnd
+// writes it once the turn has ended.
 func (r *run) keepWorkspace(ctx context.Context, w *agentrunproto.Workspace) *agentstore.SavedWorkspace {
 	switch {
 	case !r.claim.KeepWorkspace || r.a.workspaces == nil:
@@ -202,21 +208,47 @@ func (r *run) keepWorkspace(ctx context.Context, w *agentrunproto.Workspace) *ag
 	case w.Reason != "":
 		return &agentstore.SavedWorkspace{Reason: w.Reason}
 	}
-	ctx, cancel := context.WithTimeout(ctx, workspaceStoreTimeout)
-	defer cancel()
-	saved, err := r.storeWorkspace(ctx, *w)
+	saved, err := r.reserveWorkspace(ctx, *w)
 	if err != nil {
-		r.a.log.Warn("agentd: keep workspace", "run_id", r.claim.RunID, "err", err)
-		return &agentstore.SavedWorkspace{Reason: agentrunproto.WorkspaceFailed}
+		return r.workspaceFailed(err)
+	}
+	if saved.Storing = r.a.cfg.ReplyBeforeFiles && r.claim.ConversationID != ""; !saved.Storing {
+		if err := r.storeWorkspace(ctx, *saved); err != nil {
+			return r.workspaceFailed(err)
+		}
 	}
 	return saved
 }
 
-// storeWorkspace stores the archive as the input image of the next run. One
-// that holds only what changed since the run's commit is stored as it is, so
-// that the size of the repository does not hold up the run's end;
-// continuedImage makes the image when a run continues this one.
-func (r *run) storeWorkspace(ctx context.Context, w agentrunproto.Workspace) (*agentstore.SavedWorkspace, error) {
+func (r *run) workspaceFailed(err error) *agentstore.SavedWorkspace {
+	r.a.log.Warn("agentd: keep workspace", "run_id", r.claim.RunID, "err", err)
+	return &agentstore.SavedWorkspace{Reason: agentrunproto.WorkspaceFailed}
+}
+
+// storeAfterEnd stores the files of a conversation's turn that has ended, and
+// starts the next one, which waited for them. A replica that dies here costs
+// the next turn these files: it waits api.AgentConversationFilesSaveSec, and
+// goes on from the transcript. ctx may end with the run's stream.
+func (r *run) storeAfterEnd(ctx context.Context, f agentstore.Finish) {
+	ctx = context.WithoutCancel(ctx)
+	saved := *f.Workspace
+	saved.Storing = false
+	if err := r.storeWorkspace(ctx, saved); err != nil {
+		stopped := saved.CheckpointsStopped
+		saved = *r.workspaceFailed(err)
+		saved.CheckpointsStopped = stopped
+	}
+	ctx, cancel := context.WithTimeout(ctx, workspaceSettleTimeout)
+	defer cancel()
+	if err := r.a.workspaces.Store.SettleWorkspace(ctx, r.claim.AccountID, r.claim.RunID, f.State == agentstore.StateSucceeded, saved); err != nil {
+		r.a.log.Warn("agentd: record workspace", "run_id", r.claim.RunID, "err", err)
+		return
+	}
+	r.a.advanceConversation(ctx, r.claim)
+}
+
+// reserveWorkspace checks the archive and records the object it goes to.
+func (r *run) reserveWorkspace(ctx context.Context, w agentrunproto.Workspace) (*agentstore.SavedWorkspace, error) {
 	s := &r.workspace
 	if s.err != nil {
 		return nil, fmt.Errorf("spool: %w", s.err)
@@ -224,27 +256,47 @@ func (r *run) storeWorkspace(ctx context.Context, w agentrunproto.Workspace) (*a
 	if s.file == nil || s.size != w.Bytes || hex.EncodeToString(s.hash.Sum(nil)) != w.SHA256 {
 		return nil, errors.New("the archive does not match its size or digest")
 	}
-	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("rewind: %w", err)
-	}
 	saved := &agentstore.SavedWorkspace{SHA256: w.SHA256, Bytes: w.Bytes, Session: w.Session}
-	key := agentrunproto.WorkspaceImageKey(r.claim.AccountID, r.claim.RunID)
 	if w.FromCheckout {
 		if r.checkout == nil {
 			return nil, errNoCheckout
 		}
-		saved.Checkout, key = r.checkout, agentrunproto.WorkspaceChangesKey(r.claim.AccountID, r.claim.RunID)
+		saved.Checkout = r.checkout
 	}
-	if err := r.a.workspaces.Store.ReserveWorkspace(ctx, r.claim.AccountID, r.claim.RunID, r.claim.LeaseToken, key); err != nil {
+	if err := r.a.workspaces.Store.ReserveWorkspace(ctx, r.claim.AccountID, r.claim.RunID, r.claim.LeaseToken, r.workspaceKey(*saved)); err != nil {
 		return nil, err
 	}
-	if !w.FromCheckout {
-		return saved, putInputImage(ctx, r.a.workspaces.Storage, key, s.file, w.Bytes, [sha256.Size]byte(s.hash.Sum(nil)))
-	}
-	if err := r.a.workspaces.Storage.Put(ctx, key, s.file); err != nil {
-		return nil, fmt.Errorf("store the changes: %w", err)
-	}
 	return saved, nil
+}
+
+func (r *run) workspaceKey(w agentstore.SavedWorkspace) string {
+	if w.Checkout != nil {
+		return agentrunproto.WorkspaceChangesKey(r.claim.AccountID, r.claim.RunID)
+	}
+	return agentrunproto.WorkspaceImageKey(r.claim.AccountID, r.claim.RunID)
+}
+
+// storeWorkspace writes the reserved object: the input image of the next run.
+// An archive that holds only what changed since the run's commit is stored as
+// it is, so that the size of the repository does not hold up the run's end;
+// continuedImage makes the image when a run continues this one.
+func (r *run) storeWorkspace(ctx context.Context, w agentstore.SavedWorkspace) error {
+	ctx, cancel := context.WithTimeout(ctx, workspaceStoreTimeout)
+	defer cancel()
+	began := time.Now()
+	s := &r.workspace
+	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind: %w", err)
+	}
+	if w.Checkout != nil {
+		if err := r.a.workspaces.Storage.Put(ctx, r.workspaceKey(w), s.file); err != nil {
+			return fmt.Errorf("store the changes: %w", err)
+		}
+	} else if err := putInputImage(ctx, r.a.workspaces.Storage, r.workspaceKey(w), s.file, w.Bytes, [sha256.Size]byte(s.hash.Sum(nil))); err != nil {
+		return err
+	}
+	r.a.metrics.workspaceStored(time.Since(began))
+	return nil
 }
 
 // putInputImage stores archive as an input image.

@@ -196,29 +196,6 @@ func (s *Store) LeftoverConversationFiles(ctx context.Context) ([]LeftoverFile, 
 	return out, nil
 }
 
-// SetConversationBudget changes what a conversation's model calls may cost
-// together; 0 takes the limit away. A turn that runs keeps the one it got.
-func (s *Store) SetConversationBudget(ctx context.Context, accountID, id string, millicents int64) (Conversation, error) {
-	var out Conversation
-	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
-		c, err := s.conversation(ctx, tx, accountID, id)
-		if err != nil {
-			return err
-		}
-		if c.CustomerStarted { // the customer pays for each message
-			return ErrCustomerConversation
-		}
-		if err := s.q.SetAgentConversationBudget(ctx, tx, sqlc.SetAgentConversationBudgetParams{AiBudgetMillicents: optInt8(millicents),
-			ConversationID: c.ID}); err != nil {
-			return fmt.Errorf("set conversation budget: %w", err)
-		}
-		c.BudgetMillicents = millicents
-		out = c
-		return nil
-	})
-	return out, err
-}
-
 // budgetSpent reports whether a conversation may start no more turns: its
 // budget is spent, or what is left did not fit the newest turn's next model
 // call. A refused call costs nothing, so without the second every later turn

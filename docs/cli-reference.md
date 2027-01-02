@@ -26454,7 +26454,7 @@ Exit status 0 completes the task and any other fails it, unless the command sett
 
 ### agent conversation
 
-start · list · get · message · send · file · budget · watch · stop · delete · token
+start · list · get · message · send · retry · move · file · budget · watch · stop · delete · token
 
 #### agent conversation start
 
@@ -26543,6 +26543,47 @@ gregale agent conversation send <conversation-id> 'What is wrong here?' --file s
 ```
 
 Exits 1 when the turn fails or is cancelled. Ctrl-C stops waiting; the agent goes on.
+
+#### agent conversation retry
+
+Replace the last message, or ask for another answer to it
+
+`gregale agent conversation retry [--file <PATH>] [--no-wait] [--json] <conversation-id> [MESSAGE|-]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | file to send instead of the message&#39;s files, up to 5; repeatable |  |
+| `--no-wait` | do not wait for the reply |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation retry <conversation-id>
+gregale agent conversation retry <conversation-id> 'I meant the web app.'
+```
+
+The agent forgets the last turn and starts from the files before it. What its tools did elsewhere stays done.
+
+Without a message the same one is sent again. Its files go along unless you give others.
+
+#### agent conversation move
+
+Move the conversation to another version of its agent
+
+`gregale agent conversation move [--json] <conversation-id> <N|latest>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent conversation move <conversation-id> latest
+```
+
+The next turn uses it, with the files and the messages so far. A turn that runs keeps its version.
 
 #### agent conversation file
 

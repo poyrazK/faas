@@ -10765,14 +10765,14 @@ VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg
 
 -- name: GetAgentRunContinuation :one
 -- The run a claimed run continues and that run's workspace, whatever its
--- expiry: a workspace a queued run needs is not deleted.
+-- expiry: a workspace a queued run needs is not deleted. A session of another
+-- version is not resumed: it holds that version's instructions.
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, (coalesce(w.has_session, false) AND f.agent_version=r.agent_version)::boolean AS has_session,
   coalesce(w.checkout_sha256, '')::text AS checkout_sha256, coalesce(w.checkout_bytes, 0)::bigint AS checkout_bytes,
   coalesce(w.image_key, '')::text AS image_key, coalesce(w.image_sha256, '')::text AS image_sha256, coalesce(w.image_bytes, 0)::bigint AS image_bytes,
   (f.state <> 'succeeded')::boolean AS from_unsuccessful
- FROM agent_run_continuations c
- JOIN agent_runs f ON f.id=c.from_run_id
+ FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id JOIN agent_runs f ON f.id=c.from_run_id
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=sqlc.arg(run_id)::text::uuid;
 
@@ -10803,6 +10803,7 @@ UPDATE agent_run_workspaces SET status='kept',
       WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.calls > 0 AND (r.attempt=1 OR s.updated_at >= r.running_at))
     OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
+        AND EXISTS (SELECT 1 FROM agent_runs a JOIN agent_runs b ON b.agent_version=a.agent_version WHERE a.id=c.run_id AND b.id=c.from_run_id)
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
         AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND (f.has_session OR k.has_session))),
@@ -10896,6 +10897,7 @@ INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, st
 SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.arg(storage_key)::text, sqlc.arg(sha256)::text, sqlc.arg(size_bytes)::bigint,
   sqlc.arg(has_session)::boolean AND (sqlc.arg(step)::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
+        AND EXISTS (SELECT 1 FROM agent_runs a JOIN agent_runs b ON b.agent_version=a.agent_version WHERE a.id=c.run_id AND b.id=c.from_run_id)
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
         AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
@@ -12143,8 +12145,9 @@ SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.b
   AND m.expires_at > now() FOR UPDATE;
 
 -- name: DecideAgentRunMemory :one
--- A person's word keeps a fact as long as a run confirming it does.
-UPDATE agent_run_memories m SET body=sqlc.arg(body)::text, state=sqlc.arg(state)::text, decided_by=sqlc.arg(decided_by)::text, replaces=sqlc.narg(replaces)::text::uuid,
+-- A person's word keeps a fact as long as a run confirming it does, and no
+-- edit of a conversation undoes it.
+UPDATE agent_run_memories m SET superseded=NULL, body=sqlc.arg(body)::text, state=sqlc.arg(state)::text, decided_by=sqlc.arg(decided_by)::text, replaces=sqlc.narg(replaces)::text::uuid,
   confirmed_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp() ELSE m.confirmed_at END,
   expires_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp()+make_interval(days=>sqlc.arg(keep_days)::integer) ELSE m.expires_at END
  WHERE m.id=sqlc.arg(id)::text::uuid
@@ -12176,10 +12179,15 @@ SELECT m.body FROM agent_runs r JOIN agent_run_memories m ON m.agent_id=r.agent_
 -- holds the run, so nothing may hold a conversation and then want its run.
 
 -- name: ExpireOlderConversationWorkspaces :exec
--- Only a conversation's newest workspace is kept.
-UPDATE agent_run_workspaces SET expires_at=now()
- WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND run_id<>sqlc.arg(run_id)::text::uuid
- AND status='kept' AND expires_at > now();
+-- A conversation keeps the workspaces of its newest two turns: the next turn
+-- starts from the last, and one that replaces the last turn from the one
+-- before it. A replaced turn's is of no more use.
+UPDATE agent_run_workspaces w SET expires_at=now()
+ WHERE w.conversation_id=sqlc.arg(conversation_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
+ AND w.run_id NOT IN (SELECT k.run_id FROM agent_run_workspaces k
+   JOIN agent_conversation_messages m ON m.run_id=k.run_id AND m.role='user' AND m.replaced_by IS NULL
+  WHERE k.conversation_id=sqlc.arg(conversation_id)::text::uuid AND k.status='kept' AND k.expires_at > now()
+  ORDER BY m.seq DESC LIMIT 2);
 
 -- name: ExpireExtraConversationWorkspaces :exec
 -- Past the plan's count, the account's longest idle conversations go on from
@@ -12188,8 +12196,9 @@ UPDATE agent_run_workspaces w SET expires_at=now()
  WHERE w.run_id IN (
   SELECT k.run_id FROM agent_run_workspaces k
    WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.status='kept' AND k.expires_at > now()
-    AND k.conversation_id IS NOT NULL
-   ORDER BY k.created_at DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
+    AND k.conversation_id IN (SELECT i.conversation_id FROM agent_run_workspaces i
+     WHERE i.account_id=sqlc.arg(account_id)::text::uuid AND i.status='kept' AND i.expires_at > now() AND i.conversation_id IS NOT NULL
+     GROUP BY i.conversation_id ORDER BY max(i.created_at) DESC, i.conversation_id DESC OFFSET sqlc.arg(kept)::integer));
 
 -- name: ExtendConversationWorkspaces :exec
 UPDATE agent_run_workspaces SET expires_at=now()+make_interval(days=>sqlc.arg(retention_days)::integer)
@@ -12245,10 +12254,12 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
     WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents,
   coalesce(t.outcome_code='budget_exhausted', false)::boolean AS last_turn_exhausted,
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
-  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents
+  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
+  EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
+    AND t.finished_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
-   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents, r.finished_at FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
  AND c.deleted_at IS NULL AND c.expires_at > now();
 
@@ -12274,10 +12285,12 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
     WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents,
   coalesce(t.outcome_code='budget_exhausted', false)::boolean AS last_turn_exhausted,
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
-  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents
+  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
+  EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
+    AND t.finished_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
-   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents, r.finished_at FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
  AND (sqlc.narg(agent_id)::text::uuid IS NULL OR c.agent_id=sqlc.narg(agent_id)::text::uuid)
  AND (sqlc.narg(tenant_id)::text::uuid IS NULL OR c.tenant_id=sqlc.narg(tenant_id)::text::uuid)
@@ -12294,9 +12307,86 @@ UPDATE agent_conversations SET next_seq=next_seq+1, last_message_at=now(),
 RETURNING (next_seq-1)::bigint AS seq;
 
 -- name: InsertAgentConversationMessage :exec
-INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, dedupe_key, untrusted)
+INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, dedupe_key, untrusted, replaces)
 VALUES (sqlc.arg(conversation_id)::text::uuid, sqlc.arg(seq)::bigint, 'user', sqlc.arg(content)::text, sqlc.narg(dedupe_key)::text,
-  sqlc.arg(untrusted)::boolean);
+  sqlc.arg(untrusted)::boolean, sqlc.narg(replaces)::bigint);
+
+-- Replacing the last message (ADR-20261224213000 amendment 8).
+
+-- name: ReplaceableAgentConversationMessage :one
+-- A user's message that may be replaced: the last one that got a turn, or one
+-- after it, so that at most one turn is taken back.
+SELECT m.content, m.untrusted, (SELECT count(*) FROM agent_conversation_files f
+   WHERE f.conversation_id=m.conversation_id AND f.message_seq=m.seq)::integer AS files
+ FROM agent_conversation_messages m
+ WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.seq=sqlc.arg(seq)::bigint AND m.role='user' AND m.replaced_by IS NULL
+ AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages l WHERE l.conversation_id=m.conversation_id AND l.role='user'
+  AND l.seq > m.seq AND l.run_id IS NOT NULL);
+
+-- name: ReplaceAgentConversationMessages :one
+-- Takes a user's message and those after it out of the conversation, with the
+-- replies to them. A reply to an earlier message may have a higher seq, and
+-- stays. Returns the first message that the new one stands for: what an
+-- earlier edit replaced counts too, so a client that missed that edit drops
+-- the same messages.
+WITH replaced AS (
+ UPDATE agent_conversation_messages m SET replaced_by=sqlc.arg(replaced_by)::bigint
+  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.seq < sqlc.arg(replaced_by)::bigint AND m.replaced_by IS NULL
+  AND CASE WHEN m.role='user' THEN m.seq >= sqlc.arg(seq)::bigint
+   ELSE m.run_id IN (SELECT u.run_id FROM agent_conversation_messages u
+    WHERE u.conversation_id=sqlc.arg(conversation_id)::text::uuid AND u.role='user' AND u.seq >= sqlc.arg(seq)::bigint) END
+ RETURNING m.seq, m.replaces
+)
+SELECT min(least(seq, coalesce(replaces, seq)))::bigint AS replaces FROM replaced;
+
+-- name: MoveAgentConversationFiles :exec
+UPDATE agent_conversation_files SET message_seq=sqlc.arg(seq)::bigint
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND message_seq=sqlc.arg(from_seq)::bigint;
+
+-- name: DropReplacedMemoryJobs :exec
+DELETE FROM agent_run_memory_jobs j USING agent_conversation_messages m
+ WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND m.replaced_by IS NOT NULL AND j.run_id=m.run_id;
+
+-- name: TakeSupersededMemories :many
+-- The facts that a turn which was taken back had replaced with others. One
+-- that such a turn had learned itself does not come back.
+WITH replaced AS (
+ SELECT c.agent_id, m.run_id FROM agent_conversations c JOIN agent_conversation_messages m ON m.conversation_id=c.id
+  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND m.replaced_by IS NOT NULL AND m.run_id IS NOT NULL
+), held AS (
+ SELECT f.id, f.account_id, f.agent_id, f.tenant_id, f.superseded FROM agent_run_memories f JOIN replaced r
+  ON r.agent_id=f.agent_id AND f.superseded->>'by_run'=r.run_id::text FOR UPDATE OF f
+), cleared AS (
+ UPDATE agent_run_memories f SET superseded=NULL FROM held h WHERE f.id=h.id
+)
+SELECT h.account_id::text AS account_id, h.agent_id::text AS agent_id, coalesce(h.tenant_id::text, '')::text AS tenant_id, h.superseded::jsonb AS fact
+ FROM held h WHERE NOT EXISTS (SELECT 1 FROM agent_conversation_messages m
+  WHERE m.run_id=(h.superseded->>'source_run_id')::uuid AND m.role='user' AND m.replaced_by IS NOT NULL);
+
+-- name: RestoreAgentRunMemory :exec
+INSERT INTO agent_run_memories (id, account_id, agent_id, tenant_id, body, state, source_run_id, decided_by, created_at, confirmed_at, expires_at)
+SELECT (f.fact->>'id')::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.narg(tenant_id)::text::uuid, f.fact->>'body', 'active',
+  (f.fact->>'source_run_id')::uuid, f.fact->>'decided_by', (f.fact->>'created_at')::timestamptz, (f.fact->>'confirmed_at')::timestamptz,
+  (f.fact->>'expires_at')::timestamptz
+ FROM (SELECT sqlc.arg(fact)::jsonb AS fact) f WHERE (f.fact->>'expires_at')::timestamptz > now()
+ON CONFLICT DO NOTHING;
+
+-- name: DropSupersededMemories :exec
+-- Once the next turn starts, none before it can be taken back.
+UPDATE agent_run_memories f SET superseded=NULL FROM agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND m.conversation_id=c.id AND m.role='user'
+ AND f.agent_id=c.agent_id AND f.superseded->>'by_run'=m.run_id::text;
+
+-- name: EraseReplacedMemories :exec
+-- What the agent first learned in a turn that was taken back. What a person
+-- accepted or wrote stays.
+DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND m.conversation_id=c.id AND m.role='user' AND m.replaced_by IS NOT NULL
+ AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id AND f.decided_by IS NULL;
+
+-- name: SetAgentConversationVersion :exec
+UPDATE agent_conversations SET agent_version=sqlc.arg(agent_version)::integer, version_fixed=sqlc.arg(version_fixed)::boolean
+ WHERE id=sqlc.arg(conversation_id)::text::uuid;
 
 -- name: FindDedupedAgentConversationMessage :one
 SELECT seq FROM agent_conversation_messages
@@ -12381,17 +12471,19 @@ SELECT (c.next_seq-1)::bigint AS last_seq, coalesce(t.run_id::text, '')::text AS
     AND pd.approval_id IS NULL AND p.expires_at > now()), '')::text AS pending_approvals
  FROM agent_conversations c
  LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
-   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
+   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  LEFT JOIN agent_conversation_drafts d ON d.run_id=t.run_id AND t.state='running'
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
  AND c.deleted_at IS NULL AND c.expires_at > now();
 
 -- name: ListAgentConversationMessages :many
 -- reply_to is the message an assistant's reply answers. files are what the
--- user sent, or the output files of the reply's run.
+-- user sent, or the output files of the reply's run. Messages that were
+-- replaced are read only by their own seq.
 SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text AS run_id, coalesce(m.error_code, '')::text AS error_code,
   m.created_at, coalesce(r.state, '')::text AS run_state, coalesce(r.outcome_code, '')::text AS outcome_code,
   coalesce(r.outcome_message, '')::text AS outcome_message, coalesce(u.seq, 0)::bigint AS reply_to, m.question,
+  coalesce(m.replaces, 0)::bigint AS replaces,
   coalesce(CASE WHEN m.role='assistant' THEN (SELECT o.files FROM agent_run_outputs o WHERE o.run_id=m.run_id)
     ELSE (SELECT jsonb_agg(jsonb_build_object('name', f.name, 'size', f.bytes, 'sha256', f.sha256, 'key', f.object_key) ORDER BY f.name)
       FROM agent_conversation_files f WHERE f.conversation_id=m.conversation_id AND f.message_seq=m.seq) END, '[]'::jsonb)::jsonb AS files
@@ -12399,6 +12491,7 @@ SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text
  LEFT JOIN agent_runs r ON r.id=m.run_id
  LEFT JOIN agent_conversation_messages u ON m.role='assistant' AND u.run_id=m.run_id AND u.role='user'
  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.seq > sqlc.arg(after_seq)::bigint
+ AND (m.replaced_by IS NULL OR sqlc.arg(with_replaced)::boolean)
  ORDER BY m.seq LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: NextAgentConversationMessage :one
@@ -12457,7 +12550,7 @@ UPDATE agent_conversation_files SET message_seq=sqlc.arg(seq)::bigint
 -- turn was never read, so its files are left out.
 SELECT f.message_seq::bigint AS seq, (f.message_seq=u.seq)::boolean AS is_current, f.name, f.bytes, f.sha256::text AS sha256, f.object_key
  FROM agent_conversation_messages u JOIN agent_conversation_files f ON f.conversation_id=u.conversation_id AND f.message_seq<=u.seq
- JOIN agent_conversation_messages m ON m.conversation_id=f.conversation_id AND m.seq=f.message_seq AND m.run_id IS NOT NULL
+ JOIN agent_conversation_messages m ON m.conversation_id=f.conversation_id AND m.seq=f.message_seq AND m.run_id IS NOT NULL AND m.replaced_by IS NULL
  WHERE u.run_id=sqlc.arg(run_id)::text::uuid AND u.role='user'
  ORDER BY f.message_seq DESC, f.name LIMIT sqlc.arg(max_rows)::integer;
 
@@ -12546,8 +12639,8 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, coa
 -- workspace that a turn could not start from is passed over, so the next turn
 -- goes on from the transcript. A missing object looks like a lost machine:
 -- two turns lost before their VMs booted count as one that could not start.
-SELECT m.run_id::text AS run_id, m.seq, w.has_session
- FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user'
+SELECT m.run_id::text AS run_id, m.seq, w.has_session, (SELECT r.agent_version FROM agent_runs r WHERE r.id=m.run_id)::integer AS agent_version
+ FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user' AND m.replaced_by IS NULL
  WHERE w.conversation_id=sqlc.arg(conversation_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
   AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable'))
@@ -12561,7 +12654,7 @@ SELECT m.run_id::text AS run_id, m.seq, w.has_session
 -- message it answers.
 SELECT m.role, m.content, m.truncated, m.question
  FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id
- WHERE u.conversation_id=sqlc.arg(conversation_id)::text::uuid AND u.role='user' AND u.seq > sqlc.arg(after_seq)::bigint
+ WHERE u.conversation_id=sqlc.arg(conversation_id)::text::uuid AND u.role='user' AND u.seq > sqlc.arg(after_seq)::bigint AND u.replaced_by IS NULL
  ORDER BY u.seq DESC, m.role LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ListWaitingAgentConversations :many
@@ -12604,6 +12697,13 @@ DELETE FROM agent_run_memory_jobs j USING agent_conversations c, agent_conversat
 DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
  AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id;
+
+-- name: EraseSupersededConversationMemories :exec
+-- What was learned in a deleted conversation, and is kept by the fact that
+-- replaced it.
+UPDATE agent_run_memories f SET superseded=NULL FROM agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.superseded->>'source_run_id'=m.run_id::text;
 
 -- name: DropAgentConversationGradings :exec
 -- A grading that is running finds no row to end, so it keeps no grades.

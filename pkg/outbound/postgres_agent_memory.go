@@ -160,6 +160,7 @@ func insertMemory(ctx context.Context, tx pgx.Tx, job AgentMemoryJob, fact NewMe
 		takesOver = &fact.Replaces
 	}
 	// The replaced fact may have gone since it was read.
+	var id string
 	var added bool
 	err := tx.QueryRow(ctx, `
 		INSERT INTO agent_run_memories AS m (account_id, agent_id, tenant_id, body, state, source_run_id, replaces, expires_at)
@@ -170,8 +171,8 @@ func insertMemory(ctx context.Context, tx pgx.Tx, job AgentMemoryJob, fact NewMe
 		          AND (k.body = $4::text OR k.id = $10::uuid AND k.state = 'active'))
 		ON CONFLICT (agent_id, tenant_id, body) DO UPDATE SET confirmed_at = clock_timestamp(), expires_at = excluded.expires_at
 		 WHERE m.state = 'active' AND excluded.state = 'active'
-		RETURNING m.xmax = 0`,
-		job.AccountID, job.AgentID, job.TenantID, fact.Text, state, job.RunID, waitsFor, days, room, takesOver).Scan(&added)
+		RETURNING m.id::text, m.xmax = 0`,
+		job.AccountID, job.AgentID, job.TenantID, fact.Text, state, job.RunID, waitsFor, days, room, takesOver).Scan(&id, &added)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// No room, or the same text waits for a person: the fact it would
 		// replace stays.
@@ -187,13 +188,26 @@ func insertMemory(ctx context.Context, tx pgx.Tx, job AgentMemoryJob, fact NewMe
 	if takesOver == nil {
 		return rows, nil
 	}
-	tag, err := tx.Exec(ctx, `
-		DELETE FROM agent_run_memories WHERE id = $1::uuid AND agent_id = $2::uuid AND tenant_id IS NOT DISTINCT FROM nullif($3, '')::uuid
-		   AND state = 'active' AND body <> $4`, fact.Replaces, job.AgentID, job.TenantID, fact.Text)
+	// The last turn of a conversation can still be taken back, which restores
+	// the fact (ADR-20261224213000 amendment 8).
+	var gone int
+	err = tx.QueryRow(ctx, `
+		WITH gone AS (
+			DELETE FROM agent_run_memories WHERE id = $1::uuid AND agent_id = $2::uuid AND tenant_id IS NOT DISTINCT FROM nullif($3, '')::uuid
+			   AND state = 'active' AND body <> $4
+			RETURNING id, body, source_run_id, decided_by, created_at, confirmed_at, expires_at
+		), kept AS (
+			UPDATE agent_run_memories n SET superseded = to_jsonb(gone) || jsonb_build_object('by_run', $6::uuid) FROM gone
+			 WHERE n.id = $5::uuid AND EXISTS (
+			       SELECT 1 FROM agent_conversation_messages t WHERE t.run_id = $6::uuid AND t.role = 'user' AND t.replaced_by IS NULL
+			          AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages l WHERE l.conversation_id = t.conversation_id
+			                             AND l.role = 'user' AND l.seq > t.seq AND l.run_id IS NOT NULL))
+		)
+		SELECT count(*) FROM gone`, fact.Replaces, job.AgentID, job.TenantID, fact.Text, id, job.RunID).Scan(&gone)
 	if err != nil {
 		return 0, fmt.Errorf("replace agent memory: %w", err)
 	}
-	return rows - int(tag.RowsAffected()), nil
+	return rows - gone, nil
 }
 
 // SearchAgentMemory matches any keyword against the active facts of the

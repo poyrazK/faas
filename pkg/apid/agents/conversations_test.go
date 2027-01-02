@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -133,6 +134,26 @@ func TestConversationMessages(t *testing.T) {
 	}
 	if rec := serve(conversationHandler(f, true).SendConversationMessage, api.PlanPro, http.MethodPost, "/x", `{"content":"hi"}`, path); rec.Code != http.StatusAccepted || f.sent.Content != "hi" {
 		t.Errorf("sent %d %+v", rec.Code, f.sent)
+	}
+	send := func(body string) *httptest.ResponseRecorder {
+		return serve(conversationHandler(f, true).SendConversationMessage, api.PlanPro, http.MethodPost, "/x", body, path)
+	}
+	if rec := send(`{"replaces":6}`); rec.Code != http.StatusAccepted || f.sent.Replaces != 6 || f.sent.Content != "" || f.sent.Files != nil {
+		t.Errorf("the same again: %d %+v", rec.Code, f.sent)
+	}
+	if rec := send(`{"replaces":6,"content":"x","files":[]}`); rec.Code != http.StatusAccepted || f.sent.Files == nil {
+		t.Errorf("without the files: %d %+v", rec.Code, f.sent)
+	}
+	for _, body := range []string{`{}`, `{"replaces":-1}`, `{"replaces":6,"content":" "}`} {
+		if rec := send(body); rec.Code < 400 || rec.Code >= 500 {
+			t.Errorf("%s: %d", body, rec.Code)
+		}
+	}
+	for err, code := range map[error]string{agentstore.ErrConversationBusy: api.CodeAgentConversationBusy, agentstore.ErrMessageNotLast: api.CodeAgentMessageNotLast} {
+		h := conversationHandler(&fakeConversations{err: err}, true)
+		if rec := serve(h.SendConversationMessage, api.PlanPro, http.MethodPost, "/x", `{"replaces":1}`, path); rec.Code != http.StatusConflict || problemCode(t, rec) != code {
+			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
+		}
 	}
 	// Stopping works while conversations are switched off.
 	if rec := serve(conversationHandler(f, false).StopConversation, api.PlanPro, http.MethodPost, "/x", "", path); rec.Code != http.StatusOK {

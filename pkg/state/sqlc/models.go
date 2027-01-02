@@ -1045,6 +1045,8 @@ type AgentConversationMessage struct {
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
 	Question       []byte
+	Replaces       pgtype.Int8
+	ReplacedBy     pgtype.Int8
 }
 
 // ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.
@@ -2559,6 +2561,7 @@ type AgentRunMemory struct {
 	ConfirmedAt pgtype.Timestamptz
 	ExpiresAt   pgtype.Timestamptz
 	Search      interface{}
+	Superseded  []byte
 }
 
 // ADR-20261224201500: succeeded runs whose content outboundd has yet to read for facts. Written with the run's end; deleted once read.

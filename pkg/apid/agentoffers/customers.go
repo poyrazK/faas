@@ -540,6 +540,12 @@ func (c customer) problem(ctx context.Context, operation string, err error) *api
 	case errors.Is(err, agentstore.ErrConversationNotFound):
 		return refuse(http.StatusNotFound, api.CodeAgentConversationNotFound, "Conversation not found",
 			fmt.Sprintf("you have no such conversation, or it was deleted or ended %d days after its last message", api.AgentConversationRetentionDays))
+	case errors.Is(err, agentstore.ErrConversationBusy):
+		return refuse(http.StatusConflict, api.CodeAgentConversationBusy, "Agent is working",
+			"a message can be replaced once the agent has answered; stop it first if you do not want the answer")
+	case errors.Is(err, agentstore.ErrMessageNotLast):
+		return refuse(http.StatusConflict, api.CodeAgentMessageNotLast, "Not the last message",
+			"replaces must be the seq of your last message in this conversation")
 	case errors.Is(err, agentstore.ErrConversationFull):
 		return refuse(http.StatusConflict, api.CodeAgentConversationFull, "Conversation full",
 			"the conversation holds all the messages it can; start another")

@@ -24,6 +24,12 @@ import (
 var (
 	// ErrConversationNotFound means the account has no such open conversation.
 	ErrConversationNotFound = errors.New("agents: conversation not found")
+	// ErrConversationBusy means a message cannot be replaced while a turn runs
+	// or a message waits.
+	ErrConversationBusy = errors.New("agents: the conversation is working")
+	// ErrMessageNotLast means a message cannot be replaced: another turn came
+	// after it, or it is no user's message of the conversation.
+	ErrMessageNotLast = errors.New("agents: not the conversation's last message")
 	// ErrConversationFull means a conversation holds all the messages it can.
 	ErrConversationFull = errors.New("agents: the conversation is full")
 )
@@ -78,6 +84,9 @@ type Conversation struct {
 		budget, spent int64
 	}
 	lastRunID string
+	// savingFiles: the last turn has ended, and agentd still stores its files
+	// for the next one.
+	savingFiles bool
 	// versionFixed: neither the app's release nor a rollout chose the version.
 	versionFixed bool
 }
@@ -95,7 +104,10 @@ type Message struct {
 	OutcomeCode    string
 	OutcomeMessage string
 	ReplyTo        int64 // the message a reply answers
-	Question       *api.AgentConversationQuestion
+	// Replaces is the first of the user's messages that this one took the
+	// place of, together with the replies to them. 0: none.
+	Replaces int64
+	Question *api.AgentConversationQuestion
 	// Files are what the user sent, or the reply's output files.
 	Files     []OutputFile
 	CreatedAt time.Time
@@ -152,6 +164,10 @@ type NewMessage struct {
 	DedupeKey string
 	// Files are the IDs of uploaded files to send along.
 	Files []string
+	// Replaces is the seq of the last message when this one takes its place,
+	// and that of its reply. Without Content it says the same again, and with
+	// nil Files it keeps the files.
+	Replaces int64
 	// TokenID is the browser token it was sent with. Such a message is
 	// untrusted, and counts against the token.
 	TokenID string
@@ -327,15 +343,8 @@ func (s *Store) SendMessage(ctx context.Context, accountID, conversationID strin
 		if seq, existing, err = s.send(ctx, tx, accountID, conversationID, m, limits); err != nil {
 			return err
 		}
-		found, err := s.messages(ctx, tx, conversationID, seq-1, 1)
-		if err != nil {
-			return err
-		}
-		if len(found) != 1 || found[0].Seq != seq {
-			return fmt.Errorf("agents: message %d of conversation %s is missing", seq, conversationID)
-		}
-		msg = found[0]
-		return nil
+		msg, err = s.message(ctx, tx, conversationID, seq)
+		return err
 	})
 	if err != nil {
 		return Message{}, false, err
@@ -363,6 +372,12 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return 0, false, fmt.Errorf("find deduped message: %w", err)
+		}
+	}
+	var last replacedMessage
+	if m.Replaces != 0 {
+		if last, err = s.replaceable(ctx, tx, c, &m); err != nil {
+			return 0, false, err
 		}
 	}
 	if c.Queued >= api.AgentConversationQueuedMax {
@@ -396,8 +411,17 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 		RetentionDays: retentionDays}); err != nil {
 		return 0, false, fmt.Errorf("number message: %w", err)
 	}
-	if err := s.q.InsertAgentConversationMessage(ctx, tx, sqlc.InsertAgentConversationMessageParams{ConversationID: c.ID, Seq: seq,
-		Content: m.Content, DedupeKey: optText(m.DedupeKey), Untrusted: m.TokenID != ""}); err != nil {
+	params := sqlc.InsertAgentConversationMessageParams{ConversationID: c.ID, Seq: seq, Content: m.Content, DedupeKey: optText(m.DedupeKey),
+		Untrusted: m.TokenID != "" || last.untrusted}
+	if m.Replaces != 0 {
+		if params.Replaces, err = s.replace(ctx, tx, c, m, seq, last); err != nil {
+			return 0, false, err
+		}
+		if c, err = s.conversation(ctx, tx, accountID, c.ID); err != nil { // its last turn is another now
+			return 0, false, err
+		}
+	}
+	if err := s.q.InsertAgentConversationMessage(ctx, tx, params); err != nil {
 		return 0, false, fmt.Errorf("insert message: %w", err)
 	}
 	if err := s.attachFiles(ctx, tx, c.ID, seq, m.Files); err != nil {
@@ -406,10 +430,10 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if err := s.q.NotifyAgentConversationChanged(ctx, tx, c.ID); err != nil {
 		return 0, false, fmt.Errorf("announce message: %w", err)
 	}
-	if c.RunID != "" || c.Queued > 0 {
+	if c.RunID != "" || c.Queued > 0 || c.savingFiles {
 		return seq, false, nil
 	}
-	return seq, false, s.startTurn(ctx, tx, accountID, c, turn{seq: seq, content: m.Content, untrusted: m.TokenID != "" || len(m.Files) > 0}, limits.Runs)
+	return seq, false, s.startTurn(ctx, tx, accountID, c, turn{seq: seq, content: m.Content, untrusted: params.Untrusted || len(m.Files) > 0 || last.files}, limits.Runs)
 }
 
 // turn is the message a run answers.
@@ -436,7 +460,7 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		// A turn is one run: its reply and workspace carry the conversation on.
 		Fanout: &api.AgentFanout{Count: 1},
 		// Only the first turn is a run the rollout gave the version.
-		versionFixed: c.versionFixed || c.lastRunID != ""}
+		versionFixed: c.versionFixed || t.seq > 1}
 	if c.CustomerStarted {
 		a.Customer = &CustomerStart{FilesID: c.CustomerFilesID, Chat: true, LaterTurn: t.seq > 1}
 	}
@@ -471,6 +495,9 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	runID, err := s.admitVersion(ctx, tx, a, c.AgentID, version.Version, offer)
 	if err != nil {
 		return err
+	}
+	if err := s.q.DropSupersededMemories(ctx, tx, c.ID); err != nil {
+		return fmt.Errorf("drop superseded memories: %w", err)
 	}
 	n, err := s.q.StartAgentConversationMessage(ctx, tx, sqlc.StartAgentConversationMessageParams{RunID: runID, ConversationID: c.ID, Seq: t.seq})
 	if err != nil {
@@ -510,7 +537,7 @@ func (s *Store) continueTurn(ctx context.Context, tx pgx.Tx, c Conversation, ver
 		return 0, fmt.Errorf("read the conversation's workspace: %w", err)
 	}
 	a.ContinueFrom = row.RunID
-	if row.HasSession && resumesSession(version.Harness) {
+	if row.HasSession && int(row.AgentVersion) == version.Version && resumesSession(version.Harness) {
 		return row.Seq, nil
 	}
 	return 0, nil
@@ -594,7 +621,8 @@ func (s *Store) conversation(ctx context.Context, db sqlc.DBTX, accountID, id st
 	if !isUUID(id) {
 		return Conversation{}, ErrConversationNotFound
 	}
-	row, err := s.q.GetAgentConversation(ctx, db, sqlc.GetAgentConversationParams{ConversationID: id, AccountID: accountID})
+	row, err := s.q.GetAgentConversation(ctx, db, sqlc.GetAgentConversationParams{ConversationID: id, AccountID: accountID,
+		SavingSeconds: api.AgentConversationFilesSaveSec})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Conversation{}, ErrConversationNotFound
 	}
@@ -610,7 +638,7 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
 		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title,
-		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, versionFixed: row.VersionFixed,
+		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, savingFiles: row.SavingFiles, versionFixed: row.VersionFixed,
 		BudgetMillicents: row.AiBudgetMillicents, SpentMillicents: row.AiSpentMillicents}
 	c.lastTurn.exhausted, c.lastTurn.budget, c.lastTurn.spent = row.LastTurnExhausted, row.LastTurnBudgetMillicents, row.LastTurnSpentMillicents
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
@@ -621,7 +649,8 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 
 // Conversations lists open conversations, newest first.
 func (s *Store) Conversations(ctx context.Context, accountID string, f ConversationFilter) ([]Conversation, error) {
-	params := sqlc.ListAgentConversationsParams{AccountID: accountID, TenantID: optText(f.TenantID), CustomerOnly: f.CustomerOnly, MaxRows: int32(f.Limit)}
+	params := sqlc.ListAgentConversationsParams{AccountID: accountID, TenantID: optText(f.TenantID), CustomerOnly: f.CustomerOnly, MaxRows: int32(f.Limit),
+		SavingSeconds: api.AgentConversationFilesSaveSec}
 	if f.TenantID != "" && !isUUID(f.TenantID) {
 		return []Conversation{}, nil
 	}
@@ -657,12 +686,23 @@ func (s *Store) ConversationMessages(ctx context.Context, accountID, id string, 
 	if err != nil {
 		return nil, err
 	}
-	return s.messages(ctx, s.pool, c.ID, after, limit)
+	return s.messages(ctx, s.pool, sqlc.ListAgentConversationMessagesParams{ConversationID: c.ID, AfterSeq: after, MaxRows: int32(limit)})
 }
 
-func (s *Store) messages(ctx context.Context, db sqlc.DBTX, id string, after int64, limit int) ([]Message, error) {
-	rows, err := s.q.ListAgentConversationMessages(ctx, db, sqlc.ListAgentConversationMessagesParams{ConversationID: id, AfterSeq: after,
-		MaxRows: int32(limit)})
+// message reads one message, also one that was replaced.
+func (s *Store) message(ctx context.Context, db sqlc.DBTX, id string, seq int64) (Message, error) {
+	found, err := s.messages(ctx, db, sqlc.ListAgentConversationMessagesParams{ConversationID: id, AfterSeq: seq - 1, MaxRows: 1, WithReplaced: true})
+	if err != nil {
+		return Message{}, err
+	}
+	if len(found) != 1 || found[0].Seq != seq {
+		return Message{}, fmt.Errorf("agents: conversation %s has no message %d", id, seq)
+	}
+	return found[0], nil
+}
+
+func (s *Store) messages(ctx context.Context, db sqlc.DBTX, params sqlc.ListAgentConversationMessagesParams) ([]Message, error) {
+	rows, err := s.q.ListAgentConversationMessages(ctx, db, params)
 	if err != nil {
 		return nil, fmt.Errorf("list messages: %w", err)
 	}
@@ -673,7 +713,7 @@ func (s *Store) messages(ctx context.Context, db sqlc.DBTX, id string, after int
 			return nil, err
 		}
 		out = append(out, Message{Seq: r.Seq, Role: r.Role, Content: r.Content, Truncated: r.Truncated, RunID: r.RunID, RunState: r.RunState,
-			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, CreatedAt: r.CreatedAt.Time,
+			ErrorCode: r.ErrorCode, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ReplyTo: r.ReplyTo, Replaces: r.Replaces, CreatedAt: r.CreatedAt.Time,
 			Question: questionFrom(r.Question), Files: files})
 	}
 	return out, nil
@@ -847,7 +887,7 @@ func (s *Store) AdvanceConversations(ctx context.Context) error {
 func (s *Store) advance(ctx context.Context, accountID, id string) error {
 	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		c, err := s.conversation(ctx, tx, accountID, id)
-		if errors.Is(err, ErrConversationNotFound) || err == nil && c.RunID != "" {
+		if errors.Is(err, ErrConversationNotFound) || err == nil && (c.RunID != "" || c.savingFiles) {
 			return nil
 		}
 		if err != nil {
@@ -949,11 +989,10 @@ func refusalCode(err error) string {
 	return ""
 }
 
-// recordConversationWorkspace keeps only the conversation's newest workspace,
-// and the plan's count of them.
-func (s *Store) recordConversationWorkspace(ctx context.Context, tx pgx.Tx, accountID, conversationID, runID string, plan api.Plan) error {
-	if err := s.q.ExpireOlderConversationWorkspaces(ctx, tx, sqlc.ExpireOlderConversationWorkspacesParams{ConversationID: conversationID,
-		RunID: runID}); err != nil {
+// recordConversationWorkspace keeps only the workspaces of the conversation's
+// newest two turns, and those of as many conversations as the plan says.
+func (s *Store) recordConversationWorkspace(ctx context.Context, tx pgx.Tx, accountID, conversationID string, plan api.Plan) error {
+	if err := s.q.ExpireOlderConversationWorkspaces(ctx, tx, conversationID); err != nil {
 		return fmt.Errorf("expire the conversation's older workspaces: %w", err)
 	}
 	kept := 0
@@ -1023,7 +1062,7 @@ func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) err
 			eraseEvents = s.q.EraseAgentConversationSentWebhooks
 		}
 		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.EraseAgentConversationRunWebhooks,
-			s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories,
+			s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories, s.q.EraseSupersededConversationMemories,
 			s.q.DropAgentConversationGradings, s.q.EraseAgentConversationGradeReasons,
 			s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
 			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationCallerCalls, s.q.EraseAgentConversationDrafts,

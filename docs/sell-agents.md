@@ -126,7 +126,8 @@ gregale agent offer set contract-review --chat --chat-pricing conversation --cha
 ```
 
 The customer pays with its first answer, and the later messages are free. After
-20 messages it starts another conversation. A free or included run covers a
+20 messages it starts another conversation. A message that replaces the last one, to
+change it or to ask again, counts like any other. A free or included run covers a
 whole conversation too. You pay for the models and compute of every message, so
 price for all of them. A conversation that is open keeps its price when you
 change the offer.

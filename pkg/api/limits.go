@@ -15335,6 +15335,11 @@ const (
 	// regular files under /work/output returned inline with a run's result.
 	AgentRunOutputFilesMax      = 64
 	AgentRunOutputFilesMaxBytes = 16 << 20
+	// AgentConversationFilesSaveSec is how long a message waits for agentd to
+	// store the files of the turn before it, once that turn has ended
+	// (ADR-20261224213000 amendment 8). It is longer than agentd tries, so only
+	// a replica that died leaves a message waiting this long.
+	AgentConversationFilesSaveSec = 90
 	// AgentRunWorkspaceSaveSec bounds how long a finished run's VM spends
 	// saving its workspace, AgentRunWorkspaceRestoreSec how long a follow-up
 	// run's VM spends unpacking it, AgentRunWorkspaceRetentionDays how long a

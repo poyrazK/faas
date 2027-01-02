@@ -145,6 +145,28 @@ test("the page knows what the agent does, and which question is open", async () 
   assert.equal(chat.question(), undefined);
 });
 
+test("another answer replaces the last one, also when an earlier retry was missed", async () => {
+  streams = [
+    [[1, "user", "a"], [2, "user", "b"], [3, "assistant", "A", { reply_to: 1 }], [4, "assistant", "B", { reply_to: 2 }], [7, "user", "b2", { replaces: 2 }],
+      [8, "assistant", "B2", { reply_to: 7 }]].map(([seq, role, content, more]) => sse("message", { seq, role, content, state: "done", ...more }, seq)).join("")
+      + sse("state", { state: "idle" }),
+  ];
+  const { chat } = await follow((c) => c.messages.size === 4 && c.messages.has(8));
+  assert.deepEqual([...chat.messages.values()].map((m) => m.content), ["a", "A", "b2", "B2"]);
+  replies = [{ status: 202, body: { seq: 9, role: "user", state: "working", content: "b2", replaces: 2 } },
+    { status: 202, body: { seq: 11, role: "user", state: "working", content: "c", replaces: 2 } }];
+  await chat.retry();
+  await chat.retry("c");
+  const sent = calls.filter((c) => c.call.startsWith("POST")).map(({ body: { dedupe_key, ...body } }) => (assert.ok(dedupe_key), body));
+  assert.deepEqual(sent, [{ replaces: 7 }, { content: "c", replaces: 9 }]);
+  assert.deepEqual([...chat.messages.values()].map((m) => m.content), ["a", "A", "c"]);
+  // An edit names the message it was written for, not the one that is last now.
+  calls = [];
+  replies = [{ status: 409, body: { code: "agent_message_not_last", detail: "not the last" } }];
+  await assert.rejects(chat.retry("late", [], 9), { message: "not the last" });
+  assert.equal(calls[0].body.replaces, 9);
+});
+
 test("a message cancelled while it waited does not wait for ever", async () => {
   streams = [sse("message", { seq: 1, role: "user", state: "queued", content: "hi" }, 1) + sse("state", { state: "idle" })];
   replies = [{ status: 200, body: { items: [{ seq: 1, role: "user", state: "cancelled", content: "hi" }] } }];

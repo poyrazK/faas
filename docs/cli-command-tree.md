@@ -226,6 +226,8 @@ touch them. The tables below map each earlier name.
 | `gregale agents conversations get` | `gregale agent conversation get` |
 | `gregale agents conversations list` | `gregale agent conversation list` |
 | `gregale agents conversations messages` | `gregale agent conversation message list` |
+| `gregale agents conversations move` | `gregale agent conversation move` |
+| `gregale agents conversations retry` | `gregale agent conversation retry` |
 | `gregale agents conversations send` | `gregale agent conversation send` |
 | `gregale agents conversations start` | `gregale agent conversation start` |
 | `gregale agents conversations stop` | `gregale agent conversation stop` |

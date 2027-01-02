@@ -2061,7 +2061,7 @@ func (q *Queries) AgentConversationFileUse(ctx context.Context, db DBTX, arg Age
 const agentConversationHistory = `-- name: AgentConversationHistory :many
 SELECT m.role, m.content, m.truncated, m.question
  FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id
- WHERE u.conversation_id=$1::text::uuid AND u.role='user' AND u.seq > $2::bigint
+ WHERE u.conversation_id=$1::text::uuid AND u.role='user' AND u.seq > $2::bigint AND u.replaced_by IS NULL
  ORDER BY u.seq DESC, m.role LIMIT $3::integer
 `
 
@@ -2116,7 +2116,7 @@ SELECT (c.next_seq-1)::bigint AS last_seq, coalesce(t.run_id::text, '')::text AS
     AND pd.approval_id IS NULL AND p.expires_at > now()), '')::text AS pending_approvals
  FROM agent_conversations c
  LEFT JOIN LATERAL (SELECT m.run_id, r.state FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
-   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
+   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  LEFT JOIN agent_conversation_drafts d ON d.run_id=t.run_id AND t.state='running'
  WHERE c.id=$1::text::uuid AND c.account_id=$2::text::uuid
  AND c.deleted_at IS NULL AND c.expires_at > now()
@@ -2202,7 +2202,7 @@ func (q *Queries) AgentConversationPaid(ctx context.Context, db DBTX, conversati
 const agentConversationTurnFiles = `-- name: AgentConversationTurnFiles :many
 SELECT f.message_seq::bigint AS seq, (f.message_seq=u.seq)::boolean AS is_current, f.name, f.bytes, f.sha256::text AS sha256, f.object_key
  FROM agent_conversation_messages u JOIN agent_conversation_files f ON f.conversation_id=u.conversation_id AND f.message_seq<=u.seq
- JOIN agent_conversation_messages m ON m.conversation_id=f.conversation_id AND m.seq=f.message_seq AND m.run_id IS NOT NULL
+ JOIN agent_conversation_messages m ON m.conversation_id=f.conversation_id AND m.seq=f.message_seq AND m.run_id IS NOT NULL AND m.replaced_by IS NULL
  WHERE u.run_id=$1::text::uuid AND u.role='user'
  ORDER BY f.message_seq DESC, f.name LIMIT $2::integer
 `
@@ -2251,8 +2251,8 @@ func (q *Queries) AgentConversationTurnFiles(ctx context.Context, db DBTX, arg A
 }
 
 const agentConversationWorkspaceRun = `-- name: AgentConversationWorkspaceRun :one
-SELECT m.run_id::text AS run_id, m.seq, w.has_session
- FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user'
+SELECT m.run_id::text AS run_id, m.seq, w.has_session, (SELECT r.agent_version FROM agent_runs r WHERE r.id=m.run_id)::integer AS agent_version
+ FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user' AND m.replaced_by IS NULL
  WHERE w.conversation_id=$1::text::uuid AND w.status='kept' AND w.expires_at > now()
   AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable'))
@@ -2263,9 +2263,10 @@ SELECT m.run_id::text AS run_id, m.seq, w.has_session
 `
 
 type AgentConversationWorkspaceRunRow struct {
-	RunID      string
-	Seq        int64
-	HasSession bool
+	RunID        string
+	Seq          int64
+	HasSession   bool
+	AgentVersion int32
 }
 
 // The newest turn whose workspace is kept, for the next turn to continue. A
@@ -2275,7 +2276,12 @@ type AgentConversationWorkspaceRunRow struct {
 func (q *Queries) AgentConversationWorkspaceRun(ctx context.Context, db DBTX, conversationID string) (AgentConversationWorkspaceRunRow, error) {
 	row := db.QueryRow(ctx, agentConversationWorkspaceRun, conversationID)
 	var i AgentConversationWorkspaceRunRow
-	err := row.Scan(&i.RunID, &i.Seq, &i.HasSession)
+	err := row.Scan(
+		&i.RunID,
+		&i.Seq,
+		&i.HasSession,
+		&i.AgentVersion,
+	)
 	return i, err
 }
 
@@ -13480,7 +13486,7 @@ func (q *Queries) DecideAgentRunFanout(ctx context.Context, db DBTX, arg DecideA
 }
 
 const decideAgentRunMemory = `-- name: DecideAgentRunMemory :one
-UPDATE agent_run_memories m SET body=$1::text, state=$2::text, decided_by=$3::text, replaces=$4::text::uuid,
+UPDATE agent_run_memories m SET superseded=NULL, body=$1::text, state=$2::text, decided_by=$3::text, replaces=$4::text::uuid,
   confirmed_at=CASE WHEN $2::text='active' THEN clock_timestamp() ELSE m.confirmed_at END,
   expires_at=CASE WHEN $2::text='active' THEN clock_timestamp()+make_interval(days=>$5::integer) ELSE m.expires_at END
  WHERE m.id=$6::text::uuid
@@ -13510,7 +13516,8 @@ type DecideAgentRunMemoryRow struct {
 	ExpiresAt   pgtype.Timestamptz
 }
 
-// A person's word keeps a fact as long as a run confirming it does.
+// A person's word keeps a fact as long as a run confirming it does, and no
+// edit of a conversation undoes it.
 func (q *Queries) DecideAgentRunMemory(ctx context.Context, db DBTX, arg DecideAgentRunMemoryParams) (DecideAgentRunMemoryRow, error) {
 	row := db.QueryRow(ctx, decideAgentRunMemory,
 		arg.Body,
@@ -14908,6 +14915,28 @@ func (q *Queries) DropAgentRunUsage(ctx context.Context, db DBTX, runID string) 
 	return err
 }
 
+const dropReplacedMemoryJobs = `-- name: DropReplacedMemoryJobs :exec
+DELETE FROM agent_run_memory_jobs j USING agent_conversation_messages m
+ WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND m.replaced_by IS NOT NULL AND j.run_id=m.run_id
+`
+
+func (q *Queries) DropReplacedMemoryJobs(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, dropReplacedMemoryJobs, conversationID)
+	return err
+}
+
+const dropSupersededMemories = `-- name: DropSupersededMemories :exec
+UPDATE agent_run_memories f SET superseded=NULL FROM agent_conversations c, agent_conversation_messages m
+ WHERE c.id=$1::text::uuid AND m.conversation_id=c.id AND m.role='user'
+ AND f.agent_id=c.agent_id AND f.superseded->>'by_run'=m.run_id::text
+`
+
+// Once the next turn starts, none before it can be taken back.
+func (q *Queries) DropSupersededMemories(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, dropSupersededMemories, conversationID)
+	return err
+}
+
 const dueAgentLockAccounts = `-- name: DueAgentLockAccounts :many
 SELECT l.account_id FROM agent_resource_locks l
  WHERE (l.state='held' AND l.expires_at <= now())
@@ -15957,6 +15986,32 @@ func (q *Queries) EraseAgentConversationWebhookDeliveries(ctx context.Context, d
 	return err
 }
 
+const eraseReplacedMemories = `-- name: EraseReplacedMemories :exec
+DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=$1::text::uuid AND m.conversation_id=c.id AND m.role='user' AND m.replaced_by IS NOT NULL
+ AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id AND f.decided_by IS NULL
+`
+
+// What the agent first learned in a turn that was taken back. What a person
+// accepted or wrote stays.
+func (q *Queries) EraseReplacedMemories(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseReplacedMemories, conversationID)
+	return err
+}
+
+const eraseSupersededConversationMemories = `-- name: EraseSupersededConversationMemories :exec
+UPDATE agent_run_memories f SET superseded=NULL FROM agent_conversations c, agent_conversation_messages m
+ WHERE c.id=$1::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.superseded->>'source_run_id'=m.run_id::text
+`
+
+// What was learned in a deleted conversation, and is kept by the fact that
+// replaced it.
+func (q *Queries) EraseSupersededConversationMemories(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseSupersededConversationMemories, conversationID)
+	return err
+}
+
 const evictSandboxJobCache = `-- name: EvictSandboxJobCache :execrows
 WITH evicted AS (
   DELETE FROM sandbox_job_cache_entries c WHERE c.account_id = $1::text::uuid
@@ -16105,8 +16160,9 @@ UPDATE agent_run_workspaces w SET expires_at=now()
  WHERE w.run_id IN (
   SELECT k.run_id FROM agent_run_workspaces k
    WHERE k.account_id=$1::text::uuid AND k.status='kept' AND k.expires_at > now()
-    AND k.conversation_id IS NOT NULL
-   ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
+    AND k.conversation_id IN (SELECT i.conversation_id FROM agent_run_workspaces i
+     WHERE i.account_id=$1::text::uuid AND i.status='kept' AND i.expires_at > now() AND i.conversation_id IS NOT NULL
+     GROUP BY i.conversation_id ORDER BY max(i.created_at) DESC, i.conversation_id DESC OFFSET $2::integer))
 `
 
 type ExpireExtraConversationWorkspacesParams struct {
@@ -16175,22 +16231,22 @@ func (q *Queries) ExpireLateFanoutWorkspace(ctx context.Context, db DBTX, arg Ex
 
 const expireOlderConversationWorkspaces = `-- name: ExpireOlderConversationWorkspaces :exec
 
-UPDATE agent_run_workspaces SET expires_at=now()
- WHERE conversation_id=$1::text::uuid AND run_id<>$2::text::uuid
- AND status='kept' AND expires_at > now()
+UPDATE agent_run_workspaces w SET expires_at=now()
+ WHERE w.conversation_id=$1::text::uuid AND w.status='kept' AND w.expires_at > now()
+ AND w.run_id NOT IN (SELECT k.run_id FROM agent_run_workspaces k
+   JOIN agent_conversation_messages m ON m.run_id=k.run_id AND m.role='user' AND m.replaced_by IS NULL
+  WHERE k.conversation_id=$1::text::uuid AND k.status='kept' AND k.expires_at > now()
+  ORDER BY m.seq DESC LIMIT 2)
 `
-
-type ExpireOlderConversationWorkspacesParams struct {
-	ConversationID string
-	RunID          string
-}
 
 // Conversations with hosted agents (ADR-20261224213000). Locks are taken in
 // one order: the account, workspaces, a run, the conversation. Ending a run
 // holds the run, so nothing may hold a conversation and then want its run.
-// Only a conversation's newest workspace is kept.
-func (q *Queries) ExpireOlderConversationWorkspaces(ctx context.Context, db DBTX, arg ExpireOlderConversationWorkspacesParams) error {
-	_, err := db.Exec(ctx, expireOlderConversationWorkspaces, arg.ConversationID, arg.RunID)
+// A conversation keeps the workspaces of its newest two turns: the next turn
+// starts from the last, and one that replaces the last turn from the one
+// before it. A replaced turn's is of no more use.
+func (q *Queries) ExpireOlderConversationWorkspaces(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, expireOlderConversationWorkspaces, conversationID)
 	return err
 }
 
@@ -18492,15 +18548,18 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
     WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents,
   coalesce(t.outcome_code='budget_exhausted', false)::boolean AS last_turn_exhausted,
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
-  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents
+  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
+  EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
+    AND t.finished_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
-   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
- WHERE c.id=$1::text::uuid AND c.account_id=$2::text::uuid
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents, r.finished_at FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
+ WHERE c.id=$2::text::uuid AND c.account_id=$3::text::uuid
  AND c.deleted_at IS NULL AND c.expires_at > now()
 `
 
 type GetAgentConversationParams struct {
+	SavingSeconds  float64
 	ConversationID string
 	AccountID      string
 }
@@ -18537,12 +18596,13 @@ type GetAgentConversationRow struct {
 	LastTurnExhausted        bool
 	LastTurnBudgetMillicents int64
 	LastTurnSpentMillicents  int64
+	SavingFiles              bool
 }
 
 // Turns run one at a time, so only the newest message with a run can have
 // one in progress.
 func (q *Queries) GetAgentConversation(ctx context.Context, db DBTX, arg GetAgentConversationParams) (GetAgentConversationRow, error) {
-	row := db.QueryRow(ctx, getAgentConversation, arg.ConversationID, arg.AccountID)
+	row := db.QueryRow(ctx, getAgentConversation, arg.SavingSeconds, arg.ConversationID, arg.AccountID)
 	var i GetAgentConversationRow
 	err := row.Scan(
 		&i.ID,
@@ -18576,6 +18636,7 @@ func (q *Queries) GetAgentConversation(ctx context.Context, db DBTX, arg GetAgen
 		&i.LastTurnExhausted,
 		&i.LastTurnBudgetMillicents,
 		&i.LastTurnSpentMillicents,
+		&i.SavingFiles,
 	)
 	return i, err
 }
@@ -19198,12 +19259,11 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 
 const getAgentRunContinuation = `-- name: GetAgentRunContinuation :one
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, (coalesce(w.has_session, false) AND f.agent_version=r.agent_version)::boolean AS has_session,
   coalesce(w.checkout_sha256, '')::text AS checkout_sha256, coalesce(w.checkout_bytes, 0)::bigint AS checkout_bytes,
   coalesce(w.image_key, '')::text AS image_key, coalesce(w.image_sha256, '')::text AS image_sha256, coalesce(w.image_bytes, 0)::bigint AS image_bytes,
   (f.state <> 'succeeded')::boolean AS from_unsuccessful
- FROM agent_run_continuations c
- JOIN agent_runs f ON f.id=c.from_run_id
+ FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id JOIN agent_runs f ON f.id=c.from_run_id
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=$1::text::uuid
 `
@@ -19225,7 +19285,8 @@ type GetAgentRunContinuationRow struct {
 }
 
 // The run a claimed run continues and that run's workspace, whatever its
-// expiry: a workspace a queued run needs is not deleted.
+// expiry: a workspace a queued run needs is not deleted. A session of another
+// version is not resumed: it holds that version's instructions.
 func (q *Queries) GetAgentRunContinuation(ctx context.Context, db DBTX, runID string) (GetAgentRunContinuationRow, error) {
 	row := db.QueryRow(ctx, getAgentRunContinuation, runID)
 	var i GetAgentRunContinuationRow
@@ -23095,9 +23156,9 @@ func (q *Queries) InsertAgentConversationFile(ctx context.Context, db DBTX, arg 
 }
 
 const insertAgentConversationMessage = `-- name: InsertAgentConversationMessage :exec
-INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, dedupe_key, untrusted)
+INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, dedupe_key, untrusted, replaces)
 VALUES ($1::text::uuid, $2::bigint, 'user', $3::text, $4::text,
-  $5::boolean)
+  $5::boolean, $6::bigint)
 `
 
 type InsertAgentConversationMessageParams struct {
@@ -23106,6 +23167,7 @@ type InsertAgentConversationMessageParams struct {
 	Content        string
 	DedupeKey      pgtype.Text
 	Untrusted      bool
+	Replaces       pgtype.Int8
 }
 
 func (q *Queries) InsertAgentConversationMessage(ctx context.Context, db DBTX, arg InsertAgentConversationMessageParams) error {
@@ -23115,6 +23177,7 @@ func (q *Queries) InsertAgentConversationMessage(ctx context.Context, db DBTX, a
 		arg.Content,
 		arg.DedupeKey,
 		arg.Untrusted,
+		arg.Replaces,
 	)
 	return err
 }
@@ -27567,6 +27630,7 @@ UPDATE agent_run_workspaces SET status='kept',
       WHERE s.run_id=$5::text::uuid AND s.calls > 0 AND (r.attempt=1 OR s.updated_at >= r.running_at))
     OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
+        AND EXISTS (SELECT 1 FROM agent_runs a JOIN agent_runs b ON b.agent_version=a.agent_version WHERE a.id=c.run_id AND b.id=c.from_run_id)
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
         AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=$5::text::uuid AND (f.has_session OR k.has_session))),
@@ -28267,6 +28331,7 @@ const listAgentConversationMessages = `-- name: ListAgentConversationMessages :m
 SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text AS run_id, coalesce(m.error_code, '')::text AS error_code,
   m.created_at, coalesce(r.state, '')::text AS run_state, coalesce(r.outcome_code, '')::text AS outcome_code,
   coalesce(r.outcome_message, '')::text AS outcome_message, coalesce(u.seq, 0)::bigint AS reply_to, m.question,
+  coalesce(m.replaces, 0)::bigint AS replaces,
   coalesce(CASE WHEN m.role='assistant' THEN (SELECT o.files FROM agent_run_outputs o WHERE o.run_id=m.run_id)
     ELSE (SELECT jsonb_agg(jsonb_build_object('name', f.name, 'size', f.bytes, 'sha256', f.sha256, 'key', f.object_key) ORDER BY f.name)
       FROM agent_conversation_files f WHERE f.conversation_id=m.conversation_id AND f.message_seq=m.seq) END, '[]'::jsonb)::jsonb AS files
@@ -28274,12 +28339,14 @@ SELECT m.seq, m.role, m.content, m.truncated, coalesce(m.run_id::text, '')::text
  LEFT JOIN agent_runs r ON r.id=m.run_id
  LEFT JOIN agent_conversation_messages u ON m.role='assistant' AND u.run_id=m.run_id AND u.role='user'
  WHERE m.conversation_id=$1::text::uuid AND m.seq > $2::bigint
- ORDER BY m.seq LIMIT $3::integer
+ AND (m.replaced_by IS NULL OR $3::boolean)
+ ORDER BY m.seq LIMIT $4::integer
 `
 
 type ListAgentConversationMessagesParams struct {
 	ConversationID string
 	AfterSeq       int64
+	WithReplaced   bool
 	MaxRows        int32
 }
 
@@ -28296,13 +28363,20 @@ type ListAgentConversationMessagesRow struct {
 	OutcomeMessage string
 	ReplyTo        int64
 	Question       []byte
+	Replaces       int64
 	Files          []byte
 }
 
 // reply_to is the message an assistant's reply answers. files are what the
-// user sent, or the output files of the reply's run.
+// user sent, or the output files of the reply's run. Messages that were
+// replaced are read only by their own seq.
 func (q *Queries) ListAgentConversationMessages(ctx context.Context, db DBTX, arg ListAgentConversationMessagesParams) ([]ListAgentConversationMessagesRow, error) {
-	rows, err := db.Query(ctx, listAgentConversationMessages, arg.ConversationID, arg.AfterSeq, arg.MaxRows)
+	rows, err := db.Query(ctx, listAgentConversationMessages,
+		arg.ConversationID,
+		arg.AfterSeq,
+		arg.WithReplaced,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -28323,6 +28397,7 @@ func (q *Queries) ListAgentConversationMessages(ctx context.Context, db DBTX, ar
 			&i.OutcomeMessage,
 			&i.ReplyTo,
 			&i.Question,
+			&i.Replaces,
 			&i.Files,
 		); err != nil {
 			return nil, err
@@ -28356,20 +28431,23 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
     WHERE q.conversation_id=c.id AND q.role='user'), 0)::bigint AS ai_spent_millicents,
   coalesce(t.outcome_code='budget_exhausted', false)::boolean AS last_turn_exhausted,
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
-  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents
+  coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
+  EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
+    AND t.finished_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
-   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL ORDER BY m.seq DESC LIMIT 1) t ON true
- WHERE c.account_id=$1::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
- AND ($2::text::uuid IS NULL OR c.agent_id=$2::text::uuid)
- AND ($3::text::uuid IS NULL OR c.tenant_id=$3::text::uuid)
- AND (NOT $4::boolean OR c.customer_started)
- AND ($5::timestamptz IS NULL
-      OR (c.created_at,c.id)<($5::timestamptz,$6::text::uuid))
- ORDER BY c.created_at DESC, c.id DESC LIMIT $7::integer
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents, r.finished_at FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+   WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
+ WHERE c.account_id=$2::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
+ AND ($3::text::uuid IS NULL OR c.agent_id=$3::text::uuid)
+ AND ($4::text::uuid IS NULL OR c.tenant_id=$4::text::uuid)
+ AND (NOT $5::boolean OR c.customer_started)
+ AND ($6::timestamptz IS NULL
+      OR (c.created_at,c.id)<($6::timestamptz,$7::text::uuid))
+ ORDER BY c.created_at DESC, c.id DESC LIMIT $8::integer
 `
 
 type ListAgentConversationsParams struct {
+	SavingSeconds   float64
 	AccountID       string
 	AgentID         pgtype.Text
 	TenantID        pgtype.Text
@@ -28411,11 +28489,13 @@ type ListAgentConversationsRow struct {
 	LastTurnExhausted        bool
 	LastTurnBudgetMillicents int64
 	LastTurnSpentMillicents  int64
+	SavingFiles              bool
 }
 
 // Newest first, keyset-paged on (created_at, id).
 func (q *Queries) ListAgentConversations(ctx context.Context, db DBTX, arg ListAgentConversationsParams) ([]ListAgentConversationsRow, error) {
 	rows, err := db.Query(ctx, listAgentConversations,
+		arg.SavingSeconds,
 		arg.AccountID,
 		arg.AgentID,
 		arg.TenantID,
@@ -28463,6 +28543,7 @@ func (q *Queries) ListAgentConversations(ctx context.Context, db DBTX, arg ListA
 			&i.LastTurnExhausted,
 			&i.LastTurnBudgetMillicents,
 			&i.LastTurnSpentMillicents,
+			&i.SavingFiles,
 		); err != nil {
 			return nil, err
 		}
@@ -38434,6 +38515,22 @@ func (q *Queries) MeteredSandboxVolumeManifests(ctx context.Context, db DBTX) ([
 	return items, nil
 }
 
+const moveAgentConversationFiles = `-- name: MoveAgentConversationFiles :exec
+UPDATE agent_conversation_files SET message_seq=$1::bigint
+ WHERE conversation_id=$2::text::uuid AND message_seq=$3::bigint
+`
+
+type MoveAgentConversationFilesParams struct {
+	Seq            int64
+	ConversationID string
+	FromSeq        int64
+}
+
+func (q *Queries) MoveAgentConversationFiles(ctx context.Context, db DBTX, arg MoveAgentConversationFilesParams) error {
+	_, err := db.Exec(ctx, moveAgentConversationFiles, arg.Seq, arg.ConversationID, arg.FromSeq)
+	return err
+}
+
 const moveAgentRolloutRun = `-- name: MoveAgentRolloutRun :exec
 UPDATE agent_rollouts SET runs_new=runs_new+CASE WHEN to_version=$1::integer THEN 1 ELSE -1 END
  WHERE agent_id=$2::text::uuid AND state='running'
@@ -43299,6 +43396,36 @@ func (q *Queries) RenewSandboxToolCallLease(ctx context.Context, db DBTX, arg Re
 	return result.RowsAffected(), nil
 }
 
+const replaceAgentConversationMessages = `-- name: ReplaceAgentConversationMessages :one
+WITH replaced AS (
+ UPDATE agent_conversation_messages m SET replaced_by=$1::bigint
+  WHERE m.conversation_id=$2::text::uuid AND m.seq < $1::bigint AND m.replaced_by IS NULL
+  AND CASE WHEN m.role='user' THEN m.seq >= $3::bigint
+   ELSE m.run_id IN (SELECT u.run_id FROM agent_conversation_messages u
+    WHERE u.conversation_id=$2::text::uuid AND u.role='user' AND u.seq >= $3::bigint) END
+ RETURNING m.seq, m.replaces
+)
+SELECT min(least(seq, coalesce(replaces, seq)))::bigint AS replaces FROM replaced
+`
+
+type ReplaceAgentConversationMessagesParams struct {
+	ReplacedBy     int64
+	ConversationID string
+	Seq            int64
+}
+
+// Takes a user's message and those after it out of the conversation, with the
+// replies to them. A reply to an earlier message may have a higher seq, and
+// stays. Returns the first message that the new one stands for: what an
+// earlier edit replaced counts too, so a client that missed that edit drops
+// the same messages.
+func (q *Queries) ReplaceAgentConversationMessages(ctx context.Context, db DBTX, arg ReplaceAgentConversationMessagesParams) (int64, error) {
+	row := db.QueryRow(ctx, replaceAgentConversationMessages, arg.ReplacedBy, arg.ConversationID, arg.Seq)
+	var replaces int64
+	err := row.Scan(&replaces)
+	return replaces, err
+}
+
 const replaceSandboxBrowserRecipe = `-- name: ReplaceSandboxBrowserRecipe :execrows
 UPDATE sandbox_browser_recipes SET revision = revision + 1, goal = $1::text, start_url = $2::text,
   integration_id = $3::text::uuid, model = $4::text, schema = $5::jsonb,
@@ -43401,6 +43528,37 @@ func (q *Queries) ReplaceSandboxToolGrant(ctx context.Context, db DBTX, arg Repl
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const replaceableAgentConversationMessage = `-- name: ReplaceableAgentConversationMessage :one
+
+SELECT m.content, m.untrusted, (SELECT count(*) FROM agent_conversation_files f
+   WHERE f.conversation_id=m.conversation_id AND f.message_seq=m.seq)::integer AS files
+ FROM agent_conversation_messages m
+ WHERE m.conversation_id=$1::text::uuid AND m.seq=$2::bigint AND m.role='user' AND m.replaced_by IS NULL
+ AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages l WHERE l.conversation_id=m.conversation_id AND l.role='user'
+  AND l.seq > m.seq AND l.run_id IS NOT NULL)
+`
+
+type ReplaceableAgentConversationMessageParams struct {
+	ConversationID string
+	Seq            int64
+}
+
+type ReplaceableAgentConversationMessageRow struct {
+	Content   string
+	Untrusted bool
+	Files     int32
+}
+
+// Replacing the last message (ADR-20261224213000 amendment 8).
+// A user's message that may be replaced: the last one that got a turn, or one
+// after it, so that at most one turn is taken back.
+func (q *Queries) ReplaceableAgentConversationMessage(ctx context.Context, db DBTX, arg ReplaceableAgentConversationMessageParams) (ReplaceableAgentConversationMessageRow, error) {
+	row := db.QueryRow(ctx, replaceableAgentConversationMessage, arg.ConversationID, arg.Seq)
+	var i ReplaceableAgentConversationMessageRow
+	err := row.Scan(&i.Content, &i.Untrusted, &i.Files)
+	return i, err
 }
 
 const replacedFanoutDeliverySending = `-- name: ReplacedFanoutDeliverySending :one
@@ -44194,6 +44352,7 @@ INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, st
 SELECT r.id, r.attempt, $1::integer, r.account_id, 'saving', $2::text, $3::text, $4::bigint,
   $5::boolean AND ($1::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
+        AND EXISTS (SELECT 1 FROM agent_runs a JOIN agent_runs b ON b.agent_version=a.agent_version WHERE a.id=c.run_id AND b.id=c.from_run_id)
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
         AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
@@ -44746,6 +44905,32 @@ func (q *Queries) RestartAgentRun(ctx context.Context, db DBTX, arg RestartAgent
 	var attempt int32
 	err := row.Scan(&attempt)
 	return attempt, err
+}
+
+const restoreAgentRunMemory = `-- name: RestoreAgentRunMemory :exec
+INSERT INTO agent_run_memories (id, account_id, agent_id, tenant_id, body, state, source_run_id, decided_by, created_at, confirmed_at, expires_at)
+SELECT (f.fact->>'id')::uuid, $1::text::uuid, $2::text::uuid, $3::text::uuid, f.fact->>'body', 'active',
+  (f.fact->>'source_run_id')::uuid, f.fact->>'decided_by', (f.fact->>'created_at')::timestamptz, (f.fact->>'confirmed_at')::timestamptz,
+  (f.fact->>'expires_at')::timestamptz
+ FROM (SELECT $4::jsonb AS fact) f WHERE (f.fact->>'expires_at')::timestamptz > now()
+ON CONFLICT DO NOTHING
+`
+
+type RestoreAgentRunMemoryParams struct {
+	AccountID string
+	AgentID   string
+	TenantID  pgtype.Text
+	Fact      []byte
+}
+
+func (q *Queries) RestoreAgentRunMemory(ctx context.Context, db DBTX, arg RestoreAgentRunMemoryParams) error {
+	_, err := db.Exec(ctx, restoreAgentRunMemory,
+		arg.AccountID,
+		arg.AgentID,
+		arg.TenantID,
+		arg.Fact,
+	)
+	return err
 }
 
 const resumeCustomerSchedule = `-- name: ResumeCustomerSchedule :execrows
@@ -48686,6 +48871,22 @@ func (q *Queries) SetAgentConversationBudget(ctx context.Context, db DBTX, arg S
 	return err
 }
 
+const setAgentConversationVersion = `-- name: SetAgentConversationVersion :exec
+UPDATE agent_conversations SET agent_version=$1::integer, version_fixed=$2::boolean
+ WHERE id=$3::text::uuid
+`
+
+type SetAgentConversationVersionParams struct {
+	AgentVersion   int32
+	VersionFixed   bool
+	ConversationID string
+}
+
+func (q *Queries) SetAgentConversationVersion(ctx context.Context, db DBTX, arg SetAgentConversationVersionParams) error {
+	_, err := db.Exec(ctx, setAgentConversationVersion, arg.AgentVersion, arg.VersionFixed, arg.ConversationID)
+	return err
+}
+
 const setAgentCustomerCard = `-- name: SetAgentCustomerCard :execrows
 UPDATE agent_customer_standing SET state='card',updated_at=now()
  WHERE tenant_id=$1::text::uuid AND account_id=$2::text::uuid AND state<>'held'
@@ -50759,6 +50960,55 @@ func (q *Queries) TakeSandboxNamedVolumeWriter(ctx context.Context, db DBTX, arg
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const takeSupersededMemories = `-- name: TakeSupersededMemories :many
+WITH replaced AS (
+ SELECT c.agent_id, m.run_id FROM agent_conversations c JOIN agent_conversation_messages m ON m.conversation_id=c.id
+  WHERE c.id=$1::text::uuid AND m.role='user' AND m.replaced_by IS NOT NULL AND m.run_id IS NOT NULL
+), held AS (
+ SELECT f.id, f.account_id, f.agent_id, f.tenant_id, f.superseded FROM agent_run_memories f JOIN replaced r
+  ON r.agent_id=f.agent_id AND f.superseded->>'by_run'=r.run_id::text FOR UPDATE OF f
+), cleared AS (
+ UPDATE agent_run_memories f SET superseded=NULL FROM held h WHERE f.id=h.id
+)
+SELECT h.account_id::text AS account_id, h.agent_id::text AS agent_id, coalesce(h.tenant_id::text, '')::text AS tenant_id, h.superseded::jsonb AS fact
+ FROM held h WHERE NOT EXISTS (SELECT 1 FROM agent_conversation_messages m
+  WHERE m.run_id=(h.superseded->>'source_run_id')::uuid AND m.role='user' AND m.replaced_by IS NOT NULL)
+`
+
+type TakeSupersededMemoriesRow struct {
+	AccountID string
+	AgentID   string
+	TenantID  string
+	Fact      []byte
+}
+
+// The facts that a turn which was taken back had replaced with others. One
+// that such a turn had learned itself does not come back.
+func (q *Queries) TakeSupersededMemories(ctx context.Context, db DBTX, conversationID string) ([]TakeSupersededMemoriesRow, error) {
+	rows, err := db.Query(ctx, takeSupersededMemories, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TakeSupersededMemoriesRow{}
+	for rows.Next() {
+		var i TakeSupersededMemoriesRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.AgentID,
+			&i.TenantID,
+			&i.Fact,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const tenantBillsOutsideUSD = `-- name: TenantBillsOutsideUSD :one

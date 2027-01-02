@@ -62,14 +62,11 @@ func (s *Store) failExpired(ctx context.Context, tx pgx.Tx, ended EndedConversat
 
 // announceMessage queues the event of the message at seq.
 func (s *Store) announceMessage(ctx context.Context, tx pgx.Tx, accountID string, seq int64, payload api.AgentConversationWebhookPayload) error {
-	found, err := s.messages(ctx, tx, payload.ConversationID, seq-1, 1)
+	message, err := s.message(ctx, tx, payload.ConversationID, seq)
 	if err != nil {
 		return err
 	}
-	if len(found) != 1 || found[0].Seq != seq {
-		return fmt.Errorf("agents: conversation %s has no message %d", payload.ConversationID, seq)
-	}
-	payload.Message = found[0].API()
+	payload.Message = message.API()
 	event := api.AgentConversationMessageFailedWebhookEvent
 	if payload.Message.State == api.AgentMessageDone {
 		event = api.AgentConversationRepliedWebhookEvent
@@ -88,7 +85,7 @@ func (s *Store) announceMessage(ctx context.Context, tx pgx.Tx, accountID string
 // API is the message as the API and webhooks show it.
 func (m Message) API() api.AgentConversationMessage {
 	out := api.AgentConversationMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated,
-		ReplyTo: m.ReplyTo, RunID: m.RunID, Files: storedFiles(m.Files), Question: m.Question, CreatedAt: m.CreatedAt}
+		ReplyTo: m.ReplyTo, Replaces: m.Replaces, RunID: m.RunID, Files: storedFiles(m.Files), Question: m.Question, CreatedAt: m.CreatedAt}
 	switch {
 	case m.ErrorCode != "" && m.ErrorCode != StateCancelled:
 		out.Error = &api.AgentRunOutcome{Code: m.ErrorCode, Message: refusedMessages[m.ErrorCode]}

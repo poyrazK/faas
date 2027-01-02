@@ -145,6 +145,73 @@ func (m *memoryRuns) learn(tenant string, untrusted bool, facts ...NewMemory) Ag
 	return job
 }
 
+// adr: 20261224213000 amendment 8 — while a turn can be taken back, the fact
+// it replaced is kept, and comes back with the edit.
+func TestConversationEditRestoresMemory(t *testing.T) {
+	m := newMemoryRuns(t)
+	ctx := context.Background()
+	m.learn("", false, NewMemory{Text: "Ships on Mondays."})
+	old := m.list("")[0]
+	limits := agents.ConversationLimits{Open: 5, Runs: agents.AdmitLimits{RunsPerDay: 100, QueuedMax: 10, TimeoutMaxSec: 3600, RAMMBMax: 4096}}
+	conv, _, err := m.store.StartConversation(ctx, agents.NewConversation{AccountID: m.account, Agent: "triage", Limits: limits, Message: &agents.NewMessage{Content: "We ship on Fridays."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func() AgentMemoryJob {
+		t.Helper()
+		lease := uuid.NewString()
+		claim, found, err := m.store.ClaimRun(ctx, "agentd-1", lease, time.Minute, func(string) int { return 5 })
+		if err != nil || !found {
+			t.Fatalf("claim %v %v", found, err)
+		}
+		if err := m.store.MarkRunning(ctx, claim.RunID, lease, "agents-1", "agent-"+claim.RunID, 1000); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.runs.AppendRunEvent(ctx, m.account, claim.RunID, api.AgentRunEventModelCall, []byte(`{}`), RunEventContent{
+			Input: agentcontent.Part{Text: "asked"}, Output: agentcontent.Part{Text: "answered"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.store.FinishRun(ctx, m.account, claim.RunID, lease, agents.Finish{State: agents.StateSucceeded, Reply: agents.Reply{Text: "OK"}}); err != nil {
+			t.Fatal(err)
+		}
+		job, ok, err := m.backend.ClaimAgentMemoryJob(ctx)
+		if err != nil || !ok || job.RunID != claim.RunID {
+			t.Fatalf("job %+v %v %v", job, ok, err)
+		}
+		return job
+	}
+	job := turn()
+	if err := m.backend.FinishAgentMemoryJob(ctx, job, []NewMemory{{Text: "Ships on Fridays.", Replaces: old.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if now := m.list(""); len(now) != 1 || now[0].Text != "Ships on Fridays." {
+		t.Fatalf("learned %+v", now)
+	}
+	if _, _, err := m.store.SendMessage(ctx, m.account, conv.ID, agents.NewMessage{Content: "We do not ship on Fridays.", Replaces: 1}, limits); err != nil {
+		t.Fatal(err)
+	}
+	now := m.list("")
+	if len(now) != 1 || now[0].ID != old.ID || now[0].Text != old.Text || now[0].SourceRunID != old.SourceRunID || !now[0].ExpiresAt.Equal(old.ExpiresAt) {
+		t.Fatalf("after the edit %+v, want %+v", now, old)
+	}
+	if found, err := m.runs.SearchAgentMemory(ctx, AgentRunIdentity{AccountID: m.account, RunID: job.RunID}, "mondays"); err != nil || len(found) != 1 {
+		t.Fatalf("the restored fact is not found: %v %v", found, err)
+	}
+
+	// A job that ends after the next message keeps nothing aside.
+	job = turn()
+	if _, _, err := m.store.SendMessage(ctx, m.account, conv.ID, agents.NewMessage{Content: "And?"}, limits); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.backend.FinishAgentMemoryJob(ctx, job, []NewMemory{{Text: "Ships on Sundays.", Replaces: old.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM agent_run_memories WHERE superseded IS NOT NULL`).Scan(&kept); err != nil || kept != 0 {
+		t.Fatalf("%d facts are kept aside: %v", kept, err)
+	}
+}
+
 func (m *memoryRuns) list(state string) []agents.RunMemory {
 	m.t.Helper()
 	list, err := m.store.RunMemories(context.Background(), m.account, "triage", agents.RunMemoryFilter{State: state, Limit: 100})

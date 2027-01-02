@@ -57,7 +57,7 @@ export class Chat {
   // saved. A file that is up already is not uploaded again when the message
   // is sent again. The same dedupe key on a retry keeps a lost answer from
   // sending it twice.
-  async send(content, files = []) {
+  async send(content, files = [], replaces = 0) {
     checkFiles(files);
     const ids = [];
     for (const file of files) {
@@ -71,7 +71,7 @@ export class Chat {
       this.#uploaded.set(file, id);
       ids.push(id);
     }
-    const body = { content, dedupe_key: crypto.randomUUID(), ...(ids.length && { files: ids }) };
+    const body = { ...(content && { content }), ...(replaces && { replaces }), dedupe_key: crypto.randomUUID(), ...(ids.length && { files: ids }) };
     let res;
     try {
       res = await this.#call("POST", "/messages", body);
@@ -102,6 +102,20 @@ export class Chat {
   async stop() {
     const res = await this.#call("POST", "/stop");
     if (!res.ok) throw await problem(res);
+  }
+
+  // retry asks for another answer to the visitor's last message, or sends
+  // content in its place. The agent forgets the earlier answer, and starts
+  // from the files it had before. The message keeps its files unless you give
+  // others. Give seq when content was written for a message that may not be the
+  // last one any more: the API then refuses it.
+  async retry(content = "", files = [], seq = this.last()?.seq) {
+    await this.send(content, files, seq);
+  }
+
+  // last is the visitor's last message.
+  last() {
+    return [...this.messages.values()].findLast((m) => m.role === "user");
   }
 
   // unanswered are the messages without a reply, oldest first.
@@ -147,6 +161,9 @@ export class Chat {
   }
 
   #put(message) {
+    const { seq, replaces } = message;
+    // It took the place of the messages from there on, and of their replies.
+    if (replaces) for (const m of this.messages.values()) if (m.seq < seq && (m.reply_to || m.seq) >= replaces) this.messages.delete(m.seq);
     this.messages.set(message.seq, message);
     this.messages = new Map([...this.messages].sort(([a], [b]) => a - b));
   }

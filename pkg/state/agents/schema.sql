@@ -3225,6 +3225,8 @@ CREATE TABLE agent_conversation_messages (
  error_code text,
  created_at timestamptz NOT NULL DEFAULT now(),
  question jsonb,
+ replaces bigint,
+ replaced_by bigint,
  PRIMARY KEY (conversation_id, seq)
 );
 CREATE TABLE agent_run_continuations (
@@ -3536,7 +3538,8 @@ CREATE TABLE agent_run_memories (
  decided_by text,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  confirmed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- expires_at timestamptz NOT NULL
+ expires_at timestamptz NOT NULL,
+ superseded jsonb
 );
 CREATE TABLE agent_run_memory_jobs (
  run_id uuid PRIMARY KEY,

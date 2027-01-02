@@ -88,6 +88,9 @@ type SavedWorkspace struct {
 	Bytes   int64
 	Session bool
 	Reason  string
+	// Storing: the reserved object is still being written. SettleWorkspace
+	// records how that ended.
+	Storing bool
 	// Checkout is the commit's archive the object's changes start from, if it
 	// holds only those.
 	Checkout *CheckoutArchive
@@ -246,7 +249,7 @@ func (s *Store) ReserveWorkspace(ctx context.Context, accountID, runID, token, k
 // recordWorkspace writes a finishing run's workspace in the finishing
 // transaction, and expires the account's oldest past its plan's count.
 func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID string, succeeded bool, w *SavedWorkspace) error {
-	if w == nil {
+	if w == nil || w.Storing {
 		return nil
 	}
 	if w.Reason != "" {
@@ -276,12 +279,21 @@ func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID
 		return err
 	}
 	if conversationID != "" {
-		return s.recordConversationWorkspace(ctx, tx, accountID, conversationID, runID, api.Plan(plan))
+		return s.recordConversationWorkspace(ctx, tx, accountID, conversationID, api.Plan(plan))
 	}
 	if err := s.q.ExpireExtraAgentRunWorkspaces(ctx, tx, sqlc.ExpireExtraAgentRunWorkspacesParams{AccountID: accountID, Kept: planWorkspacesKept(plan)}); err != nil {
 		return fmt.Errorf("expire older workspaces: %w", err)
 	}
 	return nil
+}
+
+// SettleWorkspace records what became of the workspace a conversation's turn
+// was still storing when it ended (Storing). The conversation's next turn
+// waits for it.
+func (s *Store) SettleWorkspace(ctx context.Context, accountID, runID string, succeeded bool, w SavedWorkspace) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return s.recordWorkspace(ctx, tx, accountID, runID, succeeded, &w)
+	})
 }
 
 // workspacesKept is how many finished runs' files the account's plan keeps.
@@ -329,7 +341,7 @@ func (s *Store) DeleteWorkspace(ctx context.Context, runID string) error {
 }
 
 func workspaceFrom(row sqlc.GetAgentRunRow) *Workspace {
-	if !row.WorkspaceStatus.Valid {
+	if !row.WorkspaceStatus.Valid || row.WorkspaceStatus.String == "saving" {
 		return nil
 	}
 	return &Workspace{Kept: row.WorkspaceStatus.String == "kept", Reason: row.WorkspaceReason.String, Bytes: row.WorkspaceBytes.Int64,

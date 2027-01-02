@@ -2,7 +2,8 @@
 
 A chat page for a hosted agent: replies appear while the agent writes them,
 the page says what the agent is doing, the agent can ask questions with
-buttons to answer, files go both ways if you allow it, and each visitor has one conversation that survives a reload.
+buttons to answer, the visitor can edit the last message or try it again, files
+go both ways if you allow it, and each visitor has one conversation that survives a reload.
 
 This starter is a preview. Your account needs agents and agent conversations.
 
