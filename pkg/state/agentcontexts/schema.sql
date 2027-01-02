@@ -201,7 +201,9 @@ CREATE TABLE agent_context_proposals (
     created_at         timestamptz NOT NULL DEFAULT now(),
     updated_at         timestamptz NOT NULL DEFAULT now(),
     pull_request_number bigint NOT NULL DEFAULT 0,
-    pull_request_url   text NOT NULL DEFAULT ''
+    pull_request_url   text NOT NULL DEFAULT '',
+    tests_state        text NOT NULL DEFAULT '',
+    tests_error        text NOT NULL DEFAULT ''
 );
 
 CREATE TABLE agent_context_evaluations (
@@ -363,6 +365,7 @@ CREATE INDEX agent_context_builds_sweep_idx ON agent_context_builds (finished_at
 CREATE TABLE agent_runs (
     id              uuid PRIMARY KEY,
     account_id      uuid NOT NULL,
+    agent_id        uuid NOT NULL,
     state           text NOT NULL,
     outcome_message text
 );
@@ -401,6 +404,8 @@ CREATE TABLE agent_context_suites (
     created_at            timestamptz NOT NULL DEFAULT now(),
     started_at            timestamptz,
     finished_at           timestamptz,
+    automatic             boolean NOT NULL DEFAULT false,
+    max_cost_millicents   bigint NOT NULL DEFAULT 0,
     CHECK (candidate_version <> base_version),
     CHECK ((runner = 'command') = (checkpoint <> '')),
     CHECK ((state = 'done') = (pass IS NOT NULL)),
@@ -603,4 +608,12 @@ CREATE TABLE agent_context_suggestion_fixes (
     test_state    text NOT NULL DEFAULT 'waiting' CHECK (test_state IN ('waiting', 'started', 'skipped')),
     test_error    text NOT NULL DEFAULT '' CHECK (octet_length(test_error) <= 64),
     PRIMARY KEY (suggestion_id, n)
+);
+
+CREATE TABLE agent_context_saved_tests (
+    package_id          uuid PRIMARY KEY REFERENCES agent_context_packages(id) ON DELETE CASCADE,
+    suite               jsonb NOT NULL CHECK (jsonb_typeof(suite) = 'object'),
+    max_cost_millicents bigint NOT NULL CHECK (max_cost_millicents > 0),
+    automatic_since     timestamptz,
+    updated_at          timestamptz NOT NULL DEFAULT now()
 );

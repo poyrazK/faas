@@ -67,7 +67,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	}
 	s.agentContexts = &agentcontextsapi.Handler{Log: s.log, LoadApp: s.loadApp, Publisher: s.agentContextPublisher, ModelPrice: s.agentContextModelPrice}
 	if pool != nil {
-		s.agentContexts.Store = agentcontextstore.New(pool)
+		s.agentContexts.Store = agentcontextstore.New(pool).WithSuiteAgents(suiteAgentCases(h))
 		// ADR-20261218233807 §7.3: a suite may run a hosted agent.
 		s.agentContexts.SuiteAgent = h.SuiteAgent
 	}

@@ -335,6 +335,52 @@ gregale agent package proposals create shop --run task-42 --correction 'Never us
 gregale agent package proposals submit shop <proposal id>
 ```
 
+### Test every change on past failures
+
+Save a few tests for a package. They run with the live version and with the
+changed one, so you see whether a change fixes what went wrong and what it
+breaks. A hosted agent already has tests: the
+[test cases](agents-as-code.md) in its `gregale.yaml`.
+
+```sh
+gregale agent package tests set shop --agent pr-triage --auto --max-cost 2
+```
+
+With `--auto` the tests run on every suggested fix, every proposal and every
+pull request that changes the package. Without it they run when you ask:
+`gregale agent package tests run shop --proposal <proposal id>`.
+
+To turn a run that failed into a test:
+
+```sh
+gregale agent package tests failures shop
+```
+
+It lists the failed runs with the command that saves each one. For a hosted
+agent that is `gregale agent capture`, which adds a test case to
+`gregale.yaml`. For your own agent, save a
+[suite file](#check-pull-requests) once with `tests set shop --file suite.yaml`,
+then add a task per failure. You write the prompt and the check:
+
+```sh
+gregale agent package tests add shop --run task-42 --task dialog \
+  --prompt 'Add a delete button with a confirmation.' --check 'npm test'
+```
+
+- The result is shown with the proposal and before you promote it. It never
+  blocks you.
+- A test run of a hosted agent delivers nothing. It uses no tool that acts,
+  unless the test case allows the tool. It passes only when the result is what
+  the test case expects. Advisory test cases are left out.
+- `--max-cost` is the model cost in USD one automatic run may use (default 2).
+  A run that reaches it stops without a verdict. Only model calls through the
+  Gregale AI gateway are counted. Sandbox and agent time is billed as usual.
+- At most 20 automatic runs start in 24 hours. Pull request checks have a
+  limit of their own.
+- A package with its own pull request check keeps that check.
+- `tests set shop --auto=false` turns automatic runs off and stops those that
+  run. `tests rm shop` removes the tests.
+
 ### Let a model suggest corrections
 
 ```sh

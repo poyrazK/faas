@@ -130,13 +130,17 @@ func cmdAgentContextSuiteRun(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	name := positional[0]
+	return runAgentContextSuite(client, positional[0], req, *noWait)
+}
+
+// runAgentContextSuite starts a suite and, unless noWait, waits for its end.
+func runAgentContextSuite(client *Client, name string, req api.AgentContextSuiteRequest, noWait bool) int {
 	s, err := client.StartAgentContextSuite(context.Background(), name, req)
 	if err != nil {
 		return printErr("Could not start the suite", err)
 	}
 	deadline := time.Now().Add(agentContextSuiteWait)
-	for !*noWait && (s.State == api.AgentContextSuitePending || s.State == api.AgentContextSuiteRunning) {
+	for !noWait && (s.State == api.AgentContextSuitePending || s.State == api.AgentContextSuiteRunning) {
 		if time.Now().After(deadline) {
 			return printErr("Suite still running", fmt.Errorf("check later with gregale agent package suite show %s %s", name, s.ID))
 		}
@@ -160,8 +164,15 @@ func printAgentContextSuite(s api.AgentContextSuite) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(s))
 	}
-	_, _ = fmt.Fprintf(osStdout, "Suite %s  %s  %s@%d vs live %s@%d  checkpoint %s\n", s.ID, s.State, s.Package, s.CandidateVersion,
-		s.Package, s.BaseVersion, s.Checkpoint)
+	runner := "checkpoint " + s.Checkpoint
+	if s.Agent != "" {
+		runner = "agent " + s.Agent
+	}
+	_, _ = fmt.Fprintf(osStdout, "Suite %s  %s  %s@%d vs live %s@%d  %s\n", s.ID, s.State, s.Package, s.CandidateVersion,
+		s.Package, s.BaseVersion, runner)
+	if s.ErrorCode == "agent_context_suite_spending_limit" {
+		_, _ = fmt.Fprintf(osStdout, "  stopped at the cost limit of %s\n", formatMillicentsUSD(s.MaxCostMillicents))
+	}
 	code := 0
 	switch s.State {
 	case api.AgentContextSuiteFailed:
@@ -182,6 +193,9 @@ func printAgentContextSuite(s api.AgentContextSuite) int {
 		line := fmt.Sprintf("  %3d  %-9s %-9s %s", t.N, t.Arm, t.State, t.Task)
 		if t.Error != "" {
 			line += "  " + t.Error
+		}
+		if t.AgentRunID != "" {
+			line += "  (run " + t.AgentRunID + ")"
 		}
 		_, _ = fmt.Fprintln(osStdout, line)
 	}

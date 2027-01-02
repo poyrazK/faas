@@ -107,7 +107,9 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
-		"20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql"} {
+		"20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql",
+		// ADR-20261218233807 amendment 18.
+		"20270102130000300_agent_context_run_pins.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -182,6 +184,14 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		if grant, ok, err = a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || (grant.Context != nil) != bound {
 			t.Fatalf("run with context %s: %+v %v %v", name, grant, ok, err)
 		}
+	}
+	// A test run gets the version it tests instead of the agent's own.
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_context_run_pins (run_id, package, version) VALUES ($1, 'reviews', 5)`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if grant, ok, err = a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || grant.Context == nil ||
+		*grant.Context != (BindingContext{Package: "reviews", Version: 5, Test: true}) {
+		t.Fatalf("test run's grant %+v %v %v", grant, ok, err)
 	}
 	refused := map[string]struct {
 		mutate      func(*AgentRunIdentity)

@@ -216,6 +216,9 @@ func printAgentContextProposal(p api.AgentContextProposal) int {
 	if p.PullRequest != nil {
 		_, _ = fmt.Fprintf(osStdout, "  pull request: %s\n", p.PullRequest.URL)
 	}
+	if tests := agentContextProposalTests(p); tests != "" {
+		_, _ = fmt.Fprintf(osStdout, "  tests: %s\n", tests)
+	}
 	if p.BaseRuns > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  %d runs used the base version, e.g. %s\n", p.BaseRuns, strings.Join(p.BaseRunKeys, ", "))
 	}
@@ -276,6 +279,12 @@ func cmdAgentContextProposals(args []string) int {
 	case "show":
 		p, err = client.GetAgentContextProposal(ctx, rest[0], rest[1])
 	case "promote":
+		// The result does not block; it is said before the version goes live.
+		if before, readErr := client.GetAgentContextProposal(ctx, rest[0], rest[1]); readErr == nil && !jsonOutput {
+			if tests := agentContextProposalTests(before); tests != "" {
+				_, _ = fmt.Fprintf(os.Stderr, "Tests of the proposal: %s\n", tests)
+			}
+		}
 		p, err = client.PromoteAgentContextProposal(ctx, rest[0], rest[1])
 	case "discard":
 		p, err = client.DiscardAgentContextProposal(ctx, rest[0], rest[1])

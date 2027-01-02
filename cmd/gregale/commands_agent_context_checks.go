@@ -103,7 +103,14 @@ func printAgentContextChecks(out api.AgentContextChecks) int {
 		_, _ = fmt.Fprintf(osStdout, "Pull requests get no check for %s; turn them on with %s\n", out.Package, agentContextChecksSetUsage[len("usage: "):])
 	} else {
 		suite := out.Suite.Normalized()
-		_, _ = fmt.Fprintf(osStdout, "Pull requests that change %s get a check: %d tasks x %d trials, before and after\n", out.Package, len(suite.Tasks), *suite.Trials)
+		what := fmt.Sprintf("%d tasks", len(suite.Tasks))
+		if len(suite.Tasks) == 0 {
+			what = "the test cases of agent " + suite.Agent
+		}
+		_, _ = fmt.Fprintf(osStdout, "Pull requests that change %s get a check: %s x %d trials, before and after\n", out.Package, what, *suite.Trials)
+		if out.FromTests {
+			_, _ = fmt.Fprintf(osStdout, "These are the package's saved tests, which run by themselves: gregale agent package tests show %s\n", out.Package)
+		}
 		_, _ = fmt.Fprintf(osStdout, "The success rate may drop %d points; one pull request may use $%d.%02d of model cost\n",
 			*suite.MaxSuccessRateDrop, out.MaxCostMillicents/100_000, out.MaxCostMillicents%100_000/1000)
 	}

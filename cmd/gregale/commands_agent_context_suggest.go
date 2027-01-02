@@ -140,6 +140,9 @@ func printAgentContextSuggestion(s api.AgentContextSuggestion) int {
 			_, _ = fmt.Fprintf(osStdout, " and questions about %s", strings.Join(f.Topics, ", "))
 		}
 		_, _ = fmt.Fprintf(osStdout, "\n   test: %s\n", agentContextFixTest(f))
+		if tests := agentContextProposalTests(p); tests != "" {
+			_, _ = fmt.Fprintf(osStdout, "   saved tests: %s\n", tests)
+		}
 		switch {
 		case p.Status == api.AgentContextProposalReady && p.Version != nil:
 			_, _ = fmt.Fprintf(osStdout, "   compare: gregale agent package diff %s --from %d --to %d\n", s.Package, p.BaseVersion, *p.Version)

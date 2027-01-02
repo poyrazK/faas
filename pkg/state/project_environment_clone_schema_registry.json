@@ -31727,6 +31727,26 @@
     "kind": "operational"
   },
   {
+    "table": "agent_context_run_pins",
+    "columns": [
+      "package",
+      "run_id",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_saved_tests",
+    "columns": [
+      "automatic_since",
+      "max_cost_millicents",
+      "package_id",
+      "suite",
+      "updated_at"
+    ],
+    "kind": "configuration"
+  },
+  {
     "table": "agent_context_checks",
     "columns": [
       "account_id",
@@ -32085,6 +32105,8 @@
       "pull_request_url",
       "run_key",
       "status",
+      "tests_error",
+      "tests_state",
       "updated_at",
       "version"
     ],
@@ -32222,6 +32244,7 @@
     "table": "agent_context_suites",
     "columns": [
       "account_id",
+      "automatic",
       "base_version",
       "cancel_requested",
       "candidate_version",
@@ -32230,6 +32253,7 @@
       "error_code",
       "finished_at",
       "id",
+      "max_cost_millicents",
       "max_success_rate_drop",
       "package_id",
       "pass",

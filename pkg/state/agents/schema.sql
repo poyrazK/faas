@@ -3647,3 +3647,9 @@ CREATE TABLE agent_trace_span_contents (
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
 );
+
+CREATE TABLE agent_context_run_pins (
+    run_id  uuid PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE,
+    package text NOT NULL,
+    version integer NOT NULL
+);

@@ -193,6 +193,13 @@ func (s *Store) Proposal(ctx context.Context, accountID, name, proposalID string
 		return api.AgentContextProposal{}, err
 	}
 	out := proposalView(row, name)
+	pkg, _, err := s.pkg(ctx, s.pool, accountID, name)
+	if err != nil {
+		return out, err
+	}
+	if err := s.addTests(ctx, &out, row, pkg); err != nil {
+		return out, err
+	}
 	runs, err := s.q.BaseRuns(ctx, s.pool, sqlc.BaseRunsParams{AccountID: acct, PackageID: row.PackageID, Version: row.BaseVersion,
 		Lim: api.AgentContextProposalRunsShown})
 	if err != nil {

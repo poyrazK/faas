@@ -125,8 +125,11 @@ func (r PutAgentContextChecksRequest) Problem() string {
 // AgentContextChecks are a package's check settings and its newest checks,
 // without their results.
 type AgentContextChecks struct {
-	Package           string                    `json:"package"`
-	Enabled           bool                      `json:"enabled"`
+	Package string `json:"package"`
+	Enabled bool   `json:"enabled"`
+	// FromTests is true when the checks run the package's saved tests,
+	// because those are automatic and no check has settings of its own.
+	FromTests         bool                      `json:"from_tests,omitempty"`
 	Suite             *AgentContextSuiteRequest `json:"suite,omitempty"`
 	MaxCostMillicents int64                     `json:"max_cost_millicents,omitempty"`
 	Checks            []AgentContextCheck       `json:"checks"`

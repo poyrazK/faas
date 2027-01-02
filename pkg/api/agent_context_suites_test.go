@@ -24,6 +24,8 @@ func TestAgentContextSuiteRequestProblem(t *testing.T) {
 		{"agent without check", func(r *AgentContextSuiteRequest) {
 			r.Run, r.Agent, r.Tasks[0].Check, r.Checkpoint = nil, "coder", nil, ""
 		}, ""},
+		{"agent's own test cases", func(r *AgentContextSuiteRequest) { r.Run, r.Agent, r.Tasks, r.Checkpoint = nil, "coder", nil, "" }, ""},
+		{"from_run", func(r *AgentContextSuiteRequest) { r.Tasks[0].FromRun = "a b" }, "from_run"},
 		{"agent with checkpoint", func(r *AgentContextSuiteRequest) { r.Run, r.Agent, r.Tasks[0].Check = nil, "coder", nil }, "no checkpoint"},
 		{"version and proposal", func(r *AgentContextSuiteRequest) { r.Proposal = "x" }, "candidate"},
 		{"no candidate", func(r *AgentContextSuiteRequest) { r.Version = 0 }, "candidate"},

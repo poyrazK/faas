@@ -16234,6 +16234,11 @@ const (
 	AgentContextSuiteLeaseSeconds      = 120
 	AgentContextSuiteRetentionDays     = 30
 	AgentContextSuitesListMax          = 50
+	// Suites an account's saved tests may start by themselves per day, besides
+	// those of pull request checks, and the failed runs a list shows
+	// (ADR-20261218233807 amendment 18).
+	AgentContextAutomaticSuitesPerDay = 20
+	AgentContextFailedRunsListMax     = 50
 	// Package canaries (§7.2): the share of new runs, rollback thresholds
 	// (success rate in percentage points, tokens and cost per run in
 	// percent over live), the runs each arm needs before it is judged, and

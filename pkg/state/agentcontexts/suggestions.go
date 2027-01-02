@@ -220,6 +220,9 @@ func (s *Store) Suggestion(ctx context.Context, accountID, name, suggestionID st
 		fix := api.AgentContextSuggestedFix{Reason: f.Reason, Runs: f.RunKeys, Topics: f.Topics, Proposal: proposalView(p, name), TestError: f.TestError}
 		drafting := fix.Proposal.Status == api.AgentContextProposalDrafting || fix.Proposal.Status == api.AgentContextProposalReady
 		fix.TestPending = f.TestState == "waiting" && drafting
+		if err := s.addTests(ctx, &fix.Proposal, p, pkg); err != nil {
+			return out, err
+		}
 		if f.EvaluationID.Valid {
 			e, err := s.q.GetEvaluation(ctx, s.pool, sqlc.GetEvaluationParams{ID: f.EvaluationID, PackageID: pkg.ID})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {

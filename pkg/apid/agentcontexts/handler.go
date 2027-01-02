@@ -53,9 +53,10 @@ type Handler struct {
 	// SuiteCheckpoint checks that ref names a ready sandbox checkpoint the
 	// caller may start sessions from (§7.3); nil where suites cannot run.
 	SuiteCheckpoint func(r *http.Request, acct state.Account, ref string) *api.Problem
-	// SuiteAgent checks that name is a hosted agent a suite may run; nil
-	// until suites run hosted agents.
-	SuiteAgent func(r *http.Request, acct state.Account, name string) *api.Problem
+	// SuiteAgent checks that name is a hosted agent a suite may run, with
+	// drives on a prompt and an agent context; nil until suites run hosted
+	// agents.
+	SuiteAgent func(r *http.Request, acct state.Account, name string, drives bool) *api.Problem
 	// Publisher opens pull requests; nil, or a nil result, where githubd
 	// cannot.
 	Publisher func() *GitPublisher

@@ -43,6 +43,9 @@ func (s *Store) PutChecks(ctx context.Context, accountID, name string, req api.P
 	if p := req.Problem(); p != "" {
 		return api.AgentContextChecks{}, invalid("", "%s", p)
 	}
+	if _, err := s.planSuite(ctx, accountID, req.Suite); err != nil {
+		return api.AgentContextChecks{}, err
+	}
 	raw, err := json.Marshal(req.Normalized())
 	if err != nil {
 		return api.AgentContextChecks{}, fmt.Errorf("encode check settings: %w", err)
@@ -90,6 +93,15 @@ func (s *Store) Checks(ctx context.Context, accountID, name string) (api.AgentCo
 		}
 		out.Enabled, out.Suite, out.MaxCostMillicents = true, &settings.Suite, settings.MaxCostMillicents
 	}
+	if !out.Enabled {
+		tests, err := s.Tests(ctx, accountID, name)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return out, err
+		}
+		if tests.Automatic {
+			out.Enabled, out.FromTests, out.Suite, out.MaxCostMillicents = true, true, tests.Suite, tests.MaxCostMillicents
+		}
+	}
 	rows, err := s.q.ListChecks(ctx, s.pool, sqlc.ListChecksParams{AccountID: acct, Package: name, Lim: api.AgentContextChecksListMax})
 	if err != nil {
 		return out, err
@@ -129,11 +141,17 @@ type PullRequestPackage struct {
 	Problem       *agentcontext.Problem
 }
 
-func (p PullRequestPackage) digest(suite api.AgentContextSuiteRequest) (string, error) {
+func (p PullRequestPackage) digest(plan suitePlan) (string, error) {
 	in := struct {
 		Before, After string
 		Suite         api.AgentContextSuiteRequest
-	}{Suite: suite}
+		// A suite of test cases also depends on the agent's release.
+		AgentVersion int             `json:",omitempty"`
+		Cases        []api.AgentTest `json:",omitempty"`
+	}{Suite: plan.req, Cases: plan.spec.Cases}
+	if len(in.Cases) > 0 {
+		in.AgentVersion = plan.spec.AgentVersion
+	}
 	if p.Before != nil {
 		in.Before = p.Before.Digest
 	}
@@ -153,6 +171,30 @@ func (p PullRequestPackage) digest(suite api.AgentContextSuiteRequest) (string, 
 // commit replaces a check that runs, unless the package is the same: then the
 // suite goes on for the newer commit, or its verdict is given again.
 func (s *Store) RequestCheck(ctx context.Context, w GitSyncWork, p PullRequestPackage) error {
+	settings, err := s.Checks(ctx, w.AccountID, w.Source.Package)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ErrGitSyncLost // The package stopped following the branch.
+		}
+		return err
+	}
+	var plan suitePlan
+	var unplanned string
+	if settings.Enabled {
+		plan, err = s.planSuite(ctx, w.AccountID, *settings.Suite)
+		plan.maxCost = settings.MaxCostMillicents
+		var invalidSuite *agentcontext.Problem
+		switch {
+		case errors.Is(err, ErrSuiteAgent):
+			unplanned = "The hosted agent of the tests is gone or not released."
+		case errors.Is(err, ErrNoCases):
+			unplanned = "The hosted agent of the tests has no required test case."
+		case errors.As(err, &invalidSuite):
+			unplanned = "The hosted agent of the tests has more test cases than a suite runs."
+		case err != nil:
+			return err
+		}
+	}
 	return s.write(ctx, w.AccountID, func(tx pgx.Tx, acct pgtype.UUID) error {
 		held, err := s.q.HeldPullRequestSync(ctx, tx, sqlc.HeldPullRequestSyncParams{AccountID: acct, Name: w.Source.Package,
 			PrNumber: int32(w.PullRequest), Owner: w.owner})
@@ -162,15 +204,11 @@ func (s *Store) RequestCheck(ctx context.Context, w GitSyncWork, p PullRequestPa
 		if err != nil {
 			return err
 		}
-		src := held.AgentContextGitSource
-		if len(src.Checks) == 0 {
+		if !settings.Enabled {
 			return nil
 		}
-		var settings api.PutAgentContextChecksRequest
-		if err := json.Unmarshal(src.Checks, &settings); err != nil {
-			return fmt.Errorf("decode check settings of %s: %w", src.Name, err)
-		}
-		inputs, err := p.digest(settings.Suite)
+		src := held.AgentContextGitSource
+		inputs, err := p.digest(plan)
 		if err != nil {
 			return err
 		}
@@ -182,14 +220,14 @@ func (s *Store) RequestCheck(ctx context.Context, w GitSyncWork, p PullRequestPa
 			return nil
 		}
 		if last.State == api.AgentContextCheckRunning && last.InputsDigest == inputs {
-			return s.moveCheck(ctx, tx, last, w.Commit, settings.MaxCostMillicents)
+			return s.moveCheck(ctx, tx, last, w.Commit, plan.maxCost)
 		}
 		if err := s.cancelChecks(ctx, tx, acct, src.Name, w.PullRequest, "A newer commit or new check settings replaced this check."); err != nil {
 			return err
 		}
 		c := sqlc.InsertCheckParams{AccountID: acct, Package: src.Name, InstallationID: src.InstallationID, Repository: src.Repository,
-			PrNumber: int32(w.PullRequest), CommitSha: w.Commit, InputsDigest: inputs, MaxCostMillicents: settings.MaxCostMillicents}
-		if err := s.fillCheck(ctx, tx, w, p, settings, &c); err != nil {
+			PrNumber: int32(w.PullRequest), CommitSha: w.Commit, InputsDigest: inputs, MaxCostMillicents: plan.maxCost}
+		if err := s.fillCheck(ctx, tx, w, p, plan, unplanned, &c); err != nil {
 			return err
 		}
 		return s.q.InsertCheck(ctx, tx, c)
@@ -218,7 +256,8 @@ func (s *Store) moveCheck(ctx context.Context, tx pgx.Tx, c sqlc.AgentContextChe
 }
 
 // fillCheck decides what a new check says: a verdict at once, or a suite.
-func (s *Store) fillCheck(ctx context.Context, tx pgx.Tx, w GitSyncWork, p PullRequestPackage, settings api.PutAgentContextChecksRequest, c *sqlc.InsertCheckParams) error {
+// unplanned says why its suite cannot run.
+func (s *Store) fillCheck(ctx context.Context, tx pgx.Tx, w GitSyncWork, p PullRequestPackage, plan suitePlan, unplanned string, c *sqlc.InsertCheckParams) error {
 	end := func(conclusion string, t agentcontext.CheckText) {
 		c.State, c.Conclusion, c.Title, c.Summary = api.AgentContextCheckDone, conclusion, t.Title, t.Summary
 	}
@@ -234,6 +273,8 @@ func (s *Store) fillCheck(ctx context.Context, tx pgx.Tx, w GitSyncWork, p PullR
 		return neutral("Nothing to compare with", "The branch has no valid package yet, so there is nothing to compare with.")
 	case p.After == nil || agentcontext.CompareBundles(*p.Before, *p.After).Empty():
 		return neutral("The package does not change", "This pull request no longer changes the package.")
+	case unplanned != "":
+		return neutral("The tests cannot run", unplanned)
 	}
 	same, err := s.q.CheckWithInputs(ctx, tx, sqlc.CheckWithInputsParams{AccountID: c.AccountID, Package: c.Package, PrNumber: c.PrNumber, InputsDigest: c.InputsDigest})
 	if err == nil {
@@ -247,7 +288,7 @@ func (s *Store) fillCheck(ctx context.Context, tx pgx.Tx, w GitSyncWork, p PullR
 	if err != nil {
 		return err
 	}
-	if spent >= settings.MaxCostMillicents {
+	if spent >= plan.maxCost {
 		return neutral(checkSpentTitle, checkSpentWhy)
 	}
 	n, err := s.q.CountCheckSuitesSince(ctx, tx, sqlc.CountCheckSuitesSinceParams{AccountID: c.AccountID,
@@ -258,7 +299,7 @@ func (s *Store) fillCheck(ctx context.Context, tx pgx.Tx, w GitSyncWork, p PullR
 	if n >= api.AgentContextChecksPerDay {
 		return neutral("Daily limit reached", fmt.Sprintf("The account started %d checks in the last 24 hours, the most allowed. A later commit is checked again.", n))
 	}
-	err = pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error { return s.startCheckSuite(ctx, tx, w, p, settings.Suite, c) })
+	err = pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error { return s.startCheckSuite(ctx, tx, w, p, plan, c) })
 	if errors.Is(err, ErrStorageLimit) {
 		return neutral("Storage limit reached", "The plan's agent context storage has no room for the package of this pull request.")
 	}
@@ -272,7 +313,7 @@ const (
 
 // startCheckSuite stores both bundles as versions 1 (live) and 2 of a new
 // scratch package and queues the suite on them.
-func (s *Store) startCheckSuite(ctx context.Context, tx pgx.Tx, w GitSyncWork, p PullRequestPackage, suite api.AgentContextSuiteRequest, c *sqlc.InsertCheckParams) error {
+func (s *Store) startCheckSuite(ctx context.Context, tx pgx.Tx, w GitSyncWork, p PullRequestPackage, plan suitePlan, c *sqlc.InsertCheckParams) error {
 	u := uuid.New()
 	name := "pr-check-" + hex.EncodeToString(u[:])
 	pkg, err := s.q.InsertCheckPackage(ctx, tx, sqlc.InsertCheckPackageParams{AccountID: c.AccountID, Name: name, CheckOf: c.Package,
@@ -286,12 +327,12 @@ func (s *Store) startCheckSuite(ctx context.Context, tx pgx.Tx, w GitSyncWork, p
 			return err
 		}
 	}
-	suite = suite.Normalized()
-	row, err := s.insertSuite(ctx, tx, c.AccountID, pkg.ID, 1, 2, suite)
+	plan.maxCost = 0 // The check has the limit, for all of the pull request.
+	row, err := s.insertSuite(ctx, tx, c.AccountID, pkg.ID, 1, 2, plan)
 	if err != nil {
 		return err
 	}
-	text := agentcontext.CheckStarted(c.Package, len(suite.Tasks), *suite.Trials)
+	text := agentcontext.CheckStarted(c.Package, len(plan.spec.Tasks), *plan.req.Trials)
 	c.State, c.Title, c.Summary, c.ScratchPackageID, c.SuiteID = api.AgentContextCheckRunning, text.Title, text.Summary, pkg.ID, row.ID
 	return nil
 }
@@ -323,13 +364,7 @@ func (s *Store) stopCheck(ctx context.Context, tx pgx.Tx, c sqlc.AgentContextChe
 	if _, err := s.q.FinishCheck(ctx, tx, sqlc.FinishCheckParams{ID: c.ID, Conclusion: conclusion, Title: t.Title, Summary: t.Summary}); err != nil {
 		return err
 	}
-	if _, err := s.q.RequestSuiteCancel(ctx, tx, sqlc.RequestSuiteCancelParams{ID: c.SuiteID, PackageID: c.ScratchPackageID}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // The suite has ended.
-		}
-		return err
-	}
-	return s.q.CancelQueuedSuiteTrials(ctx, tx, c.SuiteID)
+	return s.stopSuite(ctx, tx, c.SuiteID, c.ScratchPackageID)
 }
 
 // AdvanceChecks gives checks whose suite ended their verdict, stops those

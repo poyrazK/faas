@@ -27,6 +27,11 @@ type suiteSpec struct {
 	Run   []string                    `json:"run,omitempty"`
 	Agent string                      `json:"agent,omitempty"`
 	Tasks []api.AgentContextSuiteTask `json:"tasks"`
+	// AgentVersion is the hosted agent's version; 0 in suites of before
+	// amendment 18, whose trials take the released one. Cases are its test
+	// cases, when the suite names no tasks; Tasks has their names.
+	AgentVersion int             `json:"agent_version,omitempty"`
+	Cases        []api.AgentTest `json:"cases,omitempty"`
 }
 
 // SuiteRunKey is the context-run key of a suite's trial; the trial's
@@ -42,45 +47,28 @@ func (s *Store) CreateSuite(ctx context.Context, accountID, name string, req api
 	if p := req.Problem(); p != "" {
 		return api.AgentContextSuite{}, invalid("", "%s", p)
 	}
-	req = req.Normalized()
-	pkg, version, err := s.candidate(ctx, accountID, name, req.Version, req.Proposal)
+	plan, err := s.planSuite(ctx, accountID, req)
 	if err != nil {
 		return api.AgentContextSuite{}, err
 	}
-	var out api.AgentContextSuite
-	err = s.write(ctx, accountID, func(tx pgx.Tx, acct pgtype.UUID) error {
-		n, err := s.q.CountSuitesSince(ctx, tx, sqlc.CountSuitesSinceParams{AccountID: acct,
-			Since: pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true}})
-		if err != nil {
-			return err
-		}
-		if n >= api.AgentContextSuitesPerDay {
-			return ErrSuitesLimit
-		}
-		row, err := s.insertSuite(ctx, tx, acct, pkg.ID, pkg.LiveVersion.Int32, int32(version), req)
-		if err != nil {
-			return err
-		}
-		out, err = suiteView(row, name)
-		return err
-	})
-	return out, err
+	return s.createSuite(ctx, accountID, name, req.Version, req.Proposal, plan, nil)
 }
 
-// insertSuite stores a normalized request's suite and queues its trials.
-func (s *Store) insertSuite(ctx context.Context, tx pgx.Tx, acct, pkgID pgtype.UUID, base, candidate int32, req api.AgentContextSuiteRequest) (sqlc.AgentContextSuite, error) {
-	spec, err := json.Marshal(suiteSpec{Run: req.Run, Agent: req.Agent, Tasks: req.Tasks})
+// insertSuite stores a planned suite and queues its trials.
+func (s *Store) insertSuite(ctx context.Context, tx pgx.Tx, acct, pkgID pgtype.UUID, base, candidate int32, plan suitePlan) (sqlc.AgentContextSuite, error) {
+	req := plan.req
+	spec, err := json.Marshal(plan.spec)
 	if err != nil {
 		return sqlc.AgentContextSuite{}, fmt.Errorf("encode suite spec: %w", err)
 	}
 	row, err := s.q.InsertSuite(ctx, tx, sqlc.InsertSuiteParams{AccountID: acct, PackageID: pkgID,
 		BaseVersion: base, CandidateVersion: candidate, Checkpoint: req.Checkpoint, Runner: req.Runner(),
 		Spec: spec, Trials: int32(*req.Trials), TimeoutSeconds: int32(*req.TimeoutSeconds),
-		MaxSuccessRateDrop: int32(*req.MaxSuccessRateDrop)})
+		MaxSuccessRateDrop: int32(*req.MaxSuccessRateDrop), Automatic: plan.automatic, MaxCostMillicents: plan.maxCost})
 	if err != nil {
 		return row, err
 	}
-	return row, s.insertSuiteTrials(ctx, tx, row, len(req.Tasks))
+	return row, s.insertSuiteTrials(ctx, tx, row, len(plan.spec.Tasks))
 }
 
 // insertSuiteTrials queues the suite's trials. Arms alternate trial by
@@ -112,7 +100,8 @@ func suiteView(r sqlc.AgentContextSuite, name string) (api.AgentContextSuite, er
 		return api.AgentContextSuite{}, fmt.Errorf("decode suite %s spec: %w", idString(r.ID), err)
 	}
 	out := api.AgentContextSuite{ID: idString(r.ID), Package: name, BaseVersion: int(r.BaseVersion),
-		CandidateVersion: int(r.CandidateVersion), Checkpoint: r.Checkpoint, Runner: r.Runner, Run: spec.Run, Agent: spec.Agent,
+		CandidateVersion: int(r.CandidateVersion), Checkpoint: r.Checkpoint, Runner: r.Runner, Run: spec.Run, Agent: spec.Agent, AgentVersion: spec.AgentVersion,
+		Automatic: r.Automatic, MaxCostMillicents: r.MaxCostMillicents,
 		Tasks: spec.Tasks, Trials: int(r.Trials), TimeoutSeconds: int(r.TimeoutSeconds),
 		MaxSuccessRateDrop: int(r.MaxSuccessRateDrop), State: r.State, CancelRequested: r.CancelRequested,
 		ErrorCode: r.ErrorCode, CreatedAt: r.CreatedAt.Time}
@@ -166,6 +155,9 @@ func addSuiteTrials(out *api.AgentContextSuite, rows []sqlc.AgentContextSuiteTri
 			CostMillicents: t.CostMillicents, Error: t.Error, StartedAt: timePtr(t.StartedAt), FinishedAt: timePtr(t.FinishedAt)}
 		if t.SandboxID.Valid {
 			trial.SandboxID = idString(t.SandboxID)
+		}
+		if out.Runner == api.AgentContextSuiteRunnerAgent {
+			trial.AgentRunID = t.Handle
 		}
 		out.TrialList = append(out.TrialList, trial)
 		arm := live

@@ -991,18 +991,20 @@ func (q *Queries) CountSuggestionsSince(ctx context.Context, db DBTX, arg CountS
 const countSuitesSince = `-- name: CountSuitesSince :one
 
 SELECT count(*)::int FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id
-WHERE s.account_id = $1 AND s.created_at >= $2::timestamptz AND p.check_of IS NULL
+WHERE s.account_id = $1 AND s.created_at >= $2::timestamptz AND s.automatic = $3 AND p.check_of IS NULL
 `
 
 type CountSuitesSinceParams struct {
 	AccountID pgtype.UUID
 	Since     pgtype.Timestamptz
+	Automatic bool
 }
 
 // ADR-20261218233807 §7.3 suite evaluations.
-// Suites of pull request checks have their own limit.
+// Suites that start by themselves and those of pull request checks have
+// limits of their own.
 func (q *Queries) CountSuitesSince(ctx context.Context, db DBTX, arg CountSuitesSinceParams) (int32, error) {
-	row := db.QueryRow(ctx, countSuitesSince, arg.AccountID, arg.Since)
+	row := db.QueryRow(ctx, countSuitesSince, arg.AccountID, arg.Since, arg.Automatic)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -1167,6 +1169,18 @@ func (q *Queries) DeletePackage(ctx context.Context, db DBTX, id pgtype.UUID) er
 	return err
 }
 
+const deleteSavedTests = `-- name: DeleteSavedTests :execrows
+DELETE FROM agent_context_saved_tests WHERE package_id = $1
+`
+
+func (q *Queries) DeleteSavedTests(ctx context.Context, db DBTX, packageID pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, deleteSavedTests, packageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteSemanticSearch = `-- name: DeleteSemanticSearch :execrows
 DELETE FROM agent_context_semantic_search WHERE package_id = $1
 `
@@ -1248,7 +1262,7 @@ func (q *Queries) DismissNeeds(ctx context.Context, db DBTX, arg DismissNeedsPar
 }
 
 const draftedProposals = `-- name: DraftedProposals :many
-SELECT p.id, p.account_id, p.package_id, p.base_version, p.version, p.status, p.run_key, p.correction, p.path, p.draft_with, p.model, p.draft_diff, p.error_code, p.claimed_until, p.created_at, p.updated_at, p.pull_request_number, p.pull_request_url, pkg.name AS package_name
+SELECT p.id, p.account_id, p.package_id, p.base_version, p.version, p.status, p.run_key, p.correction, p.path, p.draft_with, p.model, p.draft_diff, p.error_code, p.claimed_until, p.created_at, p.updated_at, p.pull_request_number, p.pull_request_url, p.tests_state, p.tests_error, pkg.name AS package_name
 FROM agent_context_proposals p JOIN agent_context_packages pkg ON pkg.id = p.package_id
 WHERE p.status = 'drafted'
 ORDER BY p.created_at LIMIT $1
@@ -1274,6 +1288,8 @@ type DraftedProposalsRow struct {
 	UpdatedAt         pgtype.Timestamptz
 	PullRequestNumber int64
 	PullRequestUrl    string
+	TestsState        string
+	TestsError        string
 	PackageName       string
 }
 
@@ -1307,6 +1323,8 @@ func (q *Queries) DraftedProposals(ctx context.Context, db DBTX, lim int32) ([]D
 			&i.UpdatedAt,
 			&i.PullRequestNumber,
 			&i.PullRequestUrl,
+			&i.TestsState,
+			&i.TestsError,
 			&i.PackageName,
 		); err != nil {
 			return nil, err
@@ -1552,6 +1570,61 @@ func (q *Queries) FailImageBuild(ctx context.Context, db DBTX, arg FailImageBuil
 	return result.RowsAffected(), nil
 }
 
+const failedRuns = `-- name: FailedRuns :many
+SELECT r.run_key, res.root_version, r.last_at, COALESCE(g.name, '')::text AS agent,
+  left(CASE WHEN a.id IS NOT NULL AND o.note LIKE 'agent run %' THEN coalesce(a.outcome_message, '') ELSE o.note END, 500)::text AS reason
+FROM agent_context_resolutions res
+JOIN agent_context_runs r ON r.resolution_id = res.id
+JOIN agent_context_run_outcomes o ON o.run_id = r.id AND o.result = 'failure'
+LEFT JOIN agent_runs a ON a.account_id = r.account_id
+  AND a.id = CASE WHEN r.run_key ~ '^agent-run:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN substr(r.run_key, 11)::uuid END
+LEFT JOIN agents g ON g.id = a.agent_id
+WHERE res.account_id = $1 AND res.root_package_id = $2 AND r.run_key NOT LIKE 'suite-%'
+ORDER BY r.last_at DESC, r.run_key LIMIT $3
+`
+
+type FailedRunsParams struct {
+	AccountID pgtype.UUID
+	PackageID pgtype.UUID
+	Lim       int32
+}
+
+type FailedRunsRow struct {
+	RunKey      string
+	RootVersion int32
+	LastAt      pgtype.Timestamptz
+	Agent       string
+	Reason      string
+}
+
+// The newest failed runs that used any version of a package, with why, and
+// the hosted agent of an agent run.
+func (q *Queries) FailedRuns(ctx context.Context, db DBTX, arg FailedRunsParams) ([]FailedRunsRow, error) {
+	rows, err := db.Query(ctx, failedRuns, arg.AccountID, arg.PackageID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FailedRunsRow{}
+	for rows.Next() {
+		var i FailedRunsRow
+		if err := rows.Scan(
+			&i.RunKey,
+			&i.RootVersion,
+			&i.LastAt,
+			&i.Agent,
+			&i.Reason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const fileVectors = `-- name: FileVectors :many
 SELECT sha256, dimensions, lines, vectors FROM agent_context_embeddings
 WHERE integration_id = $1 AND model = $2 AND kind = 'file' AND state = 'done' AND sha256 = ANY($3::text[])
@@ -1759,13 +1832,14 @@ func (q *Queries) FinishSuite(ctx context.Context, db DBTX, arg FinishSuiteParam
 
 const finishSuiteTrial = `-- name: FinishSuiteTrial :execrows
 UPDATE agent_context_suite_trials t
-   SET state = $1, outcome = $1, phase = '', handle = '', run_exit = $2, check_exit = $3, error = $4,
-       lease_until = NULL, finished_at = now(),
-       input_tokens = COALESCE((SELECT r.input_tokens FROM agent_context_runs r JOIN agent_context_suites s ON s.id = t.suite_id
-                                 WHERE r.account_id = s.account_id AND r.run_key = t.run_key), 0),
-       cost_millicents = COALESCE((SELECT r.cost_millicents FROM agent_context_runs r JOIN agent_context_suites s ON s.id = t.suite_id
-                                    WHERE r.account_id = s.account_id AND r.run_key = t.run_key), 0)
- WHERE t.suite_id = $5 AND t.n = $6 AND t.owner = $7 AND t.state = 'running'
+   SET state = $1, outcome = $1, phase = '', handle = CASE WHEN s.runner = 'agent' THEN t.handle ELSE '' END,
+       run_exit = $2, check_exit = $3, error = $4, lease_until = NULL, finished_at = now(),
+       input_tokens = COALESCE((SELECT r.input_tokens FROM agent_context_runs r WHERE r.account_id = s.account_id
+                                   AND r.run_key = CASE WHEN s.runner = 'agent' THEN 'agent-run:' || t.handle ELSE t.run_key END), 0),
+       cost_millicents = COALESCE((SELECT r.cost_millicents FROM agent_context_runs r WHERE r.account_id = s.account_id
+                                      AND r.run_key = CASE WHEN s.runner = 'agent' THEN 'agent-run:' || t.handle ELSE t.run_key END), 0)
+  FROM agent_context_suites s
+ WHERE s.id = t.suite_id AND t.suite_id = $5 AND t.n = $6 AND t.owner = $7 AND t.state = 'running'
 `
 
 type FinishSuiteTrialParams struct {
@@ -1778,7 +1852,8 @@ type FinishSuiteTrialParams struct {
 	Owner     string
 }
 
-// Ends a trial with its outcome and its context run's usage.
+// Ends a trial with its outcome and its context run's usage. A hosted agent's
+// trial keeps its handle, the ID of its run, which is also its context run's.
 func (q *Queries) FinishSuiteTrial(ctx context.Context, db DBTX, arg FinishSuiteTrialParams) (int64, error) {
 	result, err := db.Exec(ctx, finishSuiteTrial,
 		arg.State,
@@ -2028,7 +2103,7 @@ func (q *Queries) GetGitSource(ctx context.Context, db DBTX, arg GetGitSourcePar
 }
 
 const getProposal = `-- name: GetProposal :one
-SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url FROM agent_context_proposals WHERE id = $1 AND package_id = $2
+SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url, tests_state, tests_error FROM agent_context_proposals WHERE id = $1 AND package_id = $2
 `
 
 type GetProposalParams struct {
@@ -2058,6 +2133,8 @@ func (q *Queries) GetProposal(ctx context.Context, db DBTX, arg GetProposalParam
 		&i.UpdatedAt,
 		&i.PullRequestNumber,
 		&i.PullRequestUrl,
+		&i.TestsState,
+		&i.TestsError,
 	)
 	return i, err
 }
@@ -2206,7 +2283,7 @@ func (q *Queries) GetSuggestion(ctx context.Context, db DBTX, arg GetSuggestionP
 }
 
 const getSuite = `-- name: GetSuite :one
-SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at FROM agent_context_suites WHERE id = $1 AND package_id = $2
+SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at, automatic, max_cost_millicents FROM agent_context_suites WHERE id = $1 AND package_id = $2
 `
 
 type GetSuiteParams struct {
@@ -2236,6 +2313,8 @@ func (q *Queries) GetSuite(ctx context.Context, db DBTX, arg GetSuiteParams) (Ag
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Automatic,
+		&i.MaxCostMillicents,
 	)
 	return i, err
 }
@@ -2960,7 +3039,7 @@ func (q *Queries) InsertPackage(ctx context.Context, db DBTX, arg InsertPackageP
 const insertProposal = `-- name: InsertProposal :one
 INSERT INTO agent_context_proposals (account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
+RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url, tests_state, tests_error
 `
 
 type InsertProposalParams struct {
@@ -3009,6 +3088,8 @@ func (q *Queries) InsertProposal(ctx context.Context, db DBTX, arg InsertProposa
 		&i.UpdatedAt,
 		&i.PullRequestNumber,
 		&i.PullRequestUrl,
+		&i.TestsState,
+		&i.TestsError,
 	)
 	return i, err
 }
@@ -3098,10 +3179,10 @@ func (q *Queries) InsertSuggestionFix(ctx context.Context, db DBTX, arg InsertSu
 
 const insertSuite = `-- name: InsertSuite :one
 INSERT INTO agent_context_suites (account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials,
-  timeout_seconds, max_success_rate_drop)
+  timeout_seconds, max_success_rate_drop, automatic, max_cost_millicents)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-  $9, $10)
-RETURNING id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at
+  $9, $10, $11, $12)
+RETURNING id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at, automatic, max_cost_millicents
 `
 
 type InsertSuiteParams struct {
@@ -3115,6 +3196,8 @@ type InsertSuiteParams struct {
 	Trials             int32
 	TimeoutSeconds     int32
 	MaxSuccessRateDrop int32
+	Automatic          bool
+	MaxCostMillicents  int64
 }
 
 func (q *Queries) InsertSuite(ctx context.Context, db DBTX, arg InsertSuiteParams) (AgentContextSuite, error) {
@@ -3129,6 +3212,8 @@ func (q *Queries) InsertSuite(ctx context.Context, db DBTX, arg InsertSuiteParam
 		arg.Trials,
 		arg.TimeoutSeconds,
 		arg.MaxSuccessRateDrop,
+		arg.Automatic,
+		arg.MaxCostMillicents,
 	)
 	var i AgentContextSuite
 	err := row.Scan(
@@ -3150,6 +3235,8 @@ func (q *Queries) InsertSuite(ctx context.Context, db DBTX, arg InsertSuiteParam
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Automatic,
+		&i.MaxCostMillicents,
 	)
 	return i, err
 }
@@ -3817,7 +3904,7 @@ func (q *Queries) ListPackages(ctx context.Context, db DBTX, accountID pgtype.UU
 }
 
 const listProposals = `-- name: ListProposals :many
-SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url FROM agent_context_proposals WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
+SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url, tests_state, tests_error FROM agent_context_proposals WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
 `
 
 type ListProposalsParams struct {
@@ -3853,6 +3940,8 @@ func (q *Queries) ListProposals(ctx context.Context, db DBTX, arg ListProposalsP
 			&i.UpdatedAt,
 			&i.PullRequestNumber,
 			&i.PullRequestUrl,
+			&i.TestsState,
+			&i.TestsError,
 		); err != nil {
 			return nil, err
 		}
@@ -3957,7 +4046,7 @@ func (q *Queries) ListRuns(ctx context.Context, db DBTX, arg ListRunsParams) ([]
 }
 
 const listSuites = `-- name: ListSuites :many
-SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at FROM agent_context_suites WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
+SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at, automatic, max_cost_millicents FROM agent_context_suites WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
 `
 
 type ListSuitesParams struct {
@@ -3993,6 +4082,8 @@ func (q *Queries) ListSuites(ctx context.Context, db DBTX, arg ListSuitesParams)
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.Automatic,
+			&i.MaxCostMillicents,
 		); err != nil {
 			return nil, err
 		}
@@ -4268,6 +4359,30 @@ SELECT pg_notify('agent_context_embedding', $1::text)
 func (q *Queries) NotifyEmbedding(ctx context.Context, db DBTX, kind string) error {
 	_, err := db.Exec(ctx, notifyEmbedding, kind)
 	return err
+}
+
+const openAutomaticSuites = `-- name: OpenAutomaticSuites :many
+SELECT id FROM agent_context_suites WHERE package_id = $1 AND automatic AND state IN ('pending', 'running')
+`
+
+func (q *Queries) OpenAutomaticSuites(ctx context.Context, db DBTX, packageID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, openAutomaticSuites, packageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const openBuild = `-- name: OpenBuild :one
@@ -4614,6 +4729,33 @@ func (q *Queries) PushBuildAccounts(ctx context.Context, db DBTX, arg PushBuildA
 	return items, nil
 }
 
+const putSavedTests = `-- name: PutSavedTests :exec
+
+INSERT INTO agent_context_saved_tests (package_id, suite, max_cost_millicents, automatic_since)
+VALUES ($1, $2, $3, CASE WHEN $4::boolean THEN now() END)
+ON CONFLICT (package_id) DO UPDATE SET suite = excluded.suite, max_cost_millicents = excluded.max_cost_millicents,
+  automatic_since = CASE WHEN $4::boolean THEN COALESCE(agent_context_saved_tests.automatic_since, now()) END, updated_at = now()
+`
+
+type PutSavedTestsParams struct {
+	PackageID         pgtype.UUID
+	Suite             []byte
+	MaxCostMillicents int64
+	Automatic         bool
+}
+
+// ADR-20261218233807 amendment 18: saved tests.
+// Saving again while the tests run by themselves keeps the time that started.
+func (q *Queries) PutSavedTests(ctx context.Context, db DBTX, arg PutSavedTestsParams) error {
+	_, err := db.Exec(ctx, putSavedTests,
+		arg.PackageID,
+		arg.Suite,
+		arg.MaxCostMillicents,
+		arg.Automatic,
+	)
+	return err
+}
+
 const putSemanticSearch = `-- name: PutSemanticSearch :exec
 INSERT INTO agent_context_semantic_search (package_id, account_id, integration_id, model)
 VALUES ($1, $2, $3, $4)
@@ -4857,7 +4999,9 @@ FROM (
     FROM agent_context_packages p
     JOIN agent_context_checks k ON k.scratch_package_id = p.id
     JOIN agent_context_suite_trials t ON t.suite_id = k.suite_id
-    JOIN agent_context_runs r ON r.account_id = k.account_id AND r.run_key = t.run_key
+    JOIN agent_context_suites s ON s.id = t.suite_id
+    JOIN agent_context_runs r ON r.account_id = k.account_id
+     AND r.run_key = CASE WHEN s.runner = 'agent' THEN 'agent-run:' || t.handle ELSE t.run_key END
    WHERE p.check_of IS NOT NULL
    GROUP BY k.id) u
 WHERE c.id = u.id AND c.cost_millicents < u.cost
@@ -5015,7 +5159,7 @@ UPDATE agent_context_suites SET cancel_requested = true,
   state = CASE WHEN state = 'pending' THEN 'cancelled' ELSE state END,
   finished_at = CASE WHEN state = 'pending' THEN now() ELSE finished_at END
 WHERE id = $1 AND package_id = $2 AND state IN ('pending', 'running')
-RETURNING id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at
+RETURNING id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at, automatic, max_cost_millicents
 `
 
 type RequestSuiteCancelParams struct {
@@ -5047,6 +5191,8 @@ func (q *Queries) RequestSuiteCancel(ctx context.Context, db DBTX, arg RequestSu
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Automatic,
+		&i.MaxCostMillicents,
 	)
 	return i, err
 }
@@ -5491,6 +5637,23 @@ func (q *Queries) SaveSuiteTrial(ctx context.Context, db DBTX, arg SaveSuiteTria
 	return result.RowsAffected(), nil
 }
 
+const savedTests = `-- name: SavedTests :one
+SELECT package_id, suite, max_cost_millicents, automatic_since, updated_at FROM agent_context_saved_tests WHERE package_id = $1
+`
+
+func (q *Queries) SavedTests(ctx context.Context, db DBTX, packageID pgtype.UUID) (AgentContextSavedTest, error) {
+	row := db.QueryRow(ctx, savedTests, packageID)
+	var i AgentContextSavedTest
+	err := row.Scan(
+		&i.PackageID,
+		&i.Suite,
+		&i.MaxCostMillicents,
+		&i.AutomaticSince,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const semanticSearchByName = `-- name: SemanticSearchByName :one
 SELECT s.package_id, s.account_id, s.integration_id, s.model, s.created_at, s.updated_at FROM agent_context_semantic_search s JOIN agent_context_packages p ON p.id = s.package_id
 WHERE p.account_id = $1 AND p.name = $2
@@ -5563,7 +5726,7 @@ func (q *Queries) SetGitChecks(ctx context.Context, db DBTX, arg SetGitChecksPar
 const setProposalPullRequest = `-- name: SetProposalPullRequest :one
 UPDATE agent_context_proposals
 SET pull_request_number = $1, pull_request_url = $2, updated_at = now()
-WHERE id = $3 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
+WHERE id = $3 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url, tests_state, tests_error
 `
 
 type SetProposalPullRequestParams struct {
@@ -5594,6 +5757,8 @@ func (q *Queries) SetProposalPullRequest(ctx context.Context, db DBTX, arg SetPr
 		&i.UpdatedAt,
 		&i.PullRequestNumber,
 		&i.PullRequestUrl,
+		&i.TestsState,
+		&i.TestsError,
 	)
 	return i, err
 }
@@ -5601,7 +5766,7 @@ func (q *Queries) SetProposalPullRequest(ctx context.Context, db DBTX, arg SetPr
 const setProposalStatus = `-- name: SetProposalStatus :one
 UPDATE agent_context_proposals
 SET status = $1, version = coalesce($2, version), error_code = $3, updated_at = now()
-WHERE id = $4 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
+WHERE id = $4 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url, tests_state, tests_error
 `
 
 type SetProposalStatusParams struct {
@@ -5638,8 +5803,57 @@ func (q *Queries) SetProposalStatus(ctx context.Context, db DBTX, arg SetProposa
 		&i.UpdatedAt,
 		&i.PullRequestNumber,
 		&i.PullRequestUrl,
+		&i.TestsState,
+		&i.TestsError,
 	)
 	return i, err
+}
+
+const setProposalTests = `-- name: SetProposalTests :execrows
+UPDATE agent_context_proposals SET tests_state = $1::text, tests_error = $2 WHERE id = $3 AND tests_state = ''
+`
+
+type SetProposalTestsParams struct {
+	TestsState string
+	TestsError string
+	ID         pgtype.UUID
+}
+
+func (q *Queries) SetProposalTests(ctx context.Context, db DBTX, arg SetProposalTestsParams) (int64, error) {
+	result, err := db.Exec(ctx, setProposalTests, arg.TestsState, arg.TestsError, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSavedSuite = `-- name: SetSavedSuite :exec
+UPDATE agent_context_saved_tests SET suite = $1, updated_at = now() WHERE package_id = $2
+`
+
+type SetSavedSuiteParams struct {
+	Suite     []byte
+	PackageID pgtype.UUID
+}
+
+func (q *Queries) SetSavedSuite(ctx context.Context, db DBTX, arg SetSavedSuiteParams) error {
+	_, err := db.Exec(ctx, setSavedSuite, arg.Suite, arg.PackageID)
+	return err
+}
+
+const setSuiteError = `-- name: SetSuiteError :exec
+UPDATE agent_context_suites SET error_code = $1 WHERE id = $2
+`
+
+type SetSuiteErrorParams struct {
+	ErrorCode string
+	ID        pgtype.UUID
+}
+
+// Why a suite is being cancelled.
+func (q *Queries) SetSuiteError(ctx context.Context, db DBTX, arg SetSuiteErrorParams) error {
+	_, err := db.Exec(ctx, setSuiteError, arg.ErrorCode, arg.ID)
+	return err
 }
 
 const startSuite = `-- name: StartSuite :exec
@@ -5807,7 +6021,7 @@ func (q *Queries) SuggestionNeeds(ctx context.Context, db DBTX, arg SuggestionNe
 }
 
 const suiteByID = `-- name: SuiteByID :one
-SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at FROM agent_context_suites WHERE id = $1
+SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at, automatic, max_cost_millicents FROM agent_context_suites WHERE id = $1
 `
 
 func (q *Queries) SuiteByID(ctx context.Context, db DBTX, id pgtype.UUID) (AgentContextSuite, error) {
@@ -5832,12 +6046,14 @@ func (q *Queries) SuiteByID(ctx context.Context, db DBTX, id pgtype.UUID) (Agent
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Automatic,
+		&i.MaxCostMillicents,
 	)
 	return i, err
 }
 
 const suiteForWork = `-- name: SuiteForWork :one
-SELECT s.id, s.account_id, s.package_id, s.base_version, s.candidate_version, s.checkpoint, s.runner, s.spec, s.trials, s.timeout_seconds, s.max_success_rate_drop, s.state, s.pass, s.error_code, s.cancel_requested, s.created_at, s.started_at, s.finished_at, p.name, p.check_of FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id WHERE s.id = $1
+SELECT s.id, s.account_id, s.package_id, s.base_version, s.candidate_version, s.checkpoint, s.runner, s.spec, s.trials, s.timeout_seconds, s.max_success_rate_drop, s.state, s.pass, s.error_code, s.cancel_requested, s.created_at, s.started_at, s.finished_at, s.automatic, s.max_cost_millicents, p.name, p.check_of FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id WHERE s.id = $1
 `
 
 type SuiteForWorkRow struct {
@@ -5868,8 +6084,50 @@ func (q *Queries) SuiteForWork(ctx context.Context, db DBTX, id pgtype.UUID) (Su
 		&i.AgentContextSuite.CreatedAt,
 		&i.AgentContextSuite.StartedAt,
 		&i.AgentContextSuite.FinishedAt,
+		&i.AgentContextSuite.Automatic,
+		&i.AgentContextSuite.MaxCostMillicents,
 		&i.Name,
 		&i.CheckOf,
+	)
+	return i, err
+}
+
+const suiteOfVersions = `-- name: SuiteOfVersions :one
+SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at, automatic, max_cost_millicents FROM agent_context_suites WHERE package_id = $1 AND base_version = $2 AND candidate_version = $3
+ORDER BY created_at DESC, id LIMIT 1
+`
+
+type SuiteOfVersionsParams struct {
+	PackageID        pgtype.UUID
+	BaseVersion      int32
+	CandidateVersion int32
+}
+
+// The newest suite that compared a candidate with a base version.
+func (q *Queries) SuiteOfVersions(ctx context.Context, db DBTX, arg SuiteOfVersionsParams) (AgentContextSuite, error) {
+	row := db.QueryRow(ctx, suiteOfVersions, arg.PackageID, arg.BaseVersion, arg.CandidateVersion)
+	var i AgentContextSuite
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.CandidateVersion,
+		&i.Checkpoint,
+		&i.Runner,
+		&i.Spec,
+		&i.Trials,
+		&i.TimeoutSeconds,
+		&i.MaxSuccessRateDrop,
+		&i.State,
+		&i.Pass,
+		&i.ErrorCode,
+		&i.CancelRequested,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Automatic,
+		&i.MaxCostMillicents,
 	)
 	return i, err
 }
@@ -5919,8 +6177,45 @@ func (q *Queries) SuiteTrials(ctx context.Context, db DBTX, suiteID pgtype.UUID)
 	return items, nil
 }
 
+const suitesOverLimit = `-- name: SuitesOverLimit :many
+SELECT s.id, s.package_id FROM agent_context_suites s
+ WHERE s.state IN ('pending', 'running') AND s.max_cost_millicents > 0 AND NOT s.cancel_requested
+   AND s.max_cost_millicents <= (
+     SELECT COALESCE(sum(r.cost_millicents), 0) FROM agent_context_suite_trials t
+       JOIN agent_context_runs r ON r.account_id = s.account_id
+        AND r.run_key = CASE WHEN s.runner = 'agent' THEN 'agent-run:' || t.handle ELSE t.run_key END
+      WHERE t.suite_id = s.id)
+ ORDER BY s.created_at LIMIT $1
+`
+
+type SuitesOverLimitRow struct {
+	ID        pgtype.UUID
+	PackageID pgtype.UUID
+}
+
+// Open suites whose trials cost what their limit allows, or more.
+func (q *Queries) SuitesOverLimit(ctx context.Context, db DBTX, lim int32) ([]SuitesOverLimitRow, error) {
+	rows, err := db.Query(ctx, suitesOverLimit, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SuitesOverLimitRow{}
+	for rows.Next() {
+		var i SuitesOverLimitRow
+		if err := rows.Scan(&i.ID, &i.PackageID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const suitesToFinish = `-- name: SuitesToFinish :many
-SELECT s.id, s.account_id, s.package_id, s.base_version, s.candidate_version, s.checkpoint, s.runner, s.spec, s.trials, s.timeout_seconds, s.max_success_rate_drop, s.state, s.pass, s.error_code, s.cancel_requested, s.created_at, s.started_at, s.finished_at FROM agent_context_suites s
+SELECT s.id, s.account_id, s.package_id, s.base_version, s.candidate_version, s.checkpoint, s.runner, s.spec, s.trials, s.timeout_seconds, s.max_success_rate_drop, s.state, s.pass, s.error_code, s.cancel_requested, s.created_at, s.started_at, s.finished_at, s.automatic, s.max_cost_millicents FROM agent_context_suites s
  WHERE s.state IN ('pending', 'running')
    AND (s.state = 'running' OR s.cancel_requested)
    AND NOT EXISTS (SELECT 1 FROM agent_context_suite_trials t WHERE t.suite_id = s.id AND t.state IN ('queued', 'running'))
@@ -5956,6 +6251,8 @@ func (q *Queries) SuitesToFinish(ctx context.Context, db DBTX, lim int32) ([]Age
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.Automatic,
+			&i.MaxCostMillicents,
 		); err != nil {
 			return nil, err
 		}
@@ -6240,6 +6537,58 @@ func (q *Queries) UntestedFixes(ctx context.Context, db DBTX, lim int32) ([]Unte
 			&i.Version,
 			&i.ProposalBase,
 			&i.LiveVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const untestedProposals = `-- name: UntestedProposals :many
+SELECT p.id, p.account_id, p.base_version, p.version::int AS version, k.id AS package_id, k.name AS package, t.suite, t.max_cost_millicents
+FROM agent_context_saved_tests t
+JOIN agent_context_packages k ON k.id = t.package_id
+JOIN agent_context_proposals p ON p.package_id = k.id
+WHERE t.automatic_since IS NOT NULL AND p.created_at >= t.automatic_since AND p.status = 'ready' AND p.version IS NOT NULL
+  AND p.tests_state = '' AND p.base_version = k.live_version
+ORDER BY p.created_at, p.id LIMIT $1
+`
+
+type UntestedProposalsRow struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseVersion       int32
+	Version           int32
+	PackageID         pgtype.UUID
+	Package           string
+	Suite             []byte
+	MaxCostMillicents int64
+}
+
+// Ready proposals made since their package's tests run by themselves, still
+// on the live version.
+func (q *Queries) UntestedProposals(ctx context.Context, db DBTX, lim int32) ([]UntestedProposalsRow, error) {
+	rows, err := db.Query(ctx, untestedProposals, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UntestedProposalsRow{}
+	for rows.Next() {
+		var i UntestedProposalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.BaseVersion,
+			&i.Version,
+			&i.PackageID,
+			&i.Package,
+			&i.Suite,
+			&i.MaxCostMillicents,
 		); err != nil {
 			return nil, err
 		}

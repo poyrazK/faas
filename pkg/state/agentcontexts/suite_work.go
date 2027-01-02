@@ -46,9 +46,13 @@ type SuiteTrialWork struct {
 	Arm, RunKey, Owner         string
 	CancelRequested            bool
 	Run                        []string
-	// Agent is the hosted agent a trial runs instead of Run.
-	Agent string
-	Task  api.AgentContextSuiteTask
+	// Agent is the hosted agent a trial runs instead of Run, AgentVersion its
+	// version (0: the released one) and Case the test case of it that the
+	// trial runs; nil when the trial's prompt is Task's.
+	Agent        string
+	AgentVersion int
+	Case         *api.AgentTest
+	Task         api.AgentContextSuiteTask
 	// The step state the worker changes and saves.
 	Phase, Outcome, SandboxID, Handle, Error string
 	RunExit, CheckExit                       *int
@@ -90,6 +94,10 @@ func (s *Store) ClaimSuiteTrial(ctx context.Context, owner string, commands, age
 			Checkpoint: suite.Checkpoint, N: int(t.N), Version: int(t.Version), TimeoutSeconds: int(suite.TimeoutSeconds), Arm: t.Arm,
 			RunKey: t.RunKey, Owner: owner, CancelRequested: suite.CancelRequested, Run: spec.Run, Agent: spec.Agent, Task: spec.Tasks[t.Task],
 			Phase: t.Phase, Outcome: t.Outcome, Handle: t.Handle, Error: t.Error, RunExit: intPtr(t.RunExit), CheckExit: intPtr(t.CheckExit)}
+		out.AgentVersion = spec.AgentVersion
+		if int(t.Task) < len(spec.Cases) {
+			out.Case = &spec.Cases[t.Task]
+		}
 		if row.CheckOf.Valid {
 			out.SourceName = row.CheckOf.String
 		}
@@ -168,7 +176,7 @@ func (s *Store) FinishSuites(ctx context.Context, limit int) (int, error) {
 		_, candidateOK := SuiteSuccessRate(view.Candidate.Passed, view.Candidate.Failed)
 		switch {
 		case row.CancelRequested:
-			arg.State = api.AgentContextSuiteCancelled
+			arg.State, arg.ErrorCode = api.AgentContextSuiteCancelled, row.ErrorCode
 		case !liveOK || !candidateOK:
 			arg.State, arg.ErrorCode = api.AgentContextSuiteFailed, "agent_context_suite_no_results"
 		default:
