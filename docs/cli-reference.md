@@ -10735,7 +10735,7 @@ gregale flag init new-export --lang python
 gregale flag init new-export --app my-api --yes
 ```
 
-An app that is in no project is first moved into one with the app&#39;s name, after asking. It keeps its URL, domains, secrets and deployments and is not deployed again. A move cannot be undone yet.
+An app that is in no project is first moved into one with the app&#39;s name, or the one gregale.yaml names, after asking. It keeps its URL, domains, secrets and deployments and is not deployed again. A move cannot be undone yet.
 
 ### flag enable
 

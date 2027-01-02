@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/flags"
 )
 
@@ -139,17 +141,18 @@ func cmdFlagsInit(args []string) int {
 				return code
 			}
 			*project = target.Slug
+			printFlagInitMove(target)
 		} else if linked, err := linkedProjectSlug("."); err != nil || linked != *project {
 			target.Linked = false
 		}
 		snap, err := readFlagsSnapshot(ctx, client, *project, *environment)
 		if err != nil {
-			return printErr("Flags operation failed", err)
+			return printErr("Flags operation failed", flagInitMoved(target, err))
 		}
 		if _, err := flags.FindFlag(&snap.Config, key); err != nil {
 			version, _, err = runFlagsEdit(ctx, client, *project, *environment, flagsEdit(flags.EditCreate(key, nil, nil, "created by gregale flag init")))
 			if err != nil {
-				return printErr("Flags operation failed", err)
+				return printErr("Flags operation failed", flagInitMoved(target, err))
 			}
 			created = true
 		}
@@ -159,12 +162,6 @@ func cmdFlagsInit(args []string) int {
 			"project": *project, "project_created": target.Created, "app_moved": target.Moved}))
 	}
 	w := osStdout
-	if target.Moved {
-		if target.Created {
-			PrintOK(w, "Created project %s", target.Slug)
-		}
-		PrintOK(w, "Moved app %s into project %s; it keeps running as it is", target.App, target.Slug)
-	}
 	projectArg := ""
 	if !target.Linked {
 		projectArg = " --project " + *project
@@ -179,6 +176,34 @@ func cmdFlagsInit(args []string) int {
 	_, _ = fmt.Fprintf(w, "3. Deploy, then turn it on step by step:\n\n    gregale flag rollout set %[1]s 10%[2]s\n    gregale flag rollout set %[1]s 10 --stages 10,50,100 --every 1h%[2]s\n\n", key, projectArg)
 	_, _ = fmt.Fprintf(w, "4. See who got it and what happened:\n\n    gregale flag inspect --key %[1]s --customer-id CUSTOMER%[2]s\n    gregale insight event list %[1]s_done%[2]s\n", key, projectArg)
 	return 0
+}
+
+// printFlagInitMove says what was done before the flag exists: a later
+// failure leaves the app in the project.
+func printFlagInitMove(target flagInitProject) {
+	if jsonOutput || !target.Moved {
+		return
+	}
+	if target.Created {
+		PrintOK(osStdout, "Created project %s", target.Slug)
+	}
+	PrintOK(osStdout, "Moved app %s into project %s; it keeps running as it is", target.App, target.Slug)
+}
+
+// flagInitMoved adds a finished move to the error of --json, which prints one
+// document. Text output already said it.
+func flagInitMoved(target flagInitProject, err error) error {
+	if !jsonOutput || !target.Moved {
+		return err
+	}
+	note := fmt.Sprintf("app %s was moved into project %s before this failed; run the command again to create the flag", target.App, target.Slug)
+	var refused *api.APIError
+	if !errors.As(err, &refused) {
+		return fmt.Errorf("%w; %s", err, note)
+	}
+	noted := *refused
+	noted.Problem.Detail = strings.TrimSuffix(noted.Problem.Detail, ".") + "; " + note
+	return &noted
 }
 
 func indentLines(s, prefix string) string {

@@ -14,7 +14,8 @@ Every command, configuration field, API route, error code and limit is in the
 
 Flags, events and saved insights belong to a project. An app that was
 deployed on its own is in none yet. `gregale flag init` in step 1 fixes that:
-it asks once, creates a project with the app's name and moves the app into it.
+it asks once, creates a project with the app's name (or the one `project.name`
+in gregale.yaml gives) and moves the app into it.
 The app keeps running with the same URL, custom domains, secrets, variables
 and deployments, and it is not deployed again. An app in a project cannot
 leave it yet. To put another app in the same project, run
