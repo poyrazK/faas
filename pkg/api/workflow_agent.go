@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -27,7 +28,6 @@ var (
 	ErrWorkflowAgentStepInvalid = errors.New("workflow: invalid agent step")
 	workflowAgentName           = lazyregexp.New(fmt.Sprintf(`^[a-z][a-z0-9-]{0,%d}$`, AgentNameMaxLen-1))
 	agentRepository             = lazyregexp.New(`^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$`)
-	agentCheckoutBranch         = lazyregexp.New(fmt.Sprintf(`^[A-Za-z0-9_][A-Za-z0-9._/#+-]{0,%d}$`, AgentCheckoutBranchMaxLen-1))
 	agentCommit                 = lazyregexp.New(`^[0-9a-f]{40}$`)
 )
 
@@ -139,17 +139,27 @@ func (c *AgentCheckout) validRevision() bool {
 		(c.Branch == "" || ValidAgentCheckoutBranch(c.Branch))
 }
 
-// ValidAgentCheckoutBranch reports a branch name a checkout may ask for. It
-// allows less than git does: no spaces, quotes or template braces.
+// ValidAgentCheckoutBranch reports a branch name git allows
+// (git check-ref-format --branch): a push to any branch may start an agent.
 func ValidAgentCheckoutBranch(branch string) bool {
-	return agentCheckoutBranch.MatchString(branch) && !strings.Contains(branch, "..") && !strings.Contains(branch, "//") &&
-		!strings.HasSuffix(branch, "/") && !strings.HasSuffix(branch, ".") && !strings.HasSuffix(branch, ".lock")
+	if branch == "" || branch == "@" || len(branch) > AgentCheckoutBranchMaxLen || !utf8.ValidString(branch) ||
+		branch[0] == '-' || strings.HasSuffix(branch, ".") || strings.Contains(branch, "..") || strings.Contains(branch, "@{") ||
+		strings.ContainsFunc(branch, func(r rune) bool { return unicode.IsControl(r) || strings.ContainsRune(" ~^:?*[\\", r) }) {
+		return false
+	}
+	for part := range strings.SplitSeq(branch, "/") {
+		if part == "" || part[0] == '.' || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
-// ParseAgentCheckoutBranch reads owner/name@branch.
+// ParseAgentCheckoutBranch reads owner/name@branch. The branch goes into a
+// trigger's input, which is a template, so it has no template braces.
 func ParseAgentCheckoutBranch(s string) (AgentCheckout, error) {
 	name, branch, _ := strings.Cut(s, "@")
-	if !validAgentRepository(name) || !ValidAgentCheckoutBranch(branch) {
+	if !validAgentRepository(name) || !ValidAgentCheckoutBranch(branch) || strings.Contains(branch, "{{") {
 		return AgentCheckout{}, fmt.Errorf("checkout %q must be owner/name@branch, such as acme/shop@main", s)
 	}
 	return AgentCheckout{Repository: name, Branch: branch}, nil

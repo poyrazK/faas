@@ -144,6 +144,9 @@ func (t *TeamConfig) triggers() ([]api.AgentTrigger, error) {
 		if err == nil && c.Checkout != "" {
 			err = errors.New("a team's trigger takes no checkout; a github trigger gives its runs the pull request")
 		}
+		if err == nil {
+			err = feedsItself(t.Deliver, &c)
+		}
 		if err == nil && len(c.Inputs) > 0 {
 			raw, jsonErr := json.Marshal(c.Inputs)
 			if err = jsonErr; err == nil && len(raw) > api.AgentTeamInputsMaxBytes {

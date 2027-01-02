@@ -323,7 +323,7 @@ func (a *AgentConfig) AgentTriggers() ([]api.AgentTrigger, error) {
 	for i, t := range a.Triggers {
 		kind, err := t.kind()
 		if err == nil {
-			err = errors.Join(a.feedsItself(&t), a.canDeliver(&t))
+			err = errors.Join(feedsItself(a.Deliver, &t), a.canDeliver(&t))
 		}
 		if err == nil {
 			kinds[kind]++
@@ -437,13 +437,19 @@ func jsonObject(field string, object map[string]any) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// canDeliver refuses a push or event trigger whose runs could never deliver:
-// each of them would fail when it starts.
+// canDeliver refuses an issue, push or event trigger whose runs could never
+// deliver: each of them would be paid for and fail.
 func (a *AgentConfig) canDeliver(t *AgentTriggerConfig) error {
-	if t.Event == "" && t.GitHub != "push" {
+	if t.Event == "" && t.GitHub != "push" && t.GitHub != "issues" {
 		return nil
 	}
 	for _, d := range a.Deliver {
+		if t.GitHub == "issues" {
+			if d.Type == api.AgentDeliveryGitHubReview || d.Type == api.AgentDeliveryGitHubCheck {
+				return fmt.Errorf("a %s delivery needs a pull request, and this trigger starts on issues; use github_comment or another agent", d.Type)
+			}
+			continue
+		}
 		if api.AgentDeliveryNeedsGitHubTarget(d.Type) {
 			return fmt.Errorf("a %s delivery needs an issue or a pull request, which this trigger has not; use another agent", d.Type)
 		}
@@ -454,18 +460,18 @@ func (a *AgentConfig) canDeliver(t *AgentTriggerConfig) error {
 	return nil
 }
 
-// feedsItself refuses a storage trigger that the agent's own bucket delivery
-// could start again, run after run.
-func (a *AgentConfig) feedsItself(t *AgentTriggerConfig) error {
-	i := slices.IndexFunc(a.Deliver, func(d AgentDeliveryConfig) bool { return d.Type == api.AgentDeliveryBucket })
+// feedsItself refuses a storage trigger that the bucket delivery of the same
+// agent or team could start again, run after run.
+func feedsItself(deliver []AgentDeliveryConfig, t *AgentTriggerConfig) error {
+	i := slices.IndexFunc(deliver, func(d AgentDeliveryConfig) bool { return d.Type == api.AgentDeliveryBucket })
 	if t.Event != api.ObjectEventSource || i < 0 {
 		return nil
 	}
 	data, _ := t.Filter["data"].(map[string]any)
 	key, _ := data["key"].(map[string]any)
 	prefix, _ := key["$prefix"].(string)
-	if out := a.Deliver[i].Prefix; prefix == "" || out == "" || strings.HasPrefix(prefix, out) || strings.HasPrefix(out, prefix) {
-		return errors.New("the agent's own bucket delivery could start it again; give deliver a prefix, and filter data.key by a $prefix outside it")
+	if out := deliver[i].Prefix; prefix == "" || out == "" || strings.HasPrefix(prefix, out) || strings.HasPrefix(out, prefix) {
+		return errors.New("its own bucket delivery could start it again; give deliver a prefix, and filter data.key by a $prefix outside it")
 	}
 	return nil
 }

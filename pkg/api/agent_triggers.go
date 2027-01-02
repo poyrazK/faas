@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/eventfilter"
 )
@@ -186,7 +188,7 @@ func (f AgentPullRequestFilter) pullRequest() (map[string]any, error) {
 func branchFilterValue(branch string) (any, bool) {
 	prefix, wild := strings.CutSuffix(branch, "*")
 	if wild {
-		return map[string]any{"$prefix": prefix}, prefix != "" && ValidAgentCheckoutBranch(strings.TrimSuffix(prefix, "/"))
+		return map[string]any{"$prefix": prefix}, prefix != "" && ValidAgentCheckoutBranch(prefix+"x")
 	}
 	return branch, ValidAgentCheckoutBranch(branch)
 }
@@ -413,7 +415,7 @@ const AgentWebhookSourcePending = "gregale.inbound.unresolved"
 // endpoint, named here and looked up by the deploy. Without events, every
 // event starts it.
 func NewAgentWebhookTrigger(agent string, n int, endpoint string, events []string, checkout *AgentCheckout) (AgentTrigger, error) {
-	types, err := agentEventTypes(events)
+	types, err := agentEventTypes(events, ValidInboundWebhookEventType)
 	if err != nil {
 		return AgentTrigger{}, err
 	}
@@ -426,8 +428,15 @@ func NewAgentWebhookTrigger(agent string, n int, endpoint string, events []strin
 		Workflow: agentTriggerWorkflow(agent, AgentTriggerWebhook, n, trigger, input)}, nil
 }
 
+// validBusEventType is the event bus's own rule for the type of an event.
+func validBusEventType(typ string) bool {
+	return typ != "" && len(typ) <= WorkflowWebhookEventMaxBytes && utf8.ValidString(typ) && !strings.ContainsFunc(typ, unicode.IsControl)
+}
+
 // agentEventTypes checks the event types that start a trigger; none is all.
-func agentEventTypes(events []string) ([]string, error) {
+// Without its wildcards, each must be valid: an inbound endpoint has stricter
+// types than the event bus.
+func agentEventTypes(events []string, valid func(string) bool) ([]string, error) {
 	if len(events) == 0 {
 		return []string{"*"}, nil
 	}
@@ -438,7 +447,7 @@ func agentEventTypes(events []string) ([]string, error) {
 		if err := eventfilter.ValidatePattern(event); err != nil {
 			return nil, fmt.Errorf("events: %w", err)
 		}
-		if event != "*" && !ValidInboundWebhookEventType(strings.Trim(event, "*")) {
+		if event != "*" && !valid(strings.Trim(event, "*")) {
 			return nil, fmt.Errorf("events: %q is not an event type or a pattern of one", event)
 		}
 	}
@@ -452,9 +461,12 @@ func NewAgentEventTrigger(agent string, n int, source string, events []string, f
 	if err := validAgentEventSource(source); err != nil {
 		return AgentTrigger{}, err
 	}
-	types, err := agentEventTypes(events)
+	types, err := agentEventTypes(events, validBusEventType)
 	if err != nil {
 		return AgentTrigger{}, err
+	}
+	if err := eventfilter.ValidateBoundedFilter(filter, EventSubscriptionFilterMaxBytes, EventSubscriptionFilterMaxDepth); err != nil {
+		return AgentTrigger{}, fmt.Errorf("filter: %w", err)
 	}
 	input, err := agentEventInput(true, checkout)
 	if err != nil {

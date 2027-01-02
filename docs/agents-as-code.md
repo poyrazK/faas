@@ -224,7 +224,8 @@ the default branch as `/input/repo`. Its comment goes to the issue.
 A push trigger must name its branches. The run gets the pushed commit, with
 `repository`, `branch` and `head_sha` as inputs. A push has nothing to comment
 on, so its agent cannot have a `github_comment` delivery. The same is true for
-`event`.
+`event`. An issue has no code to review, so an agent on issues cannot have a
+`github_review` or `github_check` delivery.
 
 ### Start on an event
 
@@ -252,7 +253,7 @@ The run's inputs are `event_id`, `event_source`, `event_type` and `data`. Treat
 `filter` has the same rules as an [event subscription](events.md). Name one
 source per trigger; `*` is refused there.
 
-An agent that also delivers to a bucket needs a `$prefix` filter on `data.key`
+An agent or team that also delivers to a bucket needs a `$prefix` filter on `data.key`
 that its own files do not match. Otherwise it would start itself again.
 
 ### Ask an agent in a comment

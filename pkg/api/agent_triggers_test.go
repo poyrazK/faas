@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -106,6 +107,23 @@ func TestAgentEventTrigger(t *testing.T) {
 			t.Errorf("source %q is accepted", source)
 		}
 	}
+	// The bus takes any type of text, and holds a filter to these bounds.
+	if trigger, err := api.NewAgentEventTrigger("fixer", 1, "shop.orders", []string{"order-created", "com.acme.OrderPlaced", "*.failed"}, nil, nil); err != nil || len(trigger.EventTypes) != 3 {
+		t.Errorf("event types %v %v", trigger.EventTypes, err)
+	}
+	for name, bad := range map[string]string{
+		"large": `{"data":"` + strings.Repeat("x", api.EventSubscriptionFilterMaxBytes) + `"}`,
+		"deep":  strings.Repeat(`{"a":`, api.EventSubscriptionFilterMaxDepth) + `{"$eq":1}` + strings.Repeat("}", api.EventSubscriptionFilterMaxDepth),
+	} {
+		if _, err := api.NewAgentEventTrigger("fixer", 1, "shop.orders", nil, json.RawMessage(bad), nil); err == nil {
+			t.Errorf("a %s filter is accepted", name)
+		}
+	}
+	for _, bad := range []string{"", "a\nb", strings.Repeat("a", api.WorkflowWebhookEventMaxBytes+1)} {
+		if _, err := api.NewAgentEventTrigger("fixer", 1, "shop.orders", []string{bad}, nil, nil); err == nil {
+			t.Errorf("event type %q is accepted", bad)
+		}
+	}
 	if _, err := api.NewAgentEventTrigger("fixer", 1, api.IssueEventSource, nil, json.RawMessage(`{"data":{"$regex":"x"}}`), nil); err == nil {
 		t.Error("an unknown filter operator is accepted")
 	}
@@ -149,7 +167,16 @@ func TestParseAgentCheckoutBranch(t *testing.T) {
 	if got, err := api.ParseAgentCheckoutBranch("acme/shop@release/2.1"); err != nil || got.Repository != "acme/shop" || got.Branch != "release/2.1" {
 		t.Errorf("checkout %+v %v", got, err)
 	}
-	for _, bad := range []string{"", "acme/shop", "acme/shop@", "acme@main", "acme/shop@a..b", "acme/shop@-x", "acme/shop@{{input}}", "acme/shop@a b", "acme/..@main", "acme/shop@x.lock"} {
+	// A push to any branch git allows may start an agent.
+	for _, good := range []string{"app@1.2", "release/käse", "fix(api)", "a%b", "it's", strings.Repeat("a", 256)} {
+		if got, err := api.ParseAgentCheckoutBranch("acme/shop@" + good); err != nil || got.Branch != good {
+			t.Errorf("%q: %+v %v", good, got, err)
+		}
+	}
+	if _, err := api.NewAgentPushTrigger("solver", 1, "acme/shop", []string{"release-1.*", "release/*"}); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []string{"", "acme/shop", "acme/shop@", "acme@main", "acme/shop@a..b", "acme/shop@-x", "acme/shop@{{input}}", "acme/shop@a b", "acme/shop@a~1", "acme/shop@a/.b", "acme/shop@a.lock/b", "acme/shop@a@{1}", "acme/shop@a\nb", "acme/shop@/a", "acme/shop@" + strings.Repeat("a", 257), "acme/..@main", "acme/shop@x.lock"} {
 		if _, err := api.ParseAgentCheckoutBranch(bad); err == nil {
 			t.Errorf("%q is accepted", bad)
 		}

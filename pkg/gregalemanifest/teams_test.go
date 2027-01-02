@@ -253,13 +253,14 @@ func TestTeamDeliver(t *testing.T) {
 
 func TestTeamDeliverRefusals(t *testing.T) {
 	for name, tc := range map[string]struct{ yaml, want string }{
-		"comment without a pull request": {withDeliver(false, "{type: github_comment}"), "add a github: pull_request trigger"},
-		"pull request without one":       {withDeliver(false, "{type: github_pull_request}"), "add a github: pull_request trigger"},
-		"twice":                          {withDeliver(false, "{type: email}", "{type: email, field: b}"), "declare each delivery type once"},
-		"bucket without a name":          {withDeliver(false, "{type: bucket}"), "must name one of the app's buckets"},
-		"field of a bucket":              {withDeliver(false, "{type: bucket, bucket: reports, field: a}"), "deliver[0]"},
-		"unknown type":                   {withDeliver(false, "{type: slack}"), "must be one of"},
-		"too many":                       {withDeliver(true, "{type: email}", "{type: bucket, bucket: a}", "{type: github_comment}", "{type: github_review}", "{type: github_check}"), "exceed the limit"},
+		"comment without a pull request":  {withDeliver(false, "{type: github_comment}"), "add a github: pull_request trigger"},
+		"pull request without one":        {withDeliver(false, "{type: github_pull_request}"), "add a github: pull_request trigger"},
+		"twice":                           {withDeliver(false, "{type: email}", "{type: email, field: b}"), "declare each delivery type once"},
+		"bucket without a name":           {withDeliver(false, "{type: bucket}"), "must name one of the app's buckets"},
+		"field of a bucket":               {withDeliver(false, "{type: bucket, bucket: reports, field: a}"), "deliver[0]"},
+		"unknown type":                    {withDeliver(false, "{type: slack}"), "must be one of"},
+		"a storage event of its own file": {strings.Replace(withDeliver(false, "{type: bucket, bucket: files}"), "    deliver:", "    triggers: [{event: gregale.storage}]\n    deliver:", 1), "could start it again"},
+		"too many":                        {withDeliver(true, "{type: email}", "{type: bucket, bucket: a}", "{type: github_comment}", "{type: github_review}", "{type: github_check}"), "exceed the limit"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseTeams(t, tc.yaml, api.PlanPro); err == nil || !strings.Contains(err.Error(), tc.want) {

@@ -419,7 +419,7 @@ New tables, all accessed through sqlc, with a CHECK on every state column:
   - `gregale.*` sources are already reserved, so customers cannot publish one.
   - The event is bounded (`api.GitHubPullRequestEvent`): the installation, the repository, and the pull request's number, title, state, draft, merged, `fork`, author, URL, labels, and head and base refs and SHAs.
   - It carries no body or diff; the agent reads those through its checkout and GitHub target.
-  - The title is cut at 1 KiB and the labels at 20 of 100 bytes each (`GitHubEventTitleMaxBytes`, `GitHubEventLabelsMax`, `GitHubEventLabelMaxBytes`).
+  - The title is cut at 1 KiB and the labels at 100 of 200 bytes each, which are GitHub's own limits (`GitHubEventTitleMaxBytes`, `GitHubEventLabelsMax`, `GitHubEventLabelMaxBytes`).
   - `fork` is true when the head is in another repository, or when GitHub no longer names the head repository.
 - **Starting.** Nothing new is declared. The existing event trigger names the source, and its filter can keep forks out:
   `trigger: {type: event, source: gregale.github, event_type: "pull_request.*", filter: {data: {pull_request: {fork: false}}}}`.
