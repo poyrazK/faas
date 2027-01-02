@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const stored = "agent-chat";
 let chat;
 let current = null; // the conversation on the page
-let editing = false; // what the visitor sends next replaces the last message
+let editing = 0; // the message that the visitor edits, by seq
 
 // getAccess returns the token of the visitor's conversation. It is kept until
 // the tab closes, so a reload does not make another: a conversation has at
@@ -124,7 +124,7 @@ function answers(choices) {
 function again() {
   const row = document.createElement("div");
   row.className = "again";
-  for (const [label, act] of [["Try again", () => send("", [], true)], ["Edit", () => edit(true)]]) {
+  for (const [label, act] of [["Try again", () => send("", [], chat.last().seq)], ["Edit", () => edit(true)]]) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
@@ -135,21 +135,23 @@ function again() {
 }
 
 function edit(on) {
-  if (editing === on) return;
-  editing = on;
+  if (Boolean(editing) === on) return;
+  editing = on ? chat.last().seq : 0;
   $("input").value = on ? chat.last().content : "";
   $("input").focus();
   render();
 }
 
-// send returns whether the message was sent. replace puts it in the place of
-// the last one.
-async function send(text, files, replace = false) {
+// send returns whether the message was sent. It takes the place of the message
+// replaces, if given. Whatever was sent, an edit ends: its message is not the
+// last one any more.
+async function send(text, files, replaces = 0) {
   if ($("send").disabled) return false;
   $("send").disabled = true;
   try {
     if (files?.length) $("status").textContent = "Sending your files…";
-    await (replace ? chat.retry(text, files) : chat.send(text, files));
+    await (replaces ? chat.retry(text, files, replaces) : chat.send(text, files));
+    edit(false);
     return true;
   } catch (err) {
     $("status").textContent = err.message;
@@ -163,7 +165,7 @@ async function send(text, files, replace = false) {
 function open() {
   chat?.close();
   current = null;
-  editing = false;
+  editing = 0;
   chat = new Chat({ getAccess, changed() { if (this === chat) render(); } });
   render();
   chat.run();
@@ -173,10 +175,8 @@ $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
   if (text && await send(text, picked(), editing)) { // else it stays, to send again
-    editing = false;
     $("input").value = $("files").value = "";
     showPicked();
-    render();
   }
 });
 $("input").addEventListener("keydown", (e) => {

@@ -481,6 +481,44 @@ func TestPullRequestRunInputUntrusted(t *testing.T) {
 	}
 }
 
+// Moving a conversation is no run: the rollout does not count it, and "the
+// version of a new conversation" is the one most of them get.
+func TestRolloutIgnoresMovedConversations(t *testing.T) {
+	r := newRollout(t)
+	ctx := context.Background()
+	limits := agents.ConversationLimits{Open: 50, Runs: roomy}
+	conv, _, err := r.s.StartConversation(ctx, agents.NewConversation{AccountID: account, Agent: "triage", Limits: limits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.release("two", fifth)
+	r.runs(1, 2) // starts the rollout
+	counts := func() (admitted, taken int) {
+		t.Helper()
+		if err := r.pool.QueryRow(ctx, `SELECT runs_admitted, runs_new FROM agent_rollouts WHERE state='running'`).Scan(&admitted, &taken); err != nil {
+			t.Fatal(err)
+		}
+		return admitted, taken
+	}
+	admitted, taken := counts()
+	for i, step := range []struct{ to, want int }{{0, 1}, {2, 2}, {0, 2}, {1, 1}, {0, 1}} {
+		got, err := r.s.UpdateConversation(ctx, account, conv.ID, agents.ConversationUpdate{Version: &step.to, Limits: limits})
+		if err != nil || got.AgentVersion != step.want {
+			t.Fatalf("move %d to %d: version %d, %v", i, step.to, got.AgentVersion, err)
+		}
+	}
+	if a, n := counts(); a != admitted || n != taken {
+		t.Fatalf("the moves changed the counts from %d, %d to %d, %d", admitted, taken, a, n)
+	}
+	if _, err := r.s.ChangeRollout(ctx, account, "triage", api.AgentRolloutPromote); err != nil {
+		t.Fatal(err)
+	}
+	latest := 0
+	if got, err := r.s.UpdateConversation(ctx, account, conv.ID, agents.ConversationUpdate{Version: &latest, Limits: limits}); err != nil || got.AgentVersion != 2 {
+		t.Fatalf("after the rollout: version %d, %v", got.AgentVersion, err)
+	}
+}
+
 // A conversation counts as one run: its first turn is compared, and a version
 // that refuses it leaves it to the other one.
 func TestRolloutOfConversations(t *testing.T) {

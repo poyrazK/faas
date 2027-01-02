@@ -54,8 +54,9 @@ Without `content` the same text is sent again. The message keeps its files, unle
 name others in `files`; an empty list sends none.
 
 The agent forgets the turn it had for the old message: the new turn starts from the
-files and messages before it, and what the agent first learned in the old one is removed
-from its memory. What its tools did elsewhere, such as a sent email, stays done.
+files and messages before it. An agent with memory also forgets what it first learned in
+the old turn, and knows again what that replaced. A fact that a person accepted or edited
+stays. What its tools did elsewhere, such as a sent email, stays done.
 
 - Only the last message can be replaced, and only while the agent does not work. Otherwise
   the answer is `agent_message_not_last` or `agent_conversation_busy`.
@@ -76,9 +77,13 @@ curl -X PATCH -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applic
   https://api.gregale.dev/v1/agent-conversations/$ID -d '{"agent_version": 0}'
 ```
 
-`0` is the version that a new conversation would get now; you can also name one. A turn
-that runs keeps its version, and the next one uses the new one. It has the files and the
-messages so far, but starts a new session of the harness, so that the new instructions
+`0` is the version that a new conversation gets now; you can also name one. While a new
+version rolls out step by step, `0` keeps the conversation on the version it has if that is
+the old or the new one, and moves it to the old one otherwise. Name the number to move it to
+the new version before the rollout ends.
+
+A turn that runs keeps its version, and the next one uses the new one. It has the files and
+the messages so far, but starts a new session of the harness, so that the new instructions
 apply. From a terminal: `gregale agent conversation move <id> latest`.
 
 ## Send files

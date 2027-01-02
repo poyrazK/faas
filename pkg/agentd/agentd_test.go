@@ -120,7 +120,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
-		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
+		"20261226230600100_agent_run_memories.sql", "20270101131616300_agent_run_memory_superseded.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
 		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
 		"20261225193535100_agent_run_restarts.sql", "20261227122333100_agent_run_checkpoints.sql", "20270101095547100_agent_run_saved_checkouts.sql", "20261228001103100_agent_run_fanouts.sql",
 		"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",

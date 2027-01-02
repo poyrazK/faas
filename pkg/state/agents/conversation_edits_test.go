@@ -143,6 +143,71 @@ func TestReplaceForgetsTheTurn(t *testing.T) {
 	}
 }
 
+// A fact that the replaced turn put in the place of an older one brings the
+// older one back; what a person decided stays.
+func TestReplaceRestoresFacts(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("one")
+	first := c.claim()
+	c.end(first, agents.StateSucceeded, "ONE", false)
+	c.send(conv.ID, "two")
+	bad := c.claim()
+	other := uuid.NewString() // a run outside the conversation
+	fact := func(body, source string, decided *string, superseded, supersededBy, by, expires string) {
+		c.exec(`INSERT INTO agent_run_memories (account_id, agent_id, body, state, source_run_id, decided_by, expires_at, superseded)
+			VALUES ($1, $2, $3, 'active', $4, $5, now() + interval '9 days', CASE WHEN $6::text <> '' THEN jsonb_build_object('id', gen_random_uuid(), 'body', $6::text,
+			 'source_run_id', $7::text, 'decided_by', 'account', 'created_at', now(), 'confirmed_at', now(), 'expires_at', now() + $9::text::interval, 'by_run', $8::text) END)`,
+			c.account, bad.AgentID, body, source, decided, superseded, supersededBy, by, expires)
+	}
+	person := "account"
+	fact("new", bad.RunID, nil, "old", other, bad.RunID, "3 days")
+	fact("known before, took over", other, nil, "old 2", other, bad.RunID, "3 days")
+	fact("edited by a person", bad.RunID, &person, "", "", "", "")
+	fact("new 3", bad.RunID, nil, "of the same turn", bad.RunID, bad.RunID, "3 days")
+	fact("new 4", bad.RunID, nil, "expired", other, bad.RunID, "-1 day")
+	fact("of another turn", first.RunID, nil, "kept aside", other, other, "3 days")
+	c.end(bad, agents.StateSucceeded, "WRONG", false)
+	if _, err := c.replace(conv.ID, agents.NewMessage{Replaces: 3}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := c.s.RunMemories(c.ctx, c.account, "triage", agents.RunMemoryFilter{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, m := range list {
+		texts = append(texts, m.Text)
+		if m.Text == "old" && (m.DecidedBy != "account" || m.SourceRunID != other || time.Until(m.ExpiresAt) > 73*time.Hour) {
+			t.Errorf("restored %+v", m)
+		}
+	}
+	slices.Sort(texts)
+	if want := []string{"edited by a person", "known before, took over", "of another turn", "old", "old 2"}; !slices.Equal(texts, want) {
+		t.Errorf("facts %q, want %q", texts, want)
+	}
+	if n := c.count(`SELECT count(*) FROM agent_run_memories WHERE superseded IS NOT NULL`); n != 1 {
+		t.Errorf("%d facts still keep an older one, want the other run's", n)
+	}
+
+	// Once a later turn starts, nothing can come back, so nothing is kept.
+	turn := c.claim()
+	fact("later", turn.RunID, nil, "older", other, turn.RunID, "3 days")
+	c.end(turn, agents.StateSucceeded, "RIGHT", false)
+	c.send(conv.ID, "three")
+	if n := c.count(`SELECT count(*) FROM agent_run_memories WHERE superseded->>'body'='older'`); n != 0 {
+		t.Error("a fact is kept for a turn that cannot be replaced")
+	}
+
+	// What the deleted conversation taught is not kept behind another fact.
+	fact("elsewhere", other, nil, "said here", first.RunID, other, "3 days")
+	if err := c.s.DeleteConversation(c.ctx, c.account, conv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.count(`SELECT count(*) FROM agent_run_memories WHERE superseded->>'body'='said here'`); n != 0 {
+		t.Error("a deleted conversation's fact is kept")
+	}
+}
+
 func TestReplaceFilesAndTrust(t *testing.T) {
 	c := openConversations(t)
 	conv := c.start("")
@@ -222,6 +287,9 @@ func TestReplyDoesNotWaitForFiles(t *testing.T) {
 			if err := c.s.ReserveWorkspace(c.ctx, c.account, first.RunID, first.LeaseToken, "k/1"); err != nil {
 				t.Fatal(err)
 			}
+			// The wait is counted from the turn's end, however long ago the
+			// files were named.
+			c.exec(`UPDATE agent_run_workspaces SET created_at=now() - interval '1 hour'`)
 			if err := c.s.FinishRun(c.ctx, c.account, first.RunID, first.LeaseToken, agents.Finish{State: agents.StateSucceeded, Reply: agents.Reply{Text: "ONE"},
 				Workspace: &agents.SavedWorkspace{SHA256: strings.Repeat("ab", 32), Bytes: 42, Session: true, Storing: true}}); err != nil {
 				t.Fatal(err)
@@ -242,7 +310,7 @@ func TestReplyDoesNotWaitForFiles(t *testing.T) {
 				t.Fatalf("the sweep started it: %+v", got)
 			}
 			if tc.saved == nil {
-				c.exec(`UPDATE agent_run_workspaces SET created_at=now() - interval '2 minutes'`)
+				c.exec(`UPDATE agent_runs SET finished_at=now() - interval '2 minutes' WHERE id=$1`, first.RunID)
 			} else if err := c.s.SettleWorkspace(c.ctx, c.account, first.RunID, true, *tc.saved); err != nil {
 				t.Fatal(err)
 			}

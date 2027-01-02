@@ -3501,7 +3501,8 @@ CREATE TABLE agent_run_memories (
  decided_by text,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  confirmed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- expires_at timestamptz NOT NULL
+ expires_at timestamptz NOT NULL,
+ superseded jsonb
 );
 CREATE TABLE agent_run_memory_jobs (
  run_id uuid PRIMARY KEY,

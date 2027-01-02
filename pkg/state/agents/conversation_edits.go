@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -54,12 +55,31 @@ func (s *Store) replace(ctx context.Context, tx pgx.Tx, c Conversation, m NewMes
 		}
 	}
 	for _, forget := range []func(context.Context, sqlc.DBTX, string) error{s.q.ExpireOlderConversationWorkspaces, s.q.DropReplacedMemoryJobs,
-		s.q.EraseReplacedMemories} {
+		s.undoMemories} {
 		if err := forget(ctx, tx, c.ID); err != nil {
 			return pgtype.Int8{}, fmt.Errorf("forget the replaced turn: %w", err)
 		}
 	}
 	return pgtype.Int8{Int64: first, Valid: true}, nil
+}
+
+// undoMemories deletes what replaced turns taught the agent, and brings back
+// the facts they had replaced.
+func (s *Store) undoMemories(ctx context.Context, tx sqlc.DBTX, conversationID string) error {
+	superseded, err := s.q.TakeSupersededMemories(ctx, tx, conversationID)
+	if err != nil {
+		return err
+	}
+	if err := s.q.EraseReplacedMemories(ctx, tx, conversationID); err != nil {
+		return err
+	}
+	for _, m := range superseded {
+		if err := s.q.RestoreAgentRunMemory(ctx, tx, sqlc.RestoreAgentRunMemoryParams{AccountID: m.AccountID, AgentID: m.AgentID,
+			TenantID: optText(m.TenantID), Fact: m.Fact}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ConversationUpdate is what to change; nil keeps a field.
@@ -68,7 +88,9 @@ type ConversationUpdate struct {
 	// 0 takes the limit away.
 	BudgetMillicents *int64
 	// Version is the agent version of the next turns; 0 is the one a new
-	// conversation would get.
+	// conversation gets. While a new version rolls out, 0 keeps the version
+	// the conversation has if it is one of the two, and is the old one
+	// otherwise: a move is no run that the rollout may count.
 	Version *int
 	Limits  ConversationLimits
 }
@@ -110,7 +132,13 @@ func (s *Store) moveToVersion(ctx context.Context, tx pgx.Tx, accountID string, 
 	if err != nil {
 		return err
 	}
-	version, fixed, err := s.conversationVersion(ctx, tx, NewConversation{AccountID: accountID, Version: *u.Version, TenantID: c.TenantID, Limits: u.Limits}, agent)
+	number, fixed := *u.Version, true
+	if number == 0 {
+		if number, fixed, err = s.defaultVersion(ctx, tx, accountID, c, agent); err != nil {
+			return err
+		}
+	}
+	version, _, err := s.conversationVersion(ctx, tx, NewConversation{AccountID: accountID, Version: number, TenantID: c.TenantID, Limits: u.Limits}, agent)
 	if err != nil {
 		return err
 	}
@@ -119,4 +147,26 @@ func (s *Store) moveToVersion(ctx context.Context, tx pgx.Tx, accountID string, 
 		return fmt.Errorf("set conversation version: %w", err)
 	}
 	return nil
+}
+
+// defaultVersion is the version of a conversation that names none, and whether
+// an offer fixes it. It writes nothing.
+func (s *Store) defaultVersion(ctx context.Context, tx pgx.Tx, accountID string, c Conversation, agent Agent) (int, bool, error) {
+	if c.TenantID != "" {
+		offer, active, err := s.offer(ctx, tx, accountID, agent.ID)
+		if err != nil && !errors.Is(err, ErrOfferNotFound) {
+			return 0, false, err
+		}
+		if active {
+			return offer.Version, true, nil
+		}
+	}
+	versions, err := s.runnableVersions(ctx, tx, agent, accountID)
+	if err != nil {
+		return 0, false, err
+	}
+	if slices.Contains(versions, c.AgentVersion) {
+		return c.AgentVersion, false, nil
+	}
+	return versions[len(versions)-1], false, nil
 }

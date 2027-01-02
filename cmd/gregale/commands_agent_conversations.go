@@ -290,6 +290,10 @@ func awaitAgentReply(ctx context.Context, client *Client, id string, seq int64, 
 	if err != nil {
 		return nil, printErr("Could not follow the conversation", err)
 	}
+	if w.replaced {
+		w.print.endLine()
+		return nil, printErr("No reply", fmt.Errorf("another message took the place of message %d; see them with `gregale agent conversation message list %s`", seq, id))
+	}
 	m := w.end
 	if !jsonOutput && m.Role == agentConversationAssistant {
 		w.print.reply(*m)
@@ -329,6 +333,7 @@ type agentReplyWaiter struct {
 	approvals agentTurnApprovals
 	held      []agentConversationEvent // what came while a question about a call is open
 	end       *api.AgentConversationMessage
+	replaced  bool // another message took its place, so nothing answers it
 }
 
 func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) (bool, error) {
@@ -336,8 +341,8 @@ func (w *agentReplyWaiter) event(ctx context.Context, e agentConversationEvent) 
 		w.held = append(w.held, e)
 		return false, nil
 	}
-	if err := w.take(ctx, e); err != nil || w.end != nil {
-		return w.end != nil, err
+	if err := w.take(ctx, e); err != nil || w.end != nil || w.replaced {
+		return w.end != nil || w.replaced, err
 	}
 	if w.approvals.asked == nil {
 		held := w.held
@@ -357,6 +362,8 @@ func (w *agentReplyWaiter) take(ctx context.Context, e agentConversationEvent) e
 		w.approvals.answer(ctx, *e.Answer)
 	case e.Message != nil && e.Message.Role == agentConversationAssistant && e.Message.ReplyTo == w.seq:
 		w.end = e.Message
+	case e.Message != nil && e.Message.Seq > w.seq && e.Message.Replaces != 0 && e.Message.Replaces <= w.seq:
+		w.replaced = true
 	case e.Message != nil && e.Message.Seq == w.seq:
 		w.own(*e.Message)
 	case e.State != nil && w.runID == "":
@@ -381,6 +388,10 @@ func (w *agentReplyWaiter) take(ctx context.Context, e agentConversationEvent) e
 }
 
 func (w *agentReplyWaiter) own(m api.AgentConversationMessage) {
+	if m.Seq != w.seq { // the list leaves replaced messages out
+		w.replaced = true
+		return
+	}
 	w.runID = m.RunID
 	// One that never got a run gets no reply either.
 	if m.RunID == "" && (m.State == api.AgentMessageFailed || m.State == api.AgentMessageCancelled) {

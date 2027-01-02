@@ -1033,7 +1033,7 @@
     $("messages").replaceChildren();
     $("chat-approvals").replaceChildren();
     for (const part of ["composer", "chat-stop", "chat-delete"]) $(part).hidden = true;
-    const drawn = new Map(); // the messages on the page, by seq
+    const drawn = new Map(); // the messages on the page, by seq: { node, turn }, where turn is the message that it is or answers
     const draft = el("li", { className: "agent" });
     const send = sender();
     let settled = 0; // every message up to here is final
@@ -1098,17 +1098,27 @@
 
     async function loadMessages() {
       let after = settled;
+      let final = true; // no message of this load is still open
       while (view === shown) {
         const res = await self("GET", chatPath(id) + "/messages?limit=100&after=" + after);
         if (view !== shown || !res.ok) return false;
         for (const message of res.data.items) {
+          // It took the place of the messages from there on, and of their replies.
+          if (message.replaces) {
+            for (const [seq, old] of drawn) {
+              if (seq >= message.seq || old.turn < message.replaces) continue;
+              old.node.remove();
+              drawn.delete(seq);
+            }
+          }
           const node = messageItem(message);
           const old = drawn.get(message.seq);
-          if (old) old.replaceWith(node);
+          if (old) old.node.replaceWith(node);
           else $("messages").append(node);
-          drawn.set(message.seq, node);
-          const open = message.state === "queued" || message.state === "working";
-          if (!open && message.seq === settled + 1) settled = message.seq;
+          drawn.set(message.seq, { node, turn: message.reply_to || message.seq });
+          // A number that is missing is a replaced message, which stays away.
+          final &&= message.state !== "queued" && message.state !== "working";
+          if (final) settled = message.seq;
         }
         if (!res.data.next_after) break;
         after = res.data.next_after;

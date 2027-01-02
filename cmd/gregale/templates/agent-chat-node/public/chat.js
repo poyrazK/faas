@@ -107,9 +107,10 @@ export class Chat {
   // retry asks for another answer to the visitor's last message, or sends
   // content in its place. The agent forgets the earlier answer, and starts
   // from the files it had before. The message keeps its files unless you give
-  // others.
-  async retry(content = "", files = []) {
-    await this.send(content, files, this.last()?.seq);
+  // others. Give seq when content was written for a message that may not be the
+  // last one any more: the API then refuses it.
+  async retry(content = "", files = [], seq = this.last()?.seq) {
+    await this.send(content, files, seq);
   }
 
   // last is the visitor's last message.

@@ -496,6 +496,9 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
+	if err := s.q.DropSupersededMemories(ctx, tx, c.ID); err != nil {
+		return fmt.Errorf("drop superseded memories: %w", err)
+	}
 	n, err := s.q.StartAgentConversationMessage(ctx, tx, sqlc.StartAgentConversationMessageParams{RunID: runID, ConversationID: c.ID, Seq: t.seq})
 	if err != nil {
 		return fmt.Errorf("start message: %w", err)
@@ -1059,7 +1062,7 @@ func (s *Store) RemoveConversation(ctx context.Context, c EndedConversation) err
 			eraseEvents = s.q.EraseAgentConversationSentWebhooks
 		}
 		for _, erase := range []func(context.Context, sqlc.DBTX, string) error{s.q.EraseAgentConversationRunWebhooks,
-			s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories,
+			s.q.DropAgentConversationMemoryJobs, s.q.EraseAgentConversationMemories, s.q.EraseSupersededConversationMemories,
 			s.q.DropAgentConversationGradings, s.q.EraseAgentConversationGradeReasons,
 			s.q.EraseAgentConversationRuns, s.q.EraseAgentConversationOutputs,
 			s.q.EraseAgentConversationTimelines, s.q.EraseAgentConversationApprovals, s.q.EraseAgentConversationCallerCalls, s.q.EraseAgentConversationDrafts,

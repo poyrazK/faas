@@ -121,7 +121,8 @@ func TestReplyComesBeforeTheFiles(t *testing.T) {
 				return failure
 			}}
 			fake := &fakeSchedd{workspace: []byte("the archive")}
-			replica := newAgentd(t, store, fake).WithWorkspaces(&agentd.Workspaces{Store: store, Storage: backend}).
+			replica := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.ReplyBeforeFiles = true }).
+				WithWorkspaces(&agentd.Workspaces{Store: store, Storage: backend}).
 				WithConversations(store, func(context.Context) (storage.StorageBackend, error) { return backend, nil })
 			for i := range 3 {
 				if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed {
@@ -132,6 +133,40 @@ func TestReplyComesBeforeTheFiles(t *testing.T) {
 				t.Errorf("the next turn restored files: %v", restored)
 			}
 		})
+	}
+}
+
+// Without the switch the files are stored first, as an older apid needs.
+func TestFilesComeBeforeTheReply(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	local, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	queueRun(t, store, "ok")
+	conv, _, err := store.StartConversation(ctx, agentstore.NewConversation{AccountID: account, Agent: "ok", Message: &agentstore.NewMessage{Content: "one"},
+		Limits: agentstore.ConversationLimits{Open: 5, Runs: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := 0
+	backend := slowStorage{StorageBackend: local, stored: func(string) error {
+		stored++
+		if found, err := store.ConversationMessages(ctx, account, conv.ID, 0, 10); err != nil || len(found) != 1 {
+			t.Errorf("the reply came first: %+v %v", found, err)
+		}
+		return nil
+	}}
+	replica := newAgentd(t, store, &fakeSchedd{workspace: []byte("the archive")}).WithWorkspaces(&agentd.Workspaces{Store: store, Storage: backend}).
+		WithConversations(store, func(context.Context) (storage.StorageBackend, error) { return backend, nil })
+	for i := range 2 {
+		if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim %d: %v %v", i, claimed, err)
+		}
+	}
+	if found, err := store.ConversationMessages(ctx, account, conv.ID, 0, 10); err != nil || len(found) != 2 || stored == 0 {
+		t.Errorf("stored %d times, messages %+v %v", stored, found, err)
 	}
 }
 

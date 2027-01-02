@@ -10690,7 +10690,7 @@ SELECT r.id, r.account_id, 'saving', sqlc.arg(storage_key)::text, now() + make_i
   FROM agent_runs r LEFT JOIN agent_conversation_messages m ON m.run_id=r.id AND m.role='user'
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
-ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at, created_at=excluded.created_at, storage_key=excluded.storage_key
+ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at, storage_key=excluded.storage_key
  WHERE agent_run_workspaces.status='saving';
 
 -- name: KeepAgentRunWorkspace :one
@@ -12049,8 +12049,9 @@ SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.b
   AND m.expires_at > now() FOR UPDATE;
 
 -- name: DecideAgentRunMemory :one
--- A person's word keeps a fact as long as a run confirming it does.
-UPDATE agent_run_memories m SET body=sqlc.arg(body)::text, state=sqlc.arg(state)::text, decided_by=sqlc.arg(decided_by)::text, replaces=sqlc.narg(replaces)::text::uuid,
+-- A person's word keeps a fact as long as a run confirming it does, and no
+-- edit of a conversation undoes it.
+UPDATE agent_run_memories m SET superseded=NULL, body=sqlc.arg(body)::text, state=sqlc.arg(state)::text, decided_by=sqlc.arg(decided_by)::text, replaces=sqlc.narg(replaces)::text::uuid,
   confirmed_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp() ELSE m.confirmed_at END,
   expires_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp()+make_interval(days=>sqlc.arg(keep_days)::integer) ELSE m.expires_at END
  WHERE m.id=sqlc.arg(id)::text::uuid
@@ -12159,9 +12160,9 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
   coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
   EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
-    AND w.created_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files
+    AND t.finished_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents, r.finished_at FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
  AND c.deleted_at IS NULL AND c.expires_at > now();
@@ -12190,9 +12191,9 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
   coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
   EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
-    AND w.created_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files
+    AND t.finished_at > now()-make_interval(secs=>sqlc.arg(saving_seconds)::double precision))::boolean AS saving_files
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents, r.finished_at FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
  AND (sqlc.narg(agent_id)::text::uuid IS NULL OR c.agent_id=sqlc.narg(agent_id)::text::uuid)
@@ -12250,11 +12251,42 @@ UPDATE agent_conversation_files SET message_seq=sqlc.arg(seq)::bigint
 DELETE FROM agent_run_memory_jobs j USING agent_conversation_messages m
  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND m.replaced_by IS NOT NULL AND j.run_id=m.run_id;
 
+-- name: TakeSupersededMemories :many
+-- The facts that a turn which was taken back had replaced with others. One
+-- that such a turn had learned itself does not come back.
+WITH replaced AS (
+ SELECT c.agent_id, m.run_id FROM agent_conversations c JOIN agent_conversation_messages m ON m.conversation_id=c.id
+  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND m.replaced_by IS NOT NULL AND m.run_id IS NOT NULL
+), held AS (
+ SELECT f.id, f.account_id, f.agent_id, f.tenant_id, f.superseded FROM agent_run_memories f JOIN replaced r
+  ON r.agent_id=f.agent_id AND f.superseded->>'by_run'=r.run_id::text FOR UPDATE OF f
+), cleared AS (
+ UPDATE agent_run_memories f SET superseded=NULL FROM held h WHERE f.id=h.id
+)
+SELECT h.account_id::text AS account_id, h.agent_id::text AS agent_id, coalesce(h.tenant_id::text, '')::text AS tenant_id, h.superseded::jsonb AS fact
+ FROM held h WHERE NOT EXISTS (SELECT 1 FROM agent_conversation_messages m
+  WHERE m.run_id=(h.superseded->>'source_run_id')::uuid AND m.role='user' AND m.replaced_by IS NOT NULL);
+
+-- name: RestoreAgentRunMemory :exec
+INSERT INTO agent_run_memories (id, account_id, agent_id, tenant_id, body, state, source_run_id, decided_by, created_at, confirmed_at, expires_at)
+SELECT (f.fact->>'id')::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.narg(tenant_id)::text::uuid, f.fact->>'body', 'active',
+  (f.fact->>'source_run_id')::uuid, f.fact->>'decided_by', (f.fact->>'created_at')::timestamptz, (f.fact->>'confirmed_at')::timestamptz,
+  (f.fact->>'expires_at')::timestamptz
+ FROM (SELECT sqlc.arg(fact)::jsonb AS fact) f WHERE (f.fact->>'expires_at')::timestamptz > now()
+ON CONFLICT DO NOTHING;
+
+-- name: DropSupersededMemories :exec
+-- Once the next turn starts, none before it can be taken back.
+UPDATE agent_run_memories f SET superseded=NULL FROM agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND m.conversation_id=c.id AND m.role='user'
+ AND f.agent_id=c.agent_id AND f.superseded->>'by_run'=m.run_id::text;
+
 -- name: EraseReplacedMemories :exec
--- What the agent first learned in a turn that was taken back.
+-- What the agent first learned in a turn that was taken back. What a person
+-- accepted or wrote stays.
 DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND m.conversation_id=c.id AND m.role='user' AND m.replaced_by IS NOT NULL
- AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id;
+ AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id AND f.decided_by IS NULL;
 
 -- name: SetAgentConversationVersion :exec
 UPDATE agent_conversations SET agent_version=sqlc.arg(agent_version)::integer, version_fixed=sqlc.arg(version_fixed)::boolean
@@ -12569,6 +12601,13 @@ DELETE FROM agent_run_memory_jobs j USING agent_conversations c, agent_conversat
 DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
  AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id;
+
+-- name: EraseSupersededConversationMemories :exec
+-- What was learned in a deleted conversation, and is kept by the fact that
+-- replaced it.
+UPDATE agent_run_memories f SET superseded=NULL FROM agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.superseded->>'source_run_id'=m.run_id::text;
 
 -- name: DropAgentConversationGradings :exec
 -- A grading that is running finds no row to end, so it keeps no grades.

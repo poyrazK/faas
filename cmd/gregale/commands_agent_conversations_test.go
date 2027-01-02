@@ -96,6 +96,28 @@ func TestAgentConversationSendWithoutReply(t *testing.T) {
 	}
 }
 
+// A message that somebody else edits gets no reply: send says so, and does not
+// wait for one.
+func TestAgentConversationSendReplaced(t *testing.T) {
+	const own = `{"seq":3,"role":"user","state":"working","content":"two","run_id":"r1"}`
+	const edit = `{"seq":5,"role":"user","state":"working","content":"2","run_id":"r2","replaces":3}`
+	for name, script := range map[string]map[string][]string{
+		"seen on the stream": {"GET /v1/agent-conversations/c1/stream": {sse("message", 3, own) + sse("message", 5, edit)}},
+		"gone from the list": {"GET /v1/agent-conversations/c1/stream": {sse("state", 0, `{"state":"working","run_id":"r2"}`)},
+			"GET " + conversationMessages: {`{"items":[` + edit + `]}`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			script["POST "+conversationMessages] = []string{own}
+			_, _ = conversationAPI(t, script)
+			errOut := &bytes.Buffer{}
+			osStderr = errOut
+			if code := cmdAgentConversations([]string{"send", "c1", "two"}); code != 1 || !strings.Contains(errOut.String(), "took the place of message 3") {
+				t.Fatalf("exit %d: %s", code, errOut)
+			}
+		})
+	}
+}
+
 // retry names the user's last message, which replies to earlier ones may
 // follow, and prints the new reply.
 func TestAgentConversationRetry(t *testing.T) {

@@ -212,7 +212,7 @@ func (r *run) keepWorkspace(ctx context.Context, w *agentrunproto.Workspace) *ag
 	if err != nil {
 		return r.workspaceFailed(err)
 	}
-	if saved.Storing = r.claim.ConversationID != ""; !saved.Storing {
+	if saved.Storing = r.a.cfg.ReplyBeforeFiles && r.claim.ConversationID != ""; !saved.Storing {
 		if err := r.storeWorkspace(ctx, *saved); err != nil {
 			return r.workspaceFailed(err)
 		}

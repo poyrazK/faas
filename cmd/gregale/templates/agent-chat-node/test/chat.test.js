@@ -160,6 +160,11 @@ test("another answer replaces the last one, also when an earlier retry was misse
   const sent = calls.filter((c) => c.call.startsWith("POST")).map(({ body: { dedupe_key, ...body } }) => (assert.ok(dedupe_key), body));
   assert.deepEqual(sent, [{ replaces: 7 }, { content: "c", replaces: 9 }]);
   assert.deepEqual([...chat.messages.values()].map((m) => m.content), ["a", "A", "c"]);
+  // An edit names the message it was written for, not the one that is last now.
+  calls = [];
+  replies = [{ status: 409, body: { code: "agent_message_not_last", detail: "not the last" } }];
+  await assert.rejects(chat.retry("late", [], 9), { message: "not the last" });
+  assert.equal(calls[0].body.replaces, 9);
 });
 
 test("a message cancelled while it waited does not wait for ever", async () => {

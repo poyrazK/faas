@@ -292,9 +292,13 @@ conversations kept their files (amendment 3).
   got a turn, or one after it. It and the messages after it get `replaced_by`, with the
   replies to them. A reply to an earlier message can have a higher `seq`, and stays. The
   history, the choice of the workspace, the files of later turns, the taint and the message
-  list leave replaced messages out, and what an agent with memory first learned in the
-  turn is deleted. The rows and runs stay: the turn was paid for, and what it cost counts
-  in the budget, the message limits and an offer's price.
+  list leave replaced messages out. The rows and runs stay: the turn was paid for, and what
+  it cost counts in the budget, the message limits and an offer's price.
+- **Memory.** What an agent with memory first learned in the turn is deleted, unless a
+  person accepted or edited it. A fact that the turn replaced comes back: the fact that
+  replaced it holds a copy in `superseded`, only while its run is the conversation's last
+  turn. The copy goes when the next turn starts, when a person decides on the fact, and when
+  the conversation that taught it is deleted.
 - **Two workspaces.** To start from the files before the last turn, a conversation keeps
   those of its newest two turns instead of one. `AgentConversationWorkspacesKept` still
   counts conversations, so the storage they use can double. Only the last message can be
@@ -311,15 +315,21 @@ conversations kept their files (amendment 3).
   call before workspaces were kept, and 0.26 to 1.25 s after it since: agentd stored the
   archive in the object store before it ended the run. It now ends the run first and stores
   the archive after that. The workspace is `saving` meanwhile, and the next turn waits for
-  it, for at most `AgentConversationFilesSaveSec`. A replica that dies in between costs that
-  turn the files of the last one: it starts from those before it and the messages. Runs
-  outside a conversation end as before, because a follow-up needs the files at once.
+  it, for at most `AgentConversationFilesSaveSec` after the turn's end. A replica that dies in
+  between costs that turn the files of the last one: it starts from those before it and the
+  messages. Runs outside a conversation end as before, because a follow-up needs the files
+  at once.
   `agent_run_workspace_store_seconds` measures the storing.
-- **Another version.** `PATCH` with `agent_version` moves the next turns; 0 picks as for a
-  new conversation. The first turn on a version starts a new session of the harness: a
+- **Another version.** `PATCH` with `agent_version` moves the next turns; 0 is the
+  version of a new conversation. A move is no run, so a gradual rollout does not count it:
+  meanwhile 0 keeps the version the conversation has if it is one of the two, and is the old
+  one otherwise. The first turn on a version starts a new session of the harness: a
   resumed one holds the old version's instructions, and its prompt would not have the new
   ones. It gets the workspace, and the messages as history. A conversation that a customer
   started keeps its version.
 
-There is no switch of its own. Replicas of the release before this one ignore the new
-columns: until they are replaced, a waiting message may start from a replaced turn's files.
+Replies before files have a switch, `FAAS_AGENTD_REPLY_BEFORE_FILES` (agentd, off): an apid
+or agentd of the release before this one does not wait for a `saving` workspace, and would
+start the next turn without the files. Turn it on once every apid and agentd runs this
+release. The rest has no switch. Older replicas ignore the new columns: until they are
+replaced, a waiting message may start from a replaced turn's files.

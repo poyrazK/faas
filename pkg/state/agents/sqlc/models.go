@@ -1507,6 +1507,7 @@ type AgentRunMemory struct {
 	CreatedAt   pgtype.Timestamptz
 	ConfirmedAt pgtype.Timestamptz
 	ExpiresAt   pgtype.Timestamptz
+	Superseded  []byte
 }
 
 type AgentRunMemoryJob struct {

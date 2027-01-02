@@ -28437,6 +28437,7 @@
       "search",
       "source_run_id",
       "state",
+      "superseded",
       "tenant_id"
     ],
     "kind": "operational"

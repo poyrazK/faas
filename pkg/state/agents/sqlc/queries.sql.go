@@ -13358,7 +13358,7 @@ func (q *Queries) DecideAgentRunFanout(ctx context.Context, db DBTX, arg DecideA
 }
 
 const decideAgentRunMemory = `-- name: DecideAgentRunMemory :one
-UPDATE agent_run_memories m SET body=$1::text, state=$2::text, decided_by=$3::text, replaces=$4::text::uuid,
+UPDATE agent_run_memories m SET superseded=NULL, body=$1::text, state=$2::text, decided_by=$3::text, replaces=$4::text::uuid,
   confirmed_at=CASE WHEN $2::text='active' THEN clock_timestamp() ELSE m.confirmed_at END,
   expires_at=CASE WHEN $2::text='active' THEN clock_timestamp()+make_interval(days=>$5::integer) ELSE m.expires_at END
  WHERE m.id=$6::text::uuid
@@ -13388,7 +13388,8 @@ type DecideAgentRunMemoryRow struct {
 	ExpiresAt   pgtype.Timestamptz
 }
 
-// A person's word keeps a fact as long as a run confirming it does.
+// A person's word keeps a fact as long as a run confirming it does, and no
+// edit of a conversation undoes it.
 func (q *Queries) DecideAgentRunMemory(ctx context.Context, db DBTX, arg DecideAgentRunMemoryParams) (DecideAgentRunMemoryRow, error) {
 	row := db.QueryRow(ctx, decideAgentRunMemory,
 		arg.Body,
@@ -14796,6 +14797,18 @@ func (q *Queries) DropReplacedMemoryJobs(ctx context.Context, db DBTX, conversat
 	return err
 }
 
+const dropSupersededMemories = `-- name: DropSupersededMemories :exec
+UPDATE agent_run_memories f SET superseded=NULL FROM agent_conversations c, agent_conversation_messages m
+ WHERE c.id=$1::text::uuid AND m.conversation_id=c.id AND m.role='user'
+ AND f.agent_id=c.agent_id AND f.superseded->>'by_run'=m.run_id::text
+`
+
+// Once the next turn starts, none before it can be taken back.
+func (q *Queries) DropSupersededMemories(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, dropSupersededMemories, conversationID)
+	return err
+}
+
 const dueAgentLockAccounts = `-- name: DueAgentLockAccounts :many
 SELECT l.account_id FROM agent_resource_locks l
  WHERE (l.state='held' AND l.expires_at <= now())
@@ -15848,12 +15861,26 @@ func (q *Queries) EraseAgentConversationWebhookDeliveries(ctx context.Context, d
 const eraseReplacedMemories = `-- name: EraseReplacedMemories :exec
 DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
  WHERE c.id=$1::text::uuid AND m.conversation_id=c.id AND m.role='user' AND m.replaced_by IS NOT NULL
- AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id
+ AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id AND f.decided_by IS NULL
 `
 
-// What the agent first learned in a turn that was taken back.
+// What the agent first learned in a turn that was taken back. What a person
+// accepted or wrote stays.
 func (q *Queries) EraseReplacedMemories(ctx context.Context, db DBTX, conversationID string) error {
 	_, err := db.Exec(ctx, eraseReplacedMemories, conversationID)
+	return err
+}
+
+const eraseSupersededConversationMemories = `-- name: EraseSupersededConversationMemories :exec
+UPDATE agent_run_memories f SET superseded=NULL FROM agent_conversations c, agent_conversation_messages m
+ WHERE c.id=$1::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.superseded->>'source_run_id'=m.run_id::text
+`
+
+// What was learned in a deleted conversation, and is kept by the fact that
+// replaced it.
+func (q *Queries) EraseSupersededConversationMemories(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseSupersededConversationMemories, conversationID)
 	return err
 }
 
@@ -18395,9 +18422,9 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
   coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
   EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
-    AND w.created_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files
+    AND t.finished_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents, r.finished_at FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.id=$2::text::uuid AND c.account_id=$3::text::uuid
  AND c.deleted_at IS NULL AND c.expires_at > now()
@@ -28278,9 +28305,9 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
   coalesce(t.ai_budget_millicents, 0)::bigint AS last_turn_budget_millicents,
   coalesce((SELECT s.spent_millicents FROM agent_run_ai_spend s WHERE s.run_id=t.run_id), 0)::bigint AS last_turn_spent_millicents,
   EXISTS (SELECT 1 FROM agent_run_workspaces w WHERE w.run_id=t.run_id AND w.status='saving'
-    AND w.created_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files
+    AND t.finished_at > now()-make_interval(secs=>$1::double precision))::boolean AS saving_files
  FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
- LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN LATERAL (SELECT m.run_id, r.state, r.outcome_code, r.ai_budget_millicents, r.finished_at FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
    WHERE m.conversation_id=c.id AND m.role='user' AND m.run_id IS NOT NULL AND m.replaced_by IS NULL ORDER BY m.seq DESC LIMIT 1) t ON true
  WHERE c.account_id=$2::text::uuid AND c.deleted_at IS NULL AND c.expires_at > now()
  AND ($3::text::uuid IS NULL OR c.agent_id=$3::text::uuid)
@@ -43957,7 +43984,7 @@ SELECT r.id, r.account_id, 'saving', $1::text, now() + make_interval(days=>$2::i
   FROM agent_runs r LEFT JOIN agent_conversation_messages m ON m.run_id=r.id AND m.role='user'
  WHERE r.id=$3::text::uuid AND r.account_id=$4::text::uuid
  AND r.lease_token=$5::text AND r.state='running'
-ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at, created_at=excluded.created_at, storage_key=excluded.storage_key
+ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at, storage_key=excluded.storage_key
  WHERE agent_run_workspaces.status='saving'
 `
 
@@ -44422,6 +44449,32 @@ func (q *Queries) RestartAgentRun(ctx context.Context, db DBTX, arg RestartAgent
 	var attempt int32
 	err := row.Scan(&attempt)
 	return attempt, err
+}
+
+const restoreAgentRunMemory = `-- name: RestoreAgentRunMemory :exec
+INSERT INTO agent_run_memories (id, account_id, agent_id, tenant_id, body, state, source_run_id, decided_by, created_at, confirmed_at, expires_at)
+SELECT (f.fact->>'id')::uuid, $1::text::uuid, $2::text::uuid, $3::text::uuid, f.fact->>'body', 'active',
+  (f.fact->>'source_run_id')::uuid, f.fact->>'decided_by', (f.fact->>'created_at')::timestamptz, (f.fact->>'confirmed_at')::timestamptz,
+  (f.fact->>'expires_at')::timestamptz
+ FROM (SELECT $4::jsonb AS fact) f WHERE (f.fact->>'expires_at')::timestamptz > now()
+ON CONFLICT DO NOTHING
+`
+
+type RestoreAgentRunMemoryParams struct {
+	AccountID string
+	AgentID   string
+	TenantID  pgtype.Text
+	Fact      []byte
+}
+
+func (q *Queries) RestoreAgentRunMemory(ctx context.Context, db DBTX, arg RestoreAgentRunMemoryParams) error {
+	_, err := db.Exec(ctx, restoreAgentRunMemory,
+		arg.AccountID,
+		arg.AgentID,
+		arg.TenantID,
+		arg.Fact,
+	)
+	return err
 }
 
 const resumeCustomerSchedule = `-- name: ResumeCustomerSchedule :execrows
@@ -50451,6 +50504,55 @@ func (q *Queries) TakeSandboxNamedVolumeWriter(ctx context.Context, db DBTX, arg
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const takeSupersededMemories = `-- name: TakeSupersededMemories :many
+WITH replaced AS (
+ SELECT c.agent_id, m.run_id FROM agent_conversations c JOIN agent_conversation_messages m ON m.conversation_id=c.id
+  WHERE c.id=$1::text::uuid AND m.role='user' AND m.replaced_by IS NOT NULL AND m.run_id IS NOT NULL
+), held AS (
+ SELECT f.id, f.account_id, f.agent_id, f.tenant_id, f.superseded FROM agent_run_memories f JOIN replaced r
+  ON r.agent_id=f.agent_id AND f.superseded->>'by_run'=r.run_id::text FOR UPDATE OF f
+), cleared AS (
+ UPDATE agent_run_memories f SET superseded=NULL FROM held h WHERE f.id=h.id
+)
+SELECT h.account_id::text AS account_id, h.agent_id::text AS agent_id, coalesce(h.tenant_id::text, '')::text AS tenant_id, h.superseded::jsonb AS fact
+ FROM held h WHERE NOT EXISTS (SELECT 1 FROM agent_conversation_messages m
+  WHERE m.run_id=(h.superseded->>'source_run_id')::uuid AND m.role='user' AND m.replaced_by IS NOT NULL)
+`
+
+type TakeSupersededMemoriesRow struct {
+	AccountID string
+	AgentID   string
+	TenantID  string
+	Fact      []byte
+}
+
+// The facts that a turn which was taken back had replaced with others. One
+// that such a turn had learned itself does not come back.
+func (q *Queries) TakeSupersededMemories(ctx context.Context, db DBTX, conversationID string) ([]TakeSupersededMemoriesRow, error) {
+	rows, err := db.Query(ctx, takeSupersededMemories, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TakeSupersededMemoriesRow{}
+	for rows.Next() {
+		var i TakeSupersededMemoriesRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.AgentID,
+			&i.TenantID,
+			&i.Fact,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const tenantBillsOutsideUSD = `-- name: TenantBillsOutsideUSD :one
