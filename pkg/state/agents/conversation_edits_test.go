@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -200,7 +201,15 @@ func TestReplaceRestoresFacts(t *testing.T) {
 
 	// What the deleted conversation taught is not kept behind another fact.
 	fact("elsewhere", other, nil, "said here", first.RunID, other, "3 days")
+	c.end(c.claim(), agents.StateSucceeded, "THREE", false)
 	if err := c.s.DeleteConversation(c.ctx, c.account, conv.ID); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := c.s.EndedConversations(c.ctx)
+	if err != nil || len(ended) != 1 {
+		t.Fatalf("ended %+v %v", ended, err)
+	}
+	if err := c.s.RemoveConversation(c.ctx, ended[0]); err != nil {
 		t.Fatal(err)
 	}
 	if n := c.count(`SELECT count(*) FROM agent_run_memories WHERE superseded->>'body'='said here'`); n != 0 {
