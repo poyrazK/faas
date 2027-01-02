@@ -88,13 +88,37 @@ type AnalyticsMatch struct {
 // AnalyticsSeriesQuery is an event series. Origin aligns buckets independently
 // of the requested range and defaults to From. ByKind is "property", "flag",
 // "profile" (the current profile of the event's user, subject units only)
-// or "", and Unit is a unit kind.
+// or "", and Unit is a unit kind. ByDepth groups the values by their first
+// ByDepth path segments (AnalyticsValueGroup); 0 keeps them whole.
 type AnalyticsSeriesQuery struct {
 	AnalyticsMatch
 	Bucket        time.Duration
 	Origin        time.Time
 	ByKind, ByKey string
+	ByDepth       int
 	Unit          string
+}
+
+// AnalyticsValueGroup returns the group of a breakdown value by its first
+// depth path segments: at depth 1, "/articles/x" is in "/articles/*" and
+// "/pricing" and "/pricing/" are "/pricing". The query AnalyticsEventSeries
+// computes the same.
+func AnalyticsValueGroup(value string, depth int) string {
+	if depth <= 0 {
+		return value
+	}
+	trimmed := strings.Trim(value, "/")
+	if segments := strings.Split(trimmed, "/"); len(segments) > depth {
+		root := ""
+		if strings.HasPrefix(value, "/") {
+			root = "/"
+		}
+		return root + strings.Join(segments[:depth], "/") + "/*"
+	}
+	if trimmed == "" && value != "" {
+		return "/"
+	}
+	return strings.TrimRight(value, "/")
 }
 
 func (q AnalyticsSeriesQuery) bucketOrigin() time.Time {
@@ -336,7 +360,7 @@ func (s *PgStore) AnalyticsEventSeries(ctx context.Context, in AnalyticsSeriesQu
 		return nil, err
 	}
 	rows, err := sqlc.New().AnalyticsEventSeries(ctx, s.pool, sqlc.AnalyticsEventSeriesParams{
-		BucketSeconds: in.Bucket.Seconds(), Origin: pgTimestamptzUTC(in.bucketOrigin()), ByKind: in.ByKind, ByKey: in.ByKey, Unit: in.Unit,
+		BucketSeconds: in.Bucket.Seconds(), Origin: pgTimestamptzUTC(in.bucketOrigin()), ByKind: in.ByKind, ByKey: in.ByKey, ByDepth: int32(in.ByDepth), Unit: in.Unit,
 		EnvironmentID: uuidToPgtype(in.EnvironmentID), Name: in.Name, RangeFrom: pgTimestamptzUTC(in.From),
 		RangeUntil: pgTimestamptzUTC(in.Until), Filter: filter, ProfileFilter: profile, CohortID: uuidToPgtype(in.LiveCohortID)})
 	if err != nil {

@@ -21,7 +21,7 @@ type insightRangeArgs struct {
 	From        string `json:"from,omitempty" jsonschema:"Range start, RFC 3339; defaults per tool"`
 	Until       string `json:"until,omitempty" jsonschema:"Range end, RFC 3339; defaults to now"`
 	Unit        string `json:"unit,omitempty" jsonschema:"customer (default) or subject"`
-	By          string `json:"by,omitempty" jsonschema:"Breakdown: flag:KEY or property:KEY"`
+	By          string `json:"by,omitempty" jsonschema:"Breakdown: flag:KEY or property:KEY. property:KEY/N groups paths by their first N segments (1 to 5): property:path/1 counts /articles/x in /articles/*"`
 }
 
 type insightEventsArgs struct {

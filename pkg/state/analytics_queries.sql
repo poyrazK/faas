@@ -33,13 +33,15 @@ ON CONFLICT (environment_id, key) DO NOTHING;
 -- value, or by the current profile of the event's user (subject units only,
 -- ADR-20261220100138 §4). profile_filter keeps events of users whose
 -- profile holds every given value. An anonymous visitor's event has no
--- customer and counts only in subject series (§3).
+-- customer and counts only in subject series (§3). by_depth groups the values
+-- by their first by_depth path segments, as AnalyticsValueGroup does.
 SELECT date_bin(make_interval(secs => sqlc.arg(bucket_seconds)::float8), e.at, sqlc.arg(origin)::timestamptz)::timestamptz AS bucket_start,
-       (CASE sqlc.arg(by_kind)::text
-            WHEN 'property' THEN COALESCE(e.properties->>sqlc.arg(by_key)::text, '(none)')
-            WHEN 'flag' THEN COALESCE(e.flags->>sqlc.arg(by_key)::text, '(none)')
-            WHEN 'profile' THEN COALESCE(sp.properties->>sqlc.arg(by_key)::text, '(none)')
-            ELSE '' END)::text AS breakdown,
+       (CASE WHEN sqlc.arg(by_depth)::int = 0 THEN b.value
+            WHEN cardinality(b.segments) > sqlc.arg(by_depth)::int
+                THEN CASE WHEN b.value LIKE '/%' THEN '/' ELSE '' END
+                     || array_to_string(b.segments[1:sqlc.arg(by_depth)::int], '/') || '/*'
+            WHEN b.value <> '' AND btrim(b.value, '/') = '' THEN '/'
+            ELSE rtrim(b.value, '/') END)::text AS breakdown,
        count(*)::bigint AS events,
        count(DISTINCT CASE WHEN sqlc.arg(unit)::text = 'subject' THEN encode(COALESCE(l.subject_hash, e.subject_hash), 'hex') ELSE e.customer_id::text END)::bigint AS units,
        COALESCE(sum(e.value), 0)::bigint AS value_sum
@@ -49,6 +51,12 @@ LEFT JOIN analytics_subject_links l ON sqlc.arg(unit)::text = 'subject'
 LEFT JOIN analytics_subject_profiles sp ON sqlc.arg(unit)::text = 'subject'
      AND (sqlc.arg(by_kind)::text = 'profile' OR sqlc.arg(profile_filter)::jsonb <> '{}'::jsonb)
      AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
+CROSS JOIN LATERAL (SELECT k.value, string_to_array(btrim(k.value, '/'), '/') AS segments FROM (SELECT
+       (CASE sqlc.arg(by_kind)::text
+            WHEN 'property' THEN COALESCE(e.properties->>sqlc.arg(by_key)::text, '(none)')
+            WHEN 'flag' THEN COALESCE(e.flags->>sqlc.arg(by_key)::text, '(none)')
+            WHEN 'profile' THEN COALESCE(sp.properties->>sqlc.arg(by_key)::text, '(none)')
+            ELSE '' END)::text AS value) k) b
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz

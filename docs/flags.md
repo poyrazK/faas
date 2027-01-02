@@ -1330,6 +1330,10 @@ gregale insight request list --project shop --flag checkout
   the range with that flag (for a funnel, its first-step event); `(none)`
   means the unit never sent an event with that flag. `--by property:KEY`
   splits by a property. At most 20 values are listed; the rest are `(other)`.
+- `--by property:KEY/N` groups paths by their first N segments (1 to 5). With
+  `--by property:path/1`, `/articles/first` and `/articles/second` both count
+  in `/articles/*`, and each visitor counts once per group. `/articles` itself
+  stays on its own line.
 - Funnels and retention read at most 200,000 units and say `truncated` when
   they stop; narrow the range or filter.
 - Ranges stop at the plan's retention and 90 days. A range that starts more

@@ -191,7 +191,7 @@ func memAnalyticsSeries(q AnalyticsSeriesQuery, events []memAnalyticsEvent) []An
 		case "profile":
 			breakdown = valueOrNone(e.properties, AnalyticsProfilePrefix+q.ByKey)
 		}
-		k := key{start, breakdown}
+		k := key{start, AnalyticsValueGroup(breakdown, q.ByDepth)}
 		if rows[k] == nil {
 			rows[k] = &AnalyticsSeriesRow{BucketStart: start, Breakdown: breakdown}
 			units[k] = map[string]bool{}

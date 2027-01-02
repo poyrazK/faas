@@ -9545,7 +9545,7 @@ var cliCommands = []cliCommand{
 					cliFlag{Name: "period", Short: "retention: day (default) or week", Value: "PERIOD"},
 					cliFlag{Name: "periods", Short: "retention: periods after the cohort, 1 to 12", Value: "N"},
 					cliFlag{Name: "unit", Short: "customer (default) or subject", Value: "UNIT"},
-					cliFlag{Name: "by", Short: "breakdown: flag:KEY, property:KEY or profile:KEY", Value: "BREAKDOWN"},
+					cliFlag{Name: "by", Short: "breakdown: flag:KEY, property:KEY or profile:KEY; KEY/1 groups paths", Value: "BREAKDOWN"},
 					cliFlag{Name: "digest", Short: "send a daily or weekly digest", Value: "SCHEDULE"},
 					cliFlag{Name: "alert", Short: "alert when the value crosses OP:THRESHOLD (gt, gte, lt, lte); funnel and retention values are fractions", Value: "OP:THRESHOLD"},
 					cliFlag{Name: "channel", Short: "notification channel ID for digests and alerts (repeatable)", Value: "ID", Repeatable: true},

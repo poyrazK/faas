@@ -913,29 +913,36 @@ func (q *Queries) AnalyticsEventPropertySeries(ctx context.Context, db DBTX, arg
 
 const analyticsEventSeries = `-- name: AnalyticsEventSeries :many
 SELECT date_bin(make_interval(secs => $1::float8), e.at, $2::timestamptz)::timestamptz AS bucket_start,
-       (CASE $3::text
-            WHEN 'property' THEN COALESCE(e.properties->>$4::text, '(none)')
-            WHEN 'flag' THEN COALESCE(e.flags->>$4::text, '(none)')
-            WHEN 'profile' THEN COALESCE(sp.properties->>$4::text, '(none)')
-            ELSE '' END)::text AS breakdown,
+       (CASE WHEN $3::int = 0 THEN b.value
+            WHEN cardinality(b.segments) > $3::int
+                THEN CASE WHEN b.value LIKE '/%' THEN '/' ELSE '' END
+                     || array_to_string(b.segments[1:$3::int], '/') || '/*'
+            WHEN b.value <> '' AND btrim(b.value, '/') = '' THEN '/'
+            ELSE rtrim(b.value, '/') END)::text AS breakdown,
        count(*)::bigint AS events,
-       count(DISTINCT CASE WHEN $5::text = 'subject' THEN encode(COALESCE(l.subject_hash, e.subject_hash), 'hex') ELSE e.customer_id::text END)::bigint AS units,
+       count(DISTINCT CASE WHEN $4::text = 'subject' THEN encode(COALESCE(l.subject_hash, e.subject_hash), 'hex') ELSE e.customer_id::text END)::bigint AS units,
        COALESCE(sum(e.value), 0)::bigint AS value_sum
 FROM analytics_events e
-LEFT JOIN analytics_subject_links l ON $5::text = 'subject'
+LEFT JOIN analytics_subject_links l ON $4::text = 'subject'
      AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
-LEFT JOIN analytics_subject_profiles sp ON $5::text = 'subject'
-     AND ($3::text = 'profile' OR $6::jsonb <> '{}'::jsonb)
+LEFT JOIN analytics_subject_profiles sp ON $4::text = 'subject'
+     AND ($5::text = 'profile' OR $6::jsonb <> '{}'::jsonb)
      AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
-WHERE e.environment_id = $7::uuid
-  AND e.name = $8::text
-  AND e.at >= $9::timestamptz AND e.at < $10::timestamptz
-  AND e.properties @> $11::jsonb
+CROSS JOIN LATERAL (SELECT k.value, string_to_array(btrim(k.value, '/'), '/') AS segments FROM (SELECT
+       (CASE $5::text
+            WHEN 'property' THEN COALESCE(e.properties->>$7::text, '(none)')
+            WHEN 'flag' THEN COALESCE(e.flags->>$7::text, '(none)')
+            WHEN 'profile' THEN COALESCE(sp.properties->>$7::text, '(none)')
+            ELSE '' END)::text AS value) k) b
+WHERE e.environment_id = $8::uuid
+  AND e.name = $9::text
+  AND e.at >= $10::timestamptz AND e.at < $11::timestamptz
+  AND e.properties @> $12::jsonb
   AND ($6::jsonb = '{}'::jsonb OR sp.properties @> $6::jsonb)
-  AND CASE WHEN $5::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
-  AND ($12::uuid IS NULL OR EXISTS (
+  AND CASE WHEN $4::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
+  AND ($13::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
-      WHERE m.cohort_id = $12::uuid AND m.customer_id = e.customer_id
+      WHERE m.cohort_id = $13::uuid AND m.customer_id = e.customer_id
   ))
 GROUP BY 1, 2
 ORDER BY 1, 2
@@ -944,10 +951,11 @@ ORDER BY 1, 2
 type AnalyticsEventSeriesParams struct {
 	BucketSeconds float64
 	Origin        pgtype.Timestamptz
-	ByKind        string
-	ByKey         string
+	ByDepth       int32
 	Unit          string
+	ByKind        string
 	ProfileFilter []byte
+	ByKey         string
 	EnvironmentID pgtype.UUID
 	Name          string
 	RangeFrom     pgtype.Timestamptz
@@ -969,15 +977,17 @@ type AnalyticsEventSeriesRow struct {
 // value, or by the current profile of the event's user (subject units only,
 // ADR-20261220100138 §4). profile_filter keeps events of users whose
 // profile holds every given value. An anonymous visitor's event has no
-// customer and counts only in subject series (§3).
+// customer and counts only in subject series (§3). by_depth groups the values
+// by their first by_depth path segments, as AnalyticsValueGroup does.
 func (q *Queries) AnalyticsEventSeries(ctx context.Context, db DBTX, arg AnalyticsEventSeriesParams) ([]AnalyticsEventSeriesRow, error) {
 	rows, err := db.Query(ctx, analyticsEventSeries,
 		arg.BucketSeconds,
 		arg.Origin,
-		arg.ByKind,
-		arg.ByKey,
+		arg.ByDepth,
 		arg.Unit,
+		arg.ByKind,
 		arg.ProfileFilter,
+		arg.ByKey,
 		arg.EnvironmentID,
 		arg.Name,
 		arg.RangeFrom,

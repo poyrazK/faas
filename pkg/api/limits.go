@@ -3979,6 +3979,9 @@ const (
 	// AnalyticsMaxBreakdownValues bounds breakdown values; the rest are
 	// reported as (other).
 	AnalyticsMaxBreakdownValues = 20
+	// AnalyticsBreakdownMaxDepth bounds N in the breakdown property:KEY/N,
+	// which groups values by their first N path segments.
+	AnalyticsBreakdownMaxDepth = 5
 	// AnalyticsFunnelMinSteps and AnalyticsFunnelMaxSteps bound a funnel.
 	AnalyticsFunnelMinSteps = 2
 	AnalyticsFunnelMaxSteps = 6
