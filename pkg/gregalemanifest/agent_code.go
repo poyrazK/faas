@@ -2,6 +2,7 @@ package gregalemanifest
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -167,7 +168,10 @@ func ParseAgentDefinition(name, file string, raw []byte, plan api.Plan) (AgentCo
 	}
 	a, err := d.config(name)
 	if err == nil {
+		// An agent in code may leave its integration open; yaml may not.
+		a.Models = map[string]string{d.Model.Provider: cmp.Or(d.Model.Integration, d.Model.Provider)}
 		err = a.validateSettings(plan)
+		a.Models[d.Model.Provider] = d.Model.Integration
 	}
 	if err == nil && a.Egress != nil && api.SandboxEgressRulesExtended(a.Egress.Allow) && !api.SandboxEgressAddressRules[plan.PlanIndex()] {
 		err = fmt.Errorf("network.allow: the %s plan opens ports 80 and 443 only; other ports need a paid plan", plan)

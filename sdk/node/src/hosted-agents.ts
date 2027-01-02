@@ -148,7 +148,8 @@ export interface AgentCallerTool {
 /** Internal apps and services behind a connector that the agent's code reaches by name. */
 export interface AgentPrivateAccess {
   apps?: { app: string; environment?: string; readOnly?: boolean; trusted?: boolean }[];
-  connectors?: { connector: string; services: string[]; readOnly?: boolean; trusted?: boolean }[];
+  /** Gregale cannot see what a service reads or changes, so say that it refuses changes, that no outsider wrote what it holds, or both. */
+  connectors?: ({ connector: string; services: string[] } & ({ readOnly: true; trusted?: boolean } | { readOnly?: boolean; trusted: true }))[];
 }
 
 /** What must be true after a run for it to succeed. Gregale checks it, not the agent. */

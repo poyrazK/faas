@@ -12,7 +12,7 @@
     "tools": [{ "name": "lookup" }, { "name": "save", "read_only": true, "mode": "approve" }] }],
   "caller_tools": [{ "name": "notify", "description": "Tells the user.",
     "input_schema": { "type": "object", "properties": { "userName": { "type": "string" } } }, "mode": "allow", "timeout": "30s" }],
-  "private": { "apps": [{ "app": "orders", "read_only": true }], "connectors": [{ "connector": "office", "services": ["orders-db"] }] },
+  "private": { "apps": [{ "app": "orders", "read_only": true }], "connectors": [{ "connector": "office", "services": ["orders-db"], "read_only": true }] },
   "tool_rules": [
     { "tool": "refund", "when": [{ "argument": "amount", "op": "more_than", "value": 100 }], "mode": "approve", "reason": "over 100" },
     { "tool": "gregale_browse", "when": [{ "argument": "url", "op": "in", "value": ["https://a.example"] }], "mode": "deny" }

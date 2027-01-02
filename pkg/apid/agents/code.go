@@ -48,12 +48,11 @@ func (h *Handler) codeAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (agen
 
 // definedAgent checks the settings that an agent's code gives.
 func (h *Handler) definedAgent(name, file, digest string, definition []byte, plan api.Plan) (agentstore.DeployedAgent, *api.Problem) {
-	a, d, err := gregalemanifest.ParseAgentDefinition(name, file, definition, plan)
+	a, _, err := gregalemanifest.ParseAgentDefinition(name, file, definition, plan)
 	if err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
 	a.PromptText, a.Harness.BuildDigest = agentcode.PromptTemplate, digest
-	a.Models = map[string]string{d.Model.Provider: d.Model.Integration}
 	declared, prob := h.deployedAgent(&a, plan)
 	if prob != nil {
 		prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)

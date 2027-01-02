@@ -38,7 +38,7 @@ const everySettingYAML = `agents:
         timeout: 30s
     private:
       apps: [{ app: orders, read_only: true }]
-      connectors: [{ connector: office, services: [orders-db] }]
+      connectors: [{ connector: office, services: [orders-db], read_only: true }]
     tool_rules:
       - { tool: gregale_browse, when: [{ argument: url, op: in, value: ["https://a.example"] }], mode: deny }
     memory: { model: gpt-5-mini }
@@ -109,6 +109,9 @@ func TestEverySettingInCodeEqualsYAML(t *testing.T) {
 func TestCodeSettingsRefused(t *testing.T) {
 	const model = `{"version":1,"model":{"provider":"openai","model":"m"},"record_content":true,"agent_tools":[{"name":"notify","description":"d"}]`
 	sql := `,"outcome_checks":[{"name":"paid","sql":{"database":"main","query":"select 1","expect":{"rows":1}}}]}`
+	if store := defineCode(t, model+`,"memory":{"model":"m"}}`, state.App{}, released); len(store.defined) != 1 || store.defined[0].Spec.Memory.Provider != "openai" {
+		t.Fatalf("memory with the only integration: refused %v", store.refused)
+	}
 	for name, tc := range map[string]struct {
 		more, want string
 		app        state.App

@@ -72,7 +72,7 @@ test('every setting has the name that the server reads', async () => {
     webSearch: { provider: 'tavily', integration: 'search-tavily', mode: 'approve', maxResults: 3, allowDomains: ['example.com'] },
     connections: [{ name: 'billing', integration: 'billing-mcp', path: '/mcp', trusted: true, tools: ['lookup', { name: 'save', readOnly: true, mode: 'approve' }] }],
     callerTools: [{ name: 'notify', description: 'Tells the user.', inputSchema: { type: 'object', properties: { userName: { type: 'string' } } }, mode: 'allow', timeout: '30s' }],
-    privateAccess: { apps: [{ app: 'orders', readOnly: true }], connectors: [{ connector: 'office', services: ['orders-db'] }] },
+    privateAccess: { apps: [{ app: 'orders', readOnly: true }], connectors: [{ connector: 'office', services: ['orders-db'], readOnly: true }] },
     toolRules: [{ tool: 'refund', when: [{ argument: 'amount', op: 'more_than', value: 100 }], mode: 'approve', reason: 'over 100' },
       { tool: 'browse', when: [{ argument: 'url', op: 'in', value: ['https://a.example'] }], mode: 'deny' }],
     toolLimits: [{ tool: 'refund', calls: 5, sum: { argument: 'amount', max: 200.5 }, over: 'approve' }],
