@@ -52,6 +52,7 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		PeerUID:    connPeerUID,
 		Grace:      drain.DrainGrace,
 		Log:        log,
+		Calls:      deps.sandboxCallLog,
 	}
 	ln, err := listenSandboxCalls(sandboxprivate.DefaultSocket)
 	if err != nil {
