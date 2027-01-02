@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // revertRepository serves one commit, three trees and the old blobs. Trees
@@ -17,6 +21,10 @@ type revertRepository struct {
 	files               []CommitFile
 	before, after, head map[string]string
 	parents             []string
+	// bytes is how large each old file is; 0 names its blob instead. reads
+	// counts them.
+	bytes int
+	reads *atomic.Int64
 }
 
 const (
@@ -61,7 +69,14 @@ func (f revertRepository) Do(r *http.Request) (*http.Response, error) {
 		return tree(f.head)
 	default:
 		if sha, ok := strings.CutPrefix(path, "/git/blobs/"); ok && r.Header.Get("Accept") == "application/vnd.github.raw+json" {
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("content of " + sha))}, nil
+			content := "content of " + sha
+			if f.bytes > 0 {
+				content = strings.Repeat("x", f.bytes)
+			}
+			if f.reads != nil {
+				f.reads.Add(1)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(content))}, nil
 		}
 	}
 	return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
@@ -124,5 +139,31 @@ func TestBuildRevertRefuses(t *testing.T) {
 	partly.head["a.js"] = partly.before["a.js"]
 	if got, err := BuildRevert(context.Background(), partly, "token", "acme/shop", "main", revertCommit); err != nil || len(got.Files) != 1 || got.Files[0].Path != "b.js" {
 		t.Errorf("a half-reverted change = %+v, %v; want the rest", got.Files, err)
+	}
+}
+
+// Many files below the limit for one file are refused before they are all in
+// memory.
+func TestBuildRevertStopsAtTheChangeLimit(t *testing.T) {
+	const files = 100
+	repo := revertRepository{parents: []string{revertParent}, before: map[string]string{}, after: map[string]string{}, head: map[string]string{},
+		bytes: api.AgentRepositoryChangesMaxBytes / 4, reads: &atomic.Int64{}}
+	for i := range files {
+		path := fmt.Sprintf("%03d.js", i)
+		repo.files = append(repo.files, CommitFile{Path: path})
+		repo.before[path], repo.after[path], repo.head[path] = "100644 old"+path, "100644 new"+path, "100644 new"+path
+	}
+	_, err := BuildRevert(context.Background(), repo, "token", "acme/shop", "main", revertCommit)
+	var refused *RevertRefusedError
+	if !errors.As(err, &refused) || !strings.Contains(refused.Reason, "hold more than 2 MB") {
+		t.Fatalf("a large change = %v", err)
+	}
+	// Four files fit, the fifth does not, and a few more were on their way.
+	if got := repo.reads.Load(); got > 5+2*api.AgentGitHubBlobUploads {
+		t.Errorf("read %d of %d files before it stopped", got, files)
+	}
+	repo.bytes = api.AgentRepositoryChangesMaxBytes / files
+	if got, err := BuildRevert(context.Background(), repo, "token", "acme/shop", "main", revertCommit); err != nil || len(got.Files) != files {
+		t.Errorf("a change within the limit = %d files, %v", len(got.Files), err)
 	}
 }

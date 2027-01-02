@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
@@ -125,6 +126,9 @@ func revertFiles(ctx context.Context, client HTTPClient, token, repository strin
 	files := make([]githubdgrpc.AgentFileChange, len(restore))
 	blobs, blobCtx := errgroup.WithContext(ctx)
 	blobs.SetLimit(api.AgentGitHubBlobUploads)
+	// A pull request holds a bounded change, so files past that size are not
+	// kept in memory to be refused later.
+	var kept atomic.Int64
 	for i, path := range restore {
 		old := before[path]
 		if old == (treeFile{}) {
@@ -136,8 +140,14 @@ func revertFiles(ctx context.Context, client HTTPClient, token, repository strin
 		}
 		blobs.Go(func() error {
 			content, err := readBlob(blobCtx, client, token, repository, old.sha)
+			if err != nil {
+				return err
+			}
+			if kept.Add(int64(len(content))) > api.AgentRepositoryChangesMaxBytes {
+				return &RevertRefusedError{Reason: fmt.Sprintf("the files to put back hold more than %d MB", api.AgentRepositoryChangesMaxBytes>>20)}
+			}
 			files[i] = githubdgrpc.AgentFileChange{Path: path, Mode: old.mode, Content: content}
-			return err
+			return nil
 		})
 	}
 	return files, blobs.Wait()
