@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"time"
 
@@ -47,7 +46,7 @@ func agentOfferInbox(ctx context.Context, c *Client, _ *agentOfferFlags) (any, e
 }
 
 func agentOfferInboxSet(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
-	return c.PutAgentInbox(ctx, api.AgentInboxRequest{People: slices.Concat([]api.AgentInboxPerson{}, f.people)})
+	return c.PutAgentInbox(ctx, api.AgentInboxRequest{People: append([]api.AgentInboxPerson{}, f.people...)})
 }
 
 func agentOfferChats(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
