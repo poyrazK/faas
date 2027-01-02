@@ -24,11 +24,23 @@ import (
 // ValidateSourceMapBuildConfig intentionally starts with Node's /app tree.
 // Requiring a canonical path also makes the host/guest/cache comparison exact.
 func ValidateSourceMapBuildConfig(in api.IssueSourceMapBuildConfig) error {
-	if in.Version != 1 || (in.Directory != "/app" && !strings.HasPrefix(in.Directory, "/app/")) ||
-		path.Clean(in.Directory) != in.Directory || strings.ContainsAny(in.Directory, "\\:\x00") || len(in.Directory) > api.IssueMaxFrameBytes {
+	if in.Version != 1 || !validSourceMapBuildDirectory(in.Directory) && (in.Directory != "" || len(in.Browser) == 0) {
 		return errors.New("source-map build config requires version 1 and a canonical directory under /app")
 	}
+	if len(in.Browser) > api.IssueBrowserSourceMapDirectoriesMax {
+		return fmt.Errorf("source-map build config names more than %d browser directories", api.IssueBrowserSourceMapDirectoriesMax)
+	}
+	for _, d := range in.Browser {
+		if !validSourceMapBuildDirectory(d.Directory) || !ValidBrowserMapPrefix(d.Prefix()) {
+			return errors.New("each browser entry of the source-map build config requires a canonical directory under /app, and a url_prefix that is a path such as /_next/static")
+		}
+	}
 	return nil
+}
+
+func validSourceMapBuildDirectory(dir string) bool {
+	return (dir == "/app" || strings.HasPrefix(dir, "/app/")) && path.Clean(dir) == dir &&
+		!strings.ContainsAny(dir, "\\:\x00") && len(dir) <= api.IssueMaxFrameBytes
 }
 
 // ReadSourceMapBuildFile never follows links or opens a device/FIFO. The root
@@ -83,6 +95,9 @@ func DecodeSourceMapBuildJSON(data []byte, out any) error {
 func DiscoverBuildSourceMaps(root *os.Root, cfg api.IssueSourceMapBuildConfig) (*SourceMapSet, error) {
 	if err := ValidateSourceMapBuildConfig(cfg); err != nil {
 		return nil, err
+	}
+	if cfg.Directory == "" {
+		return nil, errors.New("source-map build config names no server directory")
 	}
 	dir := strings.TrimPrefix(cfg.Directory, "/")
 	files, err := sourceMapBuildBundles(root, dir)

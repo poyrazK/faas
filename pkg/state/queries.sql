@@ -13201,6 +13201,17 @@ VALUES(sqlc.arg(app_id),sqlc.arg(map_sha256),sqlc.arg(content)::bytea,octet_leng
 INSERT INTO issue_browser_source_maps(app_id,deployment_id,path,bundle_sha256,map_sha256)
 VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(path),sqlc.arg(bundle_sha256),sqlc.arg(map_sha256))
 ON CONFLICT(app_id,deployment_id,path) DO UPDATE SET bundle_sha256=EXCLUDED.bundle_sha256,map_sha256=EXCLUDED.map_sha256,created_at=now();
+-- name: IssueCopyBrowserMapFiles :exec
+INSERT INTO issue_browser_source_map_files(app_id,map_sha256,content,size_bytes)
+SELECT DISTINCT ON (f.map_sha256) sqlc.arg(app_id)::uuid,f.map_sha256,f.content,f.size_bytes FROM issue_browser_source_maps m
+JOIN apps a ON a.id=m.app_id AND a.account_id=sqlc.arg(account_id)
+JOIN issue_browser_source_map_files f ON f.app_id=m.app_id AND f.map_sha256=m.map_sha256
+WHERE m.deployment_id=sqlc.arg(from_deployment_id) ON CONFLICT DO NOTHING;
+-- name: IssueCopyBrowserMaps :execrows
+INSERT INTO issue_browser_source_maps(app_id,deployment_id,path,bundle_sha256,map_sha256)
+SELECT sqlc.arg(app_id)::uuid,sqlc.arg(deployment_id)::uuid,m.path,m.bundle_sha256,m.map_sha256 FROM issue_browser_source_maps m
+JOIN apps a ON a.id=m.app_id AND a.account_id=sqlc.arg(account_id)
+WHERE m.deployment_id=sqlc.arg(from_deployment_id) ON CONFLICT DO NOTHING;
 -- name: IssueListBrowserMaps :many
 SELECT m.path,m.bundle_sha256,m.created_at,f.size_bytes FROM issue_browser_source_maps m
 JOIN issue_browser_source_map_files f ON f.app_id=m.app_id AND f.map_sha256=m.map_sha256

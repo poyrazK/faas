@@ -66,13 +66,27 @@ Browser maps attach to a deployment by the path a script is served at. Frames ma
 - Mapping happens before the event is recorded, so reading a large map does not hold the app's lock. One map decodes at a time per apid, one error uses the maps of at most 8 scripts, and 64 MiB of decoded maps stay in memory. If maps cannot be read, the page gets a retryable `503`.
 - A map names what is at a position, not the function around it. A frame's function is the name its caller uses, when the caller is the app's own code and called it directly. Without that name, the issue's group also uses the message.
 - Maps published after an error arrived do not change it.
-- Publishing from Gregale's own builds is a later slice.
+
+### Maps from Gregale's builds
+
+`gregale.issue-source-maps.json` (ADR-1743) also takes the browser's directories, with or without the server's `directory`:
+
+```json
+{"version": 1, "browser": [{"directory": "/app/.next/static", "url_prefix": "/_next/static"}]}
+```
+
+- It works where ADR-1743 does: Node source builds on Gregale. The guest reads the same final filesystem that the image is made from, and the image is not changed. A site that must not serve its maps has to leave them out of its public files and publish them with the CLI.
+- **A browser map never fails a build.** ADR-1743 fails a build without its server maps, because that build's maps are fixed once it is live. Browser maps can be added to a deployment at any time, so a missing or refused map is a line in the build log.
+- Maps are collected only for an app with a browser key. Without one no page can report an error, and only accounts that have the capability can create one. `builderd` needs no flag of its own.
+- The guest writes one compressed file beside the image: 32 MiB and 1,000 maps at most. `builderd` treats it as untrusted, because the VM ran the customer's code: it checks the build's IDs, every path, digest, size and map, and never reads past a fixed size.
+- Maps are stored just after the build succeeds, so they do not delay a deployment. If `builderd` stops in between, they are missing and can be published with the CLI.
+- A deployment that reuses a cached image copies the maps of the deployment that built it. The build cache keeps builds that collected maps apart from those that did not.
 
 ## Slices
 
 1. Keys, ingest, limits, grouping, API and CLI, dark.
 2. `@gregale/issues-browser` and the script tag.
-3. Browser source maps: storage, mapping, API and CLI; then collecting them from Gregale's builds.
+3. Browser source maps: storage, mapping, API and CLI, and collecting them from Gregale's builds.
 4. Dashboard and customer page, journey, capability to beta, flag on.
 
 ## Rejected

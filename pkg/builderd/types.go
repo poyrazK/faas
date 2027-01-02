@@ -111,6 +111,7 @@ type VMRequest struct {
 	Runtime                string // app runtime id (node22, python312, go124-alpine, ...)
 	RuntimeBaseRef         string // resolved OCI ref used by Railpack for this build
 	IssueSourceMaps        *api.IssueSourceMapBuildConfig
+	IssueBrowserSourceMaps []api.IssueBrowserSourceMapDirectory
 	Function               bool // handler build; allows markerless Node/Python sources
 	SharedRuntime          bool // container app built on a shared runner base (H10-140)
 	NextStandalone         bool // build Next.js apps with standalone output (ADR-20261124160000)

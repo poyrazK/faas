@@ -20,26 +20,64 @@ import (
 // existing OCI image (including customer-shipped .map files) stays unchanged.
 const buildIssueSourceMapRootfs = "/build/issue-source-map-rootfs"
 
+func collectsBuildSourceMaps(m api.BuildManifest) bool {
+	return m.IssueSourceMaps != nil || len(m.IssueBrowserSourceMaps) != 0
+}
+
 func prepareBuildIssueSourceMaps(m api.BuildManifest) error {
-	if m.IssueSourceMaps == nil {
+	if !collectsBuildSourceMaps(m) {
 		return nil
 	}
 	if m.Framework != api.FrameworkRailpackNode || m.DevWatchCommand != "" {
 		return errors.New("build source maps require a production Node source build")
 	}
-	if err := issues.ValidateSourceMapBuildConfig(*m.IssueSourceMaps); err != nil {
-		return err
+	if m.IssueSourceMaps != nil {
+		if err := issues.ValidateSourceMapBuildConfig(*m.IssueSourceMaps); err != nil {
+			return err
+		}
 	}
 	// Remove a previous warm attempt's local export before BuildKit starts.
 	return os.RemoveAll(buildIssueSourceMapRootfs)
 }
 
 func exportBuildIssueSourceMaps(m api.BuildManifest) error {
-	if m.IssueSourceMaps == nil {
+	if !collectsBuildSourceMaps(m) {
 		return nil
 	}
 	defer func() { _ = os.RemoveAll(buildIssueSourceMapRootfs) }()
+	// Browser maps never fail a build (ADR-20261230093736): builderd reports
+	// a missing handoff in the build log.
+	if err := writeBuildBrowserSourceMaps(m, buildIssueSourceMapRootfs); err != nil {
+		fmt.Fprintf(os.Stderr, "browser source maps not collected: %v\n", err)
+	}
+	if m.IssueSourceMaps == nil {
+		return nil
+	}
 	return writeBuildIssueSourceMaps(m, buildIssueSourceMapRootfs)
+}
+
+func writeBuildBrowserSourceMaps(m api.BuildManifest, rootfs string) error {
+	if len(m.IssueBrowserSourceMaps) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(rootfs)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	file, err := os.CreateTemp(m.OutDir, ".issue-browser-source-maps-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close(); _ = os.Remove(file.Name()) }()
+	build := issues.BrowserMapBuild{BuildID: m.BuildID, DeploymentID: m.DeploymentID, SourceSHA256: m.SourceSHA256}
+	if err := issues.WriteBrowserMapHandoff(file, build, root.FS(), m.IssueBrowserSourceMaps); err != nil {
+		return err
+	}
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), filepath.Join(m.OutDir, api.BuildIssueBrowserSourceMapsFile))
 }
 
 func writeBuildIssueSourceMaps(m api.BuildManifest, rootfs string) error {

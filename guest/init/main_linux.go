@@ -2307,7 +2307,7 @@ func buildArgv(m api.BuildManifest) []string {
 	// The compression attributes are shell-safe literals; appended unquoted
 	// they join the quoted destination into one buildctl argument.
 	output := " --output type=oci,dest=" + shellQuote(filepath.Join(m.OutDir, "image.tar")) + layerCompressionAttrs(m) + " --progress plain"
-	if m.IssueSourceMaps != nil {
+	if collectsBuildSourceMaps(m) {
 		// Both exporters consume the same final LLB result; source directories
 		// and intermediate stages cannot describe the deployed bundle bytes.
 		output += " --output " + shellQuote("type=local,dest="+buildIssueSourceMapRootfs)

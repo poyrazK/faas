@@ -4700,6 +4700,8 @@ type Querier interface {
 	IssueCompoundPutPolicy(ctx context.Context, db DBTX, arg IssueCompoundPutPolicyParams) error
 	IssueCompoundRecordAlert(ctx context.Context, db DBTX, arg IssueCompoundRecordAlertParams) error
 	IssueCompoundSnoozed(ctx context.Context, db DBTX, arg IssueCompoundSnoozedParams) (bool, error)
+	IssueCopyBrowserMapFiles(ctx context.Context, db DBTX, arg IssueCopyBrowserMapFilesParams) error
+	IssueCopyBrowserMaps(ctx context.Context, db DBTX, arg IssueCopyBrowserMapsParams) (int64, error)
 	IssueCount(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	// Issues that count against the plan cap: open ones and any that still
 	// hold retained evidence. Resolved or ignored groups whose events aged out
