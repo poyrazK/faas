@@ -142,6 +142,16 @@ func TestPolicyCallerTools(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §5 — a test run only reads the account's own services.
+func TestPolicyPrivateAccess(t *testing.T) {
+	declared := &api.AgentCapabilityPolicy{Private: &api.AgentPrivateAccess{Apps: []api.AgentPrivateApp{{App: "orders"}},
+		Connectors: []api.AgentPrivateConnector{{Connector: "lab", Services: []string{"printer"}, Trusted: true}}}}
+	got := Policy(declared, []string{api.AgentCapabilitySandbox}).Private
+	if got == nil || len(got.Apps) != 1 || !got.Apps[0].ReadOnly || len(got.Connectors) != 0 || declared.Private.Apps[0].ReadOnly {
+		t.Errorf("got %+v from %+v", got, declared.Private)
+	}
+}
+
 // adr: 20261228090000 — nobody decides in a test run, so its calls never
 // wait: rules that refuse stay, those that ask go for a tool the case allows,
 // and the policy is marked so that the gateway refuses the rest.

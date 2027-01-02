@@ -86,6 +86,16 @@ func (h *Handler) SaveBrowserRecipe(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrValidation(refusal))
 		return
 	}
+	// A recipe copies the run's steps, so its session's app access applies.
+	sb, err := h.Store.Sandbox(r.Context(), acct.ID, body.SandboxID)
+	if err != nil {
+		api.WriteProblem(w, h.runProblem(acct, err))
+		return
+	}
+	if prob := linkedAppAccess(r, acct, sb); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	recipe, p := h.recipeFromRun(r.Context(), runs, acct, body)
 	if p != nil {
 		api.WriteProblem(w, p)
@@ -113,6 +123,8 @@ func (h *Handler) recipeFromRun(ctx context.Context, runs RunStore, acct state.A
 		return agentstore.BrowserRecipe{}, api.ErrBrowserRecipeRun("run " + run.ID + " worked from screenshots, whose points do not repeat; run the goal with view text")
 	case run.State != api.SandboxDesktopRunSucceeded:
 		return agentstore.BrowserRecipe{}, api.ErrBrowserRecipeRun("run " + run.ID + " is " + run.State + "; only a succeeded run saves as a recipe")
+	case run.GoalReached != nil && !*run.GoalReached:
+		return agentstore.BrowserRecipe{}, api.ErrBrowserRecipeRun("run " + run.ID + " did not reach its goal; only a run that did saves as a recipe")
 	}
 	stored, err := runs.SandboxDesktopRunSteps(ctx, run.ID)
 	if err != nil {

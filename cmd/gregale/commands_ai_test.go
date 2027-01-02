@@ -179,3 +179,49 @@ func TestParseAIRouteTargets(t *testing.T) {
 		t.Fatal("empty target list accepted")
 	}
 }
+
+func TestCmdAIUsageShowsEstimates(t *testing.T) {
+	main.ResetJSONOutput()
+	item := api.OutboundAIUsageItem{Caller: "runs", Model: "claude-haiku-5-5", Requests: 9, CostMillicents: 500_000}
+	estimated := item
+	estimated.FreeRequests = 4
+	estimated.Estimates = []api.OutboundAIUsageEstimate{{Reason: api.OutboundAIEstimateNoAnswer, Requests: 1, CostMillicents: 200_000},
+		{Reason: "newer_reason", Requests: 1}, {Reason: api.OutboundAIEstimateReceivedText, Requests: 1, CostMillicents: 100_000}}
+	response := api.OutboundAIUsageResponse{UsageDate: "2027-01-01", AIProvider: "anthropic", Month: "2027-01"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/v1/outbound/integrations/int-1/ai-usage" {
+			_, _ = w.Write([]byte(`{"apps":[]}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer srv.Close()
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	var buf bytes.Buffer
+	prev := (*main.OsStdout)
+	(*main.OsStdout) = &buf
+	defer func() { (*main.OsStdout) = prev }()
+	for _, tc := range []struct {
+		items []api.OutboundAIUsageItem
+		shown bool
+	}{{[]api.OutboundAIUsageItem{item}, false}, {[]api.OutboundAIUsageItem{estimated, estimated}, true}} {
+		buf.Reset()
+		response.Items = tc.items
+		if code := main.CmdAI([]string{"usage", "int-1"}); code != 0 {
+			t.Fatalf("gregale ai usage = %d", code)
+		}
+		out := buf.String()
+		if !tc.shown {
+			if strings.Contains(out, "stimated") || strings.Contains(out, "Free calls") {
+				t.Fatalf("a day without estimates printed them:\n%s", out)
+			}
+			continue
+		}
+		text, none, newer := strings.Index(out, "Cut off: estimated from the text received"), strings.Index(out, "No answer from the provider"), strings.Index(out, "newer_reason")
+		if !strings.Contains(out, "Free calls, such as counting tokens: 8") || text < 0 || none < text || newer < none {
+			t.Fatalf("estimates:\n%s", out)
+		}
+	}
+}

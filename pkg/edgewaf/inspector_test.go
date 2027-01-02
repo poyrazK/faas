@@ -148,7 +148,7 @@ func TestBudgetAdmitsByEstimatedWorkerTime(t *testing.T) {
 			i, _ := newClockedInspector(&recordingObserver{})
 			est := estimateMs(tc.paranoiaLevel, tc.bodySize)
 			got := 0
-			for got < 10000 && i.admit("app-1", est) {
+			for got < 10000 && i.admit("app-1", "", est) {
 				got++
 			}
 			if got != tc.want {
@@ -161,26 +161,26 @@ func TestBudgetAdmitsByEstimatedWorkerTime(t *testing.T) {
 func TestBudgetSettlesToMeasuredTime(t *testing.T) {
 	i, clock := newClockedInspector(&recordingObserver{})
 	est := estimateMs(1, 0)
-	if !i.admit("app-1", est) {
+	if !i.admit("app-1", "", est) {
 		t.Fatal("first sample not admitted")
 	}
 	// The sample took far longer than estimated: the overrun is charged, so
 	// the app waits for its balance to refill.
 	i.settle(job{sample: gatewaySample("app-1"), estimateMs: est}, 3*time.Second)
-	if i.admit("app-1", est) {
+	if i.admit("app-1", "", est) {
 		t.Fatal("admitted while the app is in debt")
 	}
 	// Debt is capped at one burst: from -2000 ms at 400 ms/s the balance is
 	// positive again after just over 5 s.
 	clock.advance(5*time.Second + 10*time.Millisecond)
-	if !i.admit("app-1", est) {
+	if !i.admit("app-1", "", est) {
 		t.Fatal("not admitted after the debt refilled")
 	}
 
 	// A sample cheaper than estimated refunds the difference.
 	j, _ := newClockedInspector(&recordingObserver{})
 	big := estimateMs(1, 65536)
-	j.admit("app-1", big)
+	j.admit("app-1", "", big)
 	j.settle(job{sample: gatewaySample("app-1"), estimateMs: big}, 0)
 	if b := j.budgets.m["app-1"].balance; b != api.EdgeWAFWorkerMsPerAppBurst {
 		t.Errorf("balance after a free sample = %.1f, want the full burst back", b)

@@ -147,10 +147,11 @@ func (s *Store) AuthorizeSandboxConnectorDial(ctx context.Context, d SandboxPriv
 	return nil
 }
 
-// SandboxConnectorDial is what an unexpired ticket allows.
+// SandboxConnectorDial is what an unexpired ticket allows: one connection of a
+// session, or of a hosted agent run.
 type SandboxConnectorDial struct {
-	ConnectorID, AccountID, SandboxID, Service string
-	ExpiresAt                                  time.Time
+	ConnectorID, AccountID, SandboxID, AgentRunID, Service string
+	ExpiresAt                                              time.Time
 }
 
 // SandboxConnectorDialByTicket reads a ticket that has not expired.
@@ -162,6 +163,6 @@ func (s *Store) SandboxConnectorDialByTicket(ctx context.Context, ticketSHA256 [
 	if err != nil {
 		return SandboxConnectorDial{}, fmt.Errorf("read sandbox connector ticket: %w", err)
 	}
-	return SandboxConnectorDial{ConnectorID: row.ConnectorID, AccountID: row.AccountID, SandboxID: row.SandboxID, Service: row.Service,
+	return SandboxConnectorDial{ConnectorID: row.ConnectorID, AccountID: row.AccountID, SandboxID: row.SandboxID, AgentRunID: row.AgentRunID, Service: row.Service,
 		ExpiresAt: row.ExpiresAt.Time}, nil
 }

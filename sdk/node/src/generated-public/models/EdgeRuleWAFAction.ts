@@ -12,8 +12,10 @@ import type { EdgeWAFFieldExclusion } from './EdgeWAFFieldExclusion.js';
  * block answers it with 403. Request bodies are never blocked. When the
  * app's in-path budget is exhausted a request passes unchecked (counted
  * as inline_skipped). Detections appear in the edge-protection summary
- * and the edge_waf_detections alert preset. Pro and above. Omitted
- * values are stored as their defaults.
+ * and the edge_waf_detections alert preset (Pro and above). Every plan
+ * has waf rules; the plan sets how many and the check budget.
+ * paranoia_level 2 is on Pro and above. Omitted values are stored as
+ * their defaults.
  *
  */
 export type EdgeRuleWAFAction = {

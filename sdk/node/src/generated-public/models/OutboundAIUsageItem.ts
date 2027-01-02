@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { OutboundAIUsageEstimate } from './OutboundAIUsageEstimate.js';
 /**
  * One UTC-day rollup for a caller and model. input_tokens includes cached reads and cache writes, which are also reported separately.
  */
@@ -17,7 +18,7 @@ export type OutboundAIUsageItem = {
   requests: number;
   error_requests: number;
   /**
-   * Successful calls whose response reported no usage, such as an OpenAI stream without stream_options.include_usage.
+   * Calls whose usage the provider did not report, such as an answer cut before its end. Those in estimates count at an estimate; the rest count zero tokens and cost.
    */
   usage_unknown_requests: number;
   input_tokens: number;
@@ -116,5 +117,13 @@ export type OutboundAIUsageItem = {
    * Sampled calls the judge could not score.
    */
   evaluation_errors: number;
+  /**
+   * Calls the provider does not charge for, such as counting tokens or a moderation check. Left out when zero.
+   */
+  free_requests?: number;
+  /**
+   * The part of usage_unknown_requests counted at an estimate, by reason. Its cost is already in cost_millicents. Left out when nothing was estimated.
+   */
+  estimates?: Array<OutboundAIUsageEstimate>;
 };
 

@@ -995,6 +995,8 @@ CREATE TABLE sandbox_desktop_runs (
  files_error text,
  files_deleted_at timestamptz,
  input_files jsonb,
+ goal_reached boolean,
+ goal_problem text,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_browser_recipes (
@@ -1791,9 +1793,10 @@ CREATE TABLE sandbox_mcp_grants (
 CREATE TABLE sandbox_connector_dials (
  ticket_sha256 bytea PRIMARY KEY,
  connector_id uuid NOT NULL,
- sandbox_id uuid NOT NULL,
+ sandbox_id uuid,
  service text NOT NULL,
- expires_at timestamptz NOT NULL
+ expires_at timestamptz NOT NULL,
+ agent_run_id uuid
 );
 
 CREATE TABLE sandbox_traffic (
