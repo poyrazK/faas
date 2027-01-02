@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,7 +89,7 @@ type sandboxSyncWatch struct {
 	// the fsnotify goroutine reads it while the loop replaces it.
 	rootMatcher *wsync.Matcher
 	matcher     atomic.Pointer[wsync.Matcher]
-	// unreadable are the paths the last scan could not read. macOS says
+	// unreadable are the paths a scan could not read. macOS says
 	// nothing when a directory can be read again, so they are tried on a timer.
 	unreadable atomic.Pointer[[]string]
 	hashes     *wsync.FileCache
@@ -321,10 +322,15 @@ func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
 	return s.CloseRequestedAt != nil
 }
 
+// noteUnreadable adds what a scan could not read. Only readableAgain takes a
+// path off: a directory this scan could read again is not watched yet.
 func (w *sandboxSyncWatch) noteUnreadable(skipped []wsync.Skipped) {
 	var paths []string
+	if was := w.unreadable.Load(); was != nil {
+		paths = slices.Clone(*was)
+	}
 	for _, s := range skipped {
-		if s.Reason == wsync.SkippedUnreadable {
+		if s.Reason == wsync.SkippedUnreadable && !slices.Contains(paths, s.Path) {
 			paths = append(paths, s.Path)
 		}
 	}

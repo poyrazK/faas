@@ -591,6 +591,84 @@ func TestSandboxSessionSyncChunks(t *testing.T) {
 	}
 }
 
+// A directory that can be read again is watched, also when a sync for
+// another reason reads it before the retry of unreadable paths does: macOS
+// says nothing when its mode changes.
+func TestSandboxSessionSyncWatchDirectoryReadByAnotherSync(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	local, remote := t.TempDir(), t.TempDir()
+	writeFiles(t, local, map[string]string{"a.txt": "a"})
+	if err := os.MkdirAll(filepath.Join(remote, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	sb := &syncSandbox{t: t, root: root, watchEvents: make(chan string, 8)}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan struct{}, 8)
+	main.SetSandboxSyncWatchForTest(t, ctx, func() { ready <- struct{}{} })
+	done := make(chan int, 1)
+	go func() {
+		done <- main.Run([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app", "--watch"})
+	}()
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !cond(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s: %s %s", what, stdout, stderr)
+			}
+		}
+	}
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the remote watch never opened: %s %s", stdout, stderr)
+	}
+	waitFor("the sync on the watch opening", func() bool { return sb.manifests.Load() >= 2 })
+	// Made while watching: found unreadable at the start, it would have the
+	// watch rescan on a timer instead. The file saved after it shows that a
+	// scan has met it.
+	shut := filepath.Join(local, "shut")
+	if err := os.Mkdir(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, local, map[string]string{"b.txt": "b"})
+	waitFor("the edit beside the locked directory", func() bool {
+		_, err := os.Stat(filepath.Join(remote, "app/b.txt"))
+		return err == nil
+	})
+	time.Sleep(200 * time.Millisecond) // that sync's own last scan
+	if err := os.Chmod(shut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sb.watchEvents <- "nothing.txt"
+	waitFor("the opened directory", func() bool {
+		info, err := os.Stat(filepath.Join(remote, "app/shut"))
+		return err == nil && info.IsDir()
+	})
+	writeFiles(t, shut, map[string]string{"in.txt": "in"})
+	waitFor("a file saved in the opened directory", func() bool {
+		got, err := os.ReadFile(filepath.Join(remote, "app/shut/in.txt"))
+		return err == nil && string(got) == "in"
+	})
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watch did not stop")
+	}
+}
+
 // TestSandboxSessionSyncWatch: --watch pushes a local change, ignores the
 // sandbox's echo of it, pulls a sandbox change, and keeps only a passive
 // watch open.
