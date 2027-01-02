@@ -60,7 +60,7 @@ func (h *Handler) RunJobs(ctx context.Context) {
 func (h *Handler) runJobLoop(ctx context.Context, claim func(context.Context) (agentstore.SandboxJob, error), prune bool, offset time.Duration) {
 	timer := time.NewTimer(offset)
 	defer timer.Stop()
-	var nextPrune, lastJob time.Time
+	var nextPrune, quickUntil time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -75,24 +75,25 @@ func (h *Handler) runJobLoop(ctx context.Context, claim func(context.Context) (a
 				nextPrune = h.now().Add(time.Minute)
 			}
 		}
-		err := h.processJob(ctx, claim)
+		next, err := h.processJob(ctx, claim)
 		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxJobLeaseLost) && ctx.Err() == nil && h.Log != nil {
 			h.Log.WarnContext(ctx, "process sandbox job", "err", err)
 		}
-		if err == nil {
-			lastJob = h.now()
+		if err == nil && next < jobStepDelay {
+			quickUntil = h.now().Add(jobStepDelay)
 		}
-		timer.Reset(jobLoopWait(err, h.now().Sub(lastJob)))
+		timer.Reset(jobLoopWait(err, h.now().Before(quickUntil)))
 	}
 }
 
 // jobLoopWait is how long a worker rests. After a step it claims again at
-// once: the store decides when each job is due. An error never retries fast.
-func jobLoopWait(err error, sinceJob time.Duration) time.Duration {
+// once: the store decides when each job is due. Without a due job it asks again
+// soon only while one of its jobs is quick. An error never retries fast.
+func jobLoopWait(err error, quick bool) time.Duration {
 	switch {
 	case err == nil:
 		return 0
-	case errors.Is(err, agentstore.ErrNotFound) && sinceJob < jobQuickWindow:
+	case errors.Is(err, agentstore.ErrNotFound) && quick:
 		return jobQuickDelay
 	}
 	return jobStepDelay
@@ -136,15 +137,18 @@ func nextJobDelay(before jobMark, job *agentstore.SandboxJob, now time.Time) tim
 // ProcessJob runs one leased step. Keeping it separate from the poll loop also
 // allows integration fixtures to simulate a worker restart between steps.
 func (h *Handler) ProcessJob(ctx context.Context) error {
-	return h.processJob(ctx, h.Jobs.ClaimSandboxJob)
+	_, err := h.processJob(ctx, h.Jobs.ClaimSandboxJob)
+	return err
 }
 
-func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (agentstore.SandboxJob, error)) error {
+// processJob also returns when the job's next step is due. An ended job has
+// none, which counts as the ordinary delay.
+func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (agentstore.SandboxJob, error)) (time.Duration, error) {
 	claimCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 	job, err := claim(claimCtx)
 	stop()
 	if err != nil {
-		return err
+		return jobStepDelay, err
 	}
 	job.Progress.Timeline = slices.Clone(job.Progress.Timeline)
 	job.Progress.Steps = slices.Clone(job.Progress.Steps)
@@ -162,12 +166,17 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 	err = h.stepJob(stepCtx, &job)
 	cancel()
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return jobStepDelay, ctx.Err()
 	}
 	saveCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
+	next := jobStepDelay
 	if err == nil {
-		err = h.Jobs.SaveSandboxJob(saveCtx, job, nextJobDelay(before, &job, h.now()), true)
+		delay := nextJobDelay(before, &job, h.now())
+		if !job.View().Done() {
+			next = delay
+		}
+		err = h.Jobs.SaveSandboxJob(saveCtx, job, delay, true)
 	}
 	if errors.Is(err, agentstore.ErrSandboxJobLeaseLost) {
 		// Release the checkpoint for teardown and discard any archive this
@@ -176,9 +185,9 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 		if archiveID == "" && job.Progress.Archive != nil {
 			archiveID = job.Progress.Archive.SnapshotID
 		}
-		return h.Jobs.ReleaseSandboxJob(saveCtx, job.ID, job.Lease, archiveID)
+		return next, h.Jobs.ReleaseSandboxJob(saveCtx, job.ID, job.Lease, archiveID)
 	}
-	return err
+	return next, err
 }
 
 func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error {

@@ -1,8 +1,10 @@
 package sandboxes
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -64,19 +66,69 @@ func TestNextJobDelay(t *testing.T) {
 func TestJobLoopWait(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err   error
-		since time.Duration
+		quick bool
 		want  time.Duration
 	}{
-		"worked":          {nil, 0, 0},
-		"idle after work": {agentstore.ErrNotFound, time.Second, jobQuickDelay},
-		"idle":            {agentstore.ErrNotFound, time.Minute, jobStepDelay},
-		"error":           {errors.New("database is down"), time.Second, jobStepDelay},
-		"lease lost":      {agentstore.ErrSandboxJobLeaseLost, time.Second, jobStepDelay},
+		"worked":         {nil, false, 0},
+		"quick job":      {agentstore.ErrNotFound, true, jobQuickDelay},
+		"idle or slow":   {agentstore.ErrNotFound, false, jobStepDelay},
+		"error":          {errors.New("database is down"), true, jobStepDelay},
+		"lease was lost": {agentstore.ErrSandboxJobLeaseLost, true, jobStepDelay},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := jobLoopWait(tc.err, tc.since); got != tc.want {
+			if got := jobLoopWait(tc.err, tc.quick); got != tc.want {
 				t.Fatalf("wait %v, want %v", got, tc.want)
 			}
 		})
 	}
+}
+
+// closingStore holds one job whose sandbox never finishes closing.
+type closingStore struct {
+	Store
+	SandboxJobStore
+	job    agentstore.SandboxJob
+	due    time.Time
+	claims int
+}
+
+func (s *closingStore) claim(context.Context) (agentstore.SandboxJob, error) {
+	s.claims++
+	if time.Now().Before(s.due) {
+		return agentstore.SandboxJob{}, agentstore.ErrNotFound
+	}
+	return s.job, nil
+}
+
+func (s *closingStore) SaveSandboxJob(_ context.Context, job agentstore.SandboxJob, delay time.Duration, _ bool) error {
+	s.job, s.due = job, time.Now().Add(delay)
+	return nil
+}
+
+func (s *closingStore) CloseSandbox(context.Context, string, string) (agentstore.Sandbox, error) {
+	return agentstore.Sandbox{State: agentstore.SandboxReady}, nil
+}
+
+// A worker asks often for a job's first seconds only. Following a long one
+// costs hardly more than being idle.
+func TestLongJobClaimsRarely(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &closingStore{job: agentstore.SandboxJob{ID: "job", State: api.SandboxJobClosing}}
+		s.job.Progress.Timeline = []api.SandboxJobPhase{{Name: api.SandboxJobPhaseCleanup, StartedAt: time.Now()}}
+		h := &Handler{Store: s, Jobs: s}
+		ctx, stop := context.WithCancel(t.Context())
+		go h.runJobLoop(ctx, s.claim, false, 0)
+		time.Sleep(jobQuickWindow)
+		if s.claims < 20 {
+			t.Errorf("%d claims in the first seconds", s.claims)
+		}
+		time.Sleep(time.Minute)
+		before := s.claims
+		time.Sleep(time.Minute)
+		if n := s.claims - before; n > 61 {
+			t.Errorf("%d claims a minute for a long job", n)
+		}
+		stop()
+		synctest.Wait()
+	})
 }
