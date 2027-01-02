@@ -34,6 +34,15 @@ type Store interface {
 	SetSite(ctx context.Context, appID, site string, more bool, pages []store.Page) error
 	TakeRead(ctx context.Context, accountID, appID string, now time.Time, limit int) error
 	Seen(ctx context.Context, appID string, revision int64) error
+	Tests(ctx context.Context, appID string) ([]api.WebAgentTest, error)
+	SetTests(ctx context.Context, appID string, tests []api.WebAgentTest) error
+	StartRun(ctx context.Context, run store.NewRun, now time.Time) (store.Run, error)
+	SetRunInvocation(ctx context.Context, appID, runID, invocationID string) error
+	Run(ctx context.Context, appID, runID string, now time.Time) (store.Run, error)
+	Runs(ctx context.Context, appID string, now time.Time) ([]store.Run, error)
+	ClaimRun(ctx context.Context, appID, runID string) (store.Run, error)
+	EndRun(ctx context.Context, appID, runID, detail string) error
+	Report(ctx context.Context, appID, runID string, index int, result store.Result) (store.Run, error)
 }
 
 // Handler serves the web agent routes.
@@ -45,7 +54,13 @@ type Handler struct {
 	// ReadSite reads a website over a connection that reaches only public
 	// addresses.
 	ReadSite func(ctx context.Context, site string, opts sitelearn.Options) (*sitelearn.Site, error)
-	Audit    func(ctx context.Context, action, accountID string, fields map[string]any)
+	// EnterKey opens a one-time page on which the caller stores an
+	// integration's key.
+	EnterKey func(r *http.Request, acct state.Account, app state.App, integrationID, reason string) (api.SecretEntryResponse, error)
+	// Offers lists an account's integrations. Whoever asks for a key need not
+	// be allowed to.
+	Offers func(ctx context.Context, accountID string) ([]state.OutboundIntegrationOffer, error)
+	Audit  func(ctx context.Context, action, accountID string, fields map[string]any)
 	// Failed logs an error and returns the problem to answer with.
 	Failed func(ctx context.Context, operation string, err error) *api.Problem
 
@@ -72,13 +87,17 @@ func invalid(format string, args ...any) error {
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, operation string, err error) {
 	var own *problemError
 	var inner *api.APIError
+	if problem := refuseRun(err); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	switch {
 	case errors.As(err, &own):
 		api.WriteProblem(w, own.problem)
 	case errors.As(err, &inner) && inner.Problem.Status >= 400 && inner.Problem.Status < 600:
 		api.WriteProblem(w, &inner.Problem)
 	case errors.Is(err, store.ErrNotFound):
-		httpkit.NotFound(w, "this app has no such agent settings")
+		httpkit.NotFound(w, "this app has no such agent settings or test run")
 	case errors.Is(err, store.ErrTooManyReads):
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many site reads",
 			fmt.Sprintf("an account may read its websites %d times an hour; try again later", api.WebAgentSiteReadsPerHour)).WithHeader("Retry-After", "600"))
@@ -99,7 +118,7 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, app state.App, 
 		h.fail(w, r, "read agent", err)
 		return
 	}
-	out.IntegrationID, out.DeploymentID, out.SiteError = with.IntegrationID, with.DeploymentID, with.SiteError
+	out.IntegrationID, out.DeploymentID, out.SiteError, out.NeedsKey = with.IntegrationID, with.DeploymentID, with.SiteError, with.NeedsKey
 	httpkit.WriteJSON(w, status, out)
 }
 
@@ -108,14 +127,11 @@ func (h *Handler) describe(r *http.Request, appID, slug string) (api.WebAgent, e
 	if err != nil {
 		return api.WebAgent{}, err
 	}
-	app, err := h.client(r).GetApp(r.Context(), slug)
+	address, err := agentURL(r.Context(), h.client(r), slug)
 	if err != nil {
-		return api.WebAgent{}, fmt.Errorf("read the app: %w", err)
+		return api.WebAgent{}, err
 	}
-	out := api.WebAgent{App: slug, URL: app.CanonicalURL, Hosted: agent.Hosted, Revision: agent.Revision, SeenRevision: agent.SeenRevision, UpdatedAt: agent.UpdatedAt}
-	if out.URL == "" {
-		out.URL = app.URL
-	}
+	out := api.WebAgent{App: slug, URL: address, Hosted: agent.Hosted, Revision: agent.Revision, SeenRevision: agent.SeenRevision, UpdatedAt: agent.UpdatedAt}
 	if err := json.Unmarshal(agent.Settings, &out.Settings); err != nil {
 		return api.WebAgent{}, fmt.Errorf("read settings: %w", err)
 	}
@@ -204,18 +220,26 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request, app state.App) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	out := api.WebAgentLive{Pages: []api.WebAgentPage{}}
+	var out api.WebAgentLive
 	if err := json.Unmarshal(agent.Settings, &out.Settings); err != nil {
 		h.fail(w, r, "read live settings", err)
 		return
 	}
-	pages, err := h.Store.Pages(r.Context(), app.ID)
-	if err != nil {
+	if out.Pages, err = h.livePages(r.Context(), app.ID); err != nil {
 		h.fail(w, r, "read live pages", err)
 		return
 	}
-	for _, page := range pages {
-		out.Pages = append(out.Pages, api.WebAgentPage{URL: page.URL, Title: page.Title, Text: page.Text})
-	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) livePages(ctx context.Context, appID string) ([]api.WebAgentPage, error) {
+	pages, err := h.Store.Pages(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.WebAgentPage, 0, len(pages))
+	for _, page := range pages {
+		out = append(out, api.WebAgentPage{URL: page.URL, Title: page.Title, Text: page.Text})
+	}
+	return out, nil
 }

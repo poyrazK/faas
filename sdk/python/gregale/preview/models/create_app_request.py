@@ -98,6 +98,9 @@ class CreateAppRequest:
     sandbox_caller_environments: list[str] | Unset = UNSET
     """Environments whose deployments accept private calls from sandbox sessions that name this app, such as
     production or staging. Omit or [] to accept none."""
+    agent_caller_environments: list[str] | Unset = UNSET
+    """Environments whose deployments accept private calls from the account's hosted agents that name this app.
+    Omit or [] to accept none."""
     tenant_sandbox_caller_environments: list[str] | Unset = UNSET
     """Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this
     app. Omit or [] to accept none."""
@@ -297,6 +300,10 @@ class CreateAppRequest:
         sandbox_caller_environments: list[str] | Unset = UNSET
         if not isinstance(self.sandbox_caller_environments, Unset):
             sandbox_caller_environments = self.sandbox_caller_environments
+
+        agent_caller_environments: list[str] | Unset = UNSET
+        if not isinstance(self.agent_caller_environments, Unset):
+            agent_caller_environments = self.agent_caller_environments
 
         tenant_sandbox_caller_environments: list[str] | Unset = UNSET
         if not isinstance(self.tenant_sandbox_caller_environments, Unset):
@@ -500,6 +507,8 @@ class CreateAppRequest:
             field_dict["allowed_service_callers"] = allowed_service_callers
         if sandbox_caller_environments is not UNSET:
             field_dict["sandbox_caller_environments"] = sandbox_caller_environments
+        if agent_caller_environments is not UNSET:
+            field_dict["agent_caller_environments"] = agent_caller_environments
         if tenant_sandbox_caller_environments is not UNSET:
             field_dict["tenant_sandbox_caller_environments"] = tenant_sandbox_caller_environments
         if sandbox_target_environments is not UNSET:
@@ -680,6 +689,8 @@ class CreateAppRequest:
         allowed_service_callers = cast(list[str], d.pop("allowed_service_callers", UNSET))
 
         sandbox_caller_environments = cast(list[str], d.pop("sandbox_caller_environments", UNSET))
+
+        agent_caller_environments = cast(list[str], d.pop("agent_caller_environments", UNSET))
 
         tenant_sandbox_caller_environments = cast(list[str], d.pop("tenant_sandbox_caller_environments", UNSET))
 
@@ -936,6 +947,7 @@ class CreateAppRequest:
             visibility=visibility,
             allowed_service_callers=allowed_service_callers,
             sandbox_caller_environments=sandbox_caller_environments,
+            agent_caller_environments=agent_caller_environments,
             tenant_sandbox_caller_environments=tenant_sandbox_caller_environments,
             sandbox_target_environments=sandbox_target_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,

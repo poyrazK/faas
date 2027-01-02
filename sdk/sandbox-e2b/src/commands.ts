@@ -2,11 +2,11 @@
 // background, and terminals. Gregale names a background command by a
 // handle; this module gives each a number, which is what callers know as its
 // pid. A terminal is a background command on a pseudo-terminal: its output is
-// polled like any background command's, and its input, end of input and
+// followed like any background command's, and its input, end of input and
 // resizes go to POST …/exec/{handle}/input.
 
 import { randomUUID } from 'node:crypto';
-import { ApiError, type RequestArgs } from './api.js';
+import { ApiError, problemCode, type RequestArgs } from './api.js';
 import { sleep, type Connection } from './connection.js';
 import { CommandExitError, NotFoundError, SandboxError, TimeoutError, UnsupportedError, type CommandResult } from './errors.js';
 
@@ -57,8 +57,15 @@ export type PtyCreateOpts = CommandRequestOpts &
 type InputBody = { data?: string; eof?: boolean; rows?: number; cols?: number };
 
 const base64 = (data: string | Uint8Array) => Buffer.from(data).toString('base64');
-type ExecOutput = GuestCommand & { stdout: string | null; stderr: string | null; stdout_offset: number; stderr_offset: number; skipped_output?: boolean };
+type ExecOutput = GuestCommand & { stdout: string | null; stderr: string | null; stdout_offset: number; stderr_offset: number; skipped_output?: boolean; waited_for?: string };
 
+// Output is waited for: a read is held open until there is some, so it arrives
+// as it is written. The pause after output keeps a command that writes all the
+// time from making a request per line.
+const WAIT_MS = 20_000;
+const AFTER_OUTPUT_MS = 25;
+// Between reads of a session that cannot hold one open: it started before
+// waits existed, or other clients hold all of its waits.
 const POLL_MS = 200;
 // The waits between failed polls or starts in a row; after the last, a
 // command is given up on.
@@ -107,7 +114,7 @@ async function startCommand(conn: Connection, body: object, signal: AbortSignal 
   return handle;
 }
 
-/** A background command, polled for its output. */
+/** A background command and its output, as it arrives. */
 export class CommandHandle {
   readonly pid: number;
   readonly #conn: Connection;
@@ -126,7 +133,8 @@ export class CommandHandle {
   #exitCode?: number;
   #error?: string;
   #signal?: number;
-  #disconnected = false;
+  #canWait = true;
+  readonly #disconnect = new AbortController();
   #wait?: Promise<CommandResult>;
 
   constructor(args: {
@@ -195,7 +203,7 @@ export class CommandHandle {
 
   /** Stops following the output; the command keeps running. */
   async disconnect(): Promise<void> {
-    this.#disconnected = true;
+    this.#disconnect.abort();
   }
 
   async kill(): Promise<boolean> {
@@ -213,15 +221,46 @@ export class CommandHandle {
     await sendInput(this.#conn, this.#handle, { data: base64(data) }, opts);
   }
 
-  /** The output past the offsets. A dropped poll is asked again from the same place. */
-  #poll(): Promise<ExecOutput> {
-    const query = { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset };
-    return askAgain(() => this.#conn.json<ExecOutput>('GET', `/exec/${this.#handle}`, { query }), () => this.#disconnected);
+  get #disconnected(): boolean {
+    return this.#disconnect.signal.aborted;
+  }
+
+  /**
+   * The output past the offsets, waiting for some when the session can. A
+   * dropped read is asked again from the same place; undefined once
+   * disconnected.
+   */
+  async #read(): Promise<ExecOutput | undefined> {
+    const ask = (wait: boolean) => {
+      const query = { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset, ...(wait ? { wait_for: 'output', wait_ms: WAIT_MS } : {}) };
+      const signal = this.#disconnect.signal;
+      return askAgain(() => this.#conn.json<ExecOutput>('GET', `/exec/${this.#handle}`, { query, signal }), () => signal.aborted);
+    };
+    try {
+      if (!this.#canWait) return await ask(false);
+      try {
+        const out = await ask(true);
+        this.#canWait = out.waited_for === 'output';
+        return out;
+      } catch (err) {
+        if (problemCode(err) !== 'sandbox_busy') throw err;
+        this.#canWait = false;
+        return await ask(false);
+      }
+    } catch (err) {
+      if (this.#disconnected) return undefined;
+      throw err;
+    }
+  }
+
+  #left(): CommandResult {
+    return { exitCode: -1, stdout: this.#stdout, stderr: this.#stderr, error: 'disconnected' };
   }
 
   async #follow(): Promise<CommandResult> {
     for (;;) {
-      const out = await this.#poll();
+      const out = await this.#read();
+      if (!out) return this.#left();
       const raw = out.stdout ? Buffer.from(out.stdout, 'base64') : undefined;
       if (out.skipped_output) this.#truncated = true;
       // Offsets count every byte written, so a jump past the bytes that came
@@ -250,8 +289,9 @@ export class CommandHandle {
         this.#exitCode = out.exit_code ?? (out.signal ? 128 + out.signal : -1);
         return { exitCode: this.#exitCode, stdout: this.#stdout, stderr: this.#stderr, ...(this.#error ? { error: this.#error } : {}), ...(this.#truncated ? { truncated: true } : {}) };
       }
-      if (this.#disconnected) return { exitCode: -1, stdout: this.#stdout, stderr: this.#stderr, error: 'disconnected' };
-      if (out.running) await sleep(POLL_MS);
+      if (this.#disconnected) return this.#left();
+      if (out.running && !this.#canWait) await sleep(POLL_MS);
+      else if (out.running && progressed) await sleep(AFTER_OUTPUT_MS);
     }
   }
 }

@@ -2555,6 +2555,7 @@ var cliCommands = []cliCommand{
 			{Name: "pre-auth-burst", Group: "Access and security", Short: "pre-auth burst per source", Value: "N"},
 			{Name: "release-policy", Group: "Releases", Short: "default rollout for production releases", Value: "safe|fast|immediate", ClosedSet: []string{"safe", "fast", "immediate"}},
 			{Name: "sandbox-callers", Group: "Access and security", Short: "environments whose deployments accept private calls from sandbox sessions, or none", Value: "ENV,ENV|none"},
+			{Name: "agent-callers", Group: "Access and security", Short: "environments whose deployments accept private calls from hosted agents that name the app, or none", Value: "ENV,ENV|none"},
 			{Name: "tenant-sandbox-callers", Group: "Access and security", Short: "environments whose deployments accept private calls from platform tenants' sandbox sessions, or none", Value: "ENV,ENV|none"},
 			{Name: "sandbox-targets", Group: "Access and security", Short: "environments whose code may connect to sandbox sessions that name the app with --private-caller, or none", Value: "ENV,ENV|none"},
 			{Name: "release-probe-paths", Group: "Releases", Short: "GET paths (at most 3) the default rollout probe checks instead of /; empty restores /", Value: "PATH,PATH"},
@@ -6900,9 +6901,26 @@ var cliCommands = []cliCommand{
 					{Name: "status", Short: "Show how much of the live version is indexed", Positionals: []string{"<name>"}},
 					{Name: "disable", Short: "Search with keywords only", Positionals: []string{"<name>"}},
 				}},
+				// ADR-20261218233807 amendment 14.
+				{Name: "usage", Short: "Show which files of a version its runs used, and what they cost", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "version", Short: "version number, or live (default)", Value: "N"},
+					{Name: "days", Short: "how many days back (default: as long as runs are kept)", Value: "N"},
+				}, Examples: []string{"gregale agent package usage frontend --days 7"}},
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
+				// ADR-20261218233807 amendment 15.
+				{Name: "suggest", Short: "Ask a model for fixes from failed runs and unanswered questions", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "integration", Short: "the ID of the AI integration to use", Value: "INTEGRATION_ID"},
+					{Name: "model", Short: "the model that suggests, drafts and compares", Value: "MODEL"},
+					{Name: "max-fixes", Short: "most fixes to suggest (default 3, at most 5)", Value: "N"},
+					{Name: "test-calls", Short: "past calls to test each fix on (default 5, at most 20; 0 tests none)", Value: "N"},
+					{Name: "dry-run", Short: "only show what it reads and costs", Bool: true},
+					{Name: "yes", Short: "do not ask before starting", Bool: true},
+					{Name: "no-wait", Short: "do not wait for the fixes", Bool: true},
+					{Name: "show", Short: "show an earlier request", Value: "ID"},
+				}, Notes: []string{"The package's files, the notes of failed runs and the questions are sent to that provider, on your key. Nothing goes live until you promote it."},
+					Examples: []string{"gregale agent package suggest shop --integration 6f1c... --model claude-sonnet-5-6"}},
 				// ADR-20261218233807 §8.
 				{Name: "propose", Short: "Propose a correction to a package's live version as a draft version", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "correction", Short: "the correction", Value: "TEXT"},
@@ -6918,6 +6936,8 @@ var cliCommands = []cliCommand{
 					{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
 					{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
 					{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
+					{Name: "redraft", Short: "Draft a model's proposal again on the live version", Positionals: []string{"<name>", "<id>"},
+						Notes: []string{"For a draft that failed, or that a newer live version overtook. The answer is a new proposal."}},
 					{Name: "open-pr", Short: "Open a pull request with a proposal's changes on the branch the package follows", Positionals: []string{"<name>", "<id>"},
 						Notes: []string{"Asking again returns the same pull request. Merging it stores a version, as any push to the branch does."}},
 				}},
@@ -7716,10 +7736,12 @@ var cliCommands = []cliCommand{
 			{Name: "update", Short: "Bring an agent's files up to the newest starter and keep your changes",
 				Notes: []string{
 					"Works on files only. Deploy the agent afterwards.",
+					"An agent that Gregale deployed itself, made from a website's address, has no files here. Name it with --app, and Gregale deploys the newest starter to it.",
 					"agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.",
 					"If you changed the agent's own code, nothing is changed and the command exits 1, unless you pass --replace-changed.",
 				},
 				Flags: []cliFlag{
+					{Name: "app", Short: "an agent that Gregale deployed itself", Value: "NAME"},
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					{Name: "dry-run", Short: "show what would change and change nothing", Bool: true},
 					{Name: "replace-changed", Short: "also replace agent code you changed; your version stays beside it as .old", Bool: true},
@@ -7796,6 +7818,56 @@ var cliCommands = []cliCommand{
 						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					},
 					Examples: []string{"gregale agent settings import https://www.example.com", "gregale agent settings import"}},
+			}},
+			{Name: "tests", Short: "Ask the agent your own questions before visitors get a change", Subcommands: []cliSub{
+				{Name: "list", Short: "Show the questions", Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent checks list"}},
+				{Name: "add", Short: "Add a question", Positionals: []string{"[<question>]"},
+					Notes: []string{
+						"Without --expect the agent must answer the question instead of saying that it does not know. A question that is there already gets the new --expect.",
+						"--missed adds what visitors asked and the agent could not answer in the last 30 days. It needs gregale agent connect questions.",
+						"An agent has at most 20 tests.",
+					},
+					Flags: []cliFlag{
+						{Name: "expect", Short: "what a good answer says, in your words", Value: "TEXT"},
+						{Name: "missed", Short: "add what visitors asked and the agent could not answer", Bool: true},
+						{Name: "app", Short: "the agent's app", Value: "NAME"},
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					},
+					Examples: []string{"gregale agent checks create \"Do you ship abroad?\" --expect \"Yes, to all of Europe\"", "gregale agent checks create --missed"}},
+				{Name: "remove", Short: "Remove a question", Positionals: []string{"<number>"}, Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent checks delete 2"}},
+				{Name: "run", Short: "Ask every question, with changed settings if you name some",
+					Notes: []string{
+						"Takes the settings of gregale agent settings set. Visitors do not get them, unless you pass --publish and every test passes. It exits 1 when one does not.",
+						"The model compares each answer with what you expect, so read the answers of a new test once yourself. A question costs two or more model calls, which count toward the agent's daily cost cap.",
+						"Tools marked signedIn or approve are not used. Your other tools in tools.js do run.",
+						"Needs Hobby or a higher plan, and an agent brought up to date with gregale agent update. 20 runs an hour.",
+					},
+					Flags: []cliFlag{
+						{Name: "name", Short: "the name in the chat", Value: "TEXT"},
+						{Name: "greeting", Short: "the first line in the chat", Value: "TEXT"},
+						{Name: "color", Short: "the chat's color, such as #1f6feb", Value: "#RRGGBB"},
+						{Name: "instructions", Short: "what the agent is told", Value: "TEXT"},
+						{Name: "instructions-file", Short: "file holding the instructions", Value: "PATH"},
+						{Name: "model", Short: "a Claude model", Value: "NAME"},
+						{Name: "site", Short: "site that may show the chat; replaces the list (repeat)", Value: "ORIGIN"},
+						{Name: "answers-file", Short: "JSON file holding a list of question and answer", Value: "PATH"},
+						{Name: "clear", Short: "name, greeting, color, instructions, model, sites or answers: take it from the files again (repeat)", Value: "SETTING"},
+						{Name: "publish", Short: "give visitors the settings when every test passes", Bool: true},
+						{Name: "no-wait", Short: "print the run without waiting for results", Bool: true},
+						{Name: "app", Short: "the agent's app", Value: "NAME"},
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					},
+					Examples: []string{"gregale agent checks run", "gregale agent checks run --instructions-file agent.md --publish", "gregale agent checks run --model claude-haiku-5-5"}},
+				{Name: "get", Short: "Show the latest run, or one you name", Positionals: []string{"[<run>]"}, Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent checks get"}},
 			}},
 			{Name: "questions", Short: "What visitors asked that the agent could not answer",
 				Notes: []string{
@@ -8728,6 +8800,7 @@ var cliCommands = []cliCommand{
 		{Name: "merge", Short: "Merge an issue into another issue group", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "target", Short: "destination issue UUID", Value: "UUID", Req: true})},
 		{Name: "split", Short: "Split an original group back out of an issue", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "member", Short: "original group UUID to split out", Value: "UUID", Req: true})}, {Name: "impact-alert", Short: "Read or configure customer-impact alert threshold", Flags: issueAppFlags}, {Name: "compound-alerts", Short: "Manage and preview shared-window event and customer conditions", Subcommands: issueModeSubs(issueCompoundAlertFlags, "get", "Read the compound rules", "save", "Save a compound rule", "remove", "Remove a compound rule", "preview", "Preview a rule against retained events"), Flags: issueCompoundAlertFlags}, {Name: "tickets", Short: "Create tracker tickets or preview and apply lifecycle sync", Positionals: []string{"<create|sync|auto-sync|linear-connection>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "provider", Value: "PROVIDER"}, {Name: "target", Value: "TARGET"}, {Name: "title", Value: "TEXT"}, {Name: "request-id", Value: "UUID"}, {Name: "description", Value: "TEXT"}, {Name: "token-env", Value: "NAME"}, {Name: "journal-dir", Value: "PATH"}, {Name: "recover-url", Value: "URL"}, {Name: "recover", Bool: true}, {Name: "link", Value: "UUID"}, {Name: "direction", Value: "push|pull|outbound|inbound|both"}, {Name: "apply", Bool: true}, {Name: "deployment", Value: "UUID"}, {Name: "linear-state", Value: "UUID"}, {Name: "webhook-secret-env", Value: "NAME"}, {Name: "linear-open-state", Value: "UUID"}, {Name: "linear-resolved-state", Value: "UUID"}, {Name: "native", Bool: true}, {Name: "enable", Bool: true}, {Name: "disable", Bool: true}, {Name: "connect", Bool: true}, {Name: "disconnect", Bool: true}, {Name: "team", Value: "UUID"}}}, {Name: "links", Short: "Manage GitHub and Linear tracker references", Positionals: []string{"<list|save|delete>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "url", Value: "URL"}, {Name: "title", Value: "TEXT"}, {Name: "link", Value: "UUID"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "customers", Short: "Link the customers an issue hurt, for the resolved notice", Positionals: []string{"<list|link|unlink>"}, Examples: []string{"gregale debug issue customers link --app my-api --issue ISSUE_ID --affected", "gregale debug issue customers link --app my-api --issue ISSUE_ID --customer ref:acme"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "customer", Value: "ID|ref:REF", Short: "customer tenant UUID or ref:EXTERNAL_REF (repeatable)"}, {Name: "affected", Bool: true, Short: "link every verified customer the issue has hurt so far"}}}, {Name: "teams", Short: "Manage team members and shared inboxes", Positionals: []string{"<list|get|save|delete|inbox>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "key", Value: "KEY"}, {Name: "name", Value: "NAME"}, {Name: "members", Value: "UUID,UUID"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "codeowners", Short: "Preview or replace ownership rules from a bounded CODEOWNERS subset", Positionals: []string{"<preview|apply>"}, Flags: []cliFlag{{Name: "file", Value: "PATH", Req: true}, {Name: "bindings-file", Value: "PATH", Req: true}, {Name: "source-root", Value: "PATH", Req: true}, {Name: "app", Value: "SLUG"}, {Name: "replace", Bool: true, Short: "explicitly replace the existing policy"}}}, {Name: "views", Short: "Manage and apply shared saved issue inbox filters", Positionals: []string{"<list|get|save|delete|apply>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "key", Value: "KEY"}, {Name: "name", Value: "NAME"}, {Name: "state", Value: "STATE"}, {Name: "environment", Value: "NAME"}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "OWNER"}, {Name: "sort", Value: "ORDER"}, {Name: "min-customers", Value: "N"}, {Name: "tag", Value: "KEY=VALUE"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "compare-releases", Short: "Compare observed request health and Issues across deployments", Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "baseline", Value: "UUID", Req: true}, {Name: "candidate", Value: "UUID", Req: true}, {Name: "environment", Value: "NAME"}}}, {Name: "bulk", Short: "Atomically triage up to 50 selected issue groups", Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issues", Value: "UUID,UUID", Req: true}, {Name: "action", Value: "ACTION", Req: true}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "UUID"}, {Name: "deployment", Value: "UUID"}, {Name: "until", Value: "RFC3339"}}}, {Name: "capture", Short: "Show or change automatic capture of unhandled errors", Examples: []string{"gregale debug issue capture enable --app my-api"}, Subcommands: issueModeSubs(issueCaptureFlags, "get", "Show whether automatic capture is on", "enable", "Capture unhandled errors from the next deployment", "disable", "Stop capturing errors now"), Flags: issueCaptureFlags},
 		{Name: "browser-key", Short: "Manage the public keys web pages report errors with", Subcommands: issueModeSubs(issueBrowserKeyFlags, "list", "List the app's browser keys", "create", "Create a browser key for your site addresses", "revoke", "Stop a browser key at once"), Flags: issueBrowserKeyFlags},
+		{Name: "browser-map", Short: "Manage the source maps of the scripts a deployment serves", Subcommands: issueModeSubs(issueBrowserMapFlags, "publish", "Publish the source maps in a build output", "list", "List a deployment's browser source maps", "delete", "Delete a deployment's browser source maps"), Flags: issueBrowserMapFlags},
 		{Name: "source-maps", Short: "Publish, inspect or retire deployment mapping artifacts", Subcommands: issueModeSubs(issueSourceMapFlags, "publish", "Publish a deployment's mapping artifact", "status", "Show a deployment's mapping artifact", "retire", "Retire a deployment's mapping artifact"), Flags: issueSourceMapFlags},
 		{Name: "lifecycle-alerts", Short: "Read, save or preview new-issue/regression alert filters", Subcommands: issueModeSubs(issueLifecycleAlertFlags, "get", "Read the alert filters", "save", "Save the alert filters", "preview", "Preview the alerts a draft would send"), Flags: issueLifecycleAlertFlags},
 		{Name: "explain", Short: "Ask an agent run to explain an issue from its evidence and source", Positionals: []string{"<issue-id>"}, Examples: []string{"gregale debug issue explain ISSUE_ID --app my-api --wait"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "integration", Short: "AI integration UUID; needed when the account has several", Value: "UUID"}, cliFlag{Name: "no-source", Bool: true, Short: "use the issue's evidence only, without the repository"}, cliFlag{Name: "wait", Bool: true, Short: "wait for the answer"})},
@@ -9404,6 +9477,19 @@ var cliCommands = []cliCommand{
 		HelpNotes: []string{"Events come from the Flags SDK's track(). Breakdowns take flag:KEY, property:KEY or profile:KEY; a unit's flag value is the one on its anchor event, else its earliest event that carries the flag.",
 			"With --unit subject, --by profile:KEY and --where profile.KEY:VALUE use each user's current profile."},
 		Subcommands: []cliSub{
+			{Name: "setup", Short: "Set up visitor analytics on a website and print the page snippet", Notes: []string{
+				"Creates the project when it does not exist, registers page_viewed and your event names, creates a browser key and prints a script for your pages. In a terminal it then waits for the first event. Running it again changes nothing that is already set up."},
+				Examples: []string{"gregale insight setup --project my-site --origin https://shop.example", "gregale insight setup --project my-site --origin https://shop.example --event signup --property plan"}, Flags: []cliFlag{
+					{Name: "project", Short: "project slug, created when it does not exist (default: the linked checkout's)", Value: "slug"},
+					{Name: "environment", Short: "named environment (default production)", Value: "slug"},
+					{Name: "origin", Short: "page origin such as https://shop.example (repeatable, 1 to 10)", Value: "ORIGIN", Repeatable: true, Req: true},
+					{Name: "event", Short: "another event name your pages will send (repeatable)", Value: "NAME", Repeatable: true},
+					{Name: "property", Short: "another property key your events will carry (repeatable)", Value: "KEY", Repeatable: true},
+					{Name: "key-name", Short: "name of the browser key (default website)", Value: "NAME"},
+					{Name: "wait", Short: "wait this long for the first event (default 10m in a terminal, else 0)", Value: "DURATION"}}},
+			{Name: "suggest", Short: "Suggest a first funnel and retention report from your events", Notes: []string{
+				"Reads the events of the last 7 days and orders the funnel from the most to the least common one. Request events are left out."}, Examples: []string{"gregale insight suggest --project my-site", "gregale insight suggest --project my-site --save"}, Flags: append(insightCohortMetaScope(),
+				cliFlag{Name: "save", Short: "save both as starter-funnel and starter-retention", Bool: true})},
 			{Name: "events", Short: "Count an event per day or hour", Positionals: []string{"<event>"}, Flags: append(insightsMetaCommon(),
 				cliFlag{Name: "interval", Short: "day (default) or hour", Value: "INTERVAL"},
 				cliFlag{Name: "where", Short: "property filter KEY:VALUE (repeatable)", Value: "KEY:VALUE", Repeatable: true})},
@@ -12153,6 +12239,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "list", Short: "List projects in this account"},
 			{Name: "info", Short: "Show a project and its workloads", Positionals: []string{"<slug>"}},
+			{Name: "create", Aliases: []string{"new"}, Short: "Create an empty project without deploying", Notes: []string{"A first deploy creates its project too; create one ahead of it to count a website's visitors or to set the project up first."}, Positionals: []string{"<slug>"}, Examples: []string{"gregale project create my-site"}},
 			{Name: "environments", Aliases: []string{"envs"}, Short: "Manage project environments, releases and promotions", Subcommands: []cliSub{
 				{Name: "list", Aliases: []string{"ls"}, Short: "List environments", Positionals: []string{"<project-slug>"}},
 				{Name: "create", Short: "Create or clone an environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{

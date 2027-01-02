@@ -112,6 +112,12 @@ HTTP 409 Conflict · Dashboard changed
 
 HTTP 409 Conflict · Dashboard limit reached
 
+### `analytics_event_name_limit`
+
+HTTP 409 Conflict · Event name limit reached
+
+See [Flags reference](flags-reference.md).
+
 ### `analytics_export_destination_limit`
 
 HTTP 409 Conflict · Export destination limit reached
@@ -121,6 +127,12 @@ See [Flags reference](flags-reference.md).
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_property_key_limit`
+
+HTTP 409 Conflict · Property key limit reached
 
 See [Flags reference](flags-reference.md).
 
@@ -3168,7 +3180,7 @@ The response's `title` and `detail` describe the failure.
 
 ### `outbound_credential_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable
 
 ### `outbound_execution_authorization_unavailable`
 
@@ -4303,6 +4315,14 @@ See [Release approvals, freezes and schedules](release-controls.md#protected-env
 HTTP 409 Conflict · Environment configuration changed
 
 Retry the command; it reads the latest configuration first.
+
+### `project_exists`
+
+HTTP 409 Conflict · Project exists
+
+### `project_limit`
+
+HTTP 409 Conflict · Project limit reached
 
 ### `project_promotion_queue_full`
 

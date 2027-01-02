@@ -1546,7 +1546,9 @@ egress-render: ## (re)generate the host nft ruleset artifact from pkg/netns/poli
 # the source of truth; the Jinja2 template is a per-host
 # verifier. Both must produce byte-identical output for the
 # default values (eth0 + 10.100.0.0/16). A regression in either
-# surface fails the build. CI runs this on every push.
+# surface fails the build. The nightly deploy-config workflow runs every row
+# (egress-render-matrix, through egress-check); dispatch it on a branch that
+# changes either renderer.
 #
 # Trailing-newline normalization: Go's HostPolicy.Render() ends
 # its output with a final `\n` (the closing brace of the
@@ -1557,7 +1559,7 @@ egress-render: ## (re)generate the host nft ruleset artifact from pkg/netns/poli
 # This mirrors what cmd/e2e/sec11_sweep_test.go's
 # TestSec11_PerHostEgressTemplating does.
 .PHONY: egress-render-cross-check
-egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the canonical default-local input (CI per-push gate)
+egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the canonical default-local input
 	@FAAS_EGRESS_ROW_SELECTOR=default-local bash scripts/egress-render-cross-check.sh $(CURDIR)
 
 # CI matrix (ADR-055): exercise the renderer for a non-default
@@ -1567,8 +1569,7 @@ egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the ca
 # a Hetzner compute node on `ens5`.
 #
 # Mega-PR-C: the matrix now exercises the overlay + v6 branches
-# too. The 5-row shape (default-local, mesh-overlay, mesh-overlay-v6,
-# hetzner-ens5, multi-overlay) is the canonical input space the
+# too. Its rows are the canonical input space the
 # Ansible host_vars can carry; a future Hetzner multi-host fleet
 # populates overlay_cidrs with the per-box /14 slices and
 # masquerade_cidr_v6 with the ULA pool. The script
@@ -1576,17 +1577,18 @@ egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the ca
 # keeping the row table in one place avoids the cross-check and
 # matrix diverging over time.
 .PHONY: egress-render-matrix
-egress-render-matrix: ## Render + cross-check the full 5-row matrix (default-local, mesh-overlay, mesh-overlay-v6, hetzner-ens5, multi-overlay)
+egress-render-matrix: ## Render + cross-check every row of scripts/egress-render-cross-check.sh
 	@bash scripts/egress-render-cross-check.sh $(CURDIR)
 
 .PHONY: egress-check
-egress-check: egress-render-cross-check ## Cross-check the Go render against the Jinja2 template + nft -c -f if available + bridge-name guard test
+egress-check: egress-render-matrix ## Cross-check the Go render against the Jinja2 template + nft -c -f if available + bridge-name guard test
 	# Post-ADR-055: there is no committed static artifact any more —
 	# the Jinja2 template `policy_nftables.conf.j2` is the
 	# ansible-side verifier, the Go renderer is the source of truth,
 	# and the byte-equality of the two surfaces for the default
 	# values is what this gate enforces (delegated to
-	# egress-render-cross-check via the prerequisite above).
+	# egress-render-matrix via the prerequisite above).
+	@bash scripts/egress-render-cross-check_test.sh
 	@bash -c 'set -e; status=0; \
 	  if command -v nft >/dev/null 2>&1; then \
 	    if go run ./cmd/faas-nft-render > /tmp/faas-egress-check.conf && nft -c -f /tmp/faas-egress-check.conf 2>/tmp/faas-egress.stderr; then \
@@ -2030,6 +2032,10 @@ test-auth-app: ## Application Auth template and @gregale/auth SDK unit tests (AD
 .PHONY: test-analytics-browser
 test-analytics-browser: ## @gregale/analytics-browser (ADR-20261220100138 §8) unit tests; needs Node 22+ and npm
 	@cd sdk/analytics-browser && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
+.PHONY: test-issues-browser
+test-issues-browser: ## @gregale/issues-browser (ADR-20261230093736) unit tests; needs Node 22+ and npm
+	@cd sdk/issues-browser && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
 
 .PHONY: test-agents-sandbox
 test-agents-sandbox: ## @gregale/agents-sandbox (OpenAI Agents SDK backend, ADR-20261027090013 §8) unit tests; needs Node 22+ and npm

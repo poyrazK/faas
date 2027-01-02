@@ -27,6 +27,8 @@ type validatedTeam struct {
 	Tasks   int      `json:"tasks"`
 	// Triggers are the kinds of event that start the team.
 	Triggers []string `json:"triggers,omitempty"`
+	// Deliver are the places its result goes to.
+	Deliver []string `json:"deliver,omitempty"`
 	// Result is the task whose result is the team's.
 	Result string `json:"result"`
 }
@@ -76,7 +78,7 @@ func cmdAgentValidate(args []string) int {
 		}
 	}
 	for _, t := range report.Teams {
-		_, _ = fmt.Fprintf(osStdout, "team %s\t%d task(s) for %s, result from %s, triggers: %s\n", t.Name, t.Tasks, strings.Join(t.Members, ", "), t.Result, teamTriggerList(t.Triggers))
+		_, _ = fmt.Fprintf(osStdout, "team %s\t%d task(s) for %s, result from %s, triggers: %s, delivers: %s\n", t.Name, t.Tasks, strings.Join(t.Members, ", "), t.Result, listOrNone(t.Triggers), listOrNone(t.Deliver))
 	}
 	PrintOK(osStdout, "%d agent(s) valid; the deploy checks integration, bucket and endpoint names", len(report.Agents))
 	return 0
@@ -155,7 +157,7 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 		if err != nil {
 			return agentValidation{}, fmt.Errorf("teams.%s: %w", t.Name, err)
 		}
-		team := validatedTeam{Name: t.Name, Tasks: len(def.Tasks), Result: def.Result, Triggers: teamTriggerKinds(def)}
+		team := validatedTeam{Name: t.Name, Tasks: len(def.Tasks), Result: def.Result, Triggers: teamTriggerKinds(def), Deliver: teamDeliveryTypes(def)}
 		for _, m := range def.Members {
 			team.Members = append(team.Members, m.Agent)
 		}

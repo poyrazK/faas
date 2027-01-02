@@ -73,8 +73,12 @@ type SandboxDesktopRunTurn struct {
 
 // SandboxDesktopRunOutcome ends a run: an answer (text or data) or an error.
 type SandboxDesktopRunOutcome struct {
-	Answer      *string
-	Data        json.RawMessage
+	Answer *string
+	Data   json.RawMessage
+	// GoalReached is what the model said (amendment 12), nil when it did not;
+	// GoalProblem is why it did not reach the goal.
+	GoalReached *bool
+	GoalProblem string
 	ErrorCode   string
 	ErrorDetail string
 	Usage       api.SandboxDesktopRunUsage
@@ -256,6 +260,7 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 		build, parse, path = desktoprun.OpenAIRequest, desktoprun.ParseOpenAIResponse, "/v1/responses"
 	}
 	var requestID string
+	var goal desktoprun.GoalVerdict
 	for attempt := range 2 {
 		body, err := build(in)
 		if err != nil {
@@ -289,23 +294,32 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 		case turn.StopReason == "max_tokens":
 			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "the model's answer was cut off at its output limit", usage)
 		}
+		text, said := desktoprun.SplitGoal(turn.Text)
+		if said.Reached != nil {
+			goal = said // A second answer without the line keeps the first's.
+		}
 		if schema == nil {
-			answer := sandboxextract.Cut(turn.Text, api.SandboxDesktopRunAnswerMaxBytes)
+			answer := sandboxextract.Cut(text, api.SandboxDesktopRunAnswerMaxBytes)
+			if answer == "" {
+				answer = goal.Answer()
+			}
 			if strings.TrimSpace(answer) == "" {
 				return nil, runFailure(api.CodeSandboxDesktopRunFailed, "the model ended the run without an answer", usage)
 			}
-			return nil, &SandboxDesktopRunOutcome{Answer: &answer, Usage: usage}
+			return nil, &SandboxDesktopRunOutcome{Answer: &answer, GoalReached: goal.Reached, GoalProblem: goal.Problem, Usage: usage}
 		}
-		data, problem := sandboxextract.Check(turn.Text, schema)
+		data, problem := sandboxextract.Check(text, schema)
 		if problem == "" {
-			return nil, &SandboxDesktopRunOutcome{Data: data, Usage: usage}
+			return nil, &SandboxDesktopRunOutcome{Data: data, GoalReached: goal.Reached, GoalProblem: goal.Problem, Usage: usage}
 		}
 		if attempt == 0 {
 			in.Retry = &desktoprun.Retry{Content: turn.Content, Problem: problem}
 			continue
 		}
-		return nil, runFailure(api.CodeSandboxDesktopRunInvalidOutput, "the model's answer does not match the schema ("+
+		failed := runFailure(api.CodeSandboxDesktopRunInvalidOutput, "the model's answer does not match the schema ("+
 			sandboxextract.Cut(problem, 500)+"); its answer: "+sandboxextract.Cut(turn.Text, api.SandboxBrowserExtractInvalidAnswerMaxBytes), usage)
+		failed.GoalReached, failed.GoalProblem = goal.Reached, goal.Problem
+		return nil, failed
 	}
 	return nil, runFailure(api.CodeSandboxDesktopRunFailed, "the model did not answer", usage)
 }

@@ -84,6 +84,11 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
+		// A conversation holds the files of all its turns, not only of the
+		// one that failed.
+		if claim.Continue.FromUnsuccessful && claim.ConversationID == "" {
+			env[agentrunproto.ReturnKeptOutputsEnv] = "1"
+		}
 	}
 	command = wireCommand(claim, env, command, preset, presetCommand)
 	var notes []string
@@ -113,8 +118,15 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if presetCommand && len(claim.ResultSchema) > 0 {
 		notes = append(notes, agentharness.ResultSchemaNote)
 	}
+	if presetCommand && env[agentrunproto.ReturnKeptOutputsEnv] != "" {
+		notes = append(notes, agentharness.KeptOutputsNote)
+	}
 	if note := deliveryNotes(claim.Deliveries); presetCommand && note != "" {
 		notes = append(notes, note)
+	}
+	private := privateAccess(claim)
+	if presetCommand && private != nil { // a resumed conversation may have a newer version's
+		notes = append(notes, agentharness.PrivateNote(private))
 	}
 	args := withPrompt(command, agentharness.PromptArgument(prompt, notes...))
 	if !presetCommand && triesNote != "" {
@@ -132,7 +144,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 			{Path: "event.json", Content: event},
 		},
 		TimeoutSec: claim.TimeoutSec, MaxLogBytes: api.AgentRunLogMaxBytes, MaxResultBytes: api.AgentResultMaxBytes[idx],
-		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes,
+		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes, PrivateHosts: private.Hosts(),
 	}
 	if _, built := agentimage.Digest(claim.Harness.Image); built && isPreset && claim.Override.TestCommand == "" {
 		req.PresetBase = preset.Name // a test command starts no harness
@@ -147,6 +159,15 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		return Machine{}, agentrunproto.Request{}, err
 	}
 	return machine, req, nil
+}
+
+// privateAccess is what the run may reach privately. A platform tenant's run
+// has none: the account's internal apps are not for its customers.
+func privateAccess(claim agentstore.Claim) *api.AgentPrivateAccess {
+	if claim.TenantID != "" || claim.CapabilityPolicy == nil {
+		return nil
+	}
+	return claim.CapabilityPolicy.Private
 }
 
 // withPrompt is the command with the prompt in its placeholders.

@@ -1524,6 +1524,7 @@ from .create_project_environment_qualification_request_workload_config_hashes im
 from .create_project_environment_request import CreateProjectEnvironmentRequest
 from .create_project_migration_request import CreateProjectMigrationRequest
 from .create_project_migration_request_build_dependencies import CreateProjectMigrationRequestBuildDependencies
+from .create_project_request import CreateProjectRequest
 from .create_queue_binding_canary_request import CreateQueueBindingCanaryRequest
 from .create_queue_binding_request import CreateQueueBindingRequest
 from .create_queue_binding_request_mode import CreateQueueBindingRequestMode
@@ -3413,6 +3414,7 @@ from .insight_event_account import InsightEventAccount
 from .insight_event_accounts_page import InsightEventAccountsPage
 from .insight_event_accounts_request import InsightEventAccountsRequest
 from .insight_event_accounts_request_where import InsightEventAccountsRequestWhere
+from .insight_event_names_registered import InsightEventNamesRegistered
 from .insight_event_path_account import InsightEventPathAccount
 from .insight_event_path_accounts_page import InsightEventPathAccountsPage
 from .insight_event_path_accounts_request import InsightEventPathAccountsRequest
@@ -3575,6 +3577,9 @@ from .issue_browser_event_tags import IssueBrowserEventTags
 from .issue_browser_events_dropped import IssueBrowserEventsDropped
 from .issue_browser_events_response import IssueBrowserEventsResponse
 from .issue_browser_key import IssueBrowserKey
+from .issue_browser_source_map_info import IssueBrowserSourceMapInfo
+from .issue_browser_source_map_upload import IssueBrowserSourceMapUpload
+from .issue_browser_source_map_upload_map import IssueBrowserSourceMapUploadMap
 from .issue_cause import IssueCause
 from .issue_cause_frame_order import IssueCauseFrameOrder
 from .issue_compound_alert_policy import IssueCompoundAlertPolicy
@@ -3783,6 +3788,7 @@ from .list_incidents_status import ListIncidentsStatus
 from .list_instances_response import ListInstancesResponse
 from .list_invocations_response import ListInvocationsResponse
 from .list_issue_browser_keys_response import ListIssueBrowserKeysResponse
+from .list_issue_browser_source_maps_response import ListIssueBrowserSourceMapsResponse
 from .list_issue_ingest_tokens_response import ListIssueIngestTokensResponse
 from .list_issue_saved_views_response import ListIssueSavedViewsResponse
 from .list_issue_teams_response import ListIssueTeamsResponse
@@ -7238,6 +7244,7 @@ from .publish_event_request_data_content_type import PublishEventRequestDataCont
 from .publish_event_request_datacontenttype import PublishEventRequestDatacontenttype
 from .publish_event_response import PublishEventResponse
 from .publish_execution_task_request import PublishExecutionTaskRequest
+from .publish_issue_browser_source_maps_request import PublishIssueBrowserSourceMapsRequest
 from .publish_issue_source_maps_request import PublishIssueSourceMapsRequest
 from .publish_managed_realtime_channel_delivery import PublishManagedRealtimeChannelDelivery
 from .publish_project_release_set_request import PublishProjectReleaseSetRequest
@@ -7483,6 +7490,7 @@ from .refresh_automatic_route_check_response_202_status import RefreshAutomaticR
 from .refund_account_invoice_body import RefundAccountInvoiceBody
 from .register_event_schema_request import RegisterEventSchemaRequest
 from .register_event_schema_response import RegisterEventSchemaResponse
+from .register_insight_event_names_request import RegisterInsightEventNamesRequest
 from .register_managed_realtime_push_device_response_200 import RegisterManagedRealtimePushDeviceResponse200
 from .register_scenario_test_request import RegisterScenarioTestRequest
 from .register_scenario_test_request_action_evidence_version import RegisterScenarioTestRequestActionEvidenceVersion
@@ -11111,6 +11119,7 @@ __all__ = (
     "CreateProjectEnvironmentRequest",
     "CreateProjectMigrationRequest",
     "CreateProjectMigrationRequestBuildDependencies",
+    "CreateProjectRequest",
     "CreateQueueBindingCanaryRequest",
     "CreateQueueBindingRequest",
     "CreateQueueBindingRequestMode",
@@ -12943,6 +12952,7 @@ __all__ = (
     "InsightEventAccountsPage",
     "InsightEventAccountsRequest",
     "InsightEventAccountsRequestWhere",
+    "InsightEventNamesRegistered",
     "InsightEventPathAccount",
     "InsightEventPathAccountsPage",
     "InsightEventPathAccountsRequest",
@@ -13105,6 +13115,9 @@ __all__ = (
     "IssueBrowserEventsResponse",
     "IssueBrowserEventTags",
     "IssueBrowserKey",
+    "IssueBrowserSourceMapInfo",
+    "IssueBrowserSourceMapUpload",
+    "IssueBrowserSourceMapUploadMap",
     "IssueCause",
     "IssueCauseFrameOrder",
     "IssueCompoundAlertPolicy",
@@ -13303,6 +13316,7 @@ __all__ = (
     "ListInstancesResponse",
     "ListInvocationsResponse",
     "ListIssueBrowserKeysResponse",
+    "ListIssueBrowserSourceMapsResponse",
     "ListIssueIngestTokensResponse",
     "ListIssueSavedViewsResponse",
     "ListIssuesResponse",
@@ -16506,6 +16520,7 @@ __all__ = (
     "PublishEventRequestDataContentType",
     "PublishEventResponse",
     "PublishExecutionTaskRequest",
+    "PublishIssueBrowserSourceMapsRequest",
     "PublishIssueSourceMapsRequest",
     "PublishManagedRealtimeChannelDelivery",
     "PublishProjectReleaseSetRequest",
@@ -16745,6 +16760,7 @@ __all__ = (
     "RefundAccountInvoiceBody",
     "RegisterEventSchemaRequest",
     "RegisterEventSchemaResponse",
+    "RegisterInsightEventNamesRequest",
     "RegisterManagedRealtimePushDeviceResponse200",
     "RegisterScenarioTestRequest",
     "RegisterScenarioTestRequestActionEvidenceVersion",

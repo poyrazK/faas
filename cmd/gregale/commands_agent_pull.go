@@ -335,6 +335,7 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 	if policy.Budgets != nil {
 		out.ToolCalls = policy.Budgets.ToolCalls
 	}
+	out.SetPrivate(policy.Private)
 	out.SetToolRules(policy.Rules, policy.Limits)
 	return nil
 }

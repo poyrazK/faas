@@ -88,6 +88,38 @@ func TestSandboxTenantCallerAndTargetEnvironments(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §1 — an app takes no agent's calls until it lists the
+// environment for them; the lists for sandbox sessions are others.
+func TestAgentCallerEnvironments(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanHobby)
+	list := func(names ...string) *[]string { return &names }
+	if rec := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "orders", AgentCallerEnvironments: list("production")}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	for _, tc := range []struct {
+		req    api.UpdateAppRequest
+		status int
+		want   []string
+	}{
+		{api.UpdateAppRequest{SandboxCallerEnvironments: list("staging")}, http.StatusOK, []string{"production"}},
+		{api.UpdateAppRequest{AgentCallerEnvironments: list("staging", "production", "staging")}, http.StatusOK, []string{"production", "staging"}},
+		{api.UpdateAppRequest{AgentCallerEnvironments: list("Not Valid")}, http.StatusBadRequest, []string{"production", "staging"}},
+		{api.UpdateAppRequest{AgentCallerEnvironments: &[]string{}}, http.StatusOK, nil},
+	} {
+		if rec := e.Do(t, http.MethodPatch, "/v1/apps/orders", tc.req, nil); rec.Code != tc.status {
+			t.Fatalf("patch: %d %s", rec.Code, rec.Body)
+		}
+		rec := e.Do(t, http.MethodGet, "/v1/apps/orders", nil, nil)
+		var got api.AppResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.AgentCallerEnvironments, tc.want) || !slices.Equal(got.SandboxCallerEnvironments, []string{"staging"}) {
+			t.Fatalf("after %+v: %s", tc.req, rec.Body)
+		}
+	}
+}
+
 // The list is the whole app's. A PATCH for one environment refuses it instead
 // of saving a list the gateway never reads, and that environment's own
 // settings keep showing the app's current list.

@@ -12,6 +12,23 @@ Every command, configuration field, API route, error code and limit is in the
 
 ## Start in five minutes
 
+Flags, events and saved insights belong to a project. An app that was
+deployed on its own has none yet. Create one from the app's directory; `APP`
+is the app's name:
+
+```bash
+gregale deploy --project --project-slug APP --adopt
+```
+
+This creates project `APP`, moves the app into it and deploys it again. The
+app keeps its URL, custom domains, secrets, variables, start command and
+deployment history. If the directory has several services (a Compose file, or a
+Procfile with more than one process), one of them must be named `APP`;
+otherwise the deploy stops before it changes anything.
+Then add `--project APP` to the commands on this page. To put another app in
+the same project, run `gregale project add-app PROJECT APP`. An app in a
+project cannot leave it yet.
+
 1. **Start from the example, or add Flags to your app.** `gregale init
    --template flags-node` scaffolds a Node.js app with one flag and one
    tracked event and no dependencies (its README walks through customers,
@@ -1075,6 +1092,30 @@ The response counts accepted and dropped events as `track()` does; an unknown
 customer is dropped as `unknown_customer`. Names starting `gregale.` are
 reserved for events Gregale records itself.
 
+#### Set up a website in one command
+
+```
+gregale insight setup --project my-site --origin https://shop.example
+```
+
+This creates the project if it does not exist (no deploy needed), registers the
+`page_viewed` event, creates a browser key for your origin and prints a script
+to paste into your pages. The script counts visitors who have not signed up,
+with a random id kept in the page's storage and no cookies. In a terminal the
+command then waits for the first event. It is safe to run again.
+
+When a few visitors have come by, ask for your first reports:
+
+```
+gregale insight suggest --project my-site
+```
+
+It orders the events of the last 7 days from the most to the least common into
+a funnel, and shows how many people come back each week. With more than 20
+events it compares the 20 most recent ones and says so. `--save` keeps both as
+`starter-funnel` and `starter-retention`; a report already saved under that name
+is left as it is.
+
 #### Browser events
 
 Paste this into your pages with a browser key; it sends events in the
@@ -1087,7 +1128,8 @@ background and never throws:
     function flush() {
       timer = null;
       if (!queue.length) return;
-      var body = JSON.stringify({ events: queue.splice(0, 100) });
+      var body = JSON.stringify({ events: queue.splice(0, 100),
+                                   sent_at: new Date().toISOString() });
       fetch("https://api.gregale.dev/v1/events", {
         method: "POST", keepalive: true, body: body,
         headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" }
@@ -1126,8 +1168,7 @@ a `subject`: a random identifier your page keeps for that visitor.
       fetch("https://api.gregale.dev/v1/events", {
         method: "POST", keepalive: true,
         headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
-        body: JSON.stringify({ events: [{ name: name, subject: id, properties: properties || {},
-                                          at: new Date().toISOString() }] })
+        body: JSON.stringify({ events: [{ name: name, subject: id, properties: properties || {} }] })
       }).catch(function () {});
     };
   })("gik_p_YOUR_KEY");
@@ -1136,15 +1177,17 @@ a `subject`: a random identifier your page keeps for that visitor.
 ```
 
 **Register each event name and property key first.** Anyone can copy a browser
-key, so a visitor's event cannot add new ones to your environment. Send each
-name and property once in an event that names a customer, from your server or
-for a signed-in visitor:
+key, so a visitor's event cannot add new ones to your environment. Name them
+when you set the site up; run it again to add more:
 
 ```
-curl -X POST https://api.gregale.dev/v1/events \
-  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
-  -d '{"events":[{"name":"landing_viewed","customer_ref":"acct_42","properties":{"page":"home"}}]}'
+gregale insight setup --project my-site --origin https://shop.example \
+  --event landing_viewed --property page
 ```
+
+Or call `POST /v1/projects/{slug}/environments/{environment}/insights/event-names`
+with `{"events": ["landing_viewed"], "properties": ["page"]}`. An event that
+names a customer also registers its own name and properties.
 
 Until then a visitor's event with a new name is dropped and counted as
 `name_limit`, and a new property is left off the event.

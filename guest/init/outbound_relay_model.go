@@ -54,6 +54,10 @@ func newModelCallRelay(dial func() (relayHostConn, error), before func(*http.Req
 			if isModelCall(r) {
 				before(r)
 			}
+			// The host may answer before it has the whole prompt, such as to
+			// refuse it. Without this the server then drops the rest of the
+			// prompt, and the proxy that still sends it cuts the answer off.
+			_ = http.NewResponseController(w).EnableFullDuplex()
 			proxy.ServeHTTP(w, r)
 		}),
 	}
