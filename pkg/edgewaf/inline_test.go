@@ -98,7 +98,7 @@ func TestCheckInlineFailsOpen(t *testing.T) {
 
 	t.Run("app budget exhausted", func(t *testing.T) {
 		i, _ := newClockedInspector(&recordingObserver{})
-		for i.admitInline(attack.AppID, estimateInline(0)) {
+		for i.admitInline(attack.AppID, "", estimateInline(0)) {
 		}
 		if res := i.CheckInline(attack); res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipBudget {
 			t.Fatalf("outcome = %s (%s), want skipped (budget)", res.Outcome, res.SkipReason)
@@ -347,11 +347,11 @@ func TestCheckInlineChargesBodyUpFront(t *testing.T) {
 	}
 	i := New(&recordingObserver{}, nil)
 	body := `{"a":"` + strings.Repeat("x", api.EdgeWAFMaxInlineBodyBytes) + `"}`
-	if !i.admitInline("app-1", estimateInline(len(body))) {
+	if !i.admitInline("app-1", "", estimateInline(len(body))) {
 		t.Fatal("first body check refused")
 	}
 	admitted := 1
-	for ; admitted < 1000 && i.admitInline("app-1", estimateInline(len(body))); admitted++ {
+	for ; admitted < 1000 && i.admitInline("app-1", "", estimateInline(len(body))); admitted++ {
 	}
 	if burst := int(api.EdgeWAFInlineMsPerAppBurst / estimateInline(api.EdgeWAFMaxInlineBodyBytes)); admitted > burst+1 {
 		t.Errorf("admitted %d body checks before settling, want at most about %d", admitted, burst+1)

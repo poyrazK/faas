@@ -40,7 +40,12 @@ type AIIntegrationData struct {
 type AIUsageSummary struct {
 	Requests, Errors, ErrorRate, Tokens, Cost, MonthCost string
 	DailyCostLimit, MonthlyCostLimit, CacheSaved         string
+	Estimates                                            []AIEstimateRow
 }
+
+// AIEstimateRow is the part of a day's calls and cost that the gateway
+// estimated for one reason.
+type AIEstimateRow struct{ Why, Requests, Cost string }
 
 // AIUsageRow is one model's or caller's day. Bar is its share of the
 // day's cost in percent, for the bar chart.
