@@ -44,7 +44,7 @@ func TestPersonAnswersAVisitor(t *testing.T) {
 	}
 	nobody := map[string]string{"Authorization": ""}
 	price := int64(50_000)
-	offer := api.AgentOfferRequest{Title: "Triage", CustomerStart: true, Chat: true, ChatPerson: true, Pricing: api.AgentOfferPricing{Model: api.AgentPricingPerRun, PriceMillicents: &price}}
+	offer := api.AgentOfferRequest{Title: "Triage", CustomerStart: true, Chat: true, ChatPerson: true, InputSchema: json.RawMessage(`{"type":"object"}`), Pricing: api.AgentOfferPricing{Model: api.AgentPricingPerRun, PriceMillicents: &price}}
 	call(nil, http.MethodPut, "/v1/agent-offers/triage", offer, http.StatusOK, nil)
 	plan, err := store.CreatePlatformTenantPlan(ctx, state.PlatformTenantPlan{AccountID: account, Name: "starter", Currency: "USD"})
 	if err != nil {
