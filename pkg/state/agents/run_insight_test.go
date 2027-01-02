@@ -233,7 +233,7 @@ func TestTestSuggestions(t *testing.T) {
 		t.Errorf("a low score %+v", s)
 	}
 	// A run about a pull request without a checkout cannot be a test case.
-	r.exec(`UPDATE agent_runs SET github_repository='acme/shop', github_number=7, checkout_repository=NULL, finished_at=now() WHERE id=$1`, id(4))
+	r.exec(`UPDATE agent_runs SET github_repository='acme/shop', github_number=7, github_installation_id=1, checkout_repository=NULL, finished_at=now() WHERE id=$1`, id(4))
 	r.exec(`UPDATE agent_runs SET prompt=NULL WHERE id=$1`, id(4))
 	if got := suggest(); len(got.Items) != 3 || got.NotTestable != 1 {
 		t.Errorf("with a run that had no checkout %+v", got)
