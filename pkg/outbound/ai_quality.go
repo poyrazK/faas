@@ -446,7 +446,7 @@ func validateAIQualityRecord(record AIUsageRecord) error {
 // were captured whole and that the day has evaluations left.
 func sampleForOnlineEvaluation(integration Integration, record AIUsageRecord) bool {
 	percent := integration.AIOnlineEvalPercent
-	if percent <= 0 || record.Outcome != AIUsageOutcomeKnown || !appCaller(record.Caller) || record.Log == nil ||
+	if percent <= 0 || record.Outcome != AIUsageOutcomeKnown || record.Free || !appCaller(record.Caller) || record.Log == nil ||
 		record.Log.Content == nil || record.Log.Status < 200 || record.Log.Status > 299 {
 		return false
 	}

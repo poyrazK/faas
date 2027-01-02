@@ -1,4 +1,4 @@
--- filename: 20270101222013100_sandbox_bucket_mounts.sql
+-- filename: 20270102085957100_sandbox_bucket_mounts.sql
 -- migration-compat: expand
 -- ADR-20261231182920: the buckets a sandbox session reads as folders, and the
 -- tickets a gateway writes to get one credential each.
