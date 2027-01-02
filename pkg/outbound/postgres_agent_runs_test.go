@@ -317,10 +317,33 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		}
 		return got
 	}
-	if reserve("lease-h", 1000, expires) || a.NoteAgentRunModelError(ctx, identity, api.AgentOutcomeModelRefused, "why") != nil || refusedLast() || failure() != "model_refused why" {
+	note := func(run AgentRunIdentity, took time.Duration) {
+		t.Helper()
+		if err := a.NoteAgentRunModelError(ctx, run, took, api.AgentOutcomeModelRefused, "why"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reserve("lease-h", 1000, expires) {
+		t.Fatal("a call passed the cap")
+	}
+	if note(identity, time.Minute); !refusedLast() || failure() != "" {
+		t.Fatalf("a call that began before the refusal: refused %v, %q", refusedLast(), failure())
+	}
+	if note(identity, 0); refusedLast() || failure() != "model_refused why" {
 		t.Fatalf("after a failed call: refused %v, %q", refusedLast(), failure())
 	}
-	if !reserve("lease-i", 0, expires) || failure() != "" {
+	if !reserve("lease-i", 0, expires) || failure() == "" {
+		t.Fatal("a free call cleared the failure")
+	}
+	if err := a.ForgetAgentRunModelError(ctx, identity); err != nil || failure() != "" {
+		t.Fatalf("an answered call kept %q %v", failure(), err)
+	}
+	lost := identity
+	lost.LeaseToken = uuid.NewString()
+	if note(lost, 0); failure() != "" {
+		t.Fatalf("a lost attempt's call left %q", failure())
+	}
+	if note(identity, 0); a.ReleaseAgentRunSpend(ctx, "lease-f") != nil || !reserve("lease-f", 700, expires) || failure() != "" {
 		t.Fatalf("an admitted call kept %q", failure())
 	}
 	if err := a.SettleAgentRunSpend(ctx, run.ID, "lease-f", 700); err != nil {

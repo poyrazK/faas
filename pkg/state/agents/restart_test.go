@@ -131,6 +131,8 @@ func TestRestartedRunStartsClean(t *testing.T) {
 	}
 	dbExec(t, pool, `INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, expires_at)
 		VALUES ($1, $2, 'web_fetch', repeat('a', 64), now()+interval '5 minutes')`, run.ID, account)
+	dbExec(t, pool, `INSERT INTO agent_run_ai_spend (run_id, account_id, spent_millicents, refused_at, model_error_outcome, model_error_message)
+		VALUES ($1, $2, 7, now(), 'model_refused', 'why')`, run.ID, account)
 
 	if _, err := s.RestartRun(ctx, run.ID, uuid.NewString(), agents.LostTransport, api.AgentRunAttemptsMax); !errors.Is(err, agents.ErrLeaseLost) {
 		t.Fatalf("restarted without the lease: %v", err)
@@ -140,6 +142,11 @@ func TestRestartedRunStartsClean(t *testing.T) {
 	}
 	if ok, err := s.RestartRun(ctx, run.ID, lease, agents.LostTransport, api.AgentRunAttemptsMax); !errors.Is(err, agents.ErrLeaseLost) || ok {
 		t.Fatalf("restarted twice: %v %v", ok, err)
+	}
+	var kept bool
+	if err := pool.QueryRow(ctx, `SELECT spent_millicents = 7 AND refused_at IS NULL AND model_error_outcome IS NULL AND model_error_message IS NULL
+		FROM agent_run_ai_spend WHERE run_id=$1`, run.ID).Scan(&kept); err != nil || !kept {
+		t.Fatalf("the next attempt starts with the lost one's failed call, or without its spend: %v", err)
 	}
 	got, err := s.Run(ctx, account, run.ID)
 	if err != nil || got.State != agents.StateQueued || got.StartedAt != nil || got.RunningAt != nil || !got.QueuedAt.Equal(run.QueuedAt) {

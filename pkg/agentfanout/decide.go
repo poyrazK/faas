@@ -182,8 +182,8 @@ func noNext(spec api.AgentFanout, scored []Candidate) string {
 			return "the last run ended with " + run.Outcome
 		}
 	}
-	if last.Outcome == api.AgentOutcomeModelRefused && !otherPresetLeft(spec, last.Ordinal) {
-		return "the model refused the last run, and would refuse another one now"
+	if everyPresetRefused(spec, scored) {
+		return "the model refused a run of every preset left, and would refuse another one now"
 	}
 	if spec.AIBudgetMillicents > 0 && !roomFor(spec, scored, last) {
 		return "the shared budget left too little for another run"
@@ -191,15 +191,21 @@ func noNext(spec api.AgentFanout, scored []Candidate) string {
 	return ""
 }
 
-// otherPresetLeft reports whether a candidate after the given one has another
-// preset, which may call another provider's model.
-func otherPresetLeft(spec api.AgentFanout, ordinal int) bool {
-	for i := ordinal; i < spec.Count; i++ {
-		if Variant(spec, i) != Variant(spec, ordinal-1) {
-			return true
+// everyPresetRefused reports that the model refused a candidate of every preset
+// still to come. Another preset may call another provider's model.
+func everyPresetRefused(spec api.AgentFanout, scored []Candidate) bool {
+	refused := map[string]bool{}
+	for _, c := range scored {
+		if c.Outcome == api.AgentOutcomeModelRefused {
+			refused[Variant(spec, c.Ordinal-1)] = true
 		}
 	}
-	return false
+	for i := len(scored); i < spec.Count; i++ {
+		if !refused[Variant(spec, i)] {
+			return false
+		}
+	}
+	return true
 }
 
 // endedFromOutside are the outcomes of a run that someone stopped, so

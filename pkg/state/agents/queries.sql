@@ -929,6 +929,12 @@ UPDATE agent_run_approvals p SET released_at=now()
 -- The lost attempt's memory is Gregale's loss; the next attempt records its own.
 DELETE FROM agent_run_usage WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
+-- name: ForgetAgentRunFailedCalls :exec
+-- Why a lost attempt's last model call was refused or failed says nothing of
+-- how the next attempt ends. What it spent stays.
+UPDATE agent_run_ai_spend SET refused_at=NULL, mission_refusal=NULL, model_error_outcome=NULL, model_error_message=NULL
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND (refused_at IS NOT NULL OR model_error_outcome IS NOT NULL);
+
 -- name: CancelSuspendedTenantAgentRuns :many
 -- A suspended tenant's queued runs end here; a running one is refused at its
 -- next model call (ADR-20261222164500 §2).

@@ -18234,6 +18234,18 @@ func (q *Queries) ForgetAgentMemory(ctx context.Context, db DBTX, arg ForgetAgen
 	return result.RowsAffected(), nil
 }
 
+const forgetAgentRunFailedCalls = `-- name: ForgetAgentRunFailedCalls :exec
+UPDATE agent_run_ai_spend SET refused_at=NULL, mission_refusal=NULL, model_error_outcome=NULL, model_error_message=NULL
+ WHERE run_id=$1::text::uuid AND (refused_at IS NOT NULL OR model_error_outcome IS NOT NULL)
+`
+
+// Why a lost attempt's last model call was refused or failed says nothing of
+// how the next attempt ends. What it spent stays.
+func (q *Queries) ForgetAgentRunFailedCalls(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, forgetAgentRunFailedCalls, runID)
+	return err
+}
+
 const forkSandboxSessionWrittenVolumes = `-- name: ForkSandboxSessionWrittenVolumes :execrows
 WITH src AS MATERIALIZED (
   SELECT gen_random_uuid() AS id, a.account_id, a.volume_id, a.mount_path, a.position, v.size_gb,

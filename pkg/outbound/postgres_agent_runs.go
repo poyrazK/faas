@@ -118,24 +118,43 @@ var _ AgentRunLoopStore = (*PostgresAgentRuns)(nil)
 // noteAgentRunRefusal keeps whether the run's latest call was refused by its
 // cap, which explains a run that then fails (ADR-20261224190100). A call that
 // fits clears it: an earlier one may only have waited for reservations. Either
-// way the call before is no longer the latest, so its error goes too.
-func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused bool) error {
+// way the call before is no longer the latest, so its error goes too, unless
+// this call is free: counting tokens or listing models asks no model.
+func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused, free bool) error {
 	if _, err := tx.Exec(ctx, `
-		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END, mission_refusal = NULL, model_error_outcome = NULL, model_error_message = NULL
-		 WHERE run_id = $1::uuid AND (refused_at IS NOT NULL OR model_error_outcome IS NOT NULL OR $2)`, runID, refused); err != nil {
+		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END, mission_refusal = NULL,
+		       model_error_outcome = CASE WHEN $3 THEN model_error_outcome END, model_error_message = CASE WHEN $3 THEN model_error_message END
+		 WHERE run_id = $1::uuid AND (refused_at IS NOT NULL OR (model_error_outcome IS NOT NULL AND NOT $3) OR $2)`, runID, refused, free && !refused); err != nil {
 		return fmt.Errorf("record agent run refusal: %w", err)
 	}
 	return nil
 }
 
 // NoteAgentRunModelError keeps why the run's latest model call failed
-// (ADR-20261224190100 amendment 1), which replaces an earlier refusal.
-func (a *PostgresAgentRuns) NoteAgentRunModelError(ctx context.Context, run AgentRunIdentity, outcome, message string) error {
+// (ADR-20261224190100 amendment 1). It replaces a refusal by the run's cap or
+// mission only when the call began after it. A lost attempt's late answer finds
+// no live lease.
+func (a *PostgresAgentRuns) NoteAgentRunModelError(ctx context.Context, run AgentRunIdentity, took time.Duration, outcome, message string) error {
 	if _, err := a.pool.Exec(ctx, `
-		INSERT INTO agent_run_ai_spend (run_id, account_id, model_error_outcome, model_error_message) VALUES ($1::uuid, $2::uuid, $3, $4)
+		WITH live AS (`+lockLiveRun+`)
+		INSERT INTO agent_run_ai_spend AS s (run_id, account_id, model_error_outcome, model_error_message)
+		SELECT id, account_id, $4, $5 FROM live
 		ON CONFLICT (run_id) DO UPDATE SET model_error_outcome = excluded.model_error_outcome, model_error_message = excluded.model_error_message,
-		       refused_at = NULL, mission_refusal = NULL`, run.RunID, run.AccountID, outcome, message); err != nil {
+		       refused_at = NULL, mission_refusal = NULL
+		 WHERE s.refused_at IS NULL OR s.refused_at < clock_timestamp() - make_interval(secs => $6)`,
+		run.RunID, run.AccountID, run.LeaseToken, outcome, message, took.Seconds()); err != nil {
 		return fmt.Errorf("record the run's failed model call: %w", err)
+	}
+	return nil
+}
+
+func (a *PostgresAgentRuns) ForgetAgentRunModelError(ctx context.Context, run AgentRunIdentity) error {
+	if _, err := a.pool.Exec(ctx, `
+		UPDATE agent_run_ai_spend s SET model_error_outcome = NULL, model_error_message = NULL
+		 WHERE s.run_id = $1::uuid AND s.model_error_outcome IS NOT NULL
+		   AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = s.run_id AND r.account_id = $2::uuid AND r.lease_token = $3)`,
+		run.RunID, run.AccountID, run.LeaseToken); err != nil {
+		return fmt.Errorf("drop the run's failed model call: %w", err)
 	}
 	return nil
 }
@@ -183,7 +202,7 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 			left, room = min(left, shared.left), min(room, shared.room)
 		}
 		fits := left > 0 && reserve <= room
-		if err := noteAgentRunRefusal(ctx, tx, runID, !fits); err != nil {
+		if err := noteAgentRunRefusal(ctx, tx, runID, !fits, reserve == 0); err != nil {
 			return err
 		}
 		if !fits {

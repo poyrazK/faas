@@ -746,7 +746,7 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - If your account reaches its spend cap, no test, no judge and no further try
   start: a try without its test does not pass, and the cheapest try that passed
   wins. `escalate` also stops when the shared budget leaves too little for
-  another try, when a try ends with `model_refused` and no other preset is left,
+  another try, when `model_refused` ended a try of every preset left,
   when you cancel a try, when the run's context is deleted, or when
   the workflow step waiting for it has no time left for another whole try.
 - A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
@@ -1000,7 +1000,8 @@ which can have shaped the answer. The copy of that content is deleted after the
 explaining run ends.
 
 An explanation that fails with `model_unavailable` got only errors from the model
-provider: check your integration's key and its credit.
+provider: check your integration's key and its credit. The message has the last
+error, when the gateway could tell.
 
 ### Test the suggested prompt
 

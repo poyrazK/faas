@@ -233,7 +233,7 @@ func TestNextEscalates(t *testing.T) {
 			c.Verdict, c.Test = "failed", &agentfanout.Run{Finished: true, Outcome: "cancelled"}
 		})}, 0, 0, "ended with cancelled"},
 		"its customer is suspended": {0, []agentfanout.Candidate{failed(1, 5, "tenant_suspended")}, 0, 0, "tenant_suspended"},
-		"the model refuses runs":    {0, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeModelRefused)}, 0, 0, "refused the last run"},
+		"the model refuses runs":    {0, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeModelRefused)}, 0, 0, "refused a run of every preset left"},
 		"a model call failed":       {0, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeModelCallFailed)}, 2, 0, ""},
 		"an earlier one was":        {0, []agentfanout.Candidate{failed(1, 5, "cancelled"), failed(2, 5, "")}, 3, 0, ""},
 	} {
@@ -248,7 +248,7 @@ func TestNextEscalates(t *testing.T) {
 		}
 	}
 	// Another preset may call another provider, as long as one is left.
-	for _, tc := range []struct{ count, tried, start int }{{3, 1, 2}, {3, 2, 3}, {2, 1, 2}} {
+	for _, tc := range []struct{ count, tried, start int }{{3, 1, 2}, {3, 2, 0}, {2, 1, 2}} {
 		spec := api.AgentFanout{Count: tc.count, Pick: "escalate", Variants: []string{"codex", "claude-code"}}
 		var tried []agentfanout.Candidate
 		for i := range tc.tried {
@@ -256,6 +256,19 @@ func TestNextEscalates(t *testing.T) {
 		}
 		if step := agentfanout.Next(spec, tried, nil); step.Start != tc.start {
 			t.Errorf("%+v: %+v", tc, step)
+		}
+	}
+	for name, tc := range map[string]struct {
+		count, start int
+		first        string
+	}{
+		"only the refused preset is left": {3, 0, api.AgentOutcomeModelRefused},
+		"the other one is left too":       {4, 3, api.AgentOutcomeModelRefused},
+		"no preset was refused":           {3, 3, ""},
+	} {
+		spec := api.AgentFanout{Count: tc.count, Pick: "escalate", Variants: []string{"codex", "claude-code"}}
+		if step := agentfanout.Next(spec, []agentfanout.Candidate{failed(1, 5, tc.first), failed(2, 5, "")}, nil); step.Start != tc.start || step.Lost != (tc.start == 0) {
+			t.Errorf("%s: %+v", name, step)
 		}
 	}
 	step := agentfanout.AtSpendCap(api.AgentFanout{Count: 3, Pick: "escalate"}, []agentfanout.Candidate{failed(1, 5, "")})

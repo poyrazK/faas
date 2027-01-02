@@ -249,6 +249,7 @@ func (h *Handler) serveResolvedRoute(w http.ResponseWriter, r *http.Request, rou
 		}
 		attempt := routeAttemptRequest(r.WithContext(ctx), target.IntegrationID, attemptPath, attemptQuery, attemptBody, replayable)
 		writer := newRouteAttemptWriter(w, target.IntegrationID, index < len(steps)-1)
+		agentRunCallOf(w).nextTarget()
 		h.serveRouteAttempt(writer, attempt, translator)
 		if !writer.discarded {
 			if !writer.committed {

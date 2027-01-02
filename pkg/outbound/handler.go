@@ -242,9 +242,15 @@ func NewHandler(resolver Resolver, backend Backend, client *http.Client) (*Handl
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if call := h.watchAgentRunCall(w, r); call != nil {
-		w = call
-		defer h.recordAgentRunCall(r.Context(), call)
+		// A panic ends a cut answer, which says nothing of how it failed.
+		h.serve(call, r)
+		h.recordAgentRunCall(r.Context(), call)
+		return
 	}
+	h.serve(w, r)
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 	if principal, ok := relayPrincipalFromContext(r.Context()); ok && principal.rehearsalRunID != "" {
 		if h.SimulationHandler == nil {
 			writeProblem(w, http.StatusServiceUnavailable, "rehearsal_simulation_unavailable", "Rehearsal simulation unavailable", "")
@@ -404,6 +410,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		principalID = AgentRunPrincipalPrefix + agentRun.RunID
+		agentRunCallOf(w).asks(r, integration, path)
 		if agentRunGrant.CustomerKey {
 			if !h.guardCustomerKeyOrigin(w, integration, metricIntegrationID) {
 				return
@@ -600,9 +607,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	aiPlan, rejection := planAICall(r, integration, bindingAppID, path, aiReq, aiForm)
-	if call := agentRunCallOf(w); call != nil {
-		call.model = missionStoppable(aiPlan, realtime)
-	}
 	if aiPlan != nil {
 		h.observeContentPolicy(w, metricIntegrationID, aiPlan.content)
 		if aiPlan.unmetered {

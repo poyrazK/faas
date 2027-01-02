@@ -98,20 +98,26 @@ and started it into the same refusal. The fan-out benchmark met this with an
 app's daily token limit.
 
 - outboundd keeps why a run's latest metered model call failed, beside its spend,
-  and clears it when a call is admitted. Cap, mission and loop keep their own
-  explanations and win over this one.
-- Two codes, with a message. `model_refused`: another run now would meet the same
-  (401, 402, 403, 404, or a refusal of the gateway that it tells SDKs not to
-  retry). `model_call_failed`: it may have passed, or depends on what the agent
-  sent (400, 429, 5xx).
+  and clears it when another one is admitted or answered, or the run starts again
+  on another machine. A free call, such as counting tokens, changes nothing. Cap,
+  mission and loop keep their own explanations and win over this one, unless the
+  failed call began after the cap's or the mission's refusal.
+- A call that fails because the run ended or stopped waiting is not recorded.
+- Two codes, with a message. `model_refused`: another run now would meet the same:
+  401, 402, 403, 404, an account without credit (also when the provider answers
+  that with a 400 or a 429), a disabled integration or gateway, or a refusal of
+  the gateway that it tells SDKs not to retry. `model_call_failed`: it may have
+  passed, or depends on what the agent sent (400, 413, 429, 5xx, blocked content)
+  or on a limit of the run's own trace.
 - The message is the gateway's own title and code, or the provider's HTTP status
   and the name of its error. A provider's text is left out, since it may repeat
   the prompt.
-- An `escalate` fan-out starts no further try after `model_refused`, unless one
-  with another preset is left: that may call another provider.
+- An `escalate` fan-out starts no further try once `model_refused` ended a try of
+  every preset still to come. Another preset may call another provider.
 - A run that only exited with an error names its exit code to the next try.
 - Both codes judge the agent, as before: a version can name a wrong model, and a
-  rollout should then go back. Prompt fixes ignore `model_refused`.
+  rollout should then go back. Prompt fixes ignore `model_refused`, and do not
+  judge a replay that ends with it.
 - An error inside a streamed answer that began with 200 is not seen.
 
 Release apid before agentd and outboundd: an older apid takes an outcome it does
