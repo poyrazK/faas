@@ -104,6 +104,19 @@ func (a *EdgeRuleWAFAction) Validate() *Problem {
 	return a.validateExclusions()
 }
 
+// ValidateForPlan refuses settings plan does not include: paranoia level 2
+// below Pro (ADR-831 amendment 31). stored is the level the rule already has,
+// 0 for a new one: a rule kept through a downgrade may keep it, so its other
+// settings stay editable; the gateway runs it at the plan's level.
+func (a *EdgeRuleWAFAction) ValidateForPlan(plan Plan, stored int) *Problem {
+	if limit := EdgeWAFLimitsFor(plan).MaxParanoiaLevel; a.ParanoiaLevel > limit && a.ParanoiaLevel != stored {
+		return ErrValidation(fmt.Sprintf(
+			"waf action: paranoia_level %d is on the Pro plan and above; the %s plan allows up to %d",
+			a.ParanoiaLevel, plan, limit))
+	}
+	return nil
+}
+
 func (a *EdgeRuleWAFAction) validateGraphQLPaths() *Problem {
 	if len(a.GraphQLPaths) > MaxEdgeWAFGraphQLPaths {
 		return ErrValidation(fmt.Sprintf(

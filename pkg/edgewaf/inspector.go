@@ -156,7 +156,7 @@ func (i *Inspector) Run(ctx context.Context) {
 // Submit implements gateway.WAFInspector.
 func (i *Inspector) Submit(s gateway.WAFSample) {
 	j := job{sample: s, estimateMs: estimateMs(s.ParanoiaLevel, s.ScoredBodyBytes())}
-	if !i.admit(s.AppID, j.estimateMs) {
+	if !i.admit(s.AppID, s.Plan, j.estimateMs) {
 		i.obs.ObserveWAFInspection(s.AppID, OutcomeSampledOut, 0)
 		return
 	}
@@ -168,10 +168,11 @@ func (i *Inspector) Submit(s gateway.WAFSample) {
 	}
 }
 
-func (i *Inspector) admit(appID string, estimateMs float64) bool {
+func (i *Inspector) admit(appID string, plan api.Plan, estimateMs float64) bool {
+	_, rate := planRates(plan)
 	i.budgetMu.Lock()
 	defer i.budgetMu.Unlock()
-	return i.budgets.admit(appID, i.now(), estimateMs)
+	return i.budgets.admitAt(appID, i.now(), estimateMs, rate)
 }
 
 // settle trues up an admitted sample's charge to the worker time it used.

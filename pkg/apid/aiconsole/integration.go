@@ -78,6 +78,7 @@ func usageViews(usage state.OutboundAIUsage, apps map[string]string, hidden map[
 		MonthCost: money(usage.MonthlyCostMillicents), DailyCostLimit: optionalMoney(usage.DailyCostLimit),
 		MonthlyCostLimit: optionalMoney(usage.MonthlyCostLimit),
 		CacheSaved:       money(total.CacheSavedMillicents + total.PromptCacheSavedMillicents),
+		Estimates:        estimateRows(total),
 	}
 	byModel, byCaller := map[string]*state.OutboundAIUsageItem{}, map[string]*state.OutboundAIUsageItem{}
 	for _, item := range usage.Items {
