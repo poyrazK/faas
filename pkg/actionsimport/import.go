@@ -209,6 +209,8 @@ type converter struct {
 	jobCondition test
 	// matrixTypes has the YAML types of each matrix key's values.
 	matrixTypes map[string]map[string]bool
+	// matrixValues has the values themselves.
+	matrixValues map[string][]string
 	// own holds the variables of the step whose script is being converted, and
 	// stepOwn their values while its condition is.
 	own     map[string]scalar
@@ -276,7 +278,7 @@ func (c *converter) convertJobCondition(text string) error {
 
 // convertMatrix records the variables that the steps may use.
 func (c *converter) convertMatrix(node *yaml.Node) api.SandboxJobMatrix {
-	c.matrix, c.matrixTypes = map[string]string{}, map[string]map[string]bool{}
+	c.matrix, c.matrixTypes, c.matrixValues = map[string]string{}, map[string]map[string]bool{}, map[string][]string{}
 	if node.IsZero() {
 		return nil
 	}
@@ -310,6 +312,7 @@ func (c *converter) convertMatrix(node *yaml.Node) api.SandboxJobMatrix {
 			out[name] = append(out[name], string(value))
 		}
 		c.matrixTypes[key] = valueTypes(node.Content[i+1])
+		c.matrixValues[key] = out[name]
 		keys[key] = name
 	}
 	if len(out) == 0 {

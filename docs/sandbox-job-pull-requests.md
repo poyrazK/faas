@@ -76,7 +76,7 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
 - **Another machine:** the default sandbox is Alpine Linux with Node.js 22 and
   Python 3, not Ubuntu. Install what is missing with `sudo apk add` in a step, or use a
   template.
-- **Tool versions:** `setup-node` and `setup-python` become steps that install the version,
+- **Tool versions** (CLI versions after `v0.1.18-rc.426`): `setup-node` and `setup-python` become steps that install the version,
   also one from the matrix. They always take the newest release, so `3.12.4` becomes the
   newest Python 3.12. Node.js comes from the PyPI package
   [nodejs-wheel](https://pypi.org/project/nodejs-wheel/), which its community maintains, and
