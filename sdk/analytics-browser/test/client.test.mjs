@@ -225,6 +225,7 @@ test('own pages, reloads, addresses in tags and no referrer leave the source out
     { referrer: 'https://news.example/', search: '?utm_source=ads', navigation: 'reload' },
     { referrer: 'https://news.example/', navigation: 'back_forward' },
     { search: '?utm_source=jo@example.com&utm_medium=&utm_campaign=%20' },
+    { search: '?utm_source=jo%2540example.com&utm_medium=jo%252540example.com&utm_campaign=jo%40example.com' },
   ]) {
     page = openPage(options);
     const a = open({ pageviews: true });

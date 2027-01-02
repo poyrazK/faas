@@ -1103,7 +1103,8 @@ This creates the project if it does not exist (no deploy needed), registers the
 to paste into your pages. The script counts visitors who have not signed up,
 with a random id kept in the page's storage and no cookies, and where they come
 from: the host of the site that sent them (`referrer`) and the link's
-`utm_source`, `utm_medium` and `utm_campaign` tags. In a terminal the
+`utm_source`, `utm_medium` and `utm_campaign` tags. A reload, the back button and
+your own pages (with or without `www.`) add no source. In a terminal the
 command then waits for the first event. It is safe to run again.
 
 See which source brings people who sign up. Your server sends `signup` with the

@@ -64,6 +64,8 @@ type Item =
   | { kind: 'profiles'; body: Record<string, unknown> };
 
 const UTM = ['utm_source', 'utm_medium', 'utm_campaign'];
+// An @, also one a mail tool encoded more than once.
+const ADDRESS = /@|%(25)*40/i;
 
 // arrival is where a page load came from: the other site's host and the
 // campaign tags of the link. Nothing else of either address is read, since a
@@ -83,7 +85,7 @@ function arrival(): Properties {
   for (const key of UTM) {
     const value = query.get(key)?.trim();
     // Some mail tools put the recipient's address in a tag.
-    if (value && !value.includes('@')) out[key] = value;
+    if (value && !ADDRESS.test(value)) out[key] = value;
   }
   return out;
 }

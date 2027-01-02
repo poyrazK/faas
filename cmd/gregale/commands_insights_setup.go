@@ -255,14 +255,18 @@ func insightSnippet(baseURL string, key api.AnalyticsIngestKey) string {
   })("{{KEY}}");
   (function () {
     var view = { path: location.pathname }, query = new URLSearchParams(location.search);
-    try {
-      var from = new URL(document.referrer).host;
-      if (from !== location.host) view.referrer = from;
-    } catch (e) {}
-    ["utm_source", "utm_medium", "utm_campaign"].forEach(function (tag) {
-      var value = query.get(tag);
-      if (value && value.indexOf("@") < 0) view[tag] = value.slice(0, 64);
-    });
+    var load = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+    // A reload or the back button is not a new arrival.
+    if (!load || (load.type !== "reload" && load.type !== "back_forward")) {
+      try {
+        var from = new URL(document.referrer).host;
+        if (from && from.replace(/^www\./, "") !== location.host.replace(/^www\./, "")) view.referrer = from;
+      } catch (e) {}
+      ["utm_source", "utm_medium", "utm_campaign"].forEach(function (tag) {
+        var value = (query.get(tag) || "").trim();
+        if (value && !/@|%(25)*40/i.test(value)) view[tag] = value.slice(0, 64);
+      });
+    }
     gregaleVisit("{{EVENT}}", view);
   })();
 </script>`)
