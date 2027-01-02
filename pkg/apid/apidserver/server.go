@@ -321,6 +321,8 @@ type server struct {
 	flagsWorkloadVerifier *workloadidentity.Verifier
 	// issueBrowserLimit rate-limits POST /v1/issue-events/browser per key.
 	issueBrowserLimit issuebrowser.Limiter
+	// issueBrowserMaps caches the maps that name a browser error's source.
+	issueBrowserMaps issuebrowser.Maps
 
 	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
 	analyticsIngestLimit analyticsIngestLimiter
@@ -3806,6 +3808,9 @@ func (s *server) handler() http.Handler {
 	// The app's own blocked outbound connections, read like the network
 	// surface above.
 	mux.HandleFunc("GET /v1/apps/{slug}/egress/blocked", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppBlockedEgress))))
+	// ADR-20270101075000: the private calls between the app and sandboxes.
+	mux.HandleFunc("GET /v1/apps/{slug}/sandbox-calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appSandboxRoute((*sandboxes.Handler).GetAppCalls)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/sandbox-calls/refusals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appSandboxRoute((*sandboxes.Handler).GetAppRefusals)))))
 
 	// Issue #879 / ADR-100 PR-C — tenant surfaces (customer-facing
 	// hostname routing primitive). Feature-flagged via
@@ -4655,6 +4660,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandboxes/{id}/egress/suggestion", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressSuggestion)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/traffic", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTraffic)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/traffic/refusals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTrafficRefusals)))))
+	// ADR-20270101075000: the session's private calls.
+	mux.HandleFunc("GET /v1/sandboxes/{id}/private-calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPrivateCalls)))))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/private-calls/refusals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPrivateRefusals)))))
 	mux.HandleFunc("PATCH /v1/sandboxes/{id}/network", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).UpdateNetwork)))))
 	// ADR-20261214102716 §3: a browser session's request rules.
 	mux.HandleFunc("GET /v1/sandboxes/{id}/browser/request-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRequestRules)))))
@@ -4750,6 +4758,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/versions/{version}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Version)))))
 	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/live", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).SetLive)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Rollback)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Usage)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/diff", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Diff)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/versions/{version}/resolve", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Resolve)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/versions/{version}/index", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Index)))))

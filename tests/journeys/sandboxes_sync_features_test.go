@@ -44,6 +44,13 @@ func (d syncDir) sync(t *testing.T, id string, extra ...string) cliResult {
 	return d.j.tg.run(t, 3*time.Minute, append([]string{"sandbox", "session", "sync", id, d.local, "--to", d.remote, "--json"}, extra...)...)
 }
 
+func (d syncDir) remove(t *testing.T, name string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(d.local, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // here is a local file's trimmed text, empty when there is none.
 func (d syncDir) here(name string) string {
 	b, _ := os.ReadFile(filepath.Join(d.local, name))

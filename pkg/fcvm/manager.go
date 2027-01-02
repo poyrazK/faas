@@ -22,9 +22,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/time/rate"
 
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/fcvm/activity"
@@ -486,6 +488,12 @@ type Instance struct {
 	// AgentRunOnly marks a VM WakeAgentRun booted for one agent run. It is
 	// also ExecutionOnly; ExecuteExecution refuses it and RunAgent requires it.
 	AgentRunOnly bool
+	// agentRunTrust is the CA and placeholders the run's request carries to
+	// the guest; nil for a run without secrets.
+	agentRunTrust *agentrunproto.EgressTrust
+	// agentRunSecrets are the values the run's process gets, by variable.
+	// They are kept in memory only, and masked in what the run writes.
+	agentRunSecrets map[string]string
 	// SandboxID is the sandbox session a VM was booted for
 	// (ADR-20261027090013); empty for every other VM. Only a VM that carries
 	// it serves sandbox calls, and only for that session. WakeSandbox sets
@@ -510,6 +518,9 @@ type Instance struct {
 	agentEgressSecretHeld bool
 	// AgentRunRelay is the run principal of the VM's relay; host-only.
 	AgentRunRelay *AgentRunRelay `json:"-"`
+	// privateDials limits the run's new private connections
+	// (ADR-20261230130000 §2), made at the first. Guarded by Manager.mu.
+	privateDials *rate.Limiter
 	// ExecutionID is the Runs execution principal (the one-shot instance ID).
 	// The lease and grant list are host-only broker inputs and must never be
 	// serialized into guest-visible state.
@@ -5615,6 +5626,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
 		lease.sandboxDocker = req.sandboxDocker && !req.networkless()
 	}
+	lease.agentRun = req.agentRunOnly && req.agentRunRelay != nil
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest

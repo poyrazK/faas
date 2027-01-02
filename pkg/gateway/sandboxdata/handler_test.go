@@ -43,6 +43,11 @@ type fakeVmmd struct {
 	persistErr error
 	// oldCodeGuest answers code_run_stream as a guest from before it does.
 	oldCodeGuest bool
+	// oldFilesGuest refuses requests with fields from ADR-20270101094500, as
+	// a guest from before it does.
+	oldFilesGuest bool
+	// pythonOnly makes the code driver lack other languages' default contexts.
+	pythonOnly bool
 	// noWorkspace makes the guest's image lack the workspace directory.
 	noWorkspace bool
 	// profileSaves are the browser profile saves seen; profileErr fails
@@ -129,6 +134,12 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 }
 
 func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	if f.oldFilesGuest && (req.Filesystem || len(req.CodeEnv) > 0) {
+		return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: "the request is not valid JSON"}
+	}
+	if f.pythonOnly && strings.HasPrefix(req.Context, "default") {
+		return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeNotFound, Message: "no code context " + req.Context}
+	}
 	switch req.Op {
 	case sandboxproto.OpExec:
 		if req.CommandKey != "" {

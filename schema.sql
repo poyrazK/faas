@@ -892,6 +892,18 @@ $$;
 
 
 --
+-- Name: agent_version_content(uuid, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.agent_version_content(p_agent uuid, p_version integer) RETURNS integer
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT coalesce((SELECT c.same_as FROM agent_code_versions c WHERE c.agent_id = p_agent AND c.version = p_version), p_version)
+$$;
+
+
+--
 -- Name: agent_work_failure_reason(text, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -10348,8 +10360,10 @@ CREATE FUNCTION public.deployment_waits_for_agents(p_deployment uuid) RETURNS bo
                      JOIN agent_versions v ON v.agent_id = g.id AND v.version = pin.value::integer
                      JOIN agent_images i ON i.account_id = a.account_id AND v.harness_image = 'build:sha256:' || i.digest
                      JOIN deployments b ON b.id = i.deployment_id
+                     LEFT JOIN agent_code_versions c ON c.agent_id = v.agent_id AND c.version = v.version AND c.state = 'pending'
                     WHERE d.id = p_deployment
-                      AND b.status IN ('pending', 'building', 'imaging', 'snapshot_prepare', 'snapshotting'))
+                      AND (b.status IN ('pending', 'building', 'imaging', 'snapshot_prepare', 'snapshotting')
+                           OR c.version IS NOT NULL AND greatest(c.pending_since, i.defined_at) > now() - interval '15 minutes'))
 $$;
 
 
@@ -32376,6 +32390,7 @@ BEGIN
         'run_id', NEW.id,
         'state', NEW.state,
         'error_code', NEW.error_code,
+        'goal_reached', NEW.goal_reached,
         'steps', NEW.steps,
         'result_url', '/v1/sandboxes/' || NEW.session_id::text || '/runs/' || NEW.id::text,
         'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.session_id)));
@@ -40658,6 +40673,38 @@ CREATE TABLE public.agent_cards (
 
 
 --
+-- Name: agent_code_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_code_versions (
+    agent_id uuid NOT NULL,
+    version integer NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    scope text NOT NULL,
+    file text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    error text,
+    pending_since timestamp with time zone DEFAULT now() NOT NULL,
+    bundle_digest text,
+    same_as integer,
+    preview boolean DEFAULT false NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_code_versions_bundle_check CHECK (((state = 'ready'::text) = (bundle_digest IS NOT NULL))),
+    CONSTRAINT agent_code_versions_error_check CHECK (((state = 'failed'::text) = (error IS NOT NULL))),
+    CONSTRAINT agent_code_versions_same_check CHECK ((same_as < version)),
+    CONSTRAINT agent_code_versions_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'ready'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE agent_code_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_code_versions IS 'ADR-20261226200000 §3: versions of agents written in code, whose settings come from their build.';
+
+
+--
 -- Name: agent_connection_limits; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42798,6 +42845,9 @@ CREATE TABLE public.agent_images (
     deployment_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    definition text,
+    bundle_digest text,
+    defined_at timestamp with time zone,
     CONSTRAINT agent_images_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text))
 );
 
@@ -45833,8 +45883,10 @@ CREATE TABLE public.agent_versions (
     loop_limit integer,
     outcome_checks jsonb,
     scoring jsonb,
+    egress jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
+    CONSTRAINT agent_versions_egress_check CHECK (((egress IS NULL) OR (jsonb_typeof(egress) = 'object'::text))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
     CONSTRAINT agent_versions_harness_image_check CHECK (((harness_image IS NULL) OR ((char_length(harness_image) >= 1) AND (char_length(harness_image) <= 512)))),
     CONSTRAINT agent_versions_harness_models_check CHECK ((jsonb_typeof(harness_models) = 'object'::text)),
@@ -62827,6 +62879,36 @@ CREATE TABLE public.issue_browser_keys (
 
 
 --
+-- Name: issue_browser_source_map_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_source_map_files (
+    app_id uuid NOT NULL,
+    map_sha256 text NOT NULL,
+    content bytea NOT NULL,
+    size_bytes integer NOT NULL,
+    CONSTRAINT issue_browser_source_map_files_check CHECK ((size_bytes = octet_length(content))),
+    CONSTRAINT issue_browser_source_map_files_map_sha256_check CHECK ((map_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: issue_browser_source_maps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_source_maps (
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    path text NOT NULL,
+    bundle_sha256 text NOT NULL,
+    map_sha256 text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT issue_browser_source_maps_bundle_sha256_check CHECK ((bundle_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT issue_browser_source_maps_path_check CHECK (((path ~~ '/%'::text) AND (octet_length(path) <= 1024)))
+);
+
+
+--
 -- Name: issue_compound_alert_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72408,18 +72490,47 @@ CREATE TABLE public.outbound_ai_usage_daily (
     evaluation_score_sum bigint DEFAULT 0 NOT NULL,
     evaluation_errors bigint DEFAULT 0 NOT NULL,
     cost_fraction bigint DEFAULT 0 NOT NULL,
+    free_requests bigint DEFAULT 0 NOT NULL,
     CONSTRAINT outbound_ai_usage_daily_audio_chk CHECK ((((input_audio_tokens >= 0) AND (input_audio_tokens <= input_tokens)) AND ((output_audio_tokens >= 0) AND (output_audio_tokens <= output_tokens)))),
     CONSTRAINT outbound_ai_usage_daily_cache_chk CHECK ((((cached_requests >= 0) AND (cached_requests <= requests)) AND (cache_saved_millicents >= 0))),
     CONSTRAINT outbound_ai_usage_daily_caller_chk CHECK (((caller = ANY (ARRAY['runs'::text, 'replay'::text, 'moderation'::text, 'evaluation'::text, 'semantic_cache'::text, 'sandbox_extract'::text, 'sandbox_desktop_run'::text])) OR (caller ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT outbound_ai_usage_daily_cost_chk CHECK ((cost_millicents >= 0)),
     CONSTRAINT outbound_ai_usage_daily_cost_fraction_check CHECK (((cost_fraction >= 0) AND (cost_fraction < 60000000))),
     CONSTRAINT outbound_ai_usage_daily_counts_chk CHECK (((requests >= 0) AND (error_requests >= 0) AND (usage_unknown_requests >= 0) AND ((error_requests + usage_unknown_requests) <= requests) AND (input_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (output_tokens >= 0))),
+    CONSTRAINT outbound_ai_usage_daily_free_chk CHECK (((free_requests >= 0) AND (free_requests <= requests))),
     CONSTRAINT outbound_ai_usage_daily_media_chk CHECK (((images >= 0) AND (audio_seconds >= 0) AND (characters >= 0))),
     CONSTRAINT outbound_ai_usage_daily_model_chk CHECK ((((length(model) >= 1) AND (length(model) <= 128)) AND (model ~ '^[ -~]+$'::text))),
     CONSTRAINT outbound_ai_usage_daily_quality_chk CHECK (((truncated_requests >= 0) AND (refused_requests >= 0) AND (empty_requests >= 0) AND (invalid_json_requests >= 0) AND (tool_error_requests >= 0) AND (good_feedback >= 0) AND (bad_feedback >= 0) AND (evaluated_requests >= 0) AND ((evaluation_score_sum >= evaluated_requests) AND (evaluation_score_sum <= (5 * evaluated_requests))) AND (evaluation_errors >= 0))),
     CONSTRAINT outbound_ai_usage_daily_tools_chk CHECK (((web_searches >= 0) AND (file_searches >= 0) AND (code_session_gb >= 0))),
     CONSTRAINT outbound_ai_usage_daily_video_chk CHECK ((video_seconds >= 0))
 );
+
+
+--
+-- Name: outbound_ai_usage_estimates_daily; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_usage_estimates_daily (
+    integration_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    caller text NOT NULL,
+    model text NOT NULL,
+    reason text NOT NULL,
+    requests bigint NOT NULL,
+    cost_millicents bigint NOT NULL,
+    CONSTRAINT outbound_ai_usage_estimates_daily_caller_check CHECK (((length(caller) >= 1) AND (length(caller) <= 64))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT outbound_ai_usage_estimates_daily_model_check CHECK (((length(model) >= 1) AND (length(model) <= 128))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_reason_check CHECK ((reason = ANY (ARRAY['received_text'::text, 'run_time'::text, 'no_answer'::text, 'reserved_maximum'::text]))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_requests_check CHECK ((requests >= 1))
+);
+
+
+--
+-- Name: TABLE outbound_ai_usage_estimates_daily; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.outbound_ai_usage_estimates_daily IS 'ADR-20261231150000 amendment 3: the part of outbound_ai_usage_daily whose usage the provider did not report, by how it was estimated; outboundd only.';
 
 
 --
@@ -82900,9 +83011,10 @@ CREATE TABLE public.sandbox_cli_apps (
 CREATE TABLE public.sandbox_connector_dials (
     ticket_sha256 bytea NOT NULL,
     connector_id uuid NOT NULL,
-    sandbox_id uuid NOT NULL,
+    sandbox_id uuid,
     service text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    agent_run_id uuid,
     CONSTRAINT sandbox_connector_dials_ticket_sha256_check CHECK ((octet_length(ticket_sha256) = 32))
 );
 
@@ -82934,7 +83046,7 @@ CREATE TABLE public.sandbox_credential_seal_audit (
     credential_set uuid NOT NULL,
     created_by text NOT NULL,
     sealed_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT sandbox_credential_seal_audit_created_by_check CHECK ((created_by ~ '^(key|account):[0-9A-Za-z_-]{1,64}$'::text)),
+    CONSTRAINT sandbox_credential_seal_audit_created_by_run_check CHECK ((created_by ~ '^(key|account|run):[0-9A-Za-z_-]{1,64}$'::text)),
     CONSTRAINT sandbox_credential_seal_audit_key_check CHECK (((length(key) >= 1) AND (length(key) <= 128)))
 );
 
@@ -83077,6 +83189,8 @@ CREATE TABLE public.sandbox_desktop_runs (
     files_error text,
     files_deleted_at timestamp with time zone,
     input_files jsonb,
+    goal_reached boolean,
+    goal_problem text,
     CONSTRAINT sandbox_desktop_runs_answer_check CHECK (((answer IS NULL) OR (octet_length(answer) <= 65536))),
     CONSTRAINT sandbox_desktop_runs_browser_check CHECK ((((view IS NULL) = (confirm IS NULL)) AND ((view IS NULL) OR (view = ANY (ARRAY['text'::text, 'screenshots'::text]))) AND ((confirm IS NULL) OR (confirm = ANY (ARRAY['ask'::text, 'never'::text]))))),
     CONSTRAINT sandbox_desktop_runs_cache_read_tokens_check CHECK ((cache_read_tokens >= 0)),
@@ -83089,6 +83203,7 @@ CREATE TABLE public.sandbox_desktop_runs (
     CONSTRAINT sandbox_desktop_runs_files_check CHECK ((((files_mode IS NULL) OR (files_mode = ANY (ARRAY['folder'::text, 'downloads'::text]))) AND ((ending IS NULL) OR ((files_mode IS NOT NULL) AND (jsonb_typeof(ending) = 'object'::text) AND ((ending ->> 'state'::text) = ANY (ARRAY['succeeded'::text, 'failed'::text])))) AND ((files IS NULL) OR ((jsonb_typeof(files) = 'array'::text) AND (octet_length((files)::text) <= 131072))) AND (files_left_out >= 0) AND ((files_error IS NULL) OR ((char_length(files_error) >= 1) AND (char_length(files_error) <= 1000))))),
     CONSTRAINT sandbox_desktop_runs_finished_check CHECK (((state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT sandbox_desktop_runs_goal_check CHECK (((char_length(goal) >= 1) AND (char_length(goal) <= 8000))),
+    CONSTRAINT sandbox_desktop_runs_goal_problem_check CHECK (((goal_problem IS NULL) OR ((goal_reached IS FALSE) AND ((octet_length(goal_problem) >= 1) AND (octet_length(goal_problem) <= 4000))))),
     CONSTRAINT sandbox_desktop_runs_help_check CHECK (((state = 'waiting_for_person'::text) <= ((help_reason IS NOT NULL) AND (help_asked_at IS NOT NULL)))),
     CONSTRAINT sandbox_desktop_runs_help_reason_v2_check CHECK (((help_reason IS NULL) OR (help_reason = ANY (ARRAY['sign_in'::text, 'verification_code'::text, 'captcha'::text, 'confirmation'::text, 'other'::text, 'payment'::text])))),
     CONSTRAINT sandbox_desktop_runs_idempotency_key_check CHECK (((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))),
@@ -83942,6 +84057,67 @@ CREATE TABLE public.sandbox_private_callers (
 
 
 --
+-- Name: sandbox_private_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_calls (
+    id bigint NOT NULL,
+    sandbox_id uuid NOT NULL,
+    minute timestamp with time zone NOT NULL,
+    direction text NOT NULL,
+    kind text NOT NULL,
+    peer_id text NOT NULL,
+    peer text NOT NULL,
+    environment text NOT NULL,
+    port integer NOT NULL,
+    result text NOT NULL,
+    calls bigint NOT NULL,
+    responses_2xx bigint NOT NULL,
+    responses_3xx bigint NOT NULL,
+    responses_4xx bigint NOT NULL,
+    responses_5xx bigint NOT NULL,
+    bytes_up bigint NOT NULL,
+    bytes_down bigint NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_private_calls_bytes_down_check CHECK ((bytes_down >= 0)),
+    CONSTRAINT sandbox_private_calls_bytes_up_check CHECK ((bytes_up >= 0)),
+    CONSTRAINT sandbox_private_calls_calls_check CHECK ((calls >= 0)),
+    CONSTRAINT sandbox_private_calls_direction_check CHECK ((direction = ANY (ARRAY['out'::text, 'in'::text]))),
+    CONSTRAINT sandbox_private_calls_environment_check CHECK ((char_length(environment) <= 253)),
+    CONSTRAINT sandbox_private_calls_kind_check CHECK ((kind = ANY (ARRAY['app'::text, 'sandbox'::text, 'connector'::text]))),
+    CONSTRAINT sandbox_private_calls_peer_check CHECK ((char_length(peer) <= 253)),
+    CONSTRAINT sandbox_private_calls_peer_id_check CHECK ((char_length(peer_id) <= 64)),
+    CONSTRAINT sandbox_private_calls_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_private_calls_responses_2xx_check CHECK ((responses_2xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_3xx_check CHECK ((responses_3xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_4xx_check CHECK ((responses_4xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_5xx_check CHECK ((responses_5xx >= 0)),
+    CONSTRAINT sandbox_private_calls_result_check CHECK ((result = ANY (ARRAY['allowed'::text, 'failed'::text, 'refused'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_private_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_private_calls IS 'Sandbox sessions'' private calls by minute, peer and port, from the session''s side, written by gatewayd-internal. peer_id is an app''s or a session''s id. A refused row counts refusals past the kept ones.';
+
+
+--
+-- Name: sandbox_private_calls_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_private_calls ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_private_calls_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sandbox_private_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83952,6 +84128,55 @@ CREATE TABLE public.sandbox_private_members (
     name text NOT NULL,
     CONSTRAINT sandbox_private_members_group_name_check CHECK ((group_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_private_members_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: sandbox_private_refusals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_refusals (
+    id bigint NOT NULL,
+    sandbox_id uuid NOT NULL,
+    refused_at timestamp with time zone NOT NULL,
+    direction text NOT NULL,
+    kind text NOT NULL,
+    peer_id text NOT NULL,
+    peer text NOT NULL,
+    environment text NOT NULL,
+    port integer NOT NULL,
+    reason text NOT NULL,
+    attempts bigint NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_private_refusals_attempts_check CHECK ((attempts > 0)),
+    CONSTRAINT sandbox_private_refusals_direction_check CHECK ((direction = ANY (ARRAY['out'::text, 'in'::text]))),
+    CONSTRAINT sandbox_private_refusals_environment_check CHECK ((char_length(environment) <= 253)),
+    CONSTRAINT sandbox_private_refusals_kind_check CHECK ((kind = ANY (ARRAY['app'::text, 'sandbox'::text, 'connector'::text]))),
+    CONSTRAINT sandbox_private_refusals_peer_check CHECK ((char_length(peer) <= 253)),
+    CONSTRAINT sandbox_private_refusals_peer_id_check CHECK ((char_length(peer_id) <= 64)),
+    CONSTRAINT sandbox_private_refusals_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_private_refusals_reason_check CHECK ((reason = ANY (ARRAY['not_granted'::text, 'app_refuses'::text, 'not_running'::text, 'not_connected'::text, 'port'::text, 'rate_limit'::text, 'connection_limit'::text, 'unavailable'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_private_refusals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_private_refusals IS 'Private calls of sandbox sessions that were refused, equal ones within a report together, written by gatewayd-internal.';
+
+
+--
+-- Name: sandbox_private_refusals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_private_refusals ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_private_refusals_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -89613,6 +89838,14 @@ ALTER TABLE ONLY public.agent_callback_revocations
 
 ALTER TABLE ONLY public.agent_cards
     ADD CONSTRAINT agent_cards_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: agent_code_versions agent_code_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_code_versions
+    ADD CONSTRAINT agent_code_versions_pkey PRIMARY KEY (agent_id, version);
 
 
 --
@@ -99192,6 +99425,22 @@ ALTER TABLE ONLY public.issue_browser_keys
 
 
 --
+-- Name: issue_browser_source_map_files issue_browser_source_map_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_map_files
+    ADD CONSTRAINT issue_browser_source_map_files_pkey PRIMARY KEY (app_id, map_sha256);
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_pkey PRIMARY KEY (app_id, deployment_id, path);
+
+
+--
 -- Name: issue_compound_alert_receipts issue_compound_alert_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -103317,6 +103566,14 @@ ALTER TABLE ONLY public.outbound_ai_traces
 
 ALTER TABLE ONLY public.outbound_ai_usage_daily
     ADD CONSTRAINT outbound_ai_usage_daily_pkey PRIMARY KEY (integration_id, usage_date, caller, model);
+
+
+--
+-- Name: outbound_ai_usage_estimates_daily outbound_ai_usage_estimates_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_usage_estimates_daily
+    ADD CONSTRAINT outbound_ai_usage_estimates_daily_pkey PRIMARY KEY (integration_id, usage_date, caller, model, reason);
 
 
 --
@@ -107872,6 +108129,14 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 
 --
+-- Name: sandbox_connector_dials sandbox_connector_dials_caller_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_caller_check CHECK ((num_nonnulls(sandbox_id, agent_run_id) = 1)) NOT VALID;
+
+
+--
 -- Name: sandbox_connector_dials sandbox_connector_dials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -108352,11 +108617,35 @@ ALTER TABLE ONLY public.sandbox_private_callers
 
 
 --
+-- Name: sandbox_private_calls sandbox_private_calls_group_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_group_key UNIQUE (sandbox_id, minute, direction, kind, peer_id, peer, environment, port, result);
+
+
+--
+-- Name: sandbox_private_calls sandbox_private_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_private_refusals sandbox_private_refusals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_refusals
+    ADD CONSTRAINT sandbox_private_refusals_pkey PRIMARY KEY (id);
 
 
 --
@@ -110806,6 +111095,13 @@ CREATE INDEX agent_callback_revocations_account_idx ON public.agent_callback_rev
 --
 
 CREATE INDEX agent_cards_app_idx ON public.agent_cards USING btree (app_id);
+
+
+--
+-- Name: agent_code_versions_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_code_versions_pending_idx ON public.agent_code_versions USING btree (pending_since) WHERE (state = 'pending'::text);
 
 
 --
@@ -119556,6 +119852,27 @@ CREATE INDEX issue_browser_keys_app_idx ON public.issue_browser_keys USING btree
 
 
 --
+-- Name: issue_browser_source_maps_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_deployment_idx ON public.issue_browser_source_maps USING btree (deployment_id, app_id);
+
+
+--
+-- Name: issue_browser_source_maps_file_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_file_idx ON public.issue_browser_source_maps USING btree (app_id, map_sha256);
+
+
+--
+-- Name: issue_browser_source_maps_path_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_path_idx ON public.issue_browser_source_maps USING btree (app_id, path);
+
+
+--
 -- Name: issue_customer_links_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -122899,6 +123216,13 @@ CREATE INDEX outbound_ai_traces_recent_idx ON public.outbound_ai_traces USING bt
 --
 
 CREATE INDEX outbound_ai_usage_daily_usage_date_idx ON public.outbound_ai_usage_daily USING btree (usage_date);
+
+
+--
+-- Name: outbound_ai_usage_estimates_daily_usage_date_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_usage_estimates_daily_usage_date_idx ON public.outbound_ai_usage_estimates_daily USING btree (usage_date);
 
 
 --
@@ -126423,6 +126747,13 @@ CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (ap
 
 
 --
+-- Name: sandbox_connector_dials_agent_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_agent_run_idx ON public.sandbox_connector_dials USING btree (agent_run_id);
+
+
+--
 -- Name: sandbox_connector_dials_connector_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -126668,10 +126999,45 @@ CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON public.sandbox_priva
 
 
 --
+-- Name: sandbox_private_calls_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_calls_app_idx ON public.sandbox_private_calls USING btree (peer_id, minute, id) WHERE (kind = 'app'::text);
+
+
+--
+-- Name: sandbox_private_calls_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_calls_expires_idx ON public.sandbox_private_calls USING btree (expires_at);
+
+
+--
 -- Name: sandbox_private_members_group_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX sandbox_private_members_group_idx ON public.sandbox_private_members USING btree (account_id, group_name, name);
+
+
+--
+-- Name: sandbox_private_refusals_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_app_idx ON public.sandbox_private_refusals USING btree (peer_id, id) WHERE (kind = 'app'::text);
+
+
+--
+-- Name: sandbox_private_refusals_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_expires_idx ON public.sandbox_private_refusals USING btree (expires_at);
+
+
+--
+-- Name: sandbox_private_refusals_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_sandbox_idx ON public.sandbox_private_refusals USING btree (sandbox_id, id);
 
 
 --
@@ -138596,6 +138962,14 @@ ALTER TABLE ONLY public.agent_cards
 
 
 --
+-- Name: agent_code_versions agent_code_versions_version_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_code_versions
+    ADD CONSTRAINT agent_code_versions_version_fkey FOREIGN KEY (agent_id, version) REFERENCES public.agent_versions(agent_id, version) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_connection_limits agent_connection_limits_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -150196,6 +150570,38 @@ ALTER TABLE ONLY public.issue_browser_keys
 
 
 --
+-- Name: issue_browser_source_map_files issue_browser_source_map_files_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_map_files
+    ADD CONSTRAINT issue_browser_source_map_files_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_deployment_owner_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_deployment_owner_fkey FOREIGN KEY (deployment_id, app_id) REFERENCES public.deployments(id, app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_file_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_file_fkey FOREIGN KEY (app_id, map_sha256) REFERENCES public.issue_browser_source_map_files(app_id, map_sha256);
+
+
+--
 -- Name: issue_compound_alert_receipts issue_compound_alert_receipts_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -154457,6 +154863,14 @@ ALTER TABLE ONLY public.outbound_ai_traces
 
 ALTER TABLE ONLY public.outbound_ai_usage_daily
     ADD CONSTRAINT outbound_ai_usage_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_usage_estimates_daily outbound_ai_usage_estimates_daily_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_usage_estimates_daily
+    ADD CONSTRAINT outbound_ai_usage_estimates_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
 
 
 --
@@ -160340,6 +160754,14 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 
 --
+-- Name: sandbox_connector_dials sandbox_connector_dials_agent_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_agent_run_id_fkey FOREIGN KEY (agent_run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_connector_dials sandbox_connector_dials_connector_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -160820,6 +161242,14 @@ ALTER TABLE ONLY public.sandbox_private_callers
 
 
 --
+-- Name: sandbox_private_calls sandbox_private_calls_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -160833,6 +161263,14 @@ ALTER TABLE ONLY public.sandbox_private_members
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_refusals sandbox_private_refusals_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_refusals
+    ADD CONSTRAINT sandbox_private_refusals_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

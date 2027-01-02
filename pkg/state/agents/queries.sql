@@ -62,6 +62,7 @@ SELECT DISTINCT ON (g.name) g.name AS agent_name, coalesce(b.status,'')::text AS
 -- starts from it.
 SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM agent_images i
  WHERE i.last_used_at<sqlc.arg(unused_since)::timestamptz
+ AND (sqlc.narg(account_id)::text::uuid IS NULL OR i.account_id=sqlc.narg(account_id)::text::uuid)
  AND NOT EXISTS (SELECT 1 FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   WHERE r.account_id=i.account_id AND r.finished_at IS NULL AND v.harness_image='build:sha256:'||i.digest)
  AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
@@ -133,20 +134,110 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,scoring,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks,egress,scoring)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.arg(checkpoints)::boolean,sqlc.narg(loop_limit)::integer,sqlc.narg(memory)::jsonb,sqlc.narg(scoring)::jsonb,
-  sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb,sqlc.narg(offer)::json,sqlc.narg(fanout)::jsonb,sqlc.narg(outcome_checks)::jsonb)
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.arg(checkpoints)::boolean,sqlc.narg(loop_limit)::integer,sqlc.narg(memory)::jsonb,
+  sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb,sqlc.narg(offer)::json,sqlc.narg(fanout)::jsonb,sqlc.narg(outcome_checks)::jsonb,sqlc.narg(egress)::jsonb,sqlc.narg(scoring)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,scoring;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress,scoring;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,scoring FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress,scoring FROM agent_versions v
+ WHERE v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid AND v.version=sqlc.arg(version)::integer
+  AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready');
+
+-- name: LatestReadyAgentVersion :one
+-- The newest version whose settings are known; 0 when there is none.
+SELECT coalesce(max(v.version),0)::integer AS version FROM agent_versions v
+ WHERE v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid
+  AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready');
+
+-- name: InsertAgentCodeVersion :exec
+INSERT INTO agent_code_versions (agent_id,version,account_id,app_id,scope,file,preview)
+ VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,sqlc.arg(app_id)::text::uuid,
+  sqlc.arg(scope)::text,sqlc.arg(file)::text,sqlc.arg(preview)::boolean);
+
+-- name: ReleaseAgentCodeVersion :exec
+-- A deploy that is not a preview pins a version: the agent gets the version's
+-- description, now or once it is known.
+WITH pinned AS (
+ UPDATE agent_code_versions SET preview=false
+  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND version=sqlc.arg(version)::integer
+  RETURNING agent_id,account_id,state,description)
+UPDATE agents g SET description=p.description,updated_at=now() FROM pinned p
+ WHERE g.id=p.agent_id AND g.account_id=p.account_id AND p.state='ready' AND g.description<>p.description;
+
+-- name: RetryAgentCodeVersion :exec
+-- A deploy that pins a version whose settings were refused, or are awaited.
+UPDATE agent_code_versions SET state='pending',error=NULL,pending_since=now()
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND version=sqlc.arg(version)::integer AND state<>'ready';
+
+-- name: SetAgentImageDefinition :execrows
+-- What the build of an app that builds an agent's image wrote about the agent.
+UPDATE agent_images SET definition=sqlc.arg(definition)::text,bundle_digest=sqlc.arg(bundle_digest)::text,defined_at=now()
+ WHERE app_id=sqlc.arg(app_id)::text::uuid;
+
+-- name: AgentCodeVersionsToDefine :many
+-- Versions whose image is built and whose settings are not read yet.
+SELECT c.agent_id::text AS agent_id,c.version,c.account_id::text AS account_id,c.app_id::text AS app_id,c.scope,c.file,
+  g.name AS agent_name,v.harness_image,i.definition::text AS definition,i.bundle_digest::text AS bundle_digest,c.pending_since
+ FROM agent_code_versions c JOIN agents g ON g.id=c.agent_id AND g.state='active'
+ JOIN agent_versions v ON v.agent_id=c.agent_id AND v.version=c.version
+ JOIN agent_images i ON i.account_id=c.account_id AND v.harness_image='build:sha256:'||i.digest AND i.definition IS NOT NULL
+ WHERE c.state='pending' ORDER BY c.pending_since DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DefineAgentCodeVersion :one
+-- Records that the settings of a version are known. same_as is the first
+-- version of the agent with the same program and settings.
+UPDATE agent_code_versions c SET state='ready',error=NULL,bundle_digest=sqlc.arg(bundle_digest)::text,description=sqlc.arg(description)::text,
+  same_as=(SELECT min(o.version) FROM agent_code_versions o WHERE o.agent_id=c.agent_id AND o.state='ready'
+   AND o.bundle_digest=sqlc.arg(bundle_digest)::text AND o.app_id=c.app_id AND o.scope=c.scope AND o.version<c.version)
+ WHERE c.agent_id=sqlc.arg(agent_id)::text::uuid AND c.version=sqlc.arg(version)::integer AND c.state='pending'
+ RETURNING c.preview;
+
+-- name: UpdateAgentVersionSettings :exec
+-- The settings of a version made before they were known.
+UPDATE agent_versions SET harness_run=sqlc.arg(harness_run)::text[],harness_models=sqlc.arg(harness_models)::jsonb,
+  prompt_template=sqlc.arg(prompt_template)::text,ram_mb=sqlc.narg(ram_mb)::integer,timeout_sec=sqlc.arg(timeout_sec)::integer,
+  model_integrations=sqlc.arg(model_integrations)::jsonb,ai_budget_millicents=sqlc.narg(ai_budget_millicents)::bigint,
+  deliveries=sqlc.arg(deliveries)::jsonb,pause_during_model_calls=sqlc.arg(pause_during_model_calls)::boolean,
+  capability_policy=sqlc.narg(capability_policy)::jsonb,record_content=sqlc.arg(record_content)::boolean,
+  keep_workspace=sqlc.arg(keep_workspace)::boolean,triggers=sqlc.arg(triggers)::jsonb,tests=sqlc.arg(tests)::jsonb,
+  checkpoints=sqlc.arg(checkpoints)::boolean,loop_limit=sqlc.narg(loop_limit)::integer,memory=sqlc.narg(memory)::jsonb,
+  result_schema=sqlc.narg(result_schema)::jsonb,rollout=sqlc.narg(rollout)::jsonb,
+  fanout=sqlc.narg(fanout)::jsonb,outcome_checks=sqlc.narg(outcome_checks)::jsonb,egress=sqlc.narg(egress)::jsonb,scoring=sqlc.narg(scoring)::jsonb
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
+
+-- name: SetAgentDescription :exec
+UPDATE agents SET description=sqlc.arg(description)::text,updated_at=now()
+ WHERE id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND description<>sqlc.arg(description)::text;
+
+-- name: RefuseAgentCodeVersion :exec
+UPDATE agent_code_versions SET state='failed',error=sqlc.arg(error)::text
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND version=sqlc.arg(version)::integer AND state='pending'
+  AND pending_since=sqlc.arg(pending_since)::timestamptz;
+
+-- name: DeploymentAgentCode :many
+-- The versions a deployment pins whose settings are not known.
+SELECT g.name AS agent_name,c.state,coalesce(c.error,'')::text AS error
+ FROM deployments d JOIN apps a ON a.id=d.app_id
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents,'{}'::jsonb)) pin
+ JOIN agents g ON g.account_id=a.account_id AND g.name=pin.key AND g.state='active'
+ JOIN agent_code_versions c ON c.agent_id=g.id AND c.version=pin.value::integer AND c.state<>'ready'
+ WHERE d.id=sqlc.arg(deployment_id)::text::uuid ORDER BY g.name;
+
+-- name: DeploymentAgentExposedSecrets :many
+-- The network settings of the pinned versions whose code gets a secret's value.
+SELECT g.name AS agent_name,v.egress::jsonb AS egress
+ FROM deployments d JOIN apps a ON a.id=d.app_id
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents,'{}'::jsonb)) pin
+ JOIN agents g ON g.account_id=a.account_id AND g.name=pin.key AND g.state='active'
+ JOIN agent_versions v ON v.agent_id=g.id AND v.version=pin.value::integer AND v.egress @> '{"secrets":[{"exposed":true}]}'::jsonb
+ WHERE d.id=sqlc.arg(deployment_id)::text::uuid ORDER BY g.name;
 
 -- name: AgentVersionByDigest :one
 SELECT version FROM agent_versions
@@ -176,7 +267,8 @@ SELECT coalesce(max(a.adopted_version),0)::integer AS version FROM agents a
 -- name: QueueDeploymentAgentTests :exec
 -- Queues the test cases of the versions a deployment pins
 -- (ADR-20261223120000 §5). A case that passed for the same version is not
--- run again, nor is an advisory one that failed.
+-- run again, nor is an advisory one that failed. The version may also be one
+-- with the same program and settings (ADR-20261226200000 §3).
 INSERT INTO deployment_agent_tests (deployment_id,account_id,agent_id,agent_version,agent_name,case_name,advisory)
  SELECT d.id,g.account_id,g.id,v.version,g.name,c.value->>'name',coalesce((c.value->>'advisory')::boolean,false)
  FROM deployments d JOIN apps a ON a.id=d.app_id
@@ -185,7 +277,8 @@ INSERT INTO deployment_agent_tests (deployment_id,account_id,agent_id,agent_vers
  JOIN agent_versions v ON v.agent_id=g.id AND v.version=pin.value::integer
  CROSS JOIN LATERAL jsonb_array_elements(v.tests) c
  WHERE d.id=sqlc.arg(deployment_id)::text::uuid
-  AND NOT EXISTS (SELECT 1 FROM deployment_agent_tests p WHERE p.agent_id=g.id AND p.agent_version=v.version
+  AND NOT EXISTS (SELECT 1 FROM deployment_agent_tests p WHERE p.agent_id=g.id
+   AND agent_version_content(g.id,p.agent_version)=agent_version_content(g.id,v.version)
    AND p.case_name=c.value->>'name' AND p.deployment_id<>d.id
    AND (p.state='passed' OR p.state='failed' AND p.advisory))
  ON CONFLICT (deployment_id,agent_id,case_name) DO NOTHING;
@@ -248,11 +341,15 @@ SELECT coalesce((app_released_agents(sqlc.arg(app_id)::text::uuid,'default')->>s
 -- to_version released: the version that takes all runs now (0: none yet),
 -- whether to_version ever did, whether it went back from there, and what its
 -- file asks for. Before the agent's first row here, the version that takes
--- the runs is the one of its newest run (from_history).
+-- the runs is the one of its newest run (from_history). A version counts as
+-- one with the same program and settings, so an unrelated change to the
+-- repository starts no rollout (ADR-20261226200000 §3).
 SELECT coalesce(c.to_version,h.agent_version,0)::integer AS current_version,
  (c.to_version IS NULL AND h.agent_version IS NOT NULL)::boolean AS from_history,
- EXISTS (SELECT 1 FROM agent_rollouts e WHERE e.agent_id=g.id AND e.state='completed' AND e.to_version=sqlc.arg(version)::integer)::boolean AS settled_before,
- EXISTS (SELECT 1 FROM agent_rollouts b WHERE b.agent_id=g.id AND b.state='reverted' AND b.to_version=sqlc.arg(version)::integer
+ EXISTS (SELECT 1 FROM agent_rollouts e WHERE e.agent_id=g.id AND e.state='completed'
+  AND agent_version_content(g.id,e.to_version)=agent_version_content(g.id,sqlc.arg(version)::integer))::boolean AS settled_before,
+ EXISTS (SELECT 1 FROM agent_rollouts b WHERE b.agent_id=g.id AND b.state='reverted'
+  AND agent_version_content(g.id,b.to_version)=agent_version_content(g.id,sqlc.arg(version)::integer)
   AND b.from_version=c.to_version AND b.started_at>=c.started_at)::boolean AS went_back,
  v.rollout
  FROM agents g
@@ -396,6 +493,13 @@ SELECT id::text AS id FROM outbound_integrations
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND ai_provider=sqlc.arg(ai_provider)::text
   AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
 
+-- name: AgentModelIntegrationsOf :many
+-- The integrations of a provider, for an agent that names none. At most two
+-- rows, as above.
+SELECT id::text AS id FROM outbound_integrations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND ai_provider=sqlc.arg(ai_provider)::text
+  AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
+
 -- name: AgentOutboundIntegrationsNamed :many
 -- An integration that is not a model provider, for a connection or for web
 -- search. At most two rows, as above.
@@ -414,6 +518,16 @@ SELECT (input_untrusted OR github_repository IS NOT NULL)::boolean AS untrusted 
 SELECT e.id::text AS id, e.provider::text AS provider, coalesce(b.workflow_name,'')::text AS bound_workflow
  FROM inbound_webhook_endpoints e LEFT JOIN workflow_webhook_bindings b ON b.endpoint_id=e.id
  WHERE e.account_id=sqlc.arg(account_id)::text::uuid AND e.app_id=sqlc.arg(app_id)::text::uuid AND e.name=sqlc.arg(name)::text;
+
+-- name: AgentSecretLinked :one
+-- Whether the account's own group holds the key and is linked to the app or
+-- to an environment of its project.
+SELECT EXISTS (SELECT 1 FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id=g.id AND v.account_id=g.account_id AND v.key=sqlc.arg(key)::text
+  JOIN secret_group_links l ON l.group_id=g.id AND l.account_id=g.account_id
+  JOIN apps a ON a.id=sqlc.arg(app_id)::text::uuid AND a.account_id=g.account_id
+ WHERE g.account_id=sqlc.arg(account_id)::text::uuid AND g.name=sqlc.arg(group_name)::text
+  AND (l.app_id=a.id OR l.project_id=a.project_id))::boolean;
 
 -- name: AgentBucketNamed :one
 SELECT id::text AS id FROM object_buckets
@@ -740,7 +854,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key,
-  f.files AS customer_files
+  f.files AS customer_files, v.egress
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   LEFT JOIN agent_conversation_messages conv ON conv.run_id=r.id AND conv.role='user'
@@ -3759,6 +3873,102 @@ SELECT r.id, r.refused_at, r.host, r.port, r.protocol, r.reason
    AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)
  ORDER BY r.id DESC LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: AddSandboxPrivateCalls :execrows
+-- Adds groups of private calls to their sessions' histories
+-- (ADR-20270101075000 §3); a group already there is added to. Rows go in
+-- key order, so two gateways that add to the same ones cannot deadlock.
+INSERT INTO sandbox_private_calls (sandbox_id, minute, direction, kind, peer_id, peer, environment, port, result, calls,
+       responses_2xx, responses_3xx, responses_4xx, responses_5xx, bytes_up, bytes_down, expires_at)
+SELECT s.id, x.minute, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.result, x.calls,
+       x.r2, x.r3, x.r4, x.r5, x.bytes_up, x.bytes_down, x.minute + make_interval(days => r.days)
+  FROM (SELECT unnest(sqlc.arg(sandbox_ids)::text[])::uuid AS sandbox_id, unnest(sqlc.arg(minutes)::timestamptz[]) AS minute,
+               unnest(sqlc.arg(directions)::text[]) AS direction, unnest(sqlc.arg(kinds)::text[]) AS kind,
+               unnest(sqlc.arg(peer_ids)::text[]) AS peer_id, unnest(sqlc.arg(peers)::text[]) AS peer,
+               unnest(sqlc.arg(environments)::text[]) AS environment, unnest(sqlc.arg(ports)::integer[]) AS port,
+               unnest(sqlc.arg(results)::text[]) AS result, unnest(sqlc.arg(calls)::bigint[]) AS calls,
+               unnest(sqlc.arg(responses_2xx)::bigint[]) AS r2, unnest(sqlc.arg(responses_3xx)::bigint[]) AS r3,
+               unnest(sqlc.arg(responses_4xx)::bigint[]) AS r4, unnest(sqlc.arg(responses_5xx)::bigint[]) AS r5,
+               unnest(sqlc.arg(bytes_up)::bigint[]) AS bytes_up, unnest(sqlc.arg(bytes_down)::bigint[]) AS bytes_down) x
+  JOIN sandbox_sessions s ON s.id = x.sandbox_id
+  JOIN accounts a ON a.id = s.account_id
+  JOIN (SELECT unnest(sqlc.arg(plans)::text[]) AS plan, unnest(sqlc.arg(retention_days)::integer[]) AS days) r ON r.plan = a.plan
+ ORDER BY s.id, x.minute, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.result
+ON CONFLICT ON CONSTRAINT sandbox_private_calls_group_key DO UPDATE
+   SET calls = sandbox_private_calls.calls + EXCLUDED.calls,
+       responses_2xx = sandbox_private_calls.responses_2xx + EXCLUDED.responses_2xx,
+       responses_3xx = sandbox_private_calls.responses_3xx + EXCLUDED.responses_3xx,
+       responses_4xx = sandbox_private_calls.responses_4xx + EXCLUDED.responses_4xx,
+       responses_5xx = sandbox_private_calls.responses_5xx + EXCLUDED.responses_5xx,
+       bytes_up = sandbox_private_calls.bytes_up + EXCLUDED.bytes_up,
+       bytes_down = sandbox_private_calls.bytes_down + EXCLUDED.bytes_down;
+
+-- name: TrimSandboxPrivateRefusals :many
+-- Deletes all but each session's newest refusals and returns the deleted ones.
+DELETE FROM sandbox_private_refusals d
+ USING (SELECT id, row_number() OVER (PARTITION BY sandbox_id ORDER BY id DESC) AS place FROM sandbox_private_refusals
+         WHERE sandbox_id = ANY (sqlc.arg(sandbox_ids)::text[]::uuid[])) o
+ WHERE d.id = o.id AND o.place > sqlc.arg(kept)::integer
+RETURNING d.sandbox_id::text AS sandbox_id, d.refused_at, d.direction, d.kind, d.peer_id, d.peer, d.environment, d.attempts;
+
+-- name: AddSandboxPrivateRefusals :execrows
+INSERT INTO sandbox_private_refusals (sandbox_id, refused_at, direction, kind, peer_id, peer, environment, port, reason, attempts, expires_at)
+SELECT s.id, x.refused_at, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.reason, x.attempts, x.refused_at + make_interval(days => r.days)
+  FROM (SELECT unnest(sqlc.arg(sandbox_ids)::text[])::uuid AS sandbox_id, unnest(sqlc.arg(refused_at)::timestamptz[]) AS refused_at,
+               unnest(sqlc.arg(directions)::text[]) AS direction, unnest(sqlc.arg(kinds)::text[]) AS kind,
+               unnest(sqlc.arg(peer_ids)::text[]) AS peer_id, unnest(sqlc.arg(peers)::text[]) AS peer,
+               unnest(sqlc.arg(environments)::text[]) AS environment, unnest(sqlc.arg(ports)::integer[]) AS port,
+               unnest(sqlc.arg(reasons)::text[]) AS reason, unnest(sqlc.arg(attempts)::bigint[]) AS attempts) x
+  JOIN sandbox_sessions s ON s.id = x.sandbox_id
+  JOIN accounts a ON a.id = s.account_id
+  JOIN (SELECT unnest(sqlc.arg(plans)::text[]) AS plan, unnest(sqlc.arg(retention_days)::integer[]) AS days) r ON r.plan = a.plan
+ ORDER BY x.refused_at, s.id;
+
+-- name: ListSandboxPrivateCalls :many
+-- A page of a session's private calls for its account, newest minute first.
+-- Another session of its group is named by the name it has there.
+SELECT c.id, c.sandbox_id::text AS sandbox_id, c.minute, c.direction, c.kind, c.peer_id, c.peer, coalesce(m.name, '')::text AS member, c.environment, c.port,
+       c.result, c.calls, c.responses_2xx, c.responses_3xx, c.responses_4xx, c.responses_5xx, c.bytes_up, c.bytes_down
+  FROM sandbox_private_calls c JOIN sandbox_sessions s ON s.id = c.sandbox_id
+  LEFT JOIN sandbox_private_members m ON c.kind = 'sandbox' AND c.peer = '' AND m.sandbox_id::text = c.peer_id AND m.account_id = s.account_id
+ WHERE c.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND c.expires_at > now()
+   AND (sqlc.narg(before_minute)::timestamptz IS NULL OR (c.minute, c.id) < (sqlc.narg(before_minute)::timestamptz, sqlc.arg(before_id)::bigint))
+ ORDER BY c.minute DESC, c.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListAppSandboxCalls :many
+-- A page of the private calls between an app and sandbox sessions, newest
+-- minute first. The caller has checked who may read the app.
+SELECT c.id, c.sandbox_id::text AS sandbox_id, c.minute, c.direction, c.kind, c.peer_id, c.peer, ''::text AS member, c.environment, c.port,
+       c.result, c.calls, c.responses_2xx, c.responses_3xx, c.responses_4xx, c.responses_5xx, c.bytes_up, c.bytes_down
+  FROM sandbox_private_calls c
+ WHERE c.kind = 'app' AND c.peer_id=sqlc.arg(app_id)::text AND c.expires_at > now()
+   AND (sqlc.narg(before_minute)::timestamptz IS NULL OR (c.minute, c.id) < (sqlc.narg(before_minute)::timestamptz, sqlc.arg(before_id)::bigint))
+ ORDER BY c.minute DESC, c.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSandboxPrivateRefusals :many
+-- A page of a session's refused private calls for its account, newest first.
+SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, coalesce(m.name, '')::text AS member, r.environment, r.port, r.reason, r.attempts
+  FROM sandbox_private_refusals r JOIN sandbox_sessions s ON s.id = r.sandbox_id
+  LEFT JOIN sandbox_private_members m ON r.kind = 'sandbox' AND r.peer = '' AND m.sandbox_id::text = r.peer_id AND m.account_id = s.account_id
+ WHERE r.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND r.expires_at > now()
+   AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)
+ ORDER BY r.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListAppSandboxRefusals :many
+-- A page of the refused private calls between an app and sandbox sessions.
+SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, ''::text AS member, r.environment, r.port, r.reason, r.attempts
+  FROM sandbox_private_refusals r
+ WHERE r.kind = 'app' AND r.peer_id=sqlc.arg(app_id)::text AND r.expires_at > now()
+   AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)
+ ORDER BY r.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: PruneSandboxPrivateCalls :execrows
+DELETE FROM sandbox_private_calls WHERE id IN (
+  SELECT id FROM sandbox_private_calls WHERE expires_at <= now() ORDER BY expires_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED);
+
+-- name: PruneSandboxPrivateRefusals :execrows
+DELETE FROM sandbox_private_refusals WHERE id IN (
+  SELECT id FROM sandbox_private_refusals WHERE expires_at <= now() ORDER BY expires_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED);
+
 -- name: PruneSandboxTraffic :execrows
 DELETE FROM sandbox_traffic WHERE ctid = ANY (ARRAY(
   SELECT ctid FROM sandbox_traffic WHERE expires_at <= now() LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED));
@@ -6075,9 +6285,70 @@ UPDATE sandbox_mcp_grants SET refused_calls=refused_calls+1 WHERE sandbox_id=sql
 DELETE FROM sandbox_connector_dials WHERE expires_at < now() - interval '1 minute';
 
 -- name: SandboxConnectorDialByTicket :one
-SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, d.sandbox_id::text AS sandbox_id, d.service, d.expires_at
+SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, coalesce(d.sandbox_id::text, '')::text AS sandbox_id,
+  coalesce(d.agent_run_id::text, '')::text AS agent_run_id, d.service, d.expires_at
   FROM sandbox_connector_dials d JOIN sandbox_connectors c ON c.id=d.connector_id
  WHERE d.ticket_sha256=sqlc.arg(ticket_sha256)::bytea AND d.expires_at>now();
+
+-- name: AgentRunPrivateAccess :one
+-- ADR-20261230130000 §3: what the live run in the node's instance may reach
+-- privately, and what it has done so far. No row means the instance is not
+-- the run's, or the run may reach nothing: a run for a platform tenant and a
+-- fan-out's judge and test have no private access. An empty app_id means the
+-- account has no such app; the app's own setting is the gateway's to check.
+SELECT ag.name AS agent_name, coalesce(v.capability_policy->'private', '{}'::jsonb)::jsonb AS private,
+  (CASE WHEN r.input_untrusted THEN sqlc.arg(taint_input)::text WHEN r.github_repository IS NOT NULL THEN sqlc.arg(taint_github)::text
+        ELSE coalesce(s.taint_source, '') END)::text AS taint_source,
+  (s.acted_at IS NOT NULL)::boolean AS acted, coalesce(a.id::text, '')::text AS app_id
+ FROM agent_runs r JOIN accounts owner ON owner.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
+  JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+  LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+  LEFT JOIN (apps a LEFT JOIN orgs o ON o.id=a.org_id) ON a.slug=sqlc.arg(app_slug)::text AND a.account_id=r.account_id
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+  AND r.node_id=sqlc.arg(node_id)::text AND r.instance_id=sqlc.arg(instance_id)::text AND r.tenant_id IS NULL
+  AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL
+  AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM agent_run_overrides ov WHERE ov.run_id=r.id AND (ov.models_only OR ov.test_command IS NOT NULL));
+
+-- name: MarkAgentRunPrivateAccess :one
+-- Records, before the call is made, that the run may change something or is
+-- about to read what an outsider may have written. The run's row lock orders
+-- this with a restart, as a tool call's count does (ADR-20261224110000): no
+-- row means the run no longer runs there. first_taint says this call is what
+-- brought the outside content.
+WITH live AS (
+  SELECT r.id, r.account_id FROM agent_runs r
+   WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+    AND r.node_id=sqlc.arg(node_id)::text AND r.instance_id=sqlc.arg(instance_id)::text
+    AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL
+   FOR UPDATE
+), prior AS (
+  SELECT s.taint_source FROM agent_run_capability_summaries s JOIN live ON live.id=s.run_id
+), marked AS (
+  INSERT INTO agent_run_capability_summaries AS s (run_id, account_id, tainted_at, taint_source, acted_at)
+  SELECT id, account_id, CASE WHEN sqlc.arg(taint_source)::text <> '' THEN now() END, nullif(sqlc.arg(taint_source)::text, ''),
+    CASE WHEN sqlc.arg(acts)::boolean THEN now() END FROM live
+  ON CONFLICT (run_id) DO UPDATE SET acted_at=coalesce(s.acted_at, excluded.acted_at),
+    tainted_at=CASE WHEN s.taint_source IS NULL THEN excluded.tainted_at ELSE s.tainted_at END,
+    taint_source=coalesce(s.taint_source, excluded.taint_source)
+  RETURNING 1
+)
+SELECT (sqlc.arg(taint_source)::text <> '' AND NOT EXISTS (SELECT 1 FROM prior WHERE taint_source IS NOT NULL))::boolean AS first_taint
+  FROM marked;
+
+-- name: AppendAgentRunTaintEvent :exec
+SELECT append_agent_run_event(sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, 'tainted',
+  jsonb_build_object('tool', sqlc.arg(source)::text), sqlc.arg(max_events)::bigint);
+
+-- name: InsertAgentRunConnectorDial :execrows
+-- A gateway's ticket for one connection of a run, after AgentRunPrivateAccess
+-- allowed it.
+INSERT INTO sandbox_connector_dials (ticket_sha256, connector_id, agent_run_id, service, expires_at)
+SELECT sqlc.arg(ticket_sha256)::bytea, c.id, sqlc.arg(run_id)::text::uuid, sqlc.arg(service)::text,
+  now() + make_interval(secs => sqlc.arg(ttl_sec)::integer)
+  FROM sandbox_connectors c WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.name=sqlc.arg(connector)::text;
 
 -- name: SandboxCLIAppGrantsEnabled :one
 SELECT EXISTS (
@@ -7923,7 +8194,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
   coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
-  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
  FROM sandbox_desktop_runs
  WHERE id = sqlc.arg(id)::text::uuid AND session_id = sqlc.arg(session_id)::text::uuid
  AND account_id = sqlc.arg(account_id)::text::uuid;
@@ -7939,7 +8211,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
   coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
-  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
  FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -8157,7 +8430,7 @@ SELECT i.session_id::text AS session_id, i.run_id::text AS run_id FROM sandbox_b
 -- name: ListBrowserRunBatches :many
 -- The account's batches, newest first, each with its items counted; with an
 -- ID, that one; with a schedule, that schedule's.
-SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled
+SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled, c.goal_not_reached
  FROM (SELECT * FROM sandbox_browser_run_batches l WHERE l.account_id = sqlc.arg(account_id)::text::uuid AND l.kind = sqlc.arg(kind)::text
    AND (sqlc.arg(batch_id)::text = '' OR l.id = NULLIF(sqlc.arg(batch_id)::text, '')::uuid)
    AND (sqlc.arg(schedule)::text = '' OR l.schedule = sqlc.arg(schedule)::text)
@@ -8166,14 +8439,16 @@ SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.
    count(*) FILTER (WHERE r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person'))::integer AS active,
    count(*) FILTER (WHERE r.state = 'succeeded')::integer AS succeeded,
    count(*) FILTER (WHERE i.state = 'failed' OR r.state = 'failed' OR (i.state = 'started' AND r.id IS NULL))::integer AS failed,
-   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled
+   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled,
+   count(*) FILTER (WHERE r.state = 'succeeded' AND r.goal_reached IS FALSE)::integer AS goal_not_reached
    FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id WHERE i.batch_id = b.id) c
  ORDER BY b.created_at DESC, b.id;
 
 -- name: ListBrowserRunItems :many
 SELECT i.n, i.inputs, COALESCE(r.state, i.state)::text AS state, COALESCE(i.session_id::text, '')::text AS session_id,
   COALESCE(i.run_id::text, '')::text AS run_id, r.answer, r.data, COALESCE(r.error_code, i.error_code)::text AS error_code,
-  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at
+  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at,
+  r.goal_reached, COALESCE(r.goal_problem, '')::text AS goal_problem
  FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
  WHERE i.batch_id = sqlc.arg(batch_id)::text::uuid AND i.n > sqlc.arg(after)::integer
  ORDER BY i.n LIMIT sqlc.arg(row_limit)::integer;
@@ -8208,6 +8483,7 @@ UPDATE sandbox_desktop_runs SET state = 'acting', steps = steps + 1, claimed_at 
 UPDATE sandbox_desktop_runs SET state = sqlc.arg(state)::text, finished_at = now(), updated_at = now(), claimed_at = NULL,
   answer = sqlc.narg(answer)::text, data = sqlc.narg(data)::jsonb, error_code = sqlc.narg(error_code)::text,
   error_detail = sqlc.narg(error_detail)::text,
+  goal_reached = sqlc.narg(goal_reached)::boolean, goal_problem = sqlc.narg(goal_problem)::text,
   calls = calls + sqlc.arg(calls)::integer, input_tokens = input_tokens + sqlc.arg(input_tokens)::bigint,
   output_tokens = output_tokens + sqlc.arg(output_tokens)::bigint,
   cache_read_tokens = cache_read_tokens + sqlc.arg(cache_read_tokens)::bigint
@@ -8241,6 +8517,7 @@ RETURNING r.session_id::text AS session_id;
 -- stored none.
 UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
   answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
+  goal_reached = (ending->>'goal_reached')::boolean, goal_problem = ending->>'goal_problem',
   files = sqlc.narg(files)::jsonb, files_left_out = sqlc.arg(files_left_out)::integer, files_error = sqlc.narg(files_error)::text
  WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND ending IS NOT NULL
 RETURNING session_id::text AS session_id;
@@ -8329,6 +8606,7 @@ UPDATE sandbox_desktop_runs r SET state = coalesce(r.ending->>'state', 'failed')
   claimed_at = NULL, answer = r.ending->>'answer', data = r.ending->'data',
   error_code = CASE WHEN r.ending IS NULL THEN 'sandbox_desktop_run_session_ended' ELSE r.ending->>'error_code' END,
   error_detail = CASE WHEN r.ending IS NULL THEN 'the session ended before the run did' ELSE r.ending->>'error_detail' END,
+  goal_reached = (r.ending->>'goal_reached')::boolean, goal_problem = r.ending->>'goal_problem',
   files_error = CASE WHEN r.ending IS NOT NULL THEN 'the desktop ended before the files were saved' END
  FROM sandbox_sessions sb
  WHERE sb.id = r.session_id AND (sb.state IN ('closed', 'expired', 'failed') OR (r.ending IS NOT NULL AND r.state = 'thinking'))

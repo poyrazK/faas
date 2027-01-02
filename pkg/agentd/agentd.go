@@ -164,6 +164,7 @@ type Agentd struct {
 	workspaceCleanup *workspaceCleanup
 	conversations    *conversations
 	metrics          *Metrics
+	runSecrets       RunSecrets
 	cancels          runCancels
 
 	mu           sync.Mutex
@@ -609,6 +610,10 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
+	egress, missing, ok := a.runEgress(ctx, claim)
+	if !ok {
+		return
+	}
 	// Past this point live, not ctx, bounds the run: a replica that stops
 	// first hands it over.
 	live, end := a.liveContext(ctx)
@@ -624,6 +629,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 	r := &run{a: a, claim: claim, stream: stream, stopRun: stop, aiBudget: aiBudget(claim), ramMB: machine.RAMMB, opened: opened,
 		runCtx: runCtx, checkout: savedFrom}
 	r.checkpoints.run = r
+	r.tail.write([]byte(missing))
 	var deadlineSec int32
 	if a.cfg.ApprovalDeadlineCredit && a.creditStore() != nil {
 		if r.creditMaxSec, req.TimeoutSec = deadlineCredit(claim); r.creditMaxSec > 0 {
@@ -641,7 +647,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			ImageKey:              claim.ImageKey,
 			PauseDuringModelCalls: claim.PauseDuringModelCalls,
 			HistoryPeakPrivateMb:  int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
-			Attempt: int32(claim.Attempt), AvoidNodeId: claim.LostNodeID,
+			Attempt: int32(claim.Attempt), AvoidNodeId: claim.LostNodeID, Egress: egress,
 		}}})
 	}
 	if err != nil {

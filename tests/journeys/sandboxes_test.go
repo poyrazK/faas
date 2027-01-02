@@ -39,9 +39,9 @@ import (
 //     published port through a preview URL, and keep pulled images across a
 //     persistent session's pause and resume (ADR-20261207161113; skipped
 //     where Docker is off);
-//   - sync a local directory with the workspace, run a program in the same
-//     call, review the sandbox's changes before taking them, and bring a
-//     fork's work back into its source (ADR-20261218140941);
+//   - sync a fork and bring its work back into its source, and work in a
+//     session with `sandbox dev` and a handoff (ADR-20261218140941; what one
+//     sync does is in TestSandboxSync);
 //   - checkpoint a running session and start two sessions from it with its
 //     memory and disk; share a named volume from one writer with readers,
 //     copy it from a version and fork a reader (ADR-20261209094558;
@@ -120,11 +120,6 @@ func TestSandboxes(t *testing.T) {
 	s.check("folder_save_and_mount", j.folderMount)
 	s.check("private_preview_port", j.previewPort)
 	s.check("file_links", j.fileLinks)
-	s.check("workspace_sync", j.workspaceSync)
-	s.check("workspace_sync_safety", j.workspaceSyncSafety)
-	s.check("workspace_sync_run", j.workspaceSyncRun)
-	s.check("workspace_sync_review", j.workspaceSyncReview)
-	s.check("workspace_sync_git", j.workspaceSyncGit)
 	s.check("workspace_fork_transfer", j.workspaceForkTransfer)
 	s.check("sandbox_dev", j.keepingMainAlive(j.sandboxDev))
 	s.check("handoff_and_pull", j.keepingMainAlive(j.handoff))
@@ -426,7 +421,8 @@ func (j *sandboxJourney) background(t *testing.T) {
 	}
 }
 
-// files: the files API reads and writes inside /workspace only.
+// files: the files API reads and writes the workspace by relative paths, and
+// the rest of the guest by absolute ones (ADR-20270101094500).
 func (j *sandboxJourney) files(t *testing.T) {
 	content := []byte("hello from " + j.label + "\n")
 	put := j.data(http.MethodPut, j.id, j.token, "/files", url.Values{"path": {"notes/hello.txt"}, "parents": {"true"}}, content)
@@ -444,16 +440,36 @@ func (j *sandboxJourney) files(t *testing.T) {
 	if list.err != nil || list.status != http.StatusOK || !strings.Contains(string(list.body), "hello.txt") {
 		t.Errorf("list notes = %s", j.tg.redact(list.String()))
 	}
-	for _, escape := range []string{"../etc/passwd", "/etc/passwd"} {
-		res := j.data(http.MethodGet, j.id, j.token, "/files", url.Values{"path": {escape}}, nil)
-		if res.err == nil && res.status == http.StatusOK {
-			t.Errorf("reading %q outside the workspace answered 200", escape)
-		}
+	if res := j.data(http.MethodGet, j.id, j.token, "/files", url.Values{"path": {"../etc/passwd"}}, nil); res.err == nil && res.status == http.StatusOK {
+		t.Errorf("reading ../etc/passwd out of the workspace answered 200")
 	}
-	// A symlink that leaves the workspace is refused too (§2).
+	j.filesOutside(t, content)
+	// A relative path through a symlink that leaves the workspace is refused
+	// too (§2).
 	j.mustRun(t, "", "ln -sf /etc/passwd /workspace/escape")
 	if res := j.data(http.MethodGet, j.id, j.token, "/files", url.Values{"path": {"escape"}}, nil); res.err == nil && res.status == http.StatusOK {
 		t.Errorf("reading a symlink out of the workspace answered 200")
+	}
+}
+
+// filesOutside: E2B's home path works, and outside the workspace a call has
+// the session user's permissions unless it asks for root's.
+func (j *sandboxJourney) filesOutside(t *testing.T, content []byte) {
+	t.Helper()
+	home := url.Values{"path": {"/home/user/hello.txt"}}
+	if put := j.data(http.MethodPut, j.id, j.token, "/files", home, content); put.err != nil || put.status/100 != 2 {
+		t.Errorf("write /home/user/hello.txt: %s", j.tg.redact(put.String()))
+	}
+	if got := j.mustRun(t, "", "cat ~/hello.txt"); got != strings.TrimSpace(string(content)) {
+		t.Errorf("the guest sees %q at home, want the written content", got)
+	}
+	system := url.Values{"path": {"/etc/gregale-journey"}}
+	if res := j.data(http.MethodPut, j.id, j.token, "/files", system, content); problemCode(res.body) != "sandbox_permission_denied" {
+		t.Errorf("write /etc as the user: %s, want sandbox_permission_denied", j.tg.redact(res.String()))
+	}
+	system.Set("run_as", "root")
+	if res := j.data(http.MethodPut, j.id, j.token, "/files", system, content); res.err != nil || res.status/100 != 2 {
+		t.Errorf("write /etc as root: %s", j.tg.redact(res.String()))
 	}
 }
 

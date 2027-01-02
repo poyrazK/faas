@@ -45,11 +45,14 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		Call: func(w http.ResponseWriter, r *http.Request, caller gateway.SandboxServiceCaller, call sandboxcalls.AppCall) {
 			services.ServeSandboxCall(w, r, caller, call.Target, call.DeploymentID)
 		},
-		Peer:    deps.sandboxForwarder.ServeConn,
-		Service: newSandboxServiceCall(agentstore.New(deps.pool), apidBase(deps.apidLoopback)),
-		PeerUID: connPeerUID,
-		Grace:   drain.DrainGrace,
-		Log:     log,
+		Peer:       deps.sandboxForwarder.ServeConn,
+		Service:    newSandboxServiceCall(agentstore.New(deps.pool), apidBase(deps.apidLoopback)),
+		Runs:       agentstore.New(deps.pool),
+		RunService: newRunServiceCall(agentstore.New(deps.pool), apidBase(deps.apidLoopback)),
+		PeerUID:    connPeerUID,
+		Grace:      drain.DrainGrace,
+		Log:        log,
+		Calls:      deps.sandboxCallLog,
 	}
 	ln, err := listenSandboxCalls(sandboxprivate.DefaultSocket)
 	if err != nil {
@@ -105,6 +108,28 @@ func newSandboxServiceCall(store sandboxConnectorTickets, apid string) func(cont
 	}
 }
 
+// newRunServiceCall carries a hosted agent run's connection, whose access the
+// server checked, to a connector's service (ADR-20261230130000 §3).
+func newRunServiceCall(store sandboxcalls.RunStore, apid string) func(context.Context, net.Conn, agentstore.RunPrivateDial) error {
+	return func(ctx context.Context, conn net.Conn, d agentstore.RunPrivateDial) error {
+		base, err := url.Parse(apid)
+		if err != nil || base.Host == "" {
+			return errors.New("the API address of the connector relay is not valid")
+		}
+		ticket, err := sandboxconnector.NewTicket()
+		if err != nil {
+			return err
+		}
+		lookup, cancel := context.WithTimeout(ctx, sandboxTicketTimeout)
+		err = store.TicketRunConnectorDial(lookup, d, sandboxconnector.Hash(ticket))
+		cancel()
+		if err != nil {
+			return err
+		}
+		return sandboxconnector.Connect(ctx, base, ticket, conn)
+	}
+}
+
 // apidBase is the control plane's API address as this node reaches it.
 func apidBase(configured string) string {
 	for _, v := range []string{configured, os.Getenv("FAAS_APID_LOOPBACK")} {
@@ -152,7 +177,7 @@ type sandboxCallStore interface {
 	LiveDeployments(ctx context.Context, appID string) ([]state.Deployment, error)
 }
 
-// newSandboxCallApp checks the app's side of a sandbox's call and picks the
+// newSandboxCallApp checks the app's side of a sandbox's or an agent run's call and picks the
 // deployment by traffic weight in the environment. The session's id keeps it
 // on one deployment of a split.
 func newSandboxCallApp(store state.Store) func(ctx context.Context, q sandboxcalls.AppQuery) (sandboxcalls.AppCall, error) {
@@ -207,6 +232,9 @@ func sandboxCallTarget(ctx context.Context, store sandboxCallStore, q sandboxcal
 	if q.TenantID != "" {
 		accepts = app.Manifest.TenantSandboxCallerEnvironments
 	}
+	if q.AgentRunID != "" {
+		accepts = app.Manifest.AgentCallerEnvironments
+	}
 	if !slices.Contains(accepts, q.Environment) {
 		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppRefuses
 	}
@@ -223,7 +251,7 @@ func sandboxCallTarget(ctx context.Context, store sandboxCallStore, q sandboxcal
 	for _, d := range live {
 		weights = append(weights, gateway.DeploymentWeightsRow{ID: d.ID, TrafficPercent: d.TrafficPercent})
 	}
-	id, ok := gateway.AffinityDeploymentFromWeights(app.ID, q.SandboxID, weights)
+	id, ok := gateway.AffinityDeploymentFromWeights(app.ID, q.SandboxID+q.AgentRunID, weights)
 	i := slices.IndexFunc(live, func(d state.Deployment) bool { return d.ID == id })
 	if !ok || i < 0 {
 		return state.App{}, state.Deployment{}, sandboxcalls.ErrAppUnavailable

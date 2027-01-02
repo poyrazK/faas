@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Agent struct {
+	ID    pgtype.UUID
+	AppID pgtype.UUID
+	Name  string
+	State string
+}
+
 type AgentContextVersion struct {
 	ID              pgtype.UUID
 	AccountID       pgtype.UUID
@@ -22,19 +29,35 @@ type AgentImage struct {
 	AppID     pgtype.UUID
 }
 
+type AgentRollout struct {
+	AgentID   pgtype.UUID
+	ToVersion int32
+	State     string
+}
+
 type AgentRun struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	AgentID      pgtype.UUID
-	AgentVersion int32
-	State        string
-	NodeID       pgtype.Text
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	AgentID        pgtype.UUID
+	AgentVersion   int32
+	State          string
+	NodeID         pgtype.Text
+	Trigger        string
+	LeaseToken     pgtype.Text
+	LeaseExpiresAt pgtype.Timestamptz
+	WorkflowRunID  pgtype.UUID
+}
+
+type AgentRunFanoutMember struct {
+	RunID       pgtype.UUID
+	FanoutRunID pgtype.UUID
 }
 
 type AgentVersion struct {
 	AgentID      pgtype.UUID
 	Version      int32
 	HarnessImage pgtype.Text
+	Egress       []byte
 }
 
 type ApiConsumer struct {
@@ -46,9 +69,11 @@ type ApiConsumer struct {
 }
 
 type App struct {
-	ID        pgtype.UUID
-	ProjectID pgtype.UUID
-	Manifest  []byte
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+	Manifest      []byte
+	PreviewOfSlug pgtype.Text
 }
 
 type AppLogDrain struct {
@@ -106,6 +131,8 @@ type Deployment struct {
 	InferredProfile    []byte
 	Status             string
 	Scope              string
+	Agents             []byte
+	ServingEndedAt     pgtype.Timestamptz
 }
 
 type DeploymentImagePreparation struct {
@@ -308,6 +335,13 @@ type SecretGroup struct {
 	Name      string
 }
 
+type SecretGroupLink struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	AppID     pgtype.UUID
+}
+
 type SecretGroupValue struct {
 	GroupID    pgtype.UUID
 	AccountID  pgtype.UUID
@@ -366,4 +400,10 @@ type Trigger struct {
 	AppID  pgtype.UUID
 	Kind   string
 	Config []byte
+}
+
+type WorkflowRun struct {
+	ID           pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
 }

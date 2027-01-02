@@ -12,12 +12,12 @@ func TestDecodeBudgets(t *testing.T) {
 	i, _ := newClockedInspector(&recordingObserver{})
 	const app, client = "app-1", "203.0.113.7"
 
-	ok, charge := i.AdmitInlineDecode(app)
+	ok, charge := i.AdmitInlineDecode(app, "")
 	if !ok || charge == nil {
 		t.Fatal("fresh inline budget refused a decode")
 	}
 	charge(time.Hour) // far past any burst
-	if ok, _ := i.AdmitInlineDecode(app); ok {
+	if ok, _ := i.AdmitInlineDecode(app, ""); ok {
 		t.Error("inline decode admitted after the budget was spent")
 	}
 	if ok, _ := i.AdmitEmergencyDecode(app, client); !ok {
@@ -34,7 +34,7 @@ func TestDecodeBudgets(t *testing.T) {
 	if ok, _ := i.AdmitEmergencyDecode(app, client); ok {
 		t.Error("emergency decode admitted after the network's share was spent")
 	}
-	if ok, _ := i.AdmitInlineDecode("app-2"); !ok {
+	if ok, _ := i.AdmitInlineDecode("app-2", ""); !ok {
 		t.Error("another app's inline budget was spent")
 	}
 }

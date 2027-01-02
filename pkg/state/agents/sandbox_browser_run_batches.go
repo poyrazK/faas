@@ -377,7 +377,8 @@ func (s *Store) BrowserRunBatches(ctx context.Context, accountID, kind, batchID,
 	for _, r := range rows {
 		out = append(out, BrowserRunBatch{ID: r.ID, Schedule: r.Schedule, Request: r.Request, CreatedAt: r.CreatedAt.Time.UTC(),
 			CancelledAt: optTime(r.CancelledAt), Counts: api.SandboxBrowserRunBatchCounts{Waiting: int(r.Waiting), Active: int(r.Active),
-				Succeeded: int(r.Succeeded), Failed: int(r.Failed), Cancelled: int(r.Cancelled)}})
+				Succeeded: int(r.Succeeded), Failed: int(r.Failed), Cancelled: int(r.Cancelled),
+				GoalNotReached: int(r.GoalNotReached)}})
 	}
 	return out, nil
 }
@@ -391,6 +392,8 @@ type BrowserRunBatchItem struct {
 	SessionID, RunID       string
 	Answer                 *string
 	Data                   json.RawMessage
+	GoalReached            *bool
+	GoalProblem            string
 	ErrorCode, ErrorDetail string
 	FinishedAt             *time.Time
 }
@@ -409,6 +412,9 @@ func (s *Store) BrowserRunItems(ctx context.Context, batchID string, after, limi
 			ErrorCode: r.ErrorCode, ErrorDetail: r.ErrorDetail, FinishedAt: optTime(r.FinishedAt)}
 		if r.Answer.Valid {
 			it.Answer = &r.Answer.String
+		}
+		if r.GoalReached.Valid {
+			it.GoalReached, it.GoalProblem = &r.GoalReached.Bool, r.GoalProblem
 		}
 		out = append(out, it)
 	}

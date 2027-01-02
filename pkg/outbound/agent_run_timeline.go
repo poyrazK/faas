@@ -111,21 +111,29 @@ func (g *CapabilityGateway) note(ctx context.Context, run AgentRunIdentity, even
 // records content; a result the run never saw has no text.
 func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, tool string, args []byte) (context.Context, func(status, result string)) {
 	began := time.Now()
+	callID := g.noteToolStarted(ctx, cr, tool, args)
+	return withToolCall(ctx, callID), func(status, result string) {
+		g.noteToolFinished(ctx, cr, tool, callID, status, result, time.Since(began).Milliseconds())
+	}
+}
+
+func (g *CapabilityGateway) noteToolStarted(ctx context.Context, cr capabilityRun, tool string, args []byte) (callID string) {
 	started := runEvent{CallID: uuid.NewString(), Tool: tool, ApprovalID: runToolApproval(ctx)}
 	var content RunEventContent
 	if cr.caps.RecordContent {
 		content.Input = agentcontent.Text(string(args))
 	}
 	appendRunEvent(ctx, g.Store, cr.run, api.AgentRunEventToolStarted, started, content)
-	return withToolCall(ctx, started.CallID), func(status, result string) {
-		took := time.Since(began).Milliseconds()
-		var content RunEventContent
-		if cr.caps.RecordContent {
-			content.Output = agentcontent.Text(result)
-		}
-		appendRunEvent(ctx, g.Store, cr.run, api.AgentRunEventToolFinished,
-			runEvent{CallID: started.CallID, Tool: tool, Status: status, DurationMillis: &took}, content)
+	return started.CallID
+}
+
+func (g *CapabilityGateway) noteToolFinished(ctx context.Context, cr capabilityRun, tool, callID, status, result string, tookMillis int64) {
+	var content RunEventContent
+	if cr.caps.RecordContent {
+		content.Output = agentcontent.Text(result)
 	}
+	appendRunEvent(ctx, g.Store, cr.run, api.AgentRunEventToolFinished,
+		runEvent{CallID: callID, Tool: tool, Status: status, DurationMillis: &tookMillis}, content)
 }
 
 type agentRunStepKey struct{}

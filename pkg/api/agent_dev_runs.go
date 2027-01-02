@@ -25,6 +25,11 @@ const AgentDevSourceSweepInterval = 10 * time.Minute
 // the last deploy or dev run that used it, once no release can run it.
 const AgentImageRetention = 24 * time.Hour
 
+// AgentImageEvictIdle is how long an image of a full account must be unused
+// before another takes its place. A deploy marks its images used before its
+// release refers to them, and creating the release takes far less than this.
+const AgentImageEvictIdle = 10 * time.Minute
+
 // AgentImageSweepInterval is how often apid looks for images past it.
 const AgentImageSweepInterval = 10 * time.Minute
 
@@ -39,6 +44,9 @@ const (
 	CodeAgentImageBuilding = "agent_image_building"
 	// CodeAgentImageFailed: the agent's image could not be built.
 	CodeAgentImageFailed = "agent_image_failed"
+	// CodeAgentDefinitionInvalid: the settings in an agent's code cannot be
+	// used, so its release failed.
+	CodeAgentDefinitionInvalid = "agent_definition_invalid"
 	// AgentRunTriggerDev marks a run of `gregale agent dev`.
 	AgentRunTriggerDev = "dev"
 )
@@ -65,6 +73,16 @@ type CreateAgentDevRunRequest struct {
 	// image of that content.
 	BuildDigest       string `json:"build_digest,omitempty"`
 	BuildSourceSHA256 string `json:"build_source_sha256,omitempty"`
+	// Definition is what the code of an agent written in TypeScript says about
+	// it, as its build on the caller's machine wrote it (ADR-20261226200000).
+	// BuildDigest and BuildSourceSHA256 are then about the folder of its
+	// package.json, and CodeFile is the agent's file in that folder.
+	Definition json.RawMessage `json:"definition,omitempty"`
+	CodeFile   string          `json:"code_file,omitempty"`
+	// AllowTools names tools in the agent's own code that act and that this
+	// run may call. Without its name such a tool is refused, unless its code
+	// asks a person before each call (ADR-20261226200000 §5).
+	AllowTools []string `json:"allow_tools,omitempty"`
 	// Test runs one test case: the run has only the tools a release's test
 	// run has, and makes no deliveries.
 	Test *AgentDevTest `json:"test,omitempty"`

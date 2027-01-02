@@ -11156,6 +11156,28 @@
     }
   },
   {
+    "table": "issue_browser_source_map_files",
+    "columns": [
+      "app_id",
+      "content",
+      "map_sha256",
+      "size_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "issue_browser_source_maps",
+    "columns": [
+      "app_id",
+      "bundle_sha256",
+      "created_at",
+      "deployment_id",
+      "map_sha256",
+      "path"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "issue_compound_alert_receipts",
     "columns": [
       "app_id",
@@ -17620,6 +17642,7 @@
       "evaluation_errors",
       "evaluation_score_sum",
       "file_searches",
+      "free_requests",
       "good_feedback",
       "images",
       "input_audio_tokens",
@@ -17639,6 +17662,19 @@
       "usage_unknown_requests",
       "video_seconds",
       "web_searches"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_usage_estimates_daily",
+    "columns": [
+      "caller",
+      "cost_millicents",
+      "integration_id",
+      "model",
+      "reason",
+      "requests",
+      "usage_date"
     ],
     "kind": "operational"
   },
@@ -21613,6 +21649,7 @@
   {
     "table": "sandbox_connector_dials",
     "columns": [
+      "agent_run_id",
       "connector_id",
       "expires_at",
       "sandbox_id",
@@ -21673,11 +21710,53 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_private_calls",
+    "columns": [
+      "bytes_down",
+      "bytes_up",
+      "calls",
+      "direction",
+      "environment",
+      "expires_at",
+      "id",
+      "kind",
+      "minute",
+      "peer",
+      "peer_id",
+      "port",
+      "responses_2xx",
+      "responses_3xx",
+      "responses_4xx",
+      "responses_5xx",
+      "result",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_members",
     "columns": [
       "account_id",
       "group_name",
       "name",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_refusals",
+    "columns": [
+      "attempts",
+      "direction",
+      "environment",
+      "expires_at",
+      "id",
+      "kind",
+      "peer",
+      "peer_id",
+      "port",
+      "reason",
+      "refused_at",
       "sandbox_id"
     ],
     "kind": "operational"
@@ -26763,6 +26842,7 @@
       "checkpoints",
       "created_at",
       "deliveries",
+      "egress",
       "fanout",
       "harness_image",
       "harness_models",
@@ -27824,10 +27904,32 @@
     "columns": [
       "account_id",
       "app_id",
+      "bundle_digest",
       "created_at",
+      "defined_at",
+      "definition",
       "deployment_id",
       "digest",
       "last_used_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_code_versions",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "app_id",
+      "bundle_digest",
+      "description",
+      "error",
+      "file",
+      "pending_since",
+      "preview",
+      "same_as",
+      "scope",
+      "state",
+      "version"
     ],
     "kind": "operational"
   },
@@ -28005,6 +28107,8 @@
       "files_mode",
       "finished_at",
       "goal",
+      "goal_problem",
+      "goal_reached",
       "help_asked_at",
       "help_reason",
       "id",
