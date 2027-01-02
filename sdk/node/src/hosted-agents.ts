@@ -22,6 +22,10 @@ export {
 } from './workflows.js';
 export type { JSONSchema, StandardSchema } from './agent-schema.js';
 export { runAgentLocally, type HostedAgentResult, type LocalAgentOptions } from './hosted-agent-run.js';
+export {
+  agentClient, AgentRunError, type AgentClient, type AgentClientOptions, type AgentInputs, type AgentOutput,
+  type AgentRunOptions, type AgentRunResult, type AgentWaitOptions,
+} from './hosted-agent-client.js';
 
 /** A run is limited by its own timeout, so a model call may take longer than in a workflow step. */
 export const HOSTED_MODEL_TIMEOUT_MS = 280_000;
