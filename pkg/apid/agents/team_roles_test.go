@@ -108,12 +108,12 @@ func TestTeamRoleInvitations(t *testing.T) {
 	key := api.FillAgentTeamRoleRequest{KeyID: fixKeyID}
 	f.fill(t, fixer, "tester", key, 403)  // only a person invites
 	f.fill(t, script, "tester", key, 403) // also not a key with every scope
-	f.fill(t, owner, "writer", key, 422)  // a hosted member
-	f.fill(t, owner, "tester", api.FillAgentTeamRoleRequest{}, 422)
-	f.fill(t, owner, "tester", api.FillAgentTeamRoleRequest{KeyID: fixKeyID, Self: true}, 422)
-	f.fill(t, owner, "tester", api.FillAgentTeamRoleRequest{KeyID: "a0000000-0000-4000-8000-0000000000ff"}, 422)
-	f.fill(t, outside, "tester", api.FillAgentTeamRoleRequest{Self: true}, 422) // not in the organization
-	f.fill(t, viewer, "tester", api.FillAgentTeamRoleRequest{Self: true}, 422)
+	f.fill(t, owner, "writer", key, 400)  // a hosted member
+	f.fill(t, owner, "tester", api.FillAgentTeamRoleRequest{}, 400)
+	f.fill(t, owner, "tester", api.FillAgentTeamRoleRequest{KeyID: fixKeyID, Self: true}, 400)
+	f.fill(t, owner, "tester", api.FillAgentTeamRoleRequest{KeyID: "a0000000-0000-4000-8000-0000000000ff"}, 400)
+	f.fill(t, outside, "tester", api.FillAgentTeamRoleRequest{Self: true}, 400) // not in the organization
+	f.fill(t, viewer, "tester", api.FillAgentTeamRoleRequest{Self: true}, 400)
 	f.do(t, owner, "PUT", "/teams/absent/roles/tester", key, 404, nil)
 	f.do(t, owner, "DELETE", "/teams/notes/roles/tester", nil, 404, nil)
 	if r := f.roles(t); len(r) != 1 || r[0].Kind != "" {
@@ -158,7 +158,7 @@ func TestTeamRoleOfTheStartingKey(t *testing.T) {
 		"      - {key: more, agent: second, brief: teams/check.md, needs: [write, test]}\n    result: write\n"
 	f.deploy(t, two)
 	f.fill(t, owner, "tester", api.FillAgentTeamRoleRequest{KeyID: fixKeyID}, 200)
-	f.fill(t, owner, "second", api.FillAgentTeamRoleRequest{KeyID: fixKeyID}, 422) // one agent, one role
+	f.fill(t, owner, "second", api.FillAgentTeamRoleRequest{KeyID: fixKeyID}, 400) // one agent, one role
 	f.fill(t, owner, "second", api.FillAgentTeamRoleRequest{KeyID: idleKeyID}, 200)
 	m := f.begin(t, fixer)
 	if m.StartedBy != "tester" {

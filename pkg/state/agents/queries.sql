@@ -11710,7 +11710,7 @@ SELECT v.name, v.version, v.definition, coalesce(d.agents, '{}'::jsonb)::jsonb A
 -- live key of the app's account, its organization or a member who may work
 -- there, or the login of such a person.
 SELECT i.role, i.account_id, i.key_principal, i.created_at, a.email, coalesce(k.label, '')::text AS key_label,
- ((i.key_principal IS NULL OR k.id IS NOT NULL) AND (i.account_id = sqlc.arg(owner_id)::uuid OR k.org_id = sqlc.narg(org_id)::uuid
+ ((i.key_principal IS NULL OR k.id IS NOT NULL) AND (i.account_id = sqlc.arg(owner_id)::uuid OR coalesce(k.org_id = sqlc.narg(org_id)::uuid, false)
    OR EXISTS (SELECT 1 FROM org_memberships om JOIN orgs o ON o.id = om.org_id AND NOT o.personal_org AND NOT o.deleted_pending
      WHERE om.org_id = sqlc.narg(org_id) AND om.account_id = i.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer'))))::boolean AS usable
  FROM agent_team_invites i JOIN accounts a ON a.id = i.account_id

@@ -6220,7 +6220,7 @@ func (q *Queries) AgentStatsTools(ctx context.Context, db DBTX, arg AgentStatsTo
 
 const agentTeamInvites = `-- name: AgentTeamInvites :many
 SELECT i.role, i.account_id, i.key_principal, i.created_at, a.email, coalesce(k.label, '')::text AS key_label,
- ((i.key_principal IS NULL OR k.id IS NOT NULL) AND (i.account_id = $1::uuid OR k.org_id = $2::uuid
+ ((i.key_principal IS NULL OR k.id IS NOT NULL) AND (i.account_id = $1::uuid OR coalesce(k.org_id = $2::uuid, false)
    OR EXISTS (SELECT 1 FROM org_memberships om JOIN orgs o ON o.id = om.org_id AND NOT o.personal_org AND NOT o.deleted_pending
      WHERE om.org_id = $2 AND om.account_id = i.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer'))))::boolean AS usable
  FROM agent_team_invites i JOIN accounts a ON a.id = i.account_id
