@@ -55,6 +55,7 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		PeerUID:    connPeerUID,
 		Grace:      drain.DrainGrace,
 		Log:        log,
+		Calls:      deps.sandboxCallLog,
 	}
 	if buckets, err := newSandboxBuckets(deps, log); err != nil {
 		log.Error("sandbox bucket folders are unavailable on this node", "err", err)

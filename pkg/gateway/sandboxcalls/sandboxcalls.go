@@ -23,7 +23,9 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalllog"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
+	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	"github.com/onebox-faas/faas/pkg/sandboxprivate"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -96,6 +98,8 @@ type Server struct {
 	// Grace is how long open HTTP requests may go on after Serve's ctx ends.
 	Grace time.Duration
 	Log   *slog.Logger
+	// Calls records what the sessions called. Nil records nothing.
+	Calls *sandboxcalllog.Recorder
 
 	requests requestRate
 	lookups  lookupSlots
@@ -113,7 +117,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		MaxHeaderBytes: int(api.DefaultMaxHeaderBytes),
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			if a, ok := c.(*appConn); ok {
-				return context.WithValue(ctx, headerKey{}, a.header)
+				return context.WithValue(ctx, connKey{}, a)
 			}
 			return ctx
 		}}
@@ -161,7 +165,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 					s.serveService(ctx, conn, h, name)
 				})
 			default:
-				conns <- &appConn{Conn: conn, header: h} // srv accepts until accepted closes.
+				conns <- newAppConn(s.Calls.Conn(conn), h) // srv accepts until accepted closes.
 			}
 		})
 	}
@@ -203,7 +207,27 @@ func (s *Server) open(conn net.Conn) (h sandboxprivate.Header, name sandboxproto
 	if err != nil {
 		return h, name, false
 	}
-	return h, name, name.App == "" || slices.Contains(api.SandboxPrivateAppPorts, h.Port)
+	if name.App != "" && !slices.Contains(api.SandboxPrivateAppPorts, h.Port) {
+		s.Calls.Refuse(api.SandboxPrivatePort, partyOf(h, name))
+		return h, name, false
+	}
+	return h, name, true
+}
+
+// partyOf is the calling session's side of its call. What it called has no id
+// until access is checked. A hosted agent run's has no session, so the history
+// leaves it out.
+func partyOf(h sandboxprivate.Header, name sandboxproto.PrivateName) sandboxcalllog.Party {
+	p := sandboxcalllog.Party{SandboxID: h.SandboxID, Direction: api.SandboxPrivateOut, Port: h.Port}
+	switch {
+	case name.Peer != "":
+		p.Kind, p.Peer = api.SandboxPrivateKindSandbox, name.Peer
+	case name.Service != "":
+		p.Kind, p.Peer = api.SandboxPrivateKindConnector, name.Service+"."+name.Connector
+	default:
+		p.Kind, p.Peer, p.Environment = api.SandboxPrivateKindApp, name.App, name.Environment
+	}
+	return p
 }
 
 func dialOf(h sandboxprivate.Header, name sandboxproto.PrivateName) agentstore.SandboxPrivateDial {
@@ -215,18 +239,29 @@ func (s *Server) servePeer(ctx context.Context, conn net.Conn, h sandboxprivate.
 	lookup, cancel := context.WithTimeout(ctx, lookupTimeout)
 	target, err := s.resolvePeer(lookup, dialOf(h, sandboxproto.PrivateName{Peer: peer}))
 	cancel()
-	if err != nil {
-		if !errors.Is(err, agentstore.ErrNotFound) {
-			s.Log.Warn("sandbox private call: resolve peer", "sandbox_id", h.SandboxID, "err", err)
-		}
+	caller := partyOf(h, sandboxproto.PrivateName{Peer: peer})
+	switch {
+	case errors.Is(err, agentstore.ErrNotFound): // not that session: it has no history.
+		return
+	case err != nil:
+		s.Log.Warn("sandbox private call: resolve peer", "sandbox_id", h.SandboxID, "err", err)
+		s.Calls.Refuse(api.SandboxPrivateUnavailable, caller)
+		return
+	case target.PeerID == "":
+		s.Calls.Refuse(api.SandboxPrivateNotGranted, caller)
 		return
 	}
+	caller.PeerID = target.PeerID
+	called := sandboxcalllog.Party{SandboxID: target.PeerID, Direction: api.SandboxPrivateIn, Kind: api.SandboxPrivateKindSandbox, PeerID: h.SandboxID, Port: h.Port}
 	// A paused peer has no VM, and a private connection does not resume it.
-	if target.PeerID == "" || target.PeerNode == "" || target.PeerInstance == "" ||
+	if target.PeerNode == "" || target.PeerInstance == "" ||
 		target.PeerState != agentstore.SandboxReady && target.PeerState != agentstore.SandboxFrozen {
+		s.Calls.Refuse(api.SandboxPrivateNotRunning, caller, called)
 		return
 	}
-	err = s.Peer(ctx, conn, gateway.Target{AppID: target.PeerID, NodeID: target.PeerNode, InstanceID: target.PeerInstance, Port: h.Port})
+	err = s.Calls.Serve(conn, func(conn net.Conn) error {
+		return s.Peer(ctx, conn, gateway.Target{AppID: target.PeerID, NodeID: target.PeerNode, InstanceID: target.PeerInstance, Port: h.Port})
+	}, caller, called)
 	switch {
 	case errors.Is(err, sandboxtcp.ErrSessionConns):
 		s.Log.Warn("sandbox private call: the peer has its most open connections from this node", "sandbox_id", h.SandboxID, "peer_id", target.PeerID)
@@ -252,24 +287,52 @@ func (s *Server) serveService(ctx context.Context, conn net.Conn, h sandboxpriva
 	}
 	lookup, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
+	caller := partyOf(h, name)
 	release, err := s.lookups.take(lookup)
 	if err != nil {
+		s.Calls.Refuse(api.SandboxPrivateUnavailable, caller)
 		return
 	}
 	release = sync.OnceFunc(release)
 	defer release()
-	if err := s.Service(ctx, conn, dialOf(h, name), release); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+	counted := s.Calls.Conn(conn)
+	counted.Serve(caller)
+	err = s.Service(ctx, counted, dialOf(h, name), release)
+	if reason := serviceRefusal(err); reason != "" {
+		counted.Refuse(reason)
+	} else {
+		counted.End(err != nil)
+	}
+	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
 		s.Log.Info("sandbox private call: connector", "sandbox_id", h.SandboxID, "connector", name.Connector, "service", name.Service, "err", err)
 	}
 }
 
+// serviceRefusal is why err refused a connection to a connector, or empty for
+// one that was let through. Any other error is from before its connector was
+// asked: access could not be checked, or the relay could not be reached.
+func serviceRefusal(err error) string {
+	switch {
+	case err == nil, errors.Is(err, sandboxconnector.ErrUnreachable):
+		return ""
+	case errors.Is(err, agentstore.ErrNotFound):
+		return api.SandboxPrivateNotGranted
+	case errors.Is(err, sandboxconnector.ErrNotConnected):
+		return api.SandboxPrivateNotConnected
+	case errors.Is(err, sandboxconnector.ErrBusy):
+		return api.SandboxPrivateConnectionLimit
+	}
+	return api.SandboxPrivateUnavailable
+}
+
 // serveApp answers one HTTP request of a connection to an app.
 func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
-	h, ok := r.Context().Value(headerKey{}).(sandboxprivate.Header)
+	conn, ok := r.Context().Value(connKey{}).(*appConn)
 	if !ok {
 		refuse(w, http.StatusForbidden, "the calling sandbox is unknown")
 		return
 	}
+	h := conn.header
 	name, err := sandboxproto.ParsePrivateName(h.Name)
 	if err != nil {
 		refuse(w, http.StatusForbidden, "the calling sandbox is unknown")
@@ -281,6 +344,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if wait, ok := s.requests.allow(h.SandboxID+h.AgentRunID, time.Now()); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+		s.Calls.Refuse(api.SandboxPrivateRateLimit, partyOf(h, name))
 		refused(w, http.StatusTooManyRequests, fmt.Sprintf("%s may send its apps %d requests a second", caller, api.SandboxPrivateRequestsPerSecond))
 		return
 	}
@@ -294,8 +358,15 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		r = watched
 	}
+	party := partyOf(h, name)
+	party.PeerID = call.Target.AppID
+	conn.counted.Carry(party)
+	w, answered := s.Calls.Response(w, r, party)
+	returned := false
+	defer func() { answered(returned) }()
 	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AgentRunID: h.AgentRunID, AgentName: call.agentName, AccountID: h.AccountID,
 		TenantID: call.tenantID, AppAccountID: call.AppAccountID}, call)
+	returned = true
 }
 
 // The app settings that accept callers.
@@ -309,8 +380,10 @@ const (
 func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxprivate.Header, name sandboxproto.PrivateName) (AppCall, bool) {
 	lookup, cancel := context.WithTimeout(r.Context(), lookupTimeout)
 	defer cancel()
+	party := partyOf(h, name)
 	release, err := s.lookups.take(lookup)
 	if err != nil {
+		s.Calls.Refuse(api.SandboxPrivateUnavailable, party)
 		refuse(w, http.StatusServiceUnavailable, "sandbox access could not be checked; retry shortly")
 		return AppCall{}, false
 	}
@@ -322,9 +395,11 @@ func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxpriva
 		return AppCall{}, false
 	case err != nil:
 		s.Log.Warn("sandbox private call: resolve app", "sandbox_id", h.SandboxID, "err", err)
+		s.Calls.Refuse(api.SandboxPrivateUnavailable, party)
 		refuse(w, http.StatusServiceUnavailable, "sandbox access could not be checked; retry shortly")
 		return AppCall{}, false
 	case target.AppID == "":
+		s.Calls.Refuse(api.SandboxPrivateNotGranted, party)
 		refuse(w, http.StatusForbidden, "this sandbox was not given access to "+h.Name)
 		return AppCall{}, false
 	}
@@ -348,6 +423,11 @@ func (s *Server) refuseApp(w http.ResponseWriter, h sandboxprivate.Header, name 
 	if h.AgentRunID != "" {
 		answer, callers = refuseRun, "calls of hosted agents"
 	}
+	party, reason := partyOf(h, name), api.SandboxPrivateUnavailable
+	if party.PeerID = appID; errors.Is(err, ErrAppRefuses) {
+		reason = api.SandboxPrivateAppRefuses
+	}
+	s.Calls.Refuse(reason, party)
 	var problem *api.Problem
 	switch {
 	case errors.Is(err, ErrAppRefuses):
@@ -379,12 +459,22 @@ func refuse(w http.ResponseWriter, status int, detail string) {
 	api.WriteProblem(w, api.NewProblem(status, api.CodeSandboxPrivateDenied, http.StatusText(status), detail))
 }
 
-type headerKey struct{}
+type connKey struct{}
 
 // appConn is an app connection with who opened it.
 type appConn struct {
 	net.Conn
-	header sandboxprivate.Header
+	counted *sandboxcalllog.Conn
+	header  sandboxprivate.Header
+}
+
+func newAppConn(c *sandboxcalllog.Conn, h sandboxprivate.Header) *appConn {
+	return &appConn{Conn: c, counted: c, header: h}
+}
+
+func (c *appConn) Close() error {
+	c.counted.End(false)
+	return c.Conn.Close()
 }
 
 // chanListener feeds accepted connections to the HTTP server.

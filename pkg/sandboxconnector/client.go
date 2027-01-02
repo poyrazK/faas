@@ -238,8 +238,10 @@ func refusal(resp *http.Response, err error) error {
 		return fmt.Errorf("%w: %s", ErrUnauthorized, p.Detail)
 	case http.StatusTooManyRequests:
 		return ErrBusy
-	case http.StatusServiceUnavailable:
+	case http.StatusNotFound:
 		return fmt.Errorf("%w: %s", ErrNotConnected, p.Detail)
+	case http.StatusBadGateway:
+		return fmt.Errorf("%w: %s", ErrUnreachable, p.Detail)
 	}
 	return fmt.Errorf("sandbox connector: %s", p.Detail)
 }

@@ -84044,6 +84044,67 @@ CREATE TABLE public.sandbox_private_callers (
 
 
 --
+-- Name: sandbox_private_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_calls (
+    id bigint NOT NULL,
+    sandbox_id uuid NOT NULL,
+    minute timestamp with time zone NOT NULL,
+    direction text NOT NULL,
+    kind text NOT NULL,
+    peer_id text NOT NULL,
+    peer text NOT NULL,
+    environment text NOT NULL,
+    port integer NOT NULL,
+    result text NOT NULL,
+    calls bigint NOT NULL,
+    responses_2xx bigint NOT NULL,
+    responses_3xx bigint NOT NULL,
+    responses_4xx bigint NOT NULL,
+    responses_5xx bigint NOT NULL,
+    bytes_up bigint NOT NULL,
+    bytes_down bigint NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_private_calls_bytes_down_check CHECK ((bytes_down >= 0)),
+    CONSTRAINT sandbox_private_calls_bytes_up_check CHECK ((bytes_up >= 0)),
+    CONSTRAINT sandbox_private_calls_calls_check CHECK ((calls >= 0)),
+    CONSTRAINT sandbox_private_calls_direction_check CHECK ((direction = ANY (ARRAY['out'::text, 'in'::text]))),
+    CONSTRAINT sandbox_private_calls_environment_check CHECK ((char_length(environment) <= 253)),
+    CONSTRAINT sandbox_private_calls_kind_check CHECK ((kind = ANY (ARRAY['app'::text, 'sandbox'::text, 'connector'::text]))),
+    CONSTRAINT sandbox_private_calls_peer_check CHECK ((char_length(peer) <= 253)),
+    CONSTRAINT sandbox_private_calls_peer_id_check CHECK ((char_length(peer_id) <= 64)),
+    CONSTRAINT sandbox_private_calls_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_private_calls_responses_2xx_check CHECK ((responses_2xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_3xx_check CHECK ((responses_3xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_4xx_check CHECK ((responses_4xx >= 0)),
+    CONSTRAINT sandbox_private_calls_responses_5xx_check CHECK ((responses_5xx >= 0)),
+    CONSTRAINT sandbox_private_calls_result_check CHECK ((result = ANY (ARRAY['allowed'::text, 'failed'::text, 'refused'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_private_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_private_calls IS 'Sandbox sessions'' private calls by minute, peer and port, from the session''s side, written by gatewayd-internal. peer_id is an app''s or a session''s id. A refused row counts refusals past the kept ones.';
+
+
+--
+-- Name: sandbox_private_calls_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_private_calls ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_private_calls_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sandbox_private_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -84054,6 +84115,55 @@ CREATE TABLE public.sandbox_private_members (
     name text NOT NULL,
     CONSTRAINT sandbox_private_members_group_name_check CHECK ((group_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_private_members_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: sandbox_private_refusals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_refusals (
+    id bigint NOT NULL,
+    sandbox_id uuid NOT NULL,
+    refused_at timestamp with time zone NOT NULL,
+    direction text NOT NULL,
+    kind text NOT NULL,
+    peer_id text NOT NULL,
+    peer text NOT NULL,
+    environment text NOT NULL,
+    port integer NOT NULL,
+    reason text NOT NULL,
+    attempts bigint NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_private_refusals_attempts_check CHECK ((attempts > 0)),
+    CONSTRAINT sandbox_private_refusals_direction_check CHECK ((direction = ANY (ARRAY['out'::text, 'in'::text]))),
+    CONSTRAINT sandbox_private_refusals_environment_check CHECK ((char_length(environment) <= 253)),
+    CONSTRAINT sandbox_private_refusals_kind_check CHECK ((kind = ANY (ARRAY['app'::text, 'sandbox'::text, 'connector'::text]))),
+    CONSTRAINT sandbox_private_refusals_peer_check CHECK ((char_length(peer) <= 253)),
+    CONSTRAINT sandbox_private_refusals_peer_id_check CHECK ((char_length(peer_id) <= 64)),
+    CONSTRAINT sandbox_private_refusals_port_check CHECK (((port >= 0) AND (port <= 65535))),
+    CONSTRAINT sandbox_private_refusals_reason_check CHECK ((reason = ANY (ARRAY['not_granted'::text, 'app_refuses'::text, 'not_running'::text, 'not_connected'::text, 'port'::text, 'rate_limit'::text, 'connection_limit'::text, 'unavailable'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_private_refusals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_private_refusals IS 'Private calls of sandbox sessions that were refused, equal ones within a report together, written by gatewayd-internal.';
+
+
+--
+-- Name: sandbox_private_refusals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_private_refusals ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_private_refusals_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -108510,11 +108620,35 @@ ALTER TABLE ONLY public.sandbox_private_callers
 
 
 --
+-- Name: sandbox_private_calls sandbox_private_calls_group_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_group_key UNIQUE (sandbox_id, minute, direction, kind, peer_id, peer, environment, port, result);
+
+
+--
+-- Name: sandbox_private_calls sandbox_private_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_private_refusals sandbox_private_refusals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_refusals
+    ADD CONSTRAINT sandbox_private_refusals_pkey PRIMARY KEY (id);
 
 
 --
@@ -126882,10 +127016,45 @@ CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON public.sandbox_priva
 
 
 --
+-- Name: sandbox_private_calls_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_calls_app_idx ON public.sandbox_private_calls USING btree (peer_id, minute, id) WHERE (kind = 'app'::text);
+
+
+--
+-- Name: sandbox_private_calls_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_calls_expires_idx ON public.sandbox_private_calls USING btree (expires_at);
+
+
+--
 -- Name: sandbox_private_members_group_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX sandbox_private_members_group_idx ON public.sandbox_private_members USING btree (account_id, group_name, name);
+
+
+--
+-- Name: sandbox_private_refusals_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_app_idx ON public.sandbox_private_refusals USING btree (peer_id, id) WHERE (kind = 'app'::text);
+
+
+--
+-- Name: sandbox_private_refusals_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_expires_idx ON public.sandbox_private_refusals USING btree (expires_at);
+
+
+--
+-- Name: sandbox_private_refusals_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_refusals_sandbox_idx ON public.sandbox_private_refusals USING btree (sandbox_id, id);
 
 
 --
@@ -161106,6 +161275,14 @@ ALTER TABLE ONLY public.sandbox_private_callers
 
 
 --
+-- Name: sandbox_private_calls sandbox_private_calls_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_calls
+    ADD CONSTRAINT sandbox_private_calls_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -161119,6 +161296,14 @@ ALTER TABLE ONLY public.sandbox_private_members
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_refusals sandbox_private_refusals_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_refusals
+    ADD CONSTRAINT sandbox_private_refusals_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

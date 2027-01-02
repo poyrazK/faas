@@ -842,6 +842,13 @@ flag; it answers 422 `sandbox_private_disabled`, "not on for this account".
 Then run the private steps of `TestSandboxes` on the owner account, and widen
 the rule after they pass.
 
+gatewayd-internal records private calls as soon as there are any
+(ADR-20270101075000). Customers can read them while the traffic log is on
+(`FAAS_SANDBOX_TRAFFIC_LOG`): `gregale sandbox session calls list <id>` for a
+session and `gregale app <slug> network sandbox-calls` for an app. A warning
+`sandbox private calls: a report was lost` in its journal means a write
+failed: up to 15 seconds of history are missing, the calls were served.
+
 Taking the flag or a switch away refuses new sessions only. Sessions that
 already have private access keep it until they end.
 

@@ -601,6 +601,13 @@ session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
 
+The `private_app_calls` step of `TestSandboxes` also reads the history of the
+calls it made (ADR-20270101075000), from the session and from the app, with the
+refusal the app gave before it allowed sandboxes. It skips that part while the
+traffic log is off. Not covered: the history of calls between sessions, of
+connectors and of apps that connect to a session, and expiry (unit tests cover
+them).
+
 `TestSandboxTraffic` (ADR-20261228185458, full tier) gives a web session rules
 with `gregale sandbox session network update --report-only`, reaches a host
 inside and one outside them, and waits for `gregale sandbox session traffic
