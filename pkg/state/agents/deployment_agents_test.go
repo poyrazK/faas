@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 
@@ -319,5 +320,63 @@ func TestResolveDeploymentEndpoints(t *testing.T) {
 	var bound *agents.EndpointBoundError
 	if _, err := resolveEndpoint("taken"); !errors.As(err, &bound) || bound.Workflow != "orders" {
 		t.Errorf("bound endpoint: %v", err)
+	}
+}
+
+// adr: 20261226200000 §6 — code can use a secret group only while the group is
+// linked to the agent's app or its project, and the version keeps the app that
+// Gregale chose.
+func TestResolveDeploymentSecrets(t *testing.T) {
+	pool, s := deployFixture(t)
+	ctx := context.Background()
+	const live, test, project = "d0000000-0000-4000-8000-000000000001", "d0000000-0000-4000-8000-000000000002", "d0000000-0000-4000-8000-000000000003"
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TABLE secret_groups (id uuid PRIMARY KEY, account_id uuid NOT NULL, name text NOT NULL);
+		CREATE TABLE secret_group_values (group_id uuid NOT NULL, account_id uuid NOT NULL, key text NOT NULL);
+		CREATE TABLE secret_group_links (group_id uuid NOT NULL, account_id uuid NOT NULL, project_id uuid, app_id uuid)`)
+	exec(`INSERT INTO secret_groups (id, account_id, name) VALUES ($1,$3,'payments'), ($2,$3,'payments-test')`, live, test, account)
+	exec(`INSERT INTO secret_group_values (group_id, account_id, key) VALUES ($1,$3,'KEY'), ($2,$3,'KEY')`, live, test, account)
+	exec(`ALTER TABLE apps ADD COLUMN IF NOT EXISTS project_id uuid`)
+	exec(`UPDATE apps SET project_id=$2 WHERE id=$1`, shopApp, project)
+	withSecret := func(key string) []agents.DeployedAgent {
+		d := declared("one")
+		d[0].Spec.Egress = &api.AgentEgress{AppID: docsApp, Allow: []string{"docs.example.com"}, Secrets: []api.AgentSecret{{Env: "KEY",
+			From:     api.SandboxCredentialSecret{Group: "payments", Key: key},
+			TestFrom: &api.SandboxCredentialSecret{Group: "payments-test", Key: "KEY"}, Hosts: []string{"api.example.com"}}}}
+		return d
+	}
+	target := agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}
+	refused := func(target agents.DeployTarget, key, name string) {
+		t.Helper()
+		var ref *agents.ReferenceError
+		if _, err := s.ResolveDeployment(ctx, target, withSecret(key), 10); !errors.As(err, &ref) || ref.Kind != agents.ReferenceSecret || ref.Name != name {
+			t.Fatalf("got %v, want %s refused", err, name)
+		}
+	}
+	refused(target, "KEY", "payments/KEY")
+	exec(`INSERT INTO secret_group_links (group_id, account_id, app_id) VALUES ($1,$2,$3)`, live, account, shopApp)
+	refused(target, "KEY", "payments-test/KEY")
+	exec(`INSERT INTO secret_group_links (group_id, account_id, project_id) VALUES ($1,$2,$3)`, test, account, project)
+	refused(target, "OTHER", "payments/OTHER")
+	refused(agents.DeployTarget{AccountID: account, AppID: docsApp, Scope: "default"}, "KEY", "payments/KEY")
+	if _, err := s.ResolveDeployment(ctx, target, withSecret("KEY"), 10); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Version(ctx, account, "triage", 1)
+	if err != nil || v.Egress == nil || v.Egress.AppID != shopApp || len(v.Egress.Secrets) != 1 || v.Egress.Allow[0] != "docs.example.com" {
+		t.Fatalf("stored egress %+v %v", v.Egress, err)
+	}
+	dep := deployment(t, pool, `{"triage":1}`, "snapshotting", "pending", 0)
+	if exposed, err := s.DeploymentExposedSecrets(ctx, dep); err != nil || len(exposed) != 0 {
+		t.Fatalf("a brokered secret is listed as exposed: %+v %v", exposed, err)
+	}
+	exec(`UPDATE agent_versions SET egress=jsonb_set(egress,'{secrets,0,exposed}','true') WHERE egress IS NOT NULL`)
+	if exposed, err := s.DeploymentExposedSecrets(ctx, dep); err != nil || len(exposed) != 1 || exposed[0].Agent != "triage" || !slices.Equal(exposed[0].Secrets, []string{"KEY (payments/KEY)"}) {
+		t.Fatalf("exposed %+v %v", exposed, err)
 	}
 }

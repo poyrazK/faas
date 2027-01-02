@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionworkflow"
@@ -22,7 +23,10 @@ import (
 // (ADR-20261223120000 §1). A deployment pins the version it resolves to, so
 // the agent is released and rolled back with its app.
 type AgentConfig struct {
-	Name        string             `yaml:"name"`
+	Name string `yaml:"name"`
+	// Code is the TypeScript file that defines the agent and all its other
+	// settings (ADR-20261226200000), relative to the manifest.
+	Code        string             `yaml:"code,omitempty"`
 	Description string             `yaml:"description,omitempty"`
 	Harness     AgentHarnessConfig `yaml:"harness"`
 	// Prompt is the prompt template's path, relative to the manifest.
@@ -50,6 +54,11 @@ type AgentConfig struct {
 	Connections []AgentConnectionConfig `yaml:"connections,omitempty"`
 	// CallerTools are tools your own code answers (ADR-20261227160000 §2).
 	CallerTools []AgentCallerToolConfig `yaml:"caller_tools,omitempty"`
+	// CodeTools are the tools in the agent's own code, which its definition
+	// names (ADR-20261226200000 §5).
+	CodeTools []api.AgentCodeTool `yaml:"-"`
+	// Egress is the network and the secrets of an agent in code.
+	Egress *api.AgentEgress `yaml:"-"`
 	// Private is what runs call directly, outside the tools: internal apps
 	// and services behind a connector (ADR-20261230130000).
 	Private *AgentPrivateConfig `yaml:"private,omitempty"`
@@ -90,6 +99,9 @@ type AgentConfig struct {
 	// Offer sells the agent to the account's platform tenants.
 	Offer *AgentOfferConfig `yaml:"offer,omitempty"`
 
+	// CodeSource is Code in the deployed source (ResolveAgentCode). Never
+	// parsed.
+	CodeSource agentimage.Code `yaml:"-" json:"-"`
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
 }
@@ -208,8 +220,8 @@ func (m *Manifest) validateAgents(plan api.Plan) error {
 }
 
 func (a *AgentConfig) validate(plan api.Plan) error {
-	if utf8.RuneCountInString(a.Description) > api.AgentDescriptionMaxLen {
-		return fmt.Errorf("description must be at most %d characters", api.AgentDescriptionMaxLen)
+	if a.Code != "" {
+		return a.validateCode()
 	}
 	if err := a.validateHarness(); err != nil {
 		return err
@@ -219,6 +231,14 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	}
 	if err := validAgentFilePath(a.Prompt); err != nil {
 		return fmt.Errorf("prompt %w", err)
+	}
+	return a.validateSettings(plan)
+}
+
+// validateSettings checks what an agent's code can set too.
+func (a *AgentConfig) validateSettings(plan api.Plan) error {
+	if utf8.RuneCountInString(a.Description) > api.AgentDescriptionMaxLen {
+		return fmt.Errorf("description must be at most %d characters", api.AgentDescriptionMaxLen)
 	}
 	if a.RAMMB < 0 || a.RAMMB%api.AgentRunRAMMBMin != 0 {
 		return fmt.Errorf("ram_mb must be a multiple of %d MB, or omitted to size runs automatically", api.AgentRunRAMMBMin)
@@ -609,6 +629,9 @@ func (m *Manifest) AgentFiles() []string {
 	}
 	var files []string
 	for _, a := range m.Agents {
+		if a.Code != "" {
+			continue
+		}
 		if !slices.Contains(files, a.Prompt) {
 			files = append(files, a.Prompt)
 		}
@@ -637,6 +660,9 @@ func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, erro
 	}
 	for i := range m.Agents {
 		a := &m.Agents[i]
+		if a.Code != "" {
+			continue
+		}
 		b, err := read(a.Prompt, api.AgentPromptTemplateMaxBytes)
 		if err != nil {
 			return fmt.Errorf("agents.%s: prompt %s: %w", a.Name, a.Prompt, err)
