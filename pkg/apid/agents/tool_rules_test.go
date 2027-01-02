@@ -28,6 +28,7 @@ func TestToolRulePolicy(t *testing.T) {
 		{name: "a denied tool", policy: `"tools":[{"name":"web_fetch","mode":"deny"}],"limits":[{"tool":"web_fetch","calls":1}]`, want: "must be a tool the policy allows or approves"},
 		{name: "an unknown comparison", policy: refund + `"rules":[{"tool":"refund","when":[{"argument":"a","op":"matches","value":"x"}],"mode":"deny"}]`, want: "op must be one of"},
 		{name: "a second limit", policy: refund + `"limits":[{"tool":"refund","calls":1},{"tool":"refund","calls":2}]`, want: "has a limit already"},
+		{name: "code tools", policy: refund + `"code_tools":[{"name":"x"}]`, want: "comes from the agent's code"},
 		{name: "unattended", policy: refund + `"unattended":true`, want: "set by Gregale"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

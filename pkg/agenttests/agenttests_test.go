@@ -177,3 +177,31 @@ func TestPolicyToolRules(t *testing.T) {
 		t.Fatal("a policy without rules is marked")
 	}
 }
+
+// adr: 20261226200000 §5 — the agent's own tools: a test run only reads unless
+// its case names a tool, and a dev run also keeps those a person decides on.
+func TestPolicyCodeTools(t *testing.T) {
+	declared := &api.AgentCapabilityPolicy{CodeTools: []api.AgentCodeTool{{Name: "find", ReadOnly: true}, {Name: "refund"},
+		{Name: "send", Mode: api.AgentCapabilityApprove}}}
+	names := func(p *api.AgentCapabilityPolicy) []string { return p.ListedTools() }
+	for _, tc := range []struct {
+		name string
+		got  *api.AgentCapabilityPolicy
+		want []string
+	}{
+		{"test", Policy(declared, nil), []string{"find"}},
+		{"test with names", Policy(declared, []string{"refund", "send"}), []string{"find", "refund", "send"}},
+		{"dev", DevPolicy(declared, nil), []string{"find", "send"}},
+		{"dev with names", DevPolicy(declared, []string{"refund"}), []string{"find", "refund", "send"}},
+	} {
+		if !reflect.DeepEqual(names(tc.got), tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, names(tc.got), tc.want)
+		}
+	}
+	if Policy(declared, []string{"send"}).Mode("send") != api.AgentCapabilityAllow || DevPolicy(declared, nil).Mode("send") != api.AgentCapabilityApprove {
+		t.Error("only a test run must not wait for a person")
+	}
+	if len(declared.CodeTools) != 3 || DevPolicy(nil, nil) != nil {
+		t.Error("the declared policy changed")
+	}
+}

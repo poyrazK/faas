@@ -2314,6 +2314,20 @@ message AgentRunStart {
   // avoid_node_id is the node the last attempt was lost on; schedd uses it
   // only when no other agent-pool node has room. Empty: none.
   string avoid_node_id = 18;
+  // egress gives the run a network (ADR-20261226200000 §6). Absent: the VM
+  // has no network device. Such a run cold boots.
+  AgentRunEgress egress = 19;
+}
+
+// AgentRunEgress is what an agent run may reach (ADR-20261226200000 §6).
+message AgentRunEgress {
+  // allow holds the public domain names the run may reach, and every name
+  // below them, on ports 80 and 443.
+  repeated string allow = 1;
+  // credentials_sealed holds the run's secrets and broker CA, sealed by
+  // secretd to the fleet in credential_set's namespace. Empty: no secrets.
+  bytes credentials_sealed = 2;
+  string credential_set = 3;
 }
 
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010

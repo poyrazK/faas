@@ -44,6 +44,7 @@ const (
 	capabilitySourceBuiltin    = "builtin"
 	capabilitySourceAgentTools = "agent_tools"
 	capabilitySourceConnection = "connection"
+	capabilitySourceAgentCode  = "agent_code"
 	capabilitySourceCaller     = "caller"
 )
 
@@ -98,6 +99,8 @@ func capabilitySource(tool CapabilityTool) string {
 		return capabilitySourceAgentTools
 	case *connectionTool:
 		return capabilitySourceConnection
+	case codeTool:
+		return capabilitySourceAgentCode
 	}
 	return capabilitySourceBuiltin
 }
@@ -378,6 +381,11 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 		registered[askUserTool.Name] = nil // the gateway's own, in no policy
 		s.AddTool(askUserTool, askUser(g.Questions, cr.run))
 	}
+	if cr.caps.Policy != nil && len(cr.caps.Policy.CodeTools) > 0 {
+		registered[api.AgentAdmitTool], registered[api.AgentReportTool] = nil, nil
+		s.AddTool(admitTool, g.admitCodeTool(cr))
+		s.AddTool(reportTool, g.reportCodeTool(cr))
+	}
 	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s
 }
@@ -400,6 +408,9 @@ func (g *CapabilityGateway) filterTools(cr capabilityRun, registered map[string]
 				if list, ok := result.(*mcp.ListToolsResult); ok && err == nil {
 					list.Tools = g.Connections.describe(ctx, cr, list.Tools)
 					list.Tools = slices.DeleteFunc(list.Tools, func(tool *mcp.Tool) bool {
+						if tool.Name == api.AgentAdmitTool || tool.Name == api.AgentReportTool {
+							return true // for the program around the agent, not for its model
+						}
 						if _, ok := registered[tool.Name].(*connectionTool); ok {
 							return false // describe has checked it
 						}
@@ -444,6 +455,9 @@ func (g *CapabilityGateway) named(policy *api.AgentCapabilityPolicy, name string
 		if t.Name() == name {
 			return t
 		}
+	}
+	if t, ok := policy.CodeTool(name); ok {
+		return codeTool{t}
 	}
 	return nil
 }
