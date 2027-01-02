@@ -718,3 +718,21 @@ answer is "I could not sign in". A caller had to read the text to notice.
    today. Reading a batch still exits 0.
 6. **Rollout.** No switch. The columns come first. An outboundd or agentd from
    before the amendment leaves them empty.
+
+## Amendment 13 (2027-01-01): one list of an account's runs
+
+Runs could be listed for one session only, so a client that showed recent runs
+had to read every session first.
+
+1. **Route.** `GET /v1/desktop-runs` lists the account's desktop and browser
+   runs, newest first, with `kind` (`browser` or `desktop`), `state`, `limit`
+   (50, at most 100) and `before`. A run is a browser run when it has a view.
+   There is no browser list of its own: an account with `desktop-runs` can start
+   a run on its browser session without having `browser-runs`, and would not see
+   that run.
+2. **What is left out.** The list omits a run's answer, data and schema;
+   `result_url` reads them. Runs of Gregale's own repair sessions do not show,
+   and runs of a session linked to an app show only to a caller who can read
+   apps.
+3. **Access.** The route needs sandboxes read scope. It keeps working with runs
+   switched off, like the other reads of a run.

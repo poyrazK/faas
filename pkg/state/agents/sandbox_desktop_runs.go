@@ -376,6 +376,62 @@ func (s *Store) ListSandboxDesktopRuns(ctx context.Context, accountID, sessionID
 	return out, nil
 }
 
+// SandboxRunFilter selects runs across an account's sessions.
+type SandboxRunFilter struct {
+	// Kind is RunKindBrowser, RunKindDesktop, or empty for both.
+	Kind  string
+	State string
+	// Before is the Cursor of the last run already seen.
+	Before string
+	// AppRead is whether the caller may see sessions linked to an app.
+	AppRead bool
+	Limit   int
+}
+
+// Cursor marks the run's place in the account's list. It holds after the
+// run is deleted.
+func (r SandboxDesktopRun) Cursor() string {
+	return RunMemory{ID: r.ID, CreatedAt: r.CreatedAt}.Cursor()
+}
+
+// ListAccountSandboxRuns is the account's runs, newest first,
+// without their answers, data and schemas.
+func (s *Store) ListAccountSandboxRuns(ctx context.Context, accountID string, f SandboxRunFilter) ([]SandboxDesktopRun, error) {
+	at, id, ok := memoryCursor(f.Before)
+	if !ok {
+		return nil, ErrSandboxRunCursor
+	}
+	rows, err := s.q.ListAccountSandboxRuns(ctx, s.pool, sqlc.ListAccountSandboxRunsParams{AccountID: accountID, Kind: f.Kind,
+		State: f.State, BeforeAt: at, BeforeID: id, AppRead: f.AppRead, RowLimit: int32(f.Limit)}) //nolint:gosec // a page size
+	if err != nil {
+		return nil, fmt.Errorf("list account sandbox runs: %w", err)
+	}
+	out := make([]SandboxDesktopRun, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, desktopRunFrom(accountRunRow(row)))
+	}
+	return out, nil
+}
+
+// accountRunRow is the row without its answer, data and schema.
+func accountRunRow(row sqlc.ListAccountSandboxRunsRow) sqlc.ListSandboxDesktopRunsRow {
+	return sqlc.ListSandboxDesktopRunsRow{
+		ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal, IntegrationID: row.IntegrationID,
+		Model: row.Model, MaxSteps: row.MaxSteps, Steps: row.Steps, TypedCredentials: row.TypedCredentials,
+		State: row.State, View: row.View, Confirm: row.Confirm, StartUrl: row.StartUrl, HelpReason: row.HelpReason,
+		HelpAskedAt: row.HelpAskedAt, ErrorCode: row.ErrorCode, ErrorDetail: row.ErrorDetail, Calls: row.Calls,
+		InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, FinishedAt: row.FinishedAt, Recipe: row.Recipe,
+		RecipeRevision: row.RecipeRevision, RecipeSteps: row.RecipeSteps, SkipAnswer: row.SkipAnswer,
+		ReplayStopStep: row.ReplayStopStep, ReplayStopReason: row.ReplayStopReason, Files: row.Files,
+		FilesLeftOut: row.FilesLeftOut, FilesError: row.FilesError, FilesDeletedAt: row.FilesDeletedAt,
+		GoalReached: row.GoalReached, GoalProblem: row.GoalProblem,
+	}
+}
+
+// ErrSandboxRunCursor is a list position no run list gave.
+var ErrSandboxRunCursor = errors.New("not a run list position")
+
 func desktopRunFrom(row sqlc.ListSandboxDesktopRunsRow) SandboxDesktopRun {
 	r := SandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
 		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),

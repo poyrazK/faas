@@ -126803,6 +126803,13 @@ CREATE INDEX sandbox_desktop_runs_account_idx ON public.sandbox_desktop_runs USI
 
 
 --
+-- Name: sandbox_desktop_runs_account_list_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_desktop_runs_account_list_idx ON public.sandbox_desktop_runs USING btree (account_id, created_at DESC, id DESC);
+
+
+--
 -- Name: sandbox_desktop_runs_active_idx; Type: INDEX; Schema: public; Owner: -
 --
 

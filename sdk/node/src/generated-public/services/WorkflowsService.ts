@@ -3,10 +3,23 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AdvanceStoredWorkflowLiveSuiteRequest } from '../models/AdvanceStoredWorkflowLiveSuiteRequest.js';
+import type { ChangeHostedAgentRunMemoryRequest } from '../models/ChangeHostedAgentRunMemoryRequest.js';
 import type { CheckStoredWorkflowPublicationRequest } from '../models/CheckStoredWorkflowPublicationRequest.js';
 import type { CheckStoredWorkflowPublicationResponse } from '../models/CheckStoredWorkflowPublicationResponse.js';
 import type { CompleteWorkflowCallbackResponse } from '../models/CompleteWorkflowCallbackResponse.js';
+import type { CreateHostedAgentRequest } from '../models/CreateHostedAgentRequest.js';
+import type { CreateHostedAgentRunRequest } from '../models/CreateHostedAgentRunRequest.js';
 import type { CreateWorkflowCallbackWebhookBindingRequest } from '../models/CreateWorkflowCallbackWebhookBindingRequest.js';
+import type { DeletedHostedAgentRunMemories } from '../models/DeletedHostedAgentRunMemories.js';
+import type { HostedAgent } from '../models/HostedAgent.js';
+import type { HostedAgentList } from '../models/HostedAgentList.js';
+import type { HostedAgentRun } from '../models/HostedAgentRun.js';
+import type { HostedAgentRunFailures } from '../models/HostedAgentRunFailures.js';
+import type { HostedAgentRunMemory } from '../models/HostedAgentRunMemory.js';
+import type { HostedAgentRunMemoryList } from '../models/HostedAgentRunMemoryList.js';
+import type { HostedAgentStats } from '../models/HostedAgentStats.js';
+import type { HostedAgentVersion } from '../models/HostedAgentVersion.js';
+import type { HostedAgentVersionSpec } from '../models/HostedAgentVersionSpec.js';
 import type { InjectWorkflowEventRequest } from '../models/InjectWorkflowEventRequest.js';
 import type { InjectWorkflowEventResponse } from '../models/InjectWorkflowEventResponse.js';
 import type { ListStoredWorkflowLiveBaselinesResponse } from '../models/ListStoredWorkflowLiveBaselinesResponse.js';
@@ -2189,6 +2202,588 @@ export class WorkflowsService {
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * List hosted agents by name.
+   * @returns HostedAgentList Agents without their version settings.
+   * @throws ApiError
+   */
+  public static listHostedAgents({
+    after,
+    limit = 50,
+  }: {
+    /**
+     * Return agents after this name.
+     */
+    after?: string,
+    /**
+     * Items to return in one page.
+     */
+    limit?: number,
+  }): CancelablePromise<HostedAgentList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agents',
+      query: {
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Create a hosted agent and its first version.
+   * @returns HostedAgent The agent that was created.
+   * @throws ApiError
+   */
+  public static createHostedAgent({
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * The agent and its first version.
+     */
+    requestBody: CreateHostedAgentRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<HostedAgent> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/agents',
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a hosted agent and its latest version.
+   * @returns HostedAgent The agent with its version settings.
+   * @throws ApiError
+   */
+  public static getHostedAgent({
+    agent,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+  }): CancelablePromise<HostedAgent> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agents/{agent}',
+      path: {
+        'agent': agent,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Delete a hosted agent.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteHostedAgent({
+    agent,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/agents/{agent}',
+      path: {
+        'agent': agent,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Publish a new version of a hosted agent.
+   * Agents managed by an app change only when the app deploys.
+   * @returns HostedAgentVersion The version that was published.
+   * @throws ApiError
+   */
+  public static createHostedAgentVersion({
+    agent,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * The complete settings of the version.
+     */
+    requestBody: HostedAgentVersionSpec,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<HostedAgentVersion> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/agents/{agent}/versions',
+      path: {
+        'agent': agent,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read one version of a hosted agent.
+   * @returns HostedAgentVersion The version and its settings.
+   * @throws ApiError
+   */
+  public static getHostedAgentVersion({
+    agent,
+    version,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * The hosted agent version to read.
+     */
+    version: number,
+  }): CancelablePromise<HostedAgentVersion> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agents/{agent}/versions/{version}',
+      path: {
+        'agent': agent,
+        'version': version,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Start a run of a hosted agent.
+   * A dedupe key that matches an earlier run returns that run.
+   * @returns HostedAgentRun The earlier run with this dedupe key.
+   * @throws ApiError
+   */
+  public static createHostedAgentRun({
+    agent,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * What the run works on.
+     */
+    requestBody: CreateHostedAgentRunRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<HostedAgentRun> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/agents/{agent}/runs',
+      path: {
+        'agent': agent,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read how finished runs of a hosted agent went.
+   * @returns HostedAgentStats Success, speed and spend by version, and tool failures.
+   * @throws ApiError
+   */
+  public static getHostedAgentStats({
+    agent,
+    days = 7,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * How many days to cover.
+     */
+    days?: number,
+  }): CancelablePromise<HostedAgentStats> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agents/{agent}/stats',
+      path: {
+        'agent': agent,
+      },
+      query: {
+        'days': days,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Group failed runs of a hosted agent by cause.
+   * @returns HostedAgentRunFailures The groups of failed runs.
+   * @throws ApiError
+   */
+  public static listHostedAgentFailures({
+    agent,
+    days = 7,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * How many days of runs to read.
+     */
+    days?: number,
+  }): CancelablePromise<HostedAgentRunFailures> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agents/{agent}/failures',
+      path: {
+        'agent': agent,
+      },
+      query: {
+        'days': days,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List what a hosted agent remembers.
+   * @returns HostedAgentRunMemoryList Facts and the position of the next page.
+   * @throws ApiError
+   */
+  public static listHostedAgentMemories({
+    agent,
+    tenant,
+    state,
+    after,
+    limit = 50,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * A platform tenant ID, or none for runs without a tenant.
+     */
+    tenant?: string,
+    /**
+     * Only facts in this state.
+     */
+    state?: 'active' | 'pending',
+    /**
+     * The next_after of the previous page.
+     */
+    after?: string,
+    /**
+     * Items to return in one page.
+     */
+    limit?: number,
+  }): CancelablePromise<HostedAgentRunMemoryList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agents/{agent}/memories',
+      path: {
+        'agent': agent,
+      },
+      query: {
+        'tenant': tenant,
+        'state': state,
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Delete what a hosted agent remembers about a tenant.
+   * @returns DeletedHostedAgentRunMemories The number of deleted facts.
+   * @throws ApiError
+   */
+  public static deleteHostedAgentMemories({
+    agent,
+    tenant,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * The tenant whose facts to delete. Use none for runs without a tenant.
+     */
+    tenant: string,
+  }): CancelablePromise<DeletedHostedAgentRunMemories> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/agents/{agent}/memories',
+      path: {
+        'agent': agent,
+      },
+      query: {
+        'tenant': tenant,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Edit or accept a remembered fact.
+   * @returns HostedAgentRunMemory The fact after the change.
+   * @throws ApiError
+   */
+  public static updateHostedAgentMemory({
+    agent,
+    memory,
+    requestBody,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * The fact ID.
+     */
+    memory: string,
+    /**
+     * The change to the fact.
+     */
+    requestBody: ChangeHostedAgentRunMemoryRequest,
+  }): CancelablePromise<HostedAgentRunMemory> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/agents/{agent}/memories/{memory}',
+      path: {
+        'agent': agent,
+        'memory': memory,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Delete one remembered fact.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteHostedAgentMemory({
+    agent,
+    memory,
+  }: {
+    /**
+     * The hosted agent name.
+     */
+    agent: string,
+    /**
+     * The fact ID.
+     */
+    memory: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/agents/{agent}/memories/{memory}',
+      path: {
+        'agent': agent,
+        'memory': memory,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
       },
     });
   }

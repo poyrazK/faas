@@ -114,6 +114,14 @@ var previewFields = map[string]map[string]bool{
 	"ResizeManagedPostgresDatabaseRequest": {"storage_limit_bytes": true},
 	"ManagedPostgresResize":                {"from_storage_limit_bytes": true, "target_storage_limit_bytes": true},
 	"ManagedPostgresCapabilities":          {"storage_resize": true},
+	// Agent outcome checks, agent connections and private app access are internal capabilities.
+	"HostedAgentVersionSpec": {"outcome_checks": true},
+	// code_tools is set by the build of an agent written in code; a request that carries it is refused.
+	"HostedAgentCapabilityPolicy": {"code_tools": true, "data": true, "private": true},
+	// Sandbox checkpoints, named volumes, private networking and MCP servers are internal capabilities.
+	"CreateSandboxRequest": {"checkpoint": true, "mcp": true, "private": true, "volumes": true},
+	"Sandbox":              {"checkpoint_id": true, "mcp": true, "private": true, "volumes": true},
+	"ResumeSandboxRequest": {"accept_older_volume_versions": true},
 }
 
 // routeExclude lists server.go routes that are deliberately not in the
@@ -524,7 +532,6 @@ var routeExclude = map[string]bool{
 	// unregistered routes to every account it is not released to, so it stays
 	// out of the public OpenAPI spec and generated SDKs until launch. Mirror
 	// across this list AND cmd/sdk-coverage/main.go::routeExclude.
-	"POST /v1/agents": true,
 	// ADR-20261224150000: the internal customer-outreach capability.
 	"GET /v1/account/customer-outreach":                                true,
 	"PUT /v1/account/customer-outreach/triggers/{trigger}":             true,
@@ -653,15 +660,6 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
 	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
-	"POST /v1/sandboxes":                                        true,
-	"GET /v1/sandboxes":                                         true,
-	"GET /v1/sandboxes/{id}":                                    true,
-	"PATCH /v1/sandboxes/{id}":                                  true,
-	"DELETE /v1/sandboxes/{id}":                                 true,
-	"POST /v1/sandboxes/{id}/pause":                             true, // ADR-20261122132055, dark behind FAAS_SANDBOX_PERSISTENT
-	"POST /v1/sandboxes/{id}/resume":                            true,
-	"POST /v1/sandboxes/{id}/fork":                              true,
-	"POST /v1/sandboxes:batch_create":                           true,
 	// ADR-20261209094558 §1, dark behind FAAS_SANDBOX_CHECKPOINTS.
 	"POST /v1/sandboxes/{id}/checkpoints":     true,
 	"GET /v1/sandbox-checkpoints":             true,
@@ -731,7 +729,6 @@ var routeExclude = map[string]bool{
 
 	"GET /v1/sandbox-sdk":                                                 true,
 	"GET /v1/sandbox-sdk/{file}":                                          true,
-	"GET /v1/sandboxes/{id}/usage":                                        true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                                           true,
 	"GET /v1/sandbox-snapshots/{id}":                                      true,
 	"DELETE /v1/sandbox-snapshots/{id}":                                   true,
@@ -740,10 +737,6 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandbox-templates/{name}":                                    true,
 	"DELETE /v1/sandbox-templates/{name}":                                 true,
 	"POST /v1/sandboxes/{id}/file-links":                                  true, // ADR-20261027090013 amendment "file links"
-	"POST /v1/sandboxes/{id}/ports":                                       true,
-	"GET /v1/sandboxes/{id}/ports":                                        true,
-	"GET /v1/sandboxes/{id}/ports/{port}":                                 true,
-	"DELETE /v1/sandboxes/{id}/ports/{port}":                              true,
 	"GET /v1/sandboxes/{id}/task":                                         true,
 	"POST /v1/sandboxes/{id}/actions":                                     true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
 	"GET /v1/sandboxes/{id}/actions":                                      true,
@@ -761,9 +754,6 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}":                                true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
-	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
-	"POST /v1/desktop-runs":                                               true, // ADR-20261215080439 amendment 7, dark behind FAAS_SANDBOX_DESKTOP_RUNS
-	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
 	"POST /v1/browser-recipes":                                            true, // ADR-20261226090000, dark behind FAAS_SANDBOX_BROWSER_RECIPES
 	"GET /v1/browser-recipes":                                             true,
 	"GET /v1/browser-recipes/{name}":                                      true,
@@ -784,9 +774,6 @@ var routeExclude = map[string]bool{
 	"GET /v1/desktop-run-schedules":                                       true,
 	"GET /v1/desktop-run-schedules/{name}":                                true,
 	"DELETE /v1/desktop-run-schedules/{name}":                             true,
-	"GET /v1/sandboxes/{id}/runs":                                         true,
-	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
-	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true,
 	"GET /v1/sandboxes/{id}/egress":                                       true,
 	"GET /v1/sandboxes/{id}/egress/suggestion":                            true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
@@ -830,12 +817,6 @@ var routeExclude = map[string]bool{
 	"GET /v1/orgs/{organization}/browser-profiles":                        true,
 	"POST /v1/orgs/{organization}/browser-profiles":                       true,
 	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":              true,
-	"GET /v1/agents":                                                      true,
-	"GET /v1/agents/{agent}":                                              true,
-	"DELETE /v1/agents/{agent}":                                           true,
-	"POST /v1/agents/{agent}/versions":                                    true,
-	"GET /v1/agents/{agent}/versions/{version}":                           true,
-	"POST /v1/agents/{agent}/runs":                                        true,
 	"POST /v1/agents/{agent}/adoption":                                    true,
 	"GET /v1/agent-tests/{deployment}":                                    true,
 	"POST /v1/agents/{agent}/dev-runs":                                    true,
@@ -941,7 +922,6 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}": true, // ADR-20261223220000
 	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
 	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
-	"GET /v1/agents/{agent}/failures":                                     true,
 	"GET /v1/agent-tool-calls":                                            true, // ADR-20261227160000
 	"GET /v1/agent-runs/{id}/tool-calls":                                  true,
 	"POST /v1/agent-runs/{id}/tool-calls/{call_id}":                       true,
@@ -951,10 +931,6 @@ var routeExclude = map[string]bool{
 	"POST /v1/agents/{agent}/fixes/{id}/apply":                            true,
 	"GET /v1/agents/{agent}/failures/{group}/explanations":                true,
 	"POST /v1/agents/{agent}/failures/{group}/explanations":               true,
-	"GET /v1/agents/{agent}/memories":                                     true,
-	"DELETE /v1/agents/{agent}/memories":                                  true,
-	"PATCH /v1/agents/{agent}/memories/{memory}":                          true,
-	"DELETE /v1/agents/{agent}/memories/{memory}":                         true,
 	"POST /v1/agents/{agent}/conversations":                               true,
 	"GET /v1/agent-conversations":                                         true,
 	"GET /v1/agent-conversations/{id}":                                    true,
@@ -1001,7 +977,6 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-telemetry":                                            true,
 	"PATCH /v1/agent-telemetry/{name}":                                    true,
 	"DELETE /v1/agent-telemetry/{name}":                                   true,
-	"GET /v1/agents/{agent}/stats":                                        true,
 	"GET /v1/agents/{agent}/scoring":                                      true,
 	"GET /v1/agents/{agent}/rollout":                                      true,
 	"POST /v1/agents/{agent}/rollout":                                     true,
@@ -2369,6 +2344,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "handlers_redis.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser_source_maps.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
@@ -3352,16 +3328,92 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		t.Fatalf("scan DTOs: %v", err)
 	}
 	// Problem.sync_conflicts (ADR-20261218140941) carries the sandbox sync
-	// conflict DTO, which lives beside the other sandbox types rather than
-	// in a scanned file. Check just that struct.
-	sandboxDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "sandboxes.go")})
+	// conflict DTO, which lives beside the other sandbox types.
+	// Sandbox sessions, their runs and managed Redis share files with types of
+	// capabilities that stay out of the spec, so only the documented ones count.
+	var sandboxFiles []string
+	for _, name := range []string{
+		"managed_valkey.go",
+		"managed_valkey_session.go",
+		"sandbox_browser_recipes.go",
+		"sandbox_browser_request_rules.go",
+		"sandbox_browser_runs.go",
+		"sandbox_credential_rules.go",
+		"sandbox_credentials.go",
+		"sandbox_desktop_run_files.go",
+		"sandbox_desktop_runs.go",
+		"sandbox_device.go",
+		"sandbox_locale.go",
+		"sandbox_volumes.go",
+		"sandboxes.go",
+	} {
+		sandboxFiles = append(sandboxFiles, filepath.Join(root, "pkg", "api", name))
+	}
+	sandboxDTOs, err := scanDTOs(sandboxFiles)
 	if err != nil {
 		t.Fatalf("scan sandbox DTOs: %v", err)
 	}
-	if sandboxDTOs["SandboxSyncConflict"] == nil {
-		t.Fatalf("missing sandbox DTO SandboxSyncConflict")
+	for _, name := range []string{
+		"SandboxSyncConflict",
+		"BindRedisCacheRequest",
+		"CreateRedisCacheRequest",
+		"CreateRedisSessionRequest",
+		"CreateSandboxRequest",
+		"CreateSandboxesRequest",
+		"CreateSandboxesResponse",
+		"ExposeSandboxPortRequest",
+		"ForkSandboxRequest",
+		"ForkSandboxResponse",
+		"ListRedisCachesResponse",
+		"PauseSandboxRequest",
+		"RedisCache",
+		"RedisCacheBinding",
+		"RedisCacheBindingInfo",
+		"RedisCacheChange",
+		"RedisCacheUnbinding",
+		"RedisCacheUsage",
+		"RedisSessionResponse",
+		"ResumeSandboxRequest",
+		"Sandbox",
+		"SandboxBrowserProfileRef",
+		"SandboxBrowserRequestRule",
+		"SandboxBrowserRunRecipe",
+		"SandboxBrowserRunRequest",
+		"SandboxCredential",
+		"SandboxCredentialRule",
+		"SandboxCredentialSecret",
+		"SandboxCredentialView",
+		"SandboxDesktopOneCallRunRequest",
+		"SandboxDesktopRun",
+		"SandboxDesktopRunAction",
+		"SandboxDesktopRunError",
+		"SandboxDesktopRunFile",
+		"SandboxDesktopRunHelp",
+		"SandboxDesktopRunList",
+		"SandboxDesktopRunRequest",
+		"SandboxDesktopRunStep",
+		"SandboxDesktopRunUsage",
+		"SandboxEgressPolicy",
+		"SandboxGeolocation",
+		"SandboxList",
+		"SandboxNetwork",
+		"SandboxOutcome",
+		"SandboxPort",
+		"SandboxPortList",
+		"SandboxRegistryCredentials",
+		"SandboxRunList",
+		"SandboxUsage",
+		"SandboxUsageCharge",
+		"SandboxUsageEstimate",
+		"SandboxViewport",
+		"UpdateRedisCacheRequest",
+		"UpdateSandboxRequest",
+	} {
+		if sandboxDTOs[name] == nil {
+			t.Fatalf("missing sandbox DTO %s", name)
+		}
+		dtos[name] = sandboxDTOs[name]
 	}
-	dtos["SandboxSyncConflict"] = sandboxDTOs["SandboxSyncConflict"]
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]
@@ -3638,6 +3690,11 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 		filepath.Join(root, "pkg", "api", "agent_outcome_checks.go"),
 		filepath.Join(root, "pkg", "api", "agent_charge_disputes.go"),
+		filepath.Join(root, "pkg", "api", "agent_caller_tools.go"),
+		filepath.Join(root, "pkg", "api", "agent_scoring.go"),
+		filepath.Join(root, "pkg", "api", "agent_stats.go"),
+		filepath.Join(root, "pkg", "api", "agent_tests.go"),
+		filepath.Join(root, "pkg", "api", "agent_tool_rules.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
@@ -3665,6 +3722,41 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"AgentRunApproval":              "HostedAgentApproval",
 		"AgentRunApprovalList":          "HostedAgentApprovalList",
 		"DecideAgentRunApprovalRequest": "HostedAgentDecision",
+		"Agent":                         "HostedAgent",
+		"AgentCallerTool":               "HostedAgentCallerTool",
+		"AgentCapabilityBudgets":        "HostedAgentCapabilityBudgets",
+		"AgentCapabilityPolicy":         "HostedAgentCapabilityPolicy",
+		"AgentCapabilityTool":           "HostedAgentCapabilityTool",
+		"AgentCheckout":                 "HostedAgentCheckout",
+		"AgentDelivery":                 "HostedAgentDelivery",
+		"AgentFanout":                   "HostedAgentFanout",
+		"AgentFanoutJudge":              "HostedAgentFanoutJudge",
+		"AgentGitHubTarget":             "HostedAgentGitHubTarget",
+		"AgentHarness":                  "HostedAgentHarness",
+		"AgentList":                     "HostedAgentList",
+		"AgentMemory":                   "HostedAgentMemory",
+		"AgentPresetStats":              "HostedAgentPresetStats",
+		"AgentRunFailureGroup":          "HostedAgentRunFailureGroup",
+		"AgentRunFailures":              "HostedAgentRunFailures",
+		"AgentRunMemory":                "HostedAgentRunMemory",
+		"AgentRunMemoryList":            "HostedAgentRunMemoryList",
+		"AgentScoreStats":               "HostedAgentScoreStats",
+		"AgentScoring":                  "HostedAgentScoring",
+		"AgentScoringCriterion":         "HostedAgentScoringCriterion",
+		"AgentStats":                    "HostedAgentStats",
+		"AgentTestExpect":               "HostedAgentTestExpect",
+		"AgentToolCondition":            "HostedAgentToolCondition",
+		"AgentToolLimit":                "HostedAgentToolLimit",
+		"AgentToolRule":                 "HostedAgentToolRule",
+		"AgentToolStats":                "HostedAgentToolStats",
+		"AgentToolSum":                  "HostedAgentToolSum",
+		"AgentVersion":                  "HostedAgentVersion",
+		"AgentVersionSpec":              "HostedAgentVersionSpec",
+		"AgentVersionStats":             "HostedAgentVersionStats",
+		"ChangeAgentRunMemoryRequest":   "ChangeHostedAgentRunMemoryRequest",
+		"CreateAgentRequest":            "CreateHostedAgentRequest",
+		"CreateAgentRunRequest":         "CreateHostedAgentRunRequest",
+		"DeletedAgentRunMemories":       "DeletedHostedAgentRunMemories",
 	} {
 		if agentDTOs[goName] == nil {
 			t.Fatalf("missing agent DTO %s", goName)

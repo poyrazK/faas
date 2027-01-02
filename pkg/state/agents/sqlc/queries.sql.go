@@ -28141,6 +28141,149 @@ func (q *Queries) LinkAgentMissionTaskRun(ctx context.Context, db DBTX, arg Link
 	return result.RowsAffected(), nil
 }
 
+const listAccountSandboxRuns = `-- name: ListAccountSandboxRuns :many
+SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
+  integration_id::text AS integration_id, model, max_steps, steps, typed_credentials, state,
+  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
+  coalesce(help_reason, '')::text AS help_reason, help_asked_at,
+  coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
+  coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
+  coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
+ FROM sandbox_desktop_runs
+ WHERE account_id = $1::text::uuid
+ AND ($2::text = '' OR (view IS NOT NULL) = ($2::text = 'browser'))
+ AND ($3::text = '' OR state = $3::text)
+ AND ($4::timestamptz IS NULL
+  OR (created_at, id) < ($4::timestamptz, $5::text::uuid))
+ AND EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id = session_id
+  AND NOT sb.labels ? 'gregale-internal-repair-patch'
+  AND ($6::boolean OR NOT sb.requires_app_read))
+ ORDER BY created_at DESC, id DESC
+ LIMIT $7::integer
+`
+
+type ListAccountSandboxRunsParams struct {
+	AccountID string
+	Kind      string
+	State     string
+	BeforeAt  pgtype.Timestamptz
+	BeforeID  pgtype.Text
+	AppRead   bool
+	RowLimit  int32
+}
+
+type ListAccountSandboxRunsRow struct {
+	ID               string
+	SessionID        string
+	AccountID        string
+	Goal             string
+	IntegrationID    string
+	Model            string
+	MaxSteps         int32
+	Steps            int32
+	TypedCredentials []byte
+	State            string
+	View             string
+	Confirm          string
+	StartUrl         string
+	HelpReason       string
+	HelpAskedAt      pgtype.Timestamptz
+	ErrorCode        string
+	ErrorDetail      string
+	Calls            int32
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	Recipe           string
+	RecipeRevision   int32
+	RecipeSteps      int32
+	SkipAnswer       bool
+	ReplayStopStep   int32
+	ReplayStopReason string
+	Files            []byte
+	FilesLeftOut     int32
+	FilesError       string
+	FilesDeletedAt   pgtype.Timestamptz
+	GoalReached      pgtype.Bool
+	GoalProblem      string
+}
+
+// The account's runs in every session, newest first; kind browser or desktop
+// keeps one kind. Only a browser's run has a view. Repair sessions stay hidden, and
+// app_read says whether the caller may see sessions linked to an app. A page leaves out the answer, data and schema,
+// which can take 200 KB a run.
+func (q *Queries) ListAccountSandboxRuns(ctx context.Context, db DBTX, arg ListAccountSandboxRunsParams) ([]ListAccountSandboxRunsRow, error) {
+	rows, err := db.Query(ctx, listAccountSandboxRuns,
+		arg.AccountID,
+		arg.Kind,
+		arg.State,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.AppRead,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountSandboxRunsRow{}
+	for rows.Next() {
+		var i ListAccountSandboxRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AccountID,
+			&i.Goal,
+			&i.IntegrationID,
+			&i.Model,
+			&i.MaxSteps,
+			&i.Steps,
+			&i.TypedCredentials,
+			&i.State,
+			&i.View,
+			&i.Confirm,
+			&i.StartUrl,
+			&i.HelpReason,
+			&i.HelpAskedAt,
+			&i.ErrorCode,
+			&i.ErrorDetail,
+			&i.Calls,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.Recipe,
+			&i.RecipeRevision,
+			&i.RecipeSteps,
+			&i.SkipAnswer,
+			&i.ReplayStopStep,
+			&i.ReplayStopReason,
+			&i.Files,
+			&i.FilesLeftOut,
+			&i.FilesError,
+			&i.FilesDeletedAt,
+			&i.GoalReached,
+			&i.GoalProblem,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveAgents = `-- name: ListActiveAgents :many
 SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id FROM agents
  WHERE account_id=$1::text::uuid AND state='active' AND name>$2::text

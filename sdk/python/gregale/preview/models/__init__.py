@@ -943,6 +943,7 @@ from .billing_status_response_account_status import BillingStatusResponseAccount
 from .billing_status_response_mode import BillingStatusResponseMode
 from .billing_status_response_plan import BillingStatusResponsePlan
 from .billing_status_response_scheduled_plan import BillingStatusResponseScheduledPlan
+from .bind_redis_cache_request import BindRedisCacheRequest
 from .binding_adoption_counts import BindingAdoptionCounts
 from .binding_application_ack_target import BindingApplicationAckTarget
 from .binding_application_ack_target_application_ack import BindingApplicationAckTargetApplicationAck
@@ -1107,6 +1108,7 @@ from .capability_status_unavailable_reason import CapabilityStatusUnavailableRea
 from .change_consumer_billing_plan_request import ChangeConsumerBillingPlanRequest
 from .change_delegated_tool_invocation_action import ChangeDelegatedToolInvocationAction
 from .change_delegated_tool_invocation_body_type_0 import ChangeDelegatedToolInvocationBodyType0
+from .change_hosted_agent_run_memory_request import ChangeHostedAgentRunMemoryRequest
 from .change_managed_postgres_compute_policy_request import ChangeManagedPostgresComputePolicyRequest
 from .change_member_role_request import ChangeMemberRoleRequest
 from .change_member_role_request_role import ChangeMemberRoleRequestRole
@@ -1397,6 +1399,9 @@ from .create_execution_environment_request import CreateExecutionEnvironmentRequ
 from .create_execution_environment_request_runtime import CreateExecutionEnvironmentRequestRuntime
 from .create_execution_file_request import CreateExecutionFileRequest
 from .create_financial_budget_request import CreateFinancialBudgetRequest
+from .create_hosted_agent_request import CreateHostedAgentRequest
+from .create_hosted_agent_request_integrations import CreateHostedAgentRequestIntegrations
+from .create_hosted_agent_run_request import CreateHostedAgentRunRequest
 from .create_image_run_request import CreateImageRunRequest
 from .create_image_run_request_env import CreateImageRunRequestEnv
 from .create_image_run_request_pull import CreateImageRunRequestPull
@@ -1529,6 +1534,8 @@ from .create_queue_binding_canary_request import CreateQueueBindingCanaryRequest
 from .create_queue_binding_request import CreateQueueBindingRequest
 from .create_queue_binding_request_mode import CreateQueueBindingRequestMode
 from .create_queue_binding_request_workload_class import CreateQueueBindingRequestWorkloadClass
+from .create_redis_cache_request import CreateRedisCacheRequest
+from .create_redis_session_request import CreateRedisSessionRequest
 from .create_release_freeze_request import CreateReleaseFreezeRequest
 from .create_release_freeze_request_kind import CreateReleaseFreezeRequestKind
 from .create_release_gate_request import CreateReleaseGateRequest
@@ -1541,6 +1548,11 @@ from .create_release_recovery_validation_cohort_request import CreateReleaseReco
 from .create_release_recovery_validation_request import CreateReleaseRecoveryValidationRequest
 from .create_route_split_request import CreateRouteSplitRequest
 from .create_route_split_request_kind import CreateRouteSplitRequestKind
+from .create_sandbox_request import CreateSandboxRequest
+from .create_sandbox_request_labels import CreateSandboxRequestLabels
+from .create_sandboxes_request import CreateSandboxesRequest
+from .create_sandboxes_request_labels import CreateSandboxesRequestLabels
+from .create_sandboxes_response import CreateSandboxesResponse
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
@@ -1950,6 +1962,7 @@ from .deleted_app_purge_response import DeletedAppPurgeResponse
 from .deleted_app_purge_response_pending_reason import DeletedAppPurgeResponsePendingReason
 from .deleted_app_summary import DeletedAppSummary
 from .deleted_app_summary_restore_blocker import DeletedAppSummaryRestoreBlocker
+from .deleted_hosted_agent_run_memories import DeletedHostedAgentRunMemories
 from .deliver_app_event_request import DeliverAppEventRequest
 from .deliver_app_event_response import DeliverAppEventResponse
 from .deliver_app_event_response_status import DeliverAppEventResponseStatus
@@ -2922,6 +2935,7 @@ from .export_app_debug_requests_method import ExportAppDebugRequestsMethod
 from .export_focus_invoices_format import ExportFOCUSInvoicesFormat
 from .export_outbound_ai_tag_usage_format import ExportOutboundAITagUsageFormat
 from .export_outbound_integration_ai_user_usage_format import ExportOutboundIntegrationAIUserUsageFormat
+from .expose_sandbox_port_request import ExposeSandboxPortRequest
 from .extend_project_environment_branch_request import ExtendProjectEnvironmentBranchRequest
 from .failure_rule import FailureRule
 from .failure_rule_action import FailureRuleAction
@@ -3119,6 +3133,9 @@ from .flag_variant import FlagVariant
 from .flags_bundle import FlagsBundle
 from .flags_config import FlagsConfig
 from .flags_config_groups import FlagsConfigGroups
+from .fork_sandbox_request import ForkSandboxRequest
+from .fork_sandbox_request_labels import ForkSandboxRequestLabels
+from .fork_sandbox_response import ForkSandboxResponse
 from .function_image import FunctionImage
 from .funnel_alert_history_entry import FunnelAlertHistoryEntry
 from .funnel_alert_history_entry_transition import FunnelAlertHistoryEntryTransition
@@ -3222,6 +3239,8 @@ from .get_route_health_investigation_signal import GetRouteHealthInvestigationSi
 from .get_route_health_investigation_status_code import GetRouteHealthInvestigationStatusCode
 from .get_route_health_report_customer_group_by import GetRouteHealthReportCustomerGroupBy
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
+from .get_sandbox_session_run_state import GetSandboxSessionRunState
+from .get_sandbox_session_run_steps import GetSandboxSessionRunSteps
 from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_service_map_range import GetServiceMapRange
 from .get_slow_routes_view import GetSlowRoutesView
@@ -3292,16 +3311,31 @@ from .guarded_debug_regression_action_request_action import GuardedDebugRegressi
 from .held_link_review import HeldLinkReview
 from .held_links_response import HeldLinksResponse
 from .host_entry import HostEntry
+from .hosted_agent import HostedAgent
 from .hosted_agent_approval import HostedAgentApproval
 from .hosted_agent_approval_list import HostedAgentApprovalList
 from .hosted_agent_approval_reason import HostedAgentApprovalReason
 from .hosted_agent_approval_state import HostedAgentApprovalState
+from .hosted_agent_caller_tool import HostedAgentCallerTool
+from .hosted_agent_capability_budgets import HostedAgentCapabilityBudgets
+from .hosted_agent_capability_policy import HostedAgentCapabilityPolicy
+from .hosted_agent_capability_tool import HostedAgentCapabilityTool
+from .hosted_agent_checkout import HostedAgentCheckout
 from .hosted_agent_decision import HostedAgentDecision
 from .hosted_agent_decision_decision import HostedAgentDecisionDecision
+from .hosted_agent_delivery import HostedAgentDelivery
+from .hosted_agent_fanout import HostedAgentFanout
+from .hosted_agent_fanout_judge import HostedAgentFanoutJudge
+from .hosted_agent_git_hub_target import HostedAgentGitHubTarget
+from .hosted_agent_harness import HostedAgentHarness
+from .hosted_agent_harness_models import HostedAgentHarnessModels
+from .hosted_agent_list import HostedAgentList
+from .hosted_agent_memory import HostedAgentMemory
 from .hosted_agent_outcome import HostedAgentOutcome
 from .hosted_agent_outputs import HostedAgentOutputs
 from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesItem
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
+from .hosted_agent_preset_stats import HostedAgentPresetStats
 from .hosted_agent_run import HostedAgentRun
 from .hosted_agent_run_caller import HostedAgentRunCaller
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
@@ -3312,6 +3346,8 @@ from .hosted_agent_run_event_content import HostedAgentRunEventContent
 from .hosted_agent_run_event_data import HostedAgentRunEventData
 from .hosted_agent_run_event_list import HostedAgentRunEventList
 from .hosted_agent_run_event_type import HostedAgentRunEventType
+from .hosted_agent_run_failure_group import HostedAgentRunFailureGroup
+from .hosted_agent_run_failures import HostedAgentRunFailures
 from .hosted_agent_run_fanout import HostedAgentRunFanout
 from .hosted_agent_run_fanout_candidate import HostedAgentRunFanoutCandidate
 from .hosted_agent_run_fanout_candidate_verdict import HostedAgentRunFanoutCandidateVerdict
@@ -3321,6 +3357,9 @@ from .hosted_agent_run_fanout_pick import HostedAgentRunFanoutPick
 from .hosted_agent_run_fanout_picked_by import HostedAgentRunFanoutPickedBy
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
+from .hosted_agent_run_memory import HostedAgentRunMemory
+from .hosted_agent_run_memory_list import HostedAgentRunMemoryList
+from .hosted_agent_run_memory_state import HostedAgentRunMemoryState
 from .hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
 from .hosted_agent_run_outcome_check_state import HostedAgentRunOutcomeCheckState
 from .hosted_agent_run_outcome_check_status import HostedAgentRunOutcomeCheckStatus
@@ -3328,6 +3367,21 @@ from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_agent_run_usage import HostedAgentRunUsage
 from .hosted_agent_run_workspace import HostedAgentRunWorkspace
 from .hosted_agent_run_workspace_status import HostedAgentRunWorkspaceStatus
+from .hosted_agent_score_stats import HostedAgentScoreStats
+from .hosted_agent_scoring import HostedAgentScoring
+from .hosted_agent_scoring_criterion import HostedAgentScoringCriterion
+from .hosted_agent_stats import HostedAgentStats
+from .hosted_agent_test_expect import HostedAgentTestExpect
+from .hosted_agent_tool_condition import HostedAgentToolCondition
+from .hosted_agent_tool_limit import HostedAgentToolLimit
+from .hosted_agent_tool_rule import HostedAgentToolRule
+from .hosted_agent_tool_stats import HostedAgentToolStats
+from .hosted_agent_tool_sum import HostedAgentToolSum
+from .hosted_agent_version import HostedAgentVersion
+from .hosted_agent_version_integrations import HostedAgentVersionIntegrations
+from .hosted_agent_version_spec import HostedAgentVersionSpec
+from .hosted_agent_version_spec_integrations import HostedAgentVersionSpecIntegrations
+from .hosted_agent_version_stats import HostedAgentVersionStats
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -3752,6 +3806,8 @@ from .list_cron_runs_response import ListCronRunsResponse
 from .list_delayed_tasks_response import ListDelayedTasksResponse
 from .list_deploy_tokens_response import ListDeployTokensResponse
 from .list_deployment_audit_response import ListDeploymentAuditResponse
+from .list_desktop_runs_kind import ListDesktopRunsKind
+from .list_desktop_runs_state import ListDesktopRunsState
 from .list_dev_bridges_response import ListDevBridgesResponse
 from .list_durable_entity_registry_response_200 import ListDurableEntityRegistryResponse200
 from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
@@ -3783,6 +3839,7 @@ from .list_event_subscription_deadlines_status import ListEventSubscriptionDeadl
 from .list_event_subscription_deadlines_waiting_reason import ListEventSubscriptionDeadlinesWaitingReason
 from .list_execution_environments_response_200 import ListExecutionEnvironmentsResponse200
 from .list_executions_status import ListExecutionsStatus
+from .list_hosted_agent_memories_state import ListHostedAgentMemoriesState
 from .list_hosted_agent_runs_state import ListHostedAgentRunsState
 from .list_incidents_status import ListIncidentsStatus
 from .list_instances_response import ListInstancesResponse
@@ -3867,6 +3924,7 @@ from .list_profile_investigations_response import ListProfileInvestigationsRespo
 from .list_profile_periodic_monitors_response import ListProfilePeriodicMonitorsResponse
 from .list_project_binding_verification_runs_status import ListProjectBindingVerificationRunsStatus
 from .list_project_environment_promotions_status import ListProjectEnvironmentPromotionsStatus
+from .list_redis_caches_response import ListRedisCachesResponse
 from .list_release_approvals_response import ListReleaseApprovalsResponse
 from .list_release_event_routing_incident_handler_retry_selections_filter import (
     ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter,
@@ -3875,6 +3933,7 @@ from .list_release_freezes_response import ListReleaseFreezesResponse
 from .list_release_gates_response import ListReleaseGatesResponse
 from .list_release_recovery_accounts_outcome import ListReleaseRecoveryAccountsOutcome
 from .list_run_history_status import ListRunHistoryStatus
+from .list_sandboxes_state import ListSandboxesState
 from .list_schedule_occurrences_response import ListScheduleOccurrencesResponse
 from .list_secrets_for_account_response import ListSecretsForAccountResponse
 from .list_statement_invoices_status import ListStatementInvoicesStatus
@@ -6080,6 +6139,7 @@ from .password_reset_request import PasswordResetRequest
 from .password_signup_request import PasswordSignupRequest
 from .patch_org_request import PatchOrgRequest
 from .patch_org_request_plan import PatchOrgRequestPlan
+from .pause_sandbox_request import PauseSandboxRequest
 from .payment_method_summary import PaymentMethodSummary
 from .periodic_profile_policy import PeriodicProfilePolicy
 from .personal_support_list_status import PersonalSupportListStatus
@@ -7487,6 +7547,13 @@ from .record_release_outcome_check_request import RecordReleaseOutcomeCheckReque
 from .recover_rollout_request import RecoverRolloutRequest
 from .recover_rollout_request_action import RecoverRolloutRequestAction
 from .recovery_codes_response import RecoveryCodesResponse
+from .redis_cache import RedisCache
+from .redis_cache_binding import RedisCacheBinding
+from .redis_cache_binding_info import RedisCacheBindingInfo
+from .redis_cache_change import RedisCacheChange
+from .redis_cache_unbinding import RedisCacheUnbinding
+from .redis_cache_usage import RedisCacheUsage
+from .redis_session_response import RedisSessionResponse
 from .refresh_automatic_route_check_response_202 import RefreshAutomaticRouteCheckResponse202
 from .refresh_automatic_route_check_response_202_status import RefreshAutomaticRouteCheckResponse202Status
 from .refund_account_invoice_body import RefundAccountInvoiceBody
@@ -7887,6 +7954,7 @@ from .restore_stored_workflow_revision_request import RestoreStoredWorkflowRevis
 from .restored_object_probe import RestoredObjectProbe
 from .resume_environment_automation_response import ResumeEnvironmentAutomationResponse
 from .resume_project_migration_request import ResumeProjectMigrationRequest
+from .resume_sandbox_request import ResumeSandboxRequest
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
 from .resume_workflow_run_request import ResumeWorkflowRunRequest
 from .retention_alert_account import RetentionAlertAccount
@@ -8364,11 +8432,55 @@ from .safe_apply_project_project_release_mode import SafeApplyProjectProjectRele
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
+from .sandbox import Sandbox
+from .sandbox_browser_profile_ref import SandboxBrowserProfileRef
+from .sandbox_browser_request_rule import SandboxBrowserRequestRule
+from .sandbox_browser_request_rule_headers import SandboxBrowserRequestRuleHeaders
+from .sandbox_browser_request_rule_set_headers import SandboxBrowserRequestRuleSetHeaders
+from .sandbox_browser_run_recipe import SandboxBrowserRunRecipe
+from .sandbox_browser_run_request import SandboxBrowserRunRequest
+from .sandbox_browser_run_request_inputs import SandboxBrowserRunRequestInputs
+from .sandbox_browser_run_request_labels import SandboxBrowserRunRequestLabels
+from .sandbox_credential import SandboxCredential
+from .sandbox_credential_rule import SandboxCredentialRule
+from .sandbox_credential_rule_headers import SandboxCredentialRuleHeaders
+from .sandbox_credential_rule_query import SandboxCredentialRuleQuery
+from .sandbox_credential_secret import SandboxCredentialSecret
+from .sandbox_credential_view import SandboxCredentialView
+from .sandbox_desktop_one_call_run_request import SandboxDesktopOneCallRunRequest
+from .sandbox_desktop_one_call_run_request_inputs import SandboxDesktopOneCallRunRequestInputs
+from .sandbox_desktop_one_call_run_request_labels import SandboxDesktopOneCallRunRequestLabels
+from .sandbox_desktop_run import SandboxDesktopRun
+from .sandbox_desktop_run_action import SandboxDesktopRunAction
+from .sandbox_desktop_run_error import SandboxDesktopRunError
+from .sandbox_desktop_run_file import SandboxDesktopRunFile
+from .sandbox_desktop_run_help import SandboxDesktopRunHelp
+from .sandbox_desktop_run_list import SandboxDesktopRunList
+from .sandbox_desktop_run_request import SandboxDesktopRunRequest
+from .sandbox_desktop_run_request_inputs import SandboxDesktopRunRequestInputs
+from .sandbox_desktop_run_state import SandboxDesktopRunState
+from .sandbox_desktop_run_step import SandboxDesktopRunStep
+from .sandbox_desktop_run_usage import SandboxDesktopRunUsage
+from .sandbox_egress_policy import SandboxEgressPolicy
+from .sandbox_geolocation import SandboxGeolocation
 from .sandbox_job_revision_summary import SandboxJobRevisionSummary
 from .sandbox_job_revision_summary_definition import SandboxJobRevisionSummaryDefinition
+from .sandbox_labels import SandboxLabels
+from .sandbox_list import SandboxList
+from .sandbox_network import SandboxNetwork
+from .sandbox_outcome import SandboxOutcome
+from .sandbox_port import SandboxPort
+from .sandbox_port_list import SandboxPortList
+from .sandbox_registry_credentials import SandboxRegistryCredentials
+from .sandbox_run_list import SandboxRunList
+from .sandbox_state import SandboxState
 from .sandbox_sync_conflict import SandboxSyncConflict
+from .sandbox_usage import SandboxUsage
+from .sandbox_usage_charge import SandboxUsageCharge
+from .sandbox_usage_estimate import SandboxUsageEstimate
 from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
 from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
+from .sandbox_viewport import SandboxViewport
 from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
 from .save_app_route_release_verdict_scope import SaveAppRouteReleaseVerdictScope
 from .save_funnel_release_comparison_request import SaveFunnelReleaseComparisonRequest
@@ -9303,6 +9415,8 @@ from .update_project_request import UpdateProjectRequest
 from .update_queue_binding_request import UpdateQueueBindingRequest
 from .update_queue_binding_request_mode import UpdateQueueBindingRequestMode
 from .update_queue_binding_request_workload_class import UpdateQueueBindingRequestWorkloadClass
+from .update_redis_cache_request import UpdateRedisCacheRequest
+from .update_sandbox_request import UpdateSandboxRequest
 from .update_synthetic_check_request import UpdateSyntheticCheckRequest
 from .update_tcp_listener_request import UpdateTCPListenerRequest
 from .update_tenant_workflow_schedule_request import UpdateTenantWorkflowScheduleRequest
@@ -10628,6 +10742,7 @@ __all__ = (
     "BindingVerificationRunStepResourceKind",
     "BindingVerificationRunSummary",
     "BindingVerificationRunSummaryStatus",
+    "BindRedisCacheRequest",
     "BrowserPromotionApprovalExchange",
     "BrowserPromotionApprovalRequest",
     "BrowserPromotionApprovalResponse",
@@ -10733,6 +10848,7 @@ __all__ = (
     "ChangeConsumerBillingPlanRequest",
     "ChangeDelegatedToolInvocationAction",
     "ChangeDelegatedToolInvocationBodyType0",
+    "ChangeHostedAgentRunMemoryRequest",
     "ChangeManagedPostgresComputePolicyRequest",
     "ChangeMemberRoleRequest",
     "ChangeMemberRoleRequestRole",
@@ -11012,6 +11128,9 @@ __all__ = (
     "CreateExecutionEnvironmentRequestRuntime",
     "CreateExecutionFileRequest",
     "CreateFinancialBudgetRequest",
+    "CreateHostedAgentRequest",
+    "CreateHostedAgentRequestIntegrations",
+    "CreateHostedAgentRunRequest",
     "CreateImageRunRequest",
     "CreateImageRunRequestEnv",
     "CreateImageRunRequestPull",
@@ -11126,6 +11245,8 @@ __all__ = (
     "CreateQueueBindingRequest",
     "CreateQueueBindingRequestMode",
     "CreateQueueBindingRequestWorkloadClass",
+    "CreateRedisCacheRequest",
+    "CreateRedisSessionRequest",
     "CreateReleaseFreezeRequest",
     "CreateReleaseFreezeRequestKind",
     "CreateReleaseGateRequest",
@@ -11138,6 +11259,11 @@ __all__ = (
     "CreateReleaseRecoveryValidationRequest",
     "CreateRouteSplitRequest",
     "CreateRouteSplitRequestKind",
+    "CreateSandboxesRequest",
+    "CreateSandboxesRequestLabels",
+    "CreateSandboxesResponse",
+    "CreateSandboxRequest",
+    "CreateSandboxRequestLabels",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
@@ -11535,6 +11661,7 @@ __all__ = (
     "DeletedAppSummary",
     "DeletedAppSummaryRestoreBlocker",
     "DeleteDeploymentScopeExclusionResponse200",
+    "DeletedHostedAgentRunMemories",
     "DeleteExclusiveOperationTriggerBindingSource",
     "DeleteExecutionEnvironmentResponse202",
     "DeleteExecutionEnvironmentResponse202Status",
@@ -12468,6 +12595,7 @@ __all__ = (
     "ExportFOCUSInvoicesFormat",
     "ExportOutboundAITagUsageFormat",
     "ExportOutboundIntegrationAIUserUsageFormat",
+    "ExposeSandboxPortRequest",
     "ExtendProjectEnvironmentBranchRequest",
     "FailureRule",
     "FailureRuleAction",
@@ -12665,6 +12793,9 @@ __all__ = (
     "FlagsConfig",
     "FlagsConfigGroups",
     "FlagVariant",
+    "ForkSandboxRequest",
+    "ForkSandboxRequestLabels",
+    "ForkSandboxResponse",
     "FunctionImage",
     "FunnelAlertHistoryEntry",
     "FunnelAlertHistoryEntryTransition",
@@ -12764,6 +12895,8 @@ __all__ = (
     "GetRouteHealthInvestigationStatusCode",
     "GetRouteHealthReportCustomerGroupBy",
     "GetRuntimePolicyStatusEdgeRulesScope",
+    "GetSandboxSessionRunState",
+    "GetSandboxSessionRunSteps",
     "GetSecretRotationReportStatus",
     "GetServiceMapRange",
     "GetSlowRoutesView",
@@ -12831,16 +12964,31 @@ __all__ = (
     "GuardedDebugRegressionActionRequestAction",
     "HeldLinkReview",
     "HeldLinksResponse",
+    "HostedAgent",
     "HostedAgentApproval",
     "HostedAgentApprovalList",
     "HostedAgentApprovalReason",
     "HostedAgentApprovalState",
+    "HostedAgentCallerTool",
+    "HostedAgentCapabilityBudgets",
+    "HostedAgentCapabilityPolicy",
+    "HostedAgentCapabilityTool",
+    "HostedAgentCheckout",
     "HostedAgentDecision",
     "HostedAgentDecisionDecision",
+    "HostedAgentDelivery",
+    "HostedAgentFanout",
+    "HostedAgentFanoutJudge",
+    "HostedAgentGitHubTarget",
+    "HostedAgentHarness",
+    "HostedAgentHarnessModels",
+    "HostedAgentList",
+    "HostedAgentMemory",
     "HostedAgentOutcome",
     "HostedAgentOutputs",
     "HostedAgentOutputsDeliveriesItem",
     "HostedAgentOutputsFilesItem",
+    "HostedAgentPresetStats",
     "HostedAgentRun",
     "HostedAgentRunCaller",
     "HostedAgentRunCheckout",
@@ -12851,6 +12999,8 @@ __all__ = (
     "HostedAgentRunEventData",
     "HostedAgentRunEventList",
     "HostedAgentRunEventType",
+    "HostedAgentRunFailureGroup",
+    "HostedAgentRunFailures",
     "HostedAgentRunFanout",
     "HostedAgentRunFanoutCandidate",
     "HostedAgentRunFanoutCandidateVerdict",
@@ -12860,6 +13010,9 @@ __all__ = (
     "HostedAgentRunFanoutPickedBy",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
+    "HostedAgentRunMemory",
+    "HostedAgentRunMemoryList",
+    "HostedAgentRunMemoryState",
     "HostedAgentRunOutcomeCheck",
     "HostedAgentRunOutcomeCheckState",
     "HostedAgentRunOutcomeCheckStatus",
@@ -12867,6 +13020,21 @@ __all__ = (
     "HostedAgentRunUsage",
     "HostedAgentRunWorkspace",
     "HostedAgentRunWorkspaceStatus",
+    "HostedAgentScoreStats",
+    "HostedAgentScoring",
+    "HostedAgentScoringCriterion",
+    "HostedAgentStats",
+    "HostedAgentTestExpect",
+    "HostedAgentToolCondition",
+    "HostedAgentToolLimit",
+    "HostedAgentToolRule",
+    "HostedAgentToolStats",
+    "HostedAgentToolSum",
+    "HostedAgentVersion",
+    "HostedAgentVersionIntegrations",
+    "HostedAgentVersionSpec",
+    "HostedAgentVersionSpecIntegrations",
+    "HostedAgentVersionStats",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
@@ -13284,6 +13452,8 @@ __all__ = (
     "ListDelayedTasksResponse",
     "ListDeploymentAuditResponse",
     "ListDeployTokensResponse",
+    "ListDesktopRunsKind",
+    "ListDesktopRunsState",
     "ListDevBridgesResponse",
     "ListDurableEntityRegistryResponse200",
     "ListEdgeRuleEventsOutcome",
@@ -13313,6 +13483,7 @@ __all__ = (
     "ListEventSubscriptionDeadlinesWaitingReason",
     "ListExecutionEnvironmentsResponse200",
     "ListExecutionsStatus",
+    "ListHostedAgentMemoriesState",
     "ListHostedAgentRunsState",
     "ListIncidentsStatus",
     "ListInstancesResponse",
@@ -13367,12 +13538,14 @@ __all__ = (
     "ListProfilePeriodicMonitorsResponse",
     "ListProjectBindingVerificationRunsStatus",
     "ListProjectEnvironmentPromotionsStatus",
+    "ListRedisCachesResponse",
     "ListReleaseApprovalsResponse",
     "ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter",
     "ListReleaseFreezesResponse",
     "ListReleaseGatesResponse",
     "ListReleaseRecoveryAccountsOutcome",
     "ListRunHistoryStatus",
+    "ListSandboxesState",
     "ListScheduleOccurrencesResponse",
     "ListSecretsForAccountResponse",
     "ListStatementInvoicesStatus",
@@ -15430,6 +15603,7 @@ __all__ = (
     "PasswordSignupRequest",
     "PatchOrgRequest",
     "PatchOrgRequestPlan",
+    "PauseSandboxRequest",
     "PaymentMethodSummary",
     "PeriodicProfilePolicy",
     "PersonalSupportListStatus",
@@ -16759,6 +16933,13 @@ __all__ = (
     "RecoverRolloutRequest",
     "RecoverRolloutRequestAction",
     "RecoveryCodesResponse",
+    "RedisCache",
+    "RedisCacheBinding",
+    "RedisCacheBindingInfo",
+    "RedisCacheChange",
+    "RedisCacheUnbinding",
+    "RedisCacheUsage",
+    "RedisSessionResponse",
     "RefreshAutomaticRouteCheckResponse202",
     "RefreshAutomaticRouteCheckResponse202Status",
     "RefundAccountInvoiceBody",
@@ -17129,6 +17310,7 @@ __all__ = (
     "RestoreStoredWorkflowRevisionRequest",
     "ResumeEnvironmentAutomationResponse",
     "ResumeProjectMigrationRequest",
+    "ResumeSandboxRequest",
     "ResumeStoredWorkflowFailurePauseRequest",
     "ResumeWorkflowRunRequest",
     "RetentionAlertAccount",
@@ -17592,11 +17774,55 @@ __all__ = (
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
+    "Sandbox",
+    "SandboxBrowserProfileRef",
+    "SandboxBrowserRequestRule",
+    "SandboxBrowserRequestRuleHeaders",
+    "SandboxBrowserRequestRuleSetHeaders",
+    "SandboxBrowserRunRecipe",
+    "SandboxBrowserRunRequest",
+    "SandboxBrowserRunRequestInputs",
+    "SandboxBrowserRunRequestLabels",
+    "SandboxCredential",
+    "SandboxCredentialRule",
+    "SandboxCredentialRuleHeaders",
+    "SandboxCredentialRuleQuery",
+    "SandboxCredentialSecret",
+    "SandboxCredentialView",
+    "SandboxDesktopOneCallRunRequest",
+    "SandboxDesktopOneCallRunRequestInputs",
+    "SandboxDesktopOneCallRunRequestLabels",
+    "SandboxDesktopRun",
+    "SandboxDesktopRunAction",
+    "SandboxDesktopRunError",
+    "SandboxDesktopRunFile",
+    "SandboxDesktopRunHelp",
+    "SandboxDesktopRunList",
+    "SandboxDesktopRunRequest",
+    "SandboxDesktopRunRequestInputs",
+    "SandboxDesktopRunState",
+    "SandboxDesktopRunStep",
+    "SandboxDesktopRunUsage",
+    "SandboxEgressPolicy",
+    "SandboxGeolocation",
     "SandboxJobRevisionSummary",
     "SandboxJobRevisionSummaryDefinition",
+    "SandboxLabels",
+    "SandboxList",
+    "SandboxNetwork",
+    "SandboxOutcome",
+    "SandboxPort",
+    "SandboxPortList",
+    "SandboxRegistryCredentials",
+    "SandboxRunList",
+    "SandboxState",
     "SandboxSyncConflict",
+    "SandboxUsage",
+    "SandboxUsageCharge",
+    "SandboxUsageEstimate",
     "SandboxUsageSummaryResponse",
     "SandboxUsageSummaryResponseBillingMode",
+    "SandboxViewport",
     "SaveAppRouteReleaseReviewScope",
     "SaveAppRouteReleaseVerdictScope",
     "SavedFunnelReleaseComparisonPreview",
@@ -18495,6 +18721,8 @@ __all__ = (
     "UpdateQueueBindingRequest",
     "UpdateQueueBindingRequestMode",
     "UpdateQueueBindingRequestWorkloadClass",
+    "UpdateRedisCacheRequest",
+    "UpdateSandboxRequest",
     "UpdateSyntheticCheckRequest",
     "UpdateTCPListenerRequest",
     "UpdateTenantWorkflowScheduleRequest",

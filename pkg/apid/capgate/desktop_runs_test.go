@@ -17,6 +17,7 @@ func TestDesktopRunsFlagLeavesReadAndCancel(t *testing.T) {
 	}
 	g := New(catalog, nil)
 	for pattern, want := range map[string]string{
+		"GET /v1/desktop-runs":                                 "desktop-runs",
 		"POST /v1/browser-runs":                                "browser-runs",
 		"POST /v1/browser-recipes":                             "browser-runs",
 		"POST /v1/browser-run-batches":                         "browser-runs",
