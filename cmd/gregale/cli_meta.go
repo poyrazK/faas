@@ -6903,6 +6903,18 @@ var cliCommands = []cliCommand{
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
+				// ADR-20261218233807 amendment 15.
+				{Name: "suggest", Short: "Ask a model for fixes from failed runs and unanswered questions", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "integration", Short: "the ID of the AI integration to use", Value: "INTEGRATION_ID"},
+					{Name: "model", Short: "the model that suggests, drafts and compares", Value: "MODEL"},
+					{Name: "max-fixes", Short: "most fixes to suggest (default 3, at most 5)", Value: "N"},
+					{Name: "test-calls", Short: "past calls to test each fix on (default 5, at most 20; 0 tests none)", Value: "N"},
+					{Name: "dry-run", Short: "only show what it reads and costs", Bool: true},
+					{Name: "yes", Short: "do not ask before starting", Bool: true},
+					{Name: "no-wait", Short: "do not wait for the fixes", Bool: true},
+					{Name: "show", Short: "show an earlier request", Value: "ID"},
+				}, Notes: []string{"The package's files, the notes of failed runs and the questions are sent to that provider, on your key. Nothing goes live until you promote it."},
+					Examples: []string{"gregale agent package suggest shop --integration 6f1c... --model claude-sonnet-5-6"}},
 				// ADR-20261218233807 §8.
 				{Name: "propose", Short: "Propose a correction to a package's live version as a draft version", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "correction", Short: "the correction", Value: "TEXT"},
@@ -6918,6 +6930,8 @@ var cliCommands = []cliCommand{
 					{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
 					{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
 					{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
+					{Name: "redraft", Short: "Draft a model's proposal again on the live version", Positionals: []string{"<name>", "<id>"},
+						Notes: []string{"For a draft that failed, or that a newer live version overtook. The answer is a new proposal."}},
 					{Name: "open-pr", Short: "Open a pull request with a proposal's changes on the branch the package follows", Positionals: []string{"<name>", "<id>"},
 						Notes: []string{"Asking again returns the same pull request. Merging it stores a version, as any push to the branch does."}},
 				}},
@@ -9481,6 +9495,19 @@ var cliCommands = []cliCommand{
 		HelpNotes: []string{"Events come from the Flags SDK's track(). Breakdowns take flag:KEY, property:KEY or profile:KEY; a unit's flag value is the one on its anchor event, else its earliest event that carries the flag.",
 			"With --unit subject, --by profile:KEY and --where profile.KEY:VALUE use each user's current profile."},
 		Subcommands: []cliSub{
+			{Name: "setup", Short: "Set up visitor analytics on a website and print the page snippet", Notes: []string{
+				"Creates the project when it does not exist, registers page_viewed and your event names, creates a browser key and prints a script for your pages. In a terminal it then waits for the first event. Running it again changes nothing that is already set up."},
+				Examples: []string{"gregale insight setup --project my-site --origin https://shop.example", "gregale insight setup --project my-site --origin https://shop.example --event signup --property plan"}, Flags: []cliFlag{
+					{Name: "project", Short: "project slug, created when it does not exist (default: the linked checkout's)", Value: "slug"},
+					{Name: "environment", Short: "named environment (default production)", Value: "slug"},
+					{Name: "origin", Short: "page origin such as https://shop.example (repeatable, 1 to 10)", Value: "ORIGIN", Repeatable: true, Req: true},
+					{Name: "event", Short: "another event name your pages will send (repeatable)", Value: "NAME", Repeatable: true},
+					{Name: "property", Short: "another property key your events will carry (repeatable)", Value: "KEY", Repeatable: true},
+					{Name: "key-name", Short: "name of the browser key (default website)", Value: "NAME"},
+					{Name: "wait", Short: "wait this long for the first event (default 10m in a terminal, else 0)", Value: "DURATION"}}},
+			{Name: "suggest", Short: "Suggest a first funnel and retention report from your events", Notes: []string{
+				"Reads the events of the last 7 days and orders the funnel from the most to the least common one. Request events are left out."}, Examples: []string{"gregale insight suggest --project my-site", "gregale insight suggest --project my-site --save"}, Flags: append(insightCohortMetaScope(),
+				cliFlag{Name: "save", Short: "save both as starter-funnel and starter-retention", Bool: true})},
 			{Name: "events", Short: "Count an event per day or hour", Positionals: []string{"<event>"}, Flags: append(insightsMetaCommon(),
 				cliFlag{Name: "interval", Short: "day (default) or hour", Value: "INTERVAL"},
 				cliFlag{Name: "where", Short: "property filter KEY:VALUE (repeatable)", Value: "KEY:VALUE", Repeatable: true})},
@@ -12167,6 +12194,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "list", Short: "List projects in this account"},
 			{Name: "info", Short: "Show a project and its workloads", Positionals: []string{"<slug>"}},
+			{Name: "create", Aliases: []string{"new"}, Short: "Create an empty project without deploying", Notes: []string{"A first deploy creates its project too; create one ahead of it to count a website's visitors or to set the project up first."}, Positionals: []string{"<slug>"}, Examples: []string{"gregale project create my-site"}},
 			{Name: "environments", Aliases: []string{"envs"}, Short: "Manage project environments, releases and promotions", Subcommands: []cliSub{
 				{Name: "list", Aliases: []string{"ls"}, Short: "List environments", Positionals: []string{"<project-slug>"}},
 				{Name: "create", Short: "Create or clone an environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{

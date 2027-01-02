@@ -172,6 +172,9 @@ type Workload struct {
 	// plan wire keeps Command as an array, while reconciliation uses this bit
 	// to preserve argument boundaries when persisting start_command.
 	CommandShell bool
+	// CommandInferred says Gregale guessed Command from the framework; the
+	// source declares none. An app's own start command wins over a guess.
+	CommandInferred bool `json:"-"`
 	// ReleaseCommand is the app-wide pre-activation command declared by a
 	// Procfile. It is attached to exactly one deterministic workload so a
 	// multi-process project does not run the same migration more than once.
@@ -789,10 +792,16 @@ func rootFloorSeed(fsys fs.FS) workloadSeed {
 	// project scanner. Function-shaped templates are still represented by the
 	// existing project workload contract, but no longer appear as unknown.
 	seed.class = ClassHTTP
-	if command := strings.TrimSpace(profile.StartCommand); command != "" {
-		seed.command = []string{command}
-		seed.commandShell = true
+	command := strings.TrimSpace(profile.StartCommand)
+	// An inferred Go start is `go run .`, for local runs only: the build
+	// compiles the app and its image starts the binary. A command here would
+	// replace that.
+	if command == "" || command != frameworkprofile.DeployedStartCommand(profile) {
+		return seed
 	}
+	seed.command = []string{command}
+	seed.commandShell = true
+	seed.commandInferred = !profile.StartFromConfig
 	return seed
 }
 

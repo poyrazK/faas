@@ -7,6 +7,9 @@ Date: 2026-12-28
 Amends: ADR-20261209094558 §2 (named volumes: who may attach one, which
 versions are kept, how long a node keeps a read copy).
 
+Amended by: ADR-20270101200000 (these copies share the node's volume disk
+budget, and the read copies take 40 GB at most).
+
 ## Context
 
 A named volume attaches only to sandbox sessions. A function that needs a
@@ -113,9 +116,10 @@ its versions.
   covers nodes that hold the copy.
 - **Old nodes.** vmmd reports a capability. schedd places a deployment or job
   with volumes only on nodes that have it.
-- **Disk.** The budget is `FAAS_VMMD_VOLUME_READ_CACHE_GB` (200 by default) or
-  what leaves a tenth of the disk free, whichever is less. 0 turns volumes for
-  apps off on that node.
+- **Disk.** The budget is `FAAS_VMMD_VOLUME_READ_CACHE_GB` (40 by default),
+  what sessions and jobs leave of the node's volume budget (ADR-20270101200000),
+  or what leaves a tenth of the disk free, whichever is least. 0 turns volumes
+  for apps off on that node.
 
 Paths that rebuild a VM's drives from its image alone (live function migration
 and admitted runtimes) refuse a deployment with volumes, so it takes the
