@@ -1,4 +1,4 @@
--- filename: 20270101232701100_analytics_imports.sql
+-- filename: 20270102103331100_analytics_imports.sql
 -- ADR-20270101182500: imports of event history from another analytics tool.
 -- analytics_imports is one import: its files' fingerprint makes a rerun
 -- continue it, next_seq makes a repeated batch a no-op, and its range is
@@ -9,7 +9,7 @@
 -- analytics_import_months is what an import took from each month, so its undo
 -- gives every month its own events back. flag_event_names.imported marks a
 -- name only an import added, which the undo frees again.
--- 20270101232701200 lets analytics_events hold them.
+-- 20270102103331200 lets analytics_events hold them.
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

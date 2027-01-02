@@ -826,8 +826,8 @@ deploys, ADR-20261026141841): listed only on local connections (not hosted
 or remote grants, whose files are not the caller's) with sandbox writes, in
 the `sandbox` toolset. Its `path` is an absolute local directory, not the
 filesystem root or the home directory. Conflicts are an answer, not an
-error: `applied: false` with `conflicts`. The `workspace_sync` journey in
-`tests/journeys` drives the CLI against a deployed session: first push with
+error: `applied: false` with `conflicts`. The `TestSandboxSync` journey in
+`tests/journeys`, run against production every day, drives the CLI against a deployed session: first push with
 ignores, a chunked delta and a sandbox-side file in one two-way sync, a
 conflict and `keep-both`.
 
