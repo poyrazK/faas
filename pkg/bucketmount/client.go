@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +40,10 @@ var (
 	ErrDenied = errors.New("bucket access denied")
 	// ErrLimit: the bucket is past a monthly limit.
 	ErrLimit = errors.New("bucket limit reached")
+
+	// errStalled: an answer stopped arriving. It is not context.Canceled,
+	// which the program would see as an interrupted call and repeat.
+	errStalled = errors.New("bucket request: no data arrived in time")
 )
 
 const (
@@ -56,12 +61,13 @@ type Client struct {
 	http  *http.Client
 	base  string
 	retry time.Duration
+	stall time.Duration
 }
 
 // NewClient reads mount number position over connections dial opens, at most
 // conns at once.
 func NewClient(position, conns int, dial func(context.Context) (net.Conn, error)) *Client {
-	return &Client{base: fmt.Sprintf("http://bucket/%d/", position), retry: retryFor, http: &http.Client{
+	return &Client{base: fmt.Sprintf("http://bucket/%d/", position), retry: retryFor, stall: stallTimeout, http: &http.Client{
 		Transport: &http.Transport{
 			DialContext:     func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
 			MaxConnsPerHost: conns, MaxIdleConnsPerHost: conns, IdleConnTimeout: 30 * time.Second,
@@ -197,7 +203,7 @@ func (c *Client) ReadRange(ctx context.Context, key, etag string, off, n int64, 
 }
 
 // get sends one request. The body it returns ends when no byte came for
-// stallTimeout.
+// the stall time.
 func (c *Client) get(ctx context.Context, path string, h http.Header) (io.ReadCloser, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
@@ -218,7 +224,7 @@ func (c *Client) get(ctx context.Context, path string, h http.Header) (io.ReadCl
 		want = http.StatusPartialContent
 	}
 	if resp.StatusCode == want {
-		return &stallReader{body: resp.Body, cancel: cancel, timer: time.AfterFunc(stallTimeout, cancel)}, nil
+		return newStallReader(resp.Body, c.stall, cancel), nil
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
@@ -243,15 +249,29 @@ func (c *Client) get(ctx context.Context, path string, h http.Header) (io.ReadCl
 }
 
 type stallReader struct {
-	body   io.ReadCloser
-	cancel context.CancelFunc
-	timer  *time.Timer
+	body    io.ReadCloser
+	after   time.Duration
+	cancel  context.CancelFunc
+	timer   *time.Timer
+	stalled atomic.Bool
+}
+
+func newStallReader(body io.ReadCloser, after time.Duration, cancel context.CancelFunc) *stallReader {
+	r := &stallReader{body: body, after: after, cancel: cancel}
+	r.timer = time.AfterFunc(after, func() {
+		r.stalled.Store(true)
+		cancel()
+	})
+	return r
 }
 
 func (r *stallReader) Read(p []byte) (int, error) {
 	n, err := r.body.Read(p)
 	if n > 0 {
-		r.timer.Reset(stallTimeout)
+		r.timer.Reset(r.after)
+	}
+	if err != nil && !errors.Is(err, io.EOF) && r.stalled.Load() {
+		err = errStalled
 	}
 	return n, err
 }

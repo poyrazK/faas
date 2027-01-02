@@ -99,13 +99,15 @@ type dirNode struct {
 }
 
 var (
-	_ fs.NodeLookuper  = (*dirNode)(nil)
-	_ fs.NodeReaddirer = (*dirNode)(nil)
-	_ fs.NodeGetattrer = (*dirNode)(nil)
-	_ fs.NodeGetattrer = (*fileNode)(nil)
-	_ fs.NodeOpener    = (*fileNode)(nil)
-	_ fs.FileReader    = (*file)(nil)
-	_ fs.FileReleaser  = (*file)(nil)
+	_ fs.NodeLookuper       = (*dirNode)(nil)
+	_ fs.NodeOpendirHandler = (*dirNode)(nil)
+	_ fs.NodeGetattrer      = (*dirNode)(nil)
+	_ fs.NodeGetattrer      = (*fileNode)(nil)
+	_ fs.NodeOpener         = (*fileNode)(nil)
+	_ fs.FileReaddirenter   = (*dirHandle)(nil)
+	_ fs.FileSeekdirer      = (*dirHandle)(nil)
+	_ fs.FileReader         = (*file)(nil)
+	_ fs.FileReleaser       = (*file)(nil)
 )
 
 func (d *dirNode) attr(out *fuse.Attr) {
@@ -138,54 +140,44 @@ func (d *dirNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (
 		Ino: inode("f", e.Object.Key, e.Object.ETag, e.Object.Modified.String())}), 0
 }
 
-func (d *dirNode) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
-	return &dirStream{list: d.mount.tree.List(d.path)}, 0
+// OpendirHandle returns a handle of our own, not a fs.DirStream: a DirStream
+// does not get the reading call's context, so a listing could not be
+// interrupted.
+func (d *dirNode) OpendirHandle(context.Context, uint32) (fs.FileHandle, uint32, syscall.Errno) {
+	return &dirHandle{list: d.mount.tree.List(d.path)}, 0, 0
 }
 
-// dirStream reads a directory's pages as the kernel asks for names.
-type dirStream struct {
+// dirHandle reads a directory's pages as the kernel asks for names. go-fuse
+// calls it for one request at a time.
+type dirHandle struct {
 	list *Listing
-	next *Entry
-	err  error
-	end  bool
+	off  uint64 // names handed out
 }
 
-func (s *dirStream) HasNext() bool {
-	if s.next != nil || s.err != nil {
-		return true
-	}
-	if s.end {
-		return false
-	}
-	e, ok, err := s.list.Next(context.Background())
+func (h *dirHandle) Readdirent(ctx context.Context) (*fuse.DirEntry, syscall.Errno) {
+	e, ok, err := h.list.Next(ctx)
 	if err != nil {
-		s.err = err
-		return true
+		return nil, errno(err)
 	}
 	if !ok {
-		s.end = true
-		return false
+		return nil, 0
 	}
-	s.next = &e
-	return true
-}
-
-func (s *dirStream) Next() (fuse.DirEntry, syscall.Errno) {
-	if s.err != nil {
-		err := s.err
-		s.err, s.end = nil, true
-		return fuse.DirEntry{}, errno(err)
-	}
-	e := s.next
-	s.next = nil
+	h.off++
 	mode := uint32(syscall.S_IFREG)
 	if e.Dir {
 		mode = syscall.S_IFDIR
 	}
-	return fuse.DirEntry{Name: e.Name, Mode: mode}, 0
+	return &fuse.DirEntry{Name: e.Name, Mode: mode, Off: h.off}, 0
 }
 
-func (s *dirStream) Close() {}
+// Seekdir serves rewinddir and seekdir.
+func (h *dirHandle) Seekdir(ctx context.Context, off uint64) syscall.Errno {
+	if err := h.list.Seek(ctx, off); err != nil {
+		return errno(err)
+	}
+	h.off = off
+	return 0
+}
 
 // fileNode is one version of an object.
 type fileNode struct {

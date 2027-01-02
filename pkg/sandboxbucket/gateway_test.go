@@ -323,3 +323,18 @@ func TestReadsInFlightAreBounded(t *testing.T) {
 		t.Errorf("%d at once with %d credentials", most.Load(), w.issued.Load())
 	}
 }
+
+// A name too long for a key is missing, below the credential's own prefix.
+func TestNamesThatCannotBeKeysAreNotFound(t *testing.T) {
+	w := newWorld(t)
+	w.storage = func(_ http.ResponseWriter, r *http.Request) { t.Errorf("%s reached storage", r.URL) }
+	for _, prefix := range []string{strings.Repeat("k", 1025-len(keyPrefix)), strings.Repeat("k", 1025), "caf%E9"} {
+		if got := w.get(t, "/0/list?max=1&prefix="+prefix); got != http.StatusNotFound {
+			t.Errorf("%.20s: %d", prefix, got)
+		}
+	}
+	w.storage = func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusOK) }
+	if got := w.get(t, "/0/list?max=1&prefix="+strings.Repeat("k", 1024-len(keyPrefix))); got != http.StatusOK {
+		t.Errorf("the longest: %d", got)
+	}
+}

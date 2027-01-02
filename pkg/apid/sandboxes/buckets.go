@@ -40,10 +40,18 @@ func bucketAccess(r *http.Request, acct state.Account, body *createBody, a *agen
 		return problem
 	}
 	a.Buckets = buckets
-	if _, key, _ := middleware.AccountFromContext(r); key != nil {
-		a.BucketsIssuerKeyID = key.ID
-	}
+	a.BucketsIssuerKeyID = bucketsIssuerKeyID(r)
 	return nil
+}
+
+// bucketsIssuerKeyID is the key that grants a session its buckets. Unlike
+// creatorKeyID it names the `gregale login` key too, so that revoking it ends
+// the reads; only a console session has none.
+func bucketsIssuerKeyID(r *http.Request) string {
+	if _, key, _ := middleware.AccountFromContext(r); key != nil {
+		return key.ID
+	}
+	return ""
 }
 
 // bucketStoreProblem maps the store's refusals of a bucket, nil for any other

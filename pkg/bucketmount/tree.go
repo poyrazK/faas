@@ -2,9 +2,11 @@ package bucketmount
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -52,9 +54,12 @@ func NewTree(client *Client) *Tree {
 	return &Tree{client: client, now: time.Now, dirs: map[string]*directory{}}
 }
 
+// maxKeyBytes is the longest key (api.MaxObjectS3ListTextBytes).
+const maxKeyBytes = 1024
+
 // validName reports whether one key segment can be a file name.
 func validName(name string) bool {
-	return name != "" && name != "." && name != ".." && len(name) <= 255 && !strings.ContainsAny(name, "/\x00")
+	return utf8.ValidString(name) && name != "" && name != "." && name != ".." && len(name) <= 255 && !strings.ContainsAny(name, "/\x00")
 }
 
 // entriesOf turns a page listed for dir into names. A directory hides an
@@ -85,8 +90,8 @@ func (p Page) reached(key string) bool {
 
 // Lookup finds name in dir, or returns ErrNotFound.
 func (t *Tree) Lookup(ctx context.Context, dir, name string) (Entry, error) {
-	if !validName(name) {
-		return Entry{}, ErrNotFound
+	if !validName(name) || len(dir)+len(name) > maxKeyBytes {
+		return Entry{}, ErrNotFound // and storage would refuse the question
 	}
 	e, known, listed := t.cached(dir, name)
 	if known {
@@ -122,10 +127,11 @@ func (t *Tree) probe(ctx context.Context, dir, name string) (Entry, error) {
 	// The key itself sorts before every longer one.
 	wg.Go(func() { exact, exactErr = t.client.List(ctx, key, false, "", 1) })
 	wg.Wait()
-	if belowErr != nil {
+	// Not found: a key of that length cannot be, below the mount's own prefix.
+	if belowErr != nil && !errors.Is(belowErr, ErrNotFound) {
 		return Entry{}, belowErr
 	}
-	if exactErr != nil {
+	if exactErr != nil && !errors.Is(exactErr, ErrNotFound) {
 		return Entry{}, exactErr
 	}
 	var e Entry
@@ -229,6 +235,8 @@ type Listing struct {
 	into  *directory
 	first bool
 	done  bool
+	// known is the whole directory when it was listed without a request.
+	known []Entry
 }
 
 // List starts reading dir, from what is known when that is all of it.
@@ -241,8 +249,29 @@ func (t *Tree) List(dir string) *Listing {
 		for _, e := range d.entries {
 			l.next = append(l.next, e)
 		}
+		l.known = l.next
 	}
 	return l
+}
+
+// Seek goes to the n-th name. Going back to the start reads the directory
+// anew; any other place is counted in the order this listing gave.
+func (l *Listing) Seek(ctx context.Context, n uint64) error {
+	switch {
+	case n == 0:
+		*l = *l.tree.List(l.dir)
+		return nil
+	case l.known != nil:
+		l.next = l.known[min(n, uint64(len(l.known))):]
+		return nil
+	}
+	*l = Listing{tree: l.tree, dir: l.dir, first: true}
+	for range n {
+		if _, ok, err := l.Next(ctx); err != nil || !ok {
+			return err
+		}
+	}
+	return nil
 }
 
 // Next returns the next name. ok is false at the end.

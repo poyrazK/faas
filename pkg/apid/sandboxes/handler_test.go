@@ -37,6 +37,7 @@ type fakeStore struct {
 	// planRetention is the plan's retention the last change passed.
 	planRetention time.Duration
 	forkWriters   bool // AllowWriters of the last ForkSandbox
+	forked        agentstore.SandboxForkAdmission
 	forkRules     *agentstore.SandboxPolicyRules
 	cliAppGrants  bool
 	// nameRace makes one name lookup miss, as a create between it and the
@@ -312,6 +313,7 @@ func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, fro
 func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.forked = a
 	f.forkWriters, f.forkRules = a.AllowWriters, a.Rules
 	i, err := f.find(a.AccountID, a.SourceID)
 	if err != nil {

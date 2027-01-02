@@ -146,13 +146,20 @@ func TestSandboxForkKeepsBuckets(t *testing.T) {
 	ctx := t.Context()
 	src := admitSandbox(t, s, bucketSession(api.SandboxBucket{App: "billing", Environment: "default", Bucket: "data", Prefix: "sets/", MountPath: "/data"}))
 	placePrivate(t, pool, src.ID, "node", "vm")
+	// A `gregale login` key: the fork records no creator, and still ends with it.
+	issuer := privateKeyID
 	fork := func(storage bool) ([]agents.Sandbox, error) {
 		return s.ForkSandbox(ctx, agents.SandboxForkAdmission{AccountID: account, SourceID: src.ID, Count: 1, Kind: "ephemeral", QueuedMax: 100,
-			ExpiresAt: time.Now().Add(time.Hour), CreatedByKeyID: privateKeyID, StorageReadAllowed: storage})
+			ExpiresAt: time.Now().Add(time.Hour), BucketsIssuerKeyID: issuer, StorageReadAllowed: storage})
 	}
 	if _, err := fork(false); !errors.Is(err, agents.ErrSandboxBucketAttached) {
 		t.Fatalf("fork without storage read: %v", err)
 	}
+	issuer = "not-stored"
+	if _, err := fork(true); !errors.Is(err, agents.ErrSandboxBucketAttached) {
+		t.Fatalf("fork by a key without a row: %v", err)
+	}
+	issuer = privateKeyID
 	forks, err := fork(true)
 	if err != nil {
 		t.Fatal(err)

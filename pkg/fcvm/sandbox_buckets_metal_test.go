@@ -48,6 +48,15 @@ func TestMetalSandboxBucketFolder(t *testing.T) {
 	bucket := &bucketmounttest.Gateway{Prefix: "a prefix/"}
 	bucket.Put("dir/hello.txt", []byte("hello\n"))
 	bucket.Put("dir/empty", nil)
+	bucket.Put("cold/x", nil)
+	// Storage never lists this directory.
+	bucket.Before = func(w http.ResponseWriter, r *http.Request) bool {
+		down := strings.HasSuffix(r.URL.Path, "/list") && r.URL.Query().Get("prefix") == "cold/"
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		return down
+	}
 	bucket.Put("big", big)
 	bucket.Put("versioned", []byte(strings.Repeat("a", 5<<20)))
 	const many = 100_000
@@ -110,6 +119,29 @@ for f in (lambda: open("/data/new", "w"), lambda: os.unlink("/data/big"), lambda
 		defer mu.Unlock()
 		if want := (sandboxprivate.Header{SandboxID: sandboxID, AccountID: account, NodeID: "node-1", Instance: instance, Bucket: true}); len(callers) != 1 || !callers[want] {
 			t.Errorf("callers: %+v", callers)
+		}
+	})
+	t.Run("a directory is read twice", func(t *testing.T) {
+		expect(t, python(`import os
+fd = os.open("/data/dir", os.O_RDONLY)
+print(sorted(os.listdir(fd)) == sorted(os.listdir(fd)) == ["empty", "hello.txt"])`), "True")
+	})
+	t.Run("a listing can be killed", func(t *testing.T) {
+		expect(t, `begun=$(date +%s); timeout -s KILL 2 ls /data/cold; test $(($(date +%s) - begun)) -lt 15 && echo ended`, "ended")
+	})
+	t.Run("looking at a header", func(t *testing.T) {
+		bucket.Requests()
+		if _, code := run(t, `head -c 16 /data/big >/dev/null`); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+		objects := 0
+		for _, r := range bucket.Requests() {
+			if strings.HasPrefix(r, "object ") {
+				objects++
+			}
+		}
+		if objects > 1 {
+			t.Errorf("16 bytes took %d requests", objects)
 		}
 	})
 	t.Run("sequential read", func(t *testing.T) {
@@ -175,7 +207,7 @@ with open("/data/big", "rb", buffering=0) as f:
         if i % 10 == 0: time.sleep(.2)
 open("/tmp/slow.sum", "w").write(h.hexdigest())
 PY
-setsid python3 /tmp/slow.py >/tmp/slow.log 2>&1 < /dev/null & sleep 2; test ! -e /tmp/slow.sum`); code != 0 {
+setsid python3 /tmp/slow.py >/tmp/slow.log 2>&1 < /dev/null & sleep 2; ls /data/dir >/dev/null; test ! -e /tmp/slow.sum`); code != 0 {
 			t.Fatalf("start: exit %d %q", code, out)
 		}
 		paused, kept, err := m.PauseSandbox(ctx, fcvm.SandboxPause{Instance: instance, SandboxID: sandboxID, AccountID: account, CaptureID: uuid.NewString()})
@@ -185,6 +217,8 @@ setsid python3 /tmp/slow.py >/tmp/slow.log 2>&1 < /dev/null & sleep 2; test ! -e
 		bucket.Put("dir/after", []byte("new"))
 		resume := spec
 		resume.Snapshot, resume.SessionCapture = paused.Snapshot, true
+		// The second bucket was deleted during the pause.
+		resume.BucketMounts = spec.BucketMounts[:1]
 		got, err := m.WakeSandbox(ctx, resume)
 		if err != nil || got.Method != fcvm.WakeRestore {
 			t.Fatalf("resume: %+v, %v", got, err)

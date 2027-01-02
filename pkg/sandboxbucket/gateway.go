@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -162,6 +163,10 @@ func (g *Gateway) fetch(ctx context.Context, m agentstore.SandboxBucketRead, rea
 		if err != nil {
 			return nil, err
 		}
+		if read.list && (len(cred.KeyPrefix)+len(read.name) > api.MaxObjectS3ListTextBytes || !utf8.ValidString(read.name)) {
+			// No key starts with it, and storage would refuse the question.
+			return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody}, nil
+		}
 		req, err := g.sign(ctx, cred, read)
 		if err != nil {
 			return nil, err
@@ -304,7 +309,7 @@ func parse(r *http.Request) (request, string, bool) {
 	case bucketmount.ListRoute:
 		read.list, read.dir, read.name, read.cursor = true, q.Get("dir") == "1", q.Get("prefix"), q.Get("cursor")
 		read.max, err = strconv.Atoi(q.Get("max"))
-		return read, "list", err == nil && read.max >= 1 && read.max <= bucketmount.ListMax && len(read.name) <= maxKeyBytes && len(read.cursor) <= maxCursorBytes
+		return read, "list", err == nil && read.max >= 1 && read.max <= bucketmount.ListMax && len(read.cursor) <= maxCursorBytes
 	}
 	return request{}, "", false
 }

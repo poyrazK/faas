@@ -52,6 +52,10 @@ type SandboxForkAdmission struct {
 	// StorageReadAllowed says the caller may read the account's storage, which
 	// forking a session with a bucket needs (ADR-20261231182920 §6).
 	StorageReadAllowed bool
+	// BucketsIssuerKeyID is the key that grants the forks the source's
+	// buckets, a sign-in's key included; empty for an account session. The
+	// forks stop reading when it is revoked.
+	BucketsIssuerKeyID string
 	// Rules are the current rules of the source's named network policy, or
 	// nil without one (ADR-20261230143000 §3).
 	Rules *SandboxPolicyRules

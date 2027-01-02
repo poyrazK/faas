@@ -113,8 +113,28 @@ func TestBucketSessionIsClosedToOtherKeys(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"environment":"production"`) {
 		t.Errorf("get with storage:read = %d %s", w.Code, w.Body)
 	}
-	if w := call(f.h.Fork, storageKey(), http.MethodPost, `{"count":1}`); w.Code != http.StatusAccepted {
+	login := storageKey()
+	login.Label = api.CLILoginKeyLabel
+	if w := call(f.h.Fork, login, http.MethodPost, `{"count":1}`); w.Code != http.StatusAccepted {
 		t.Errorf("fork with storage:read = %d %s", w.Code, w.Body)
+	}
+	if a := f.store.forked; a.CreatedByKeyID != "" || a.BucketsIssuerKeyID != login.ID {
+		t.Errorf("forked by a sign-in's key: creator %q, buckets from %q", a.CreatedByKeyID, a.BucketsIssuerKeyID)
+	}
+	f.store.sessions[0].Name = "trainer"
+	named := func(key *state.APIKey) string {
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes?name=trainer", nil)
+		w := httptest.NewRecorder()
+		f.h.List(w, r.WithContext(middleware.WithPrincipal(r.Context(), pro(), key, nil)), pro())
+		return w.Body.String()
+	}
+	for _, key := range []*state.APIKey{reader, identityKey(api.ScopeSandboxesWrite)} {
+		if got := named(key); !strings.Contains(got, sb.ID) || strings.Contains(got, "billing") {
+			t.Errorf("found by name without storage:read = %s", got)
+		}
+	}
+	if got := named(storageKey()); !strings.Contains(got, "billing") {
+		t.Errorf("found by name with storage:read = %s", got)
 	}
 }
 
@@ -151,6 +171,24 @@ func TestBucketIdempotencyKey(t *testing.T) {
 	}
 	if got := keyFor(reader, `{"preset":"codex","buckets":[]}`); got != "k" {
 		t.Errorf("no bucket: %q", got)
+	}
+	// Creates from before buckets keep the key they had, so that a retry
+	// across the release finds its answer.
+	long := `{"preset":"codex","setup":"` + strings.Repeat("x", 40<<10) + `"`
+	const before = "sandbox with identity, allowed false\nk"
+	for name, tc := range map[string]struct {
+		key  *state.APIKey
+		body string
+		kept bool
+	}{
+		"long body":                     {reader, long + `}`, true},
+		"open session":                  {storageKey(), `{"name":"a","get_or_create":true}`, true},
+		"open session, without storage": {reader, `{"name":"a","get_or_create":true}`, false},
+		"long body with a bucket":       {reader, long + `,"buckets":[{}]}`, false},
+	} {
+		if got := keyFor(tc.key, tc.body); (got == before) != tc.kept {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }
 

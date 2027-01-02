@@ -75,12 +75,17 @@ func (s *Store) SandboxBucketMounts(ctx context.Context, sandboxID string) ([]Sa
 
 // copySandboxBuckets gives a fork its source's folders, granted by the caller.
 func (s *Store) copySandboxBuckets(ctx context.Context, tx pgx.Tx, a SandboxForkAdmission, id string) error {
+	issuer, allowed := a.BucketsIssuerKeyID, a.StorageReadAllowed
+	if issuer != "" && !isUUID(issuer) {
+		// A key without a stored row could never be revoked.
+		issuer, allowed = "", false
+	}
 	n, err := s.q.CopySandboxBucketMounts(ctx, tx, sqlc.CopySandboxBucketMountsParams{ToSessionID: id, FromSessionID: a.SourceID,
-		IssuerKeyID: a.CreatedByKeyID, IssuedByAccountSession: a.CreatedByKeyID == ""})
+		IssuerKeyID: issuer, IssuedByAccountSession: issuer == ""})
 	if err != nil {
 		return fmt.Errorf("grant fork buckets: %w", err)
 	}
-	if n > 0 && !a.StorageReadAllowed {
+	if n > 0 && !allowed {
 		return ErrSandboxBucketAttached
 	}
 	return nil

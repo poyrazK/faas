@@ -138,7 +138,8 @@ same ETag, a file is served from the guest's page cache; within 60 seconds of th
 last check it is opened without a request.
 
 **Reads.** At least `SandboxBucketReadMinBytes` (1 MiB) per request. Sequential
-reads grow to 8 MiB, with 4 at a time. The helper keeps no cache of its own:
+reads grow to 8 MiB, with 4 at a time, once a program has read 256 KiB in a row:
+looking at a header or a footer asks for one block. The helper keeps no cache of its own:
 the kernel's page cache holds what was read, in the sandbox's RAM, and gives it
 back under pressure. What open files hold in the helper is at most 64 MiB for a
 folder; a read past that waits for another to end.
@@ -155,6 +156,7 @@ answer, 1,000 per request, so `ls -l` makes no request per file.
 | Object changed while open | `ESTALE` |
 | Monthly storage limit reached | `EDQUOT` |
 | Throttled, or the store is unavailable | retried for 60 s without progress, then `EIO` |
+| The program was interrupted or killed | `EINTR`, at once, for reads, lookups and listings |
 | Any write | `EROFS` |
 
 `GET /v1/sandboxes/{id}` shows each mount's last error and when it happened.
@@ -164,10 +166,13 @@ answer, 1,000 per request, so `ls -l` makes no request per file.
 - **Pause and resume.** A restore resets vsock connections. The helper dials
   again and repeats the request, which is safe because every one is a read. The
   new node's vmmd supplies the new instance, so moving nodes needs nothing more.
-  The attribute cache is dropped on resume.
+  The attribute cache is dropped on resume, before the session's first command
+  (a folder that does not confirm it in 5 seconds does not hold the session up).
+  The folder of a bucket deleted during the pause stays, and refuses every read.
 - **Disk-only pause.** The next boot mounts again from the session's row.
 - **Fork.** The caller needs `storage:read` on the bucket. The fork gets its own
-  grant, issued by that caller. Without it the fork is refused.
+  grant, issued by that caller's key, a `gregale login` key included, so it ends
+  when that key is revoked. Without it the fork is refused.
 - **Checkpoint.** Refused with `sandbox_bucket_attached`. A checkpoint starts
   later, for other callers, with this session's data in memory. It can be
   allowed once a start names its own buckets.

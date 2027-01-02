@@ -15,6 +15,10 @@ const (
 	maxRead = 8 << 20
 	// readAhead is how many requests a sequential reader has open.
 	readAhead = 4
+	// readAheadAfter is how much of a run a program reads before its next
+	// requests are sent ahead: looking at a header or a footer is not reading
+	// the file.
+	readAheadAfter = 256 << 10
 	// readMemory bounds what all open files of a mount hold.
 	readMemory = 64 << 20
 	// idleAfter is when read-ahead may take the memory of an unused segment.
@@ -75,7 +79,8 @@ type Reader struct {
 	// Guarded by memory.mu.
 	segments []*segment // oldest first
 	window   int64      // the next sequential request's size
-	seqEnd   int64      // where sequential reading has got to
+	seqStart int64      // where sequential reading began
+	seqEnd   int64      // and where it has got to
 	closed   bool
 }
 
@@ -278,13 +283,16 @@ func (r *Reader) aheadLocked() int64 {
 // neighbouring reads, so "in order" allows a gap of one request.
 func (r *Reader) advanceLocked(at, n int64) {
 	if at > r.seqEnd+MinRead || at+n < r.seqEnd-MinRead {
-		r.seqEnd, r.window = at+n, MinRead
+		r.seqStart, r.seqEnd, r.window = at, at+n, MinRead
 		return
 	}
 	if at == 0 && n >= r.object.Size {
 		return
 	}
 	r.seqEnd = max(r.seqEnd, at+n)
+	if r.seqEnd-r.seqStart < readAheadAfter {
+		return
+	}
 	for len(r.segments) < readAhead {
 		next := r.aheadLocked()
 		if next >= r.object.Size || next-r.seqEnd > readAhead*maxRead {

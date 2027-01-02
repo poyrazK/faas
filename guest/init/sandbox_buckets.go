@@ -42,10 +42,14 @@ func (s *sandboxServer) bucketsMount(req sandboxproto.Request) (any, error) {
 	switch {
 	case b.bootErr != nil:
 		return nil, b.bootErr
-	case slices.Equal(b.mounted, req.BucketMounts):
+	case b.mounted != nil && subset(req.BucketMounts, b.mounted):
+		// A bucket deleted during the pause is not in the list any more. Its
+		// folder stays, and every read of it is refused.
+		var wg sync.WaitGroup
 		for _, h := range b.helpers {
-			h.refresh()
+			wg.Go(h.refresh)
 		}
+		wg.Wait()
 		return struct{}{}, nil
 	case b.mounted != nil:
 		return nil, sandboxError(sandboxproto.CodeStartFailed, "the session has other bucket folders")
@@ -59,6 +63,10 @@ func (s *sandboxServer) bucketsMount(req sandboxproto.Request) (any, error) {
 	}
 	b.mounted = req.BucketMounts
 	return struct{}{}, nil
+}
+
+func subset(some, all []sandboxproto.BucketMount) bool {
+	return !slices.ContainsFunc(some, func(m sandboxproto.BucketMount) bool { return !slices.Contains(all, m) })
 }
 
 // bucketsAtBoot mounts the folders of sandbox-buckets.json before a cold
