@@ -242,6 +242,8 @@ func TestAnalyzeWarnsWhenThePythonServerIsMissing(t *testing.T) {
 			"app.py": {Data: []byte("from flask import Flask\napp = Flask(__name__)\n")}}, "python app.py", "gunicorn"},
 		"flask that serves itself": {fstest.MapFS{"requirements.txt": {Data: []byte("flask\n")},
 			"app.py": {Data: []byte("from flask import Flask\napp = Flask(__name__)\nif __name__ == '__main__':\n    app.run(host='0.0.0.0')\n")}}, "python app.py", ""},
+		"flask that runs waitress": {fstest.MapFS{"requirements.txt": {Data: []byte("flask\nwaitress\n")},
+			"app.py": {Data: []byte("import os\nfrom flask import Flask\nfrom waitress import serve\napp = Flask(__name__)\nserve(app, port=os.environ['PORT'])\n")}}, "python app.py", ""},
 		"flask started by a Procfile": {fstest.MapFS{"requirements.txt": {Data: []byte("flask\nwaitress\n")},
 			"app.py":   {Data: []byte("from flask import Flask\napp = Flask(__name__)\n")},
 			"Procfile": {Data: []byte("web: waitress-serve --port=$PORT app:app\n")}}, "waitress-serve --port=$PORT app:app", ""},

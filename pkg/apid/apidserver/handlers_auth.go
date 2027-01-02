@@ -542,7 +542,11 @@ func dashboardRecoveryRoute(acct state.Account, method, path string) bool {
 	case "POST /dashboard/account/restore":
 		return acct.Status == state.AccountDeletedPending
 	}
-	return false
+	// A leaked key must stay revocable while the account awaits deletion.
+	id, isKey := strings.CutPrefix(path, "/dashboard/account/keys/")
+	id, isDelete := strings.CutSuffix(id, "/delete")
+	return isKey && isDelete && id != "" && !strings.Contains(id, "/") &&
+		method == http.MethodPost && acct.Status == state.AccountDeletedPending
 }
 
 // dashboardRecoveryPage is where an inactive account lands: the account

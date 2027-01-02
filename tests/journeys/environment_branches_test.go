@@ -12,14 +12,22 @@ import (
 // environment branches are dark (cmd/gregale/envbranch.go).
 var branchesCLI = []string{"FAAS_ENVIRONMENT_BRANCHES_ENABLED=1"}
 
-// branchesHidden reports the CLI refusing `environment branch` as unknown
+// commandHidden reports a CLI refusal of a command whose capability the account
+// lacks: a generally available or beta one is named, any other is an unknown
+// command (ADR-20261023115741 item 12).
+func commandHidden(out string) bool {
+	out = strings.ToLower(out)
+	return strings.Contains(out, "unknown command") || strings.Contains(out, "which is not available on this account")
+}
+
+// branchesHidden reports the CLI refusing `environment branch`
 // because the account's environment-branches capability is off
 // (ADR-20261023115741). The CLI hides it only once its capability cache is
 // filled, so the opening --list probe can pass and a later step still meet
 // the refusal (journeys 2026-11-16: branch_production failed instead of
 // skipping).
 func branchesHidden(res cliResult) bool {
-	return res.exit != 0 && strings.Contains(strings.ToLower(res.problem()), "unknown command")
+	return res.exit != 0 && commandHidden(res.problem())
 }
 
 // TestEnvironmentBranches deploys a one-service project and branches its

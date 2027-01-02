@@ -2958,14 +2958,6 @@ func NodeToolchainWarning(source fs.FS, plan string, layerMB int) string {
 	return sourceUploadCap{plan: plan, layerMB: layerMB, verified: true}.nodeToolchainWarning(source)
 }
 
-// SuggestedStartRequestPath is start's first request for an app whose health
-// path is health.
-func SuggestedStartRequestPath(health string) string {
-	runner := &startRunner{}
-	runner.session.HealthPath = health
-	return runner.suggestedRequestPath()
-}
-
 // ForwardAppTaskSession is the shared port-forward / postgres connect relay.
 var ForwardAppTaskSession = forwardAppTaskSession
 

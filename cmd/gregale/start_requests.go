@@ -68,9 +68,7 @@ func (r *startRunner) suggestedRequestPath() string {
 	if startTemplateAllowed(r.session.Template) || r.session.Template == templates.PrivateNode {
 		return "/"
 	}
-	// The edge answers the platform health path itself, so a check there can
-	// never reach the app.
-	if validStartRequestPath(r.session.HealthPath) && r.session.HealthPath != platformHealthPath {
+	if validStartRequestPath(r.session.HealthPath) {
 		return r.session.HealthPath
 	}
 	return "/"
@@ -78,6 +76,27 @@ func (r *startRunner) suggestedRequestPath() string {
 
 // platformHealthPath is the health path an app gets when it declares none.
 const platformHealthPath = "/healthz"
+
+// firstRequestPath is the path of the launch's own first check. The edge
+// answers the platform health path on a public URL, so a check there never
+// reaches the app. A check through the account does reach it.
+func (r *startRunner) firstRequestPath() string {
+	path := r.suggestedRequestPath()
+	if path != platformHealthPath {
+		return path
+	}
+	if app, err := r.getLaunchApp(r.ctx, r.client, r.session.AppSlug); err == nil && openToPublicRequests(app) {
+		return "/"
+	}
+	return path
+}
+
+// openToPublicRequests reports an app whose public URL answers without
+// credentials.
+func openToPublicRequests(app api.AppResponse) bool {
+	internal := api.NormalizeAppVisibility(api.AppVisibility(app.Visibility)) == api.AppVisibilityInternal
+	return !internal && !app.RequireAuthn && (app.PublicAuth.Mode == "" || app.PublicAuth.Mode == api.AppPublicAuthModeOpen)
+}
 
 func (r *startRunner) sendTestRequest(path, expectedGreeting string) int {
 	r.lastRequest, r.requestFailure = nil, &startRequestFailure{}
@@ -100,7 +119,7 @@ func (r *startRunner) sendTestRequest(path, expectedGreeting string) int {
 	if r.session.Template == templates.PrivateNode && (!internal || app.ProjectID != r.session.ProjectID) {
 		return printErr("Private app access changed", errors.New("restore the original internal project app before checking its response"))
 	}
-	if !internal && !app.RequireAuthn && (app.PublicAuth.Mode == "" || app.PublicAuth.Mode == api.AppPublicAuthModeOpen) {
+	if openToPublicRequests(app) {
 		result, err = r.requestPublic(app, path)
 		if err == nil && !result.edgeHealth && result.httpStatus >= 200 && result.httpStatus < 300 && result.servedDeployment == "" {
 			PrintProgress(osStdout, "The public URL answered. Confirming through your account which deployment is serving...")

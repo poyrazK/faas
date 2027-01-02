@@ -717,7 +717,7 @@ func (r *startRunner) printRecovery() {
 
 func (r *startRunner) completeLaunch() int {
 	PrintProgress(osStdout, "Your app is ready. Checking its first response...")
-	code := r.checkFirstResponse(r.suggestedRequestPath(), "")
+	code := r.checkFirstResponse(r.firstRequestPath(), "")
 	if code == 130 {
 		return code
 	}

@@ -916,6 +916,18 @@ func pythonStartPinned(fsys fs.FS, manifests, server string) bool {
 	return !strings.Contains(body, "__main__") && !strings.Contains(body, ".run(")
 }
 
+// pythonFileServes reports a main file that may start a server itself: under a
+// __main__ guard, with app.run(...), waitress' serve(...) or a socket server's
+// serve_forever().
+func pythonFileServes(body string) bool {
+	for _, mark := range []string{"__main__", ".run(", "serve(", "serve_forever("} {
+		if strings.Contains(body, mark) {
+			return true
+		}
+	}
+	return false
+}
+
 // warnPythonServerMissing makes the plan say what the image will do when the
 // inferred server is not a dependency: Railpack runs the main file, which only
 // defines the application and exits, and the deploy failed without naming the
@@ -929,7 +941,7 @@ func warnPythonServerMissing(fsys fs.FS, profile *Profile, manifests, framework,
 			continue
 		}
 		profile.StartCommand = "python " + name
-		if body := readFile(fsys, name); strings.Contains(body, "__main__") || strings.Contains(body, ".run(") {
+		if pythonFileServes(readFile(fsys, name)) {
 			return
 		}
 		break

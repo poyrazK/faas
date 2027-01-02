@@ -137,6 +137,16 @@ func sourceDirPositional(fs *flag.FlagSet) (string, bool) {
 	return fs.Arg(0), isDirectory(fs.Arg(0))
 }
 
+// explicitBoolFlag reports whether one of the named boolean flags was passed.
+func explicitBoolFlag(fs *flag.FlagSet, names ...string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		b, ok := f.Value.(interface{ IsBoolFlag() bool })
+		set = set || ok && b.IsBoolFlag() && slices.Contains(names, f.Name)
+	})
+	return set
+}
+
 func isDirectory(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
@@ -155,6 +165,11 @@ func acceptSourceDirArgument(fs *flag.FlagSet) error {
 		sourceNamed = sourceNamed || sourceFlags[f.Name]
 	})
 	dir, rest := fs.Arg(0), fs.Args()[1:]
+	// `deploy --app my-app` means the app, as on other commands; the caller
+	// says so. Only a path (`./my-app`) is a source there.
+	if afterShape := explicitBoolFlag(fs, "app", "function", "project"); afterShape && !strings.ContainsAny(dir, `/\.`) {
+		return nil
+	}
 	if sourceNamed || !isDirectory(dir) {
 		return nil
 	}

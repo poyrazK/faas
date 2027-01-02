@@ -146,13 +146,36 @@ func TestSourceNamedTwiceIsRefused(t *testing.T) {
 	}
 }
 
-// The edge answers the default health path itself, so start's first request
-// never reached the app.
-func TestStartSkipsThePlatformHealthPath(t *testing.T) {
-	for health, want := range map[string]string{"/healthz": "/", "/ready": "/ready", "": "/"} {
-		if got := main.SuggestedStartRequestPath(health); got != want {
-			t.Errorf("health %q: first request %q, want %q", health, got, want)
-		}
+// `deploy --app my-app` names an app by mistake, as other commands spell it. A
+// folder of that name must not become the source.
+func TestBareNameAfterAShapeFlagIsNotTheSource(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("my-app", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		args []string
+		path string
+	}{
+		"--app name":       {[]string{"--app", "my-app"}, "."},
+		"--project name":   {[]string{"--project", "my-app"}, "."},
+		"--app directory":  {[]string{"--app", "./my-app"}, "./my-app"},
+		"name alone":       {[]string{"my-app"}, "my-app"},
+		"name after --yes": {[]string{"--yes", "my-app"}, "my-app"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
+			path := fs.String("path", ".", "")
+			for _, b := range []string{"app", "function", "project", "yes"} {
+				fs.Bool(b, false, "")
+			}
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			if err := main.AcceptSourceDirArgument(fs); err != nil || *path != tc.path {
+				t.Fatalf("path = %q, err = %v, want %q", *path, err, tc.path)
+			}
+		})
 	}
 }
 

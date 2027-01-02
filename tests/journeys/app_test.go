@@ -165,7 +165,7 @@ func TestCronDelivery(t *testing.T) {
 		out := string(res.stdout) + string(res.stderr)
 		// The CLI hides `triggers` from accounts the capability is not
 		// released to; crons are then outside any trigger inventory anyway.
-		if res.exit != 0 && strings.Contains(out, "unknown command") && strings.Contains(out, "triggers list") {
+		if res.exit != 0 && commandHidden(out) && (strings.Contains(out, "triggers list") || strings.Contains(out, "trigger list")) {
 			t.Skip("gregale triggers is not released to this account")
 		}
 		if res.exit == 0 || !strings.Contains(out, "cron list") && !strings.Contains(out, "/v1/crons") {

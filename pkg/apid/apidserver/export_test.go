@@ -3380,3 +3380,6 @@ func (e pgHandlerEnv) WithWebAgentsForTest() pgHandlerEnv {
 // BindFirstDeployRepositoryForTest: what a deploy into an existing project does
 // with the repository it names.
 var BindFirstDeployRepositoryForTest = (*server).bindFirstDeployRepository
+
+// DashboardRecoveryRoute: the dashboard pages an inactive account may use.
+var DashboardRecoveryRoute = dashboardRecoveryRoute
