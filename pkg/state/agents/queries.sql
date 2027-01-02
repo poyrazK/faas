@@ -5518,7 +5518,7 @@ WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text 
 UPDATE sandbox_jobs
 SET state = sqlc.arg(new_state), progress = sqlc.arg(new_progress),
     next_at = CASE WHEN cancel_requested AND sqlc.arg(new_state) <> 'closing' THEN now()
-                   ELSE now() + make_interval(secs => sqlc.arg(delay_seconds)::int) END,
+                   ELSE now() + make_interval(secs => sqlc.arg(delay_seconds)::double precision) END,
     lease_token = CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_token END,
     lease_until = CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_until END,
     updated_at = now()

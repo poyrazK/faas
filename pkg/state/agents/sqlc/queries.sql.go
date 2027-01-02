@@ -47939,7 +47939,7 @@ const saveSandboxJob = `-- name: SaveSandboxJob :execrows
 UPDATE sandbox_jobs
 SET state = $1, progress = $2,
     next_at = CASE WHEN cancel_requested AND $1 <> 'closing' THEN now()
-                   ELSE now() + make_interval(secs => $3::int) END,
+                   ELSE now() + make_interval(secs => $3::double precision) END,
     lease_token = CASE WHEN $4::boolean THEN NULL ELSE lease_token END,
     lease_until = CASE WHEN $4::boolean THEN NULL ELSE lease_until END,
     updated_at = now()
@@ -47950,7 +47950,7 @@ WHERE id = $5::text::uuid AND lease_token = $6::text AND lease_until > now()
 type SaveSandboxJobParams struct {
 	NewState        string
 	NewProgress     []byte
-	DelaySeconds    int32
+	DelaySeconds    float64
 	Release         bool
 	JobID           string
 	Token           string
