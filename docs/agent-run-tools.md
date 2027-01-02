@@ -720,6 +720,10 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
   printed, in `/input/earlier-tries/`. It starts as untrusted if one of them had
   read untrusted content. Set `retry: fresh` when an agent must not see the test
   or its output, for example because it could write its answer to fit the test.
+- Put every requirement in the prompt, and let `test` cover more than the easy
+  cases. Feedback helps most when the test checks something the prompt leaves
+  out, and a test that covers little accepts wrong results. If several answers
+  are right, the test must accept all of them.
 - `cheapest` stops a try as soon as it has cost more than one that passed. Its
   verdict is `stopped`.
 - `first` takes the first try that passes and cancels the rest. `judge` starts
