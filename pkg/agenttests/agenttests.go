@@ -36,6 +36,7 @@ func Policy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabil
 		out.Tools = append(out.Tools, tool)
 	}
 	out.CallerTools = callerTools(policy, allow)
+	out.CodeTools = codeTools(policy, allow)
 	out.Private = policy.Private.ReadsOnly()
 	toolRules(&out, allow)
 	return &out
@@ -83,6 +84,35 @@ func callerTools(policy *api.AgentCapabilityPolicy, allow []string) []api.AgentC
 		}
 	}
 	return out
+}
+
+// codeTools keeps the agent's own tools a case may use.
+func codeTools(policy *api.AgentCapabilityPolicy, allow []string) []api.AgentCodeTool {
+	var out []api.AgentCodeTool
+	for _, tool := range policy.CodeTools {
+		if usable(policy, tool.Name, allow) {
+			tool.Mode = api.AgentCapabilityAllow
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// DevPolicy is the policy of a dev run, which somebody watches: the agent's
+// own tools that act run only when the caller allows them, or when their code
+// asks a person before each call (ADR-20261226200000 §5).
+func DevPolicy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabilityPolicy {
+	if policy == nil {
+		return nil
+	}
+	out := *policy
+	out.CodeTools = nil
+	for _, tool := range policy.CodeTools {
+		if tool.EffectiveMode() == api.AgentCapabilityApprove || usable(policy, tool.Name, allow) {
+			out.CodeTools = append(out.CodeTools, tool)
+		}
+	}
+	return &out
 }
 
 // connections keeps the connection tools a case may use.

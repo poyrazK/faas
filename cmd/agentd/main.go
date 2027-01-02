@@ -17,11 +17,13 @@ import (
 	"time"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
+	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
 	"github.com/onebox-faas/faas/pkg/agentd"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -102,6 +104,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		replica.WithRunContexts(agentcontexts.New(pool))
 		log.Info("agentd: run contexts enabled")
 	}
+	closeSecrets, err := withRunSecrets(ctx, os.Getenv, replica, log)
+	if err != nil {
+		return err
+	}
+	defer closeSecrets()
 	closeContexts, err := startContextBuilds(ctx, os.Getenv, pool, cfg.Owner, log)
 	if err != nil {
 		return err
@@ -109,6 +116,30 @@ func run(ctx context.Context, log *slog.Logger) error {
 	defer closeContexts()
 	log.Info("agentd: running agent runs", "owner", cfg.Owner, "schedd", target, "concurrency", cfg.Concurrency)
 	return replica.Run(ctx)
+}
+
+// withRunSecrets lets runs use secrets (ADR-20261226200000 §6) when agentd has
+// its secretd leaf. secretd answers with bundles that only vmmd opens.
+func withRunSecrets(ctx context.Context, getenv func(string) string, replica *agentd.Agentd, log *slog.Logger) (func(), error) {
+	target, cert := strings.TrimSpace(getenv("FAAS_AGENTD_SECRETD_TARGET")), strings.TrimSpace(getenv("FAAS_AGENTD_SECRETD_TLS_CERT_PATH"))
+	if target == "" || cert == "" {
+		return func() {}, nil
+	}
+	tlsCfg, err := wire.LoadClientTLSConfigWithPrefix("agentd_secretd_", cert, getenv("FAAS_AGENTD_SECRETD_TLS_KEY_PATH"), getenv("FAAS_AGENTD_SECRETD_TLS_CA_PATH"))
+	if err != nil {
+		return nil, fmt.Errorf("agentd: secretd client TLS: %w", err)
+	}
+	if tlsCfg == nil {
+		return nil, errors.New("agentd: run secrets require mutual TLS with secretd")
+	}
+	tlsCfg.ServerName = pki.SecretdServerName
+	conn, err := wire.DialContext(ctx, target, tlsCfg)
+	if err != nil {
+		return nil, fmt.Errorf("agentd: dial secretd %q: %w", target, err)
+	}
+	replica.WithRunSecrets(secretdpb.NewSecretdClient(conn))
+	log.Info("agentd: run secrets enabled")
+	return func() { _ = conn.Close() }, nil
 }
 
 // features are what agentd's optional features are built from.

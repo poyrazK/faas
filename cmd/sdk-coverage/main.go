@@ -559,6 +559,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress/suggestion":                            true,
 	"GET /v1/sandboxes/{id}/traffic":                                      true,
 	"GET /v1/sandboxes/{id}/traffic/refusals":                             true,
+	"GET /v1/sandboxes/{id}/private-calls":                                true,
+	"GET /v1/sandboxes/{id}/private-calls/refusals":                       true,
+	"GET /v1/apps/{slug}/sandbox-calls":                                   true,
+	"GET /v1/apps/{slug}/sandbox-calls/refusals":                          true,
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
 	"GET /v1/sandbox-network-alerts":                                      true, // ADR-20270101090000, dark behind FAAS_SANDBOX_TRAFFIC_LOG

@@ -70,6 +70,34 @@ func (c *Client) GetSandboxTrafficRefusals(ctx context.Context, id, cursor strin
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/traffic/refusals"+pageQuery(cursor, limit), nil, &out)
 }
 
+// GetSandboxPrivateCalls reads a page of the session's private calls, newest
+// minute first (ADR-20270101075000).
+func (c *Client) GetSandboxPrivateCalls(ctx context.Context, id, cursor string, limit int) (SandboxPrivateCalls, error) {
+	var out SandboxPrivateCalls
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/private-calls"+pageQuery(cursor, limit), nil, &out)
+}
+
+// GetSandboxPrivateRefusals reads a page of the session's refused private
+// calls, newest first.
+func (c *Client) GetSandboxPrivateRefusals(ctx context.Context, id, cursor string, limit int) (SandboxPrivateRefusals, error) {
+	var out SandboxPrivateRefusals
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/private-calls/refusals"+pageQuery(cursor, limit), nil, &out)
+}
+
+// GetAppSandboxCalls reads a page of the private calls between an app and
+// sandbox sessions, newest minute first.
+func (c *Client) GetAppSandboxCalls(ctx context.Context, slug, cursor string, limit int) (AppSandboxCalls, error) {
+	var out AppSandboxCalls
+	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/sandbox-calls"+pageQuery(cursor, limit), nil, &out)
+}
+
+// GetAppSandboxRefusals reads a page of the refused private calls between an
+// app and sandbox sessions, newest first.
+func (c *Client) GetAppSandboxRefusals(ctx context.Context, slug, cursor string, limit int) (AppSandboxRefusals, error) {
+	var out AppSandboxRefusals
+	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/sandbox-calls/refusals"+pageQuery(cursor, limit), nil, &out)
+}
+
 func pageQuery(cursor string, limit int) string {
 	v := url.Values{}
 	if cursor != "" {

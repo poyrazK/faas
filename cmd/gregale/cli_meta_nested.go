@@ -74,6 +74,11 @@ func appNetworkCLISubcommand() cliSub {
 			{Name: "since", Short: "how far back to look (1h, 24h, 7d; at most 7d)", Value: "DURATION"},
 			{Name: "limit", Short: "most destinations to list (1..200)", Value: "N"},
 		}},
+		{Name: "sandbox-calls", Short: "List private calls between the app and sandboxes, or each one that was refused", Flags: []cliFlag{
+			{Name: "refusals", Short: "list each refused call with its reason", Bool: true},
+			{Name: "limit", Short: "the most entries in the page", Value: "N"},
+			{Name: "cursor", Short: "the page after this cursor", Value: "CURSOR"},
+		}},
 		{Name: "attach", Short: "Request a private-network attachment", Positionals: []string{"<network-id>"}, Flags: []cliFlag{
 			{Name: "region", Short: "private network region", Value: "REGION", Req: true},
 			{Name: "cidrs", Short: "comma-separated private network CIDRs", Value: "CIDRS", Req: true},

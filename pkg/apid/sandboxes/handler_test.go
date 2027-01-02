@@ -35,6 +35,9 @@ const (
 // closes and a claimed one gets a close request.
 type fakeStore struct {
 	alerts int // SandboxNetworkAlerts
+	// privateCalls and privateRefusals are every session's and app's history.
+	privateCalls    []agentstore.SandboxPrivateCallGroup
+	privateRefusals []agentstore.SandboxPrivateRefusal
 	// planRetention is the plan's retention the last change passed.
 	planRetention time.Duration
 	forkWriters   bool // AllowWriters of the last ForkSandbox

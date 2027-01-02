@@ -60,6 +60,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"export", "Verify and compare saved JSON Lines exports offline", "Data"},
 	{"pipeline", "Sync PostgreSQL sources into read-only mirrors", "Data"},
 	{"data-api", "Generate an API from a PostgreSQL schema", "Data"},
+	{"knowledge", "Search your documents with citations, by who may read them", "Data"},
 	{"ai", "Configure the AI gateway", "Data"},
 	{"realtime", "Manage realtime endpoints, channels and connections", "Data"},
 	{"cron", "Schedule requests and commands", "Work"},
@@ -215,6 +216,8 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261228185458: what a session connected to, and rules from it.
 	{"sandbox session network suggest", "sandbox-sessions network-suggestion"},
 	{"sandbox session traffic list", "sandbox-sessions traffic"},
+	// ADR-20270101075000: a session's private calls.
+	{"sandbox session calls list", "sandbox-sessions calls"},
 	// #8981's session stacks and workspace baselines: tree names for verbs
 	// outside the rules. The old spellings keep working.
 	{"sandbox session stack start", "sandbox-sessions stack up"},
@@ -427,6 +430,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"export", "export"},
 	{"pipeline", "pipeline"},
 	{"data-api", "data-api"},
+	{"knowledge", "knowledge"},
 	{"secret-group version purge", "secret-group purge-history"},
 	{"secret-group", "secret-group"},
 	{"ai", "ai"},

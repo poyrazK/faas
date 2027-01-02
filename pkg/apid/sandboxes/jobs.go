@@ -69,7 +69,7 @@ func (h *Handler) submitJob(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, h.problem(acct, "sandbox.job.lookup", err))
 		return
 	}
-	job, err = h.admitJob(r, acct, key, input)
+	job, err = h.admitPacedJob(r, acct, key, input)
 	if err != nil {
 		api.WriteProblem(w, h.sandboxJobProblem(acct, err))
 		return
@@ -119,12 +119,34 @@ func (h *Handler) ReplayJobLocalSource(w http.ResponseWriter, r *http.Request, a
 }
 
 func (h *Handler) admitJob(r *http.Request, acct state.Account, key string, req agentstore.SandboxJobInput) (agentstore.SandboxJob, error) {
+	return h.admit(r, acct, key, req, false)
+}
+
+// admitPacedJob is admitJob for a job a caller asks for over the API: a
+// submit, a saved definition's run or a rerun. Each is a VM start like a
+// session's, so it draws on the same pace (ADR-20261226180000 amendment 1).
+// The caller has answered a replay of key already. Runs a trigger or a
+// pipeline admits use admitJob: a run the pace dropped would be a missed one.
+func (h *Handler) admitPacedJob(r *http.Request, acct state.Account, key string, req agentstore.SandboxJobInput) (agentstore.SandboxJob, error) {
+	return h.admit(r, acct, key, req, true)
+}
+
+func (h *Handler) admit(r *http.Request, acct state.Account, key string, req agentstore.SandboxJobInput, paced bool) (agentstore.SandboxJob, error) {
 	admission, _, err := h.prepareJob(r, acct, &req, 0, false)
 	if err != nil {
 		return agentstore.SandboxJob{}, err
 	}
+	// After the checks above, so a job the plan refuses is told that.
+	if paced {
+		if prob := h.createPace(acct, 1); prob != nil {
+			return agentstore.SandboxJob{}, prob
+		}
+	}
 	retain := time.Duration(api.SandboxSnapshotRetentionDays[acct.Plan.PlanIndex()]) * 24 * time.Hour
 	job, err := h.Jobs.CreateSandboxJob(r.Context(), admission, key, req, admission.ExpiresAt.Add(retain))
+	if err != nil && paced {
+		h.unpace(acct, 1)
+	}
 	if req.TemplateBuild != nil && errors.Is(err, agentstore.ErrSandboxTemplateBuildUnavailable) {
 		return job, api.ErrSandboxTemplateBuildUnavailable(req.Template, req.TemplateBuild.BuildID)
 	}
@@ -406,7 +428,7 @@ func (h *Handler) rerunJob(r *http.Request, acct state.Account, origin, key stri
 	if original.Progress.TimeoutSeconds > 0 {
 		input.TimeoutSeconds = original.Progress.TimeoutSeconds
 	}
-	return h.admitJob(r, acct, key, input)
+	return h.admitPacedJob(r, acct, key, input)
 }
 
 func sandboxJobKey(w http.ResponseWriter, r *http.Request) (string, bool) {

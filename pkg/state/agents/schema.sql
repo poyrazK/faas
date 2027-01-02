@@ -184,6 +184,7 @@ CREATE TABLE agent_versions (
  rollout jsonb,
  offer json,
  outcome_checks jsonb,
+ egress jsonb,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -1326,6 +1327,7 @@ CREATE TABLE deployments (
  agents jsonb,
  agent_teams jsonb
 );
+CREATE FUNCTION agent_version_content(p_agent uuid, p_version integer) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;
 CREATE FUNCTION app_released_deployment(p_app uuid, p_scope text) RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$;
 CREATE FUNCTION app_released_agents(p_app uuid, p_scope text) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
 CREATE TABLE inbound_webhook_endpoints (
@@ -1834,6 +1836,43 @@ CREATE TABLE sandbox_traffic_refusals (
  port integer NOT NULL,
  protocol text NOT NULL DEFAULT '',
  reason text NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+
+CREATE TABLE sandbox_private_calls (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ sandbox_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ direction text NOT NULL,
+ kind text NOT NULL,
+ peer_id text NOT NULL,
+ peer text NOT NULL,
+ environment text NOT NULL,
+ port integer NOT NULL,
+ result text NOT NULL,
+ calls bigint NOT NULL,
+ responses_2xx bigint NOT NULL,
+ responses_3xx bigint NOT NULL,
+ responses_4xx bigint NOT NULL,
+ responses_5xx bigint NOT NULL,
+ bytes_up bigint NOT NULL,
+ bytes_down bigint NOT NULL,
+ expires_at timestamptz NOT NULL,
+ CONSTRAINT sandbox_private_calls_group_key UNIQUE (sandbox_id, minute, direction, kind, peer_id, peer, environment, port, result)
+);
+
+CREATE TABLE sandbox_private_refusals (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ sandbox_id uuid NOT NULL,
+ refused_at timestamptz NOT NULL,
+ direction text NOT NULL,
+ kind text NOT NULL,
+ peer_id text NOT NULL,
+ peer text NOT NULL,
+ environment text NOT NULL,
+ port integer NOT NULL,
+ reason text NOT NULL,
+ attempts bigint NOT NULL,
  expires_at timestamptz NOT NULL
 );
 
@@ -3267,7 +3306,26 @@ CREATE TABLE agent_images (
  deployment_id uuid,
  created_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
+ definition text,
+ bundle_digest text,
+ defined_at timestamptz,
  PRIMARY KEY (account_id, digest)
+);
+CREATE TABLE agent_code_versions (
+ agent_id uuid NOT NULL,
+ version integer NOT NULL,
+ account_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ scope text NOT NULL,
+ file text NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ error text,
+ pending_since timestamptz NOT NULL DEFAULT now(),
+ bundle_digest text,
+ same_as integer,
+ preview boolean NOT NULL DEFAULT false,
+ description text NOT NULL DEFAULT '',
+ PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_run_failure_explanations (
  run_id uuid PRIMARY KEY,
@@ -3658,4 +3716,20 @@ CREATE TABLE agent_trace_span_contents (
     created_at       timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
+);
+CREATE TABLE secret_groups (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ name text NOT NULL
+);
+CREATE TABLE secret_group_values (
+ group_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ key text NOT NULL
+);
+CREATE TABLE secret_group_links (
+ group_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ project_id uuid,
+ app_id uuid
 );

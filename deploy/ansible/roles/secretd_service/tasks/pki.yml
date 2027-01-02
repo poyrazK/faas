@@ -3,7 +3,7 @@
 # client leaves for it, issued from the CA on this host. A run keeps a leaf
 # valid for 30 days or more, so this is also their renewal (pki_renew.yml),
 # which runs this file alone. The keys stay root-only: systemd hands them to
-# secretd and apid as credentials.
+# secretd, apid and agentd as credentials, which read them only at start.
 - name: secretd_service — issue secretd's server and PostgreSQL verifier leaves
   ansible.builtin.command:
     argv: [/usr/local/bin/gregalectl, pki, issue-feature, --feature, secret-opener, --box-role, control-plane,
@@ -13,3 +13,4 @@
   notify:
     - restart faas-secretd
     - restart faas-apid postgres verifier
+    - restart faas-agentd run secrets

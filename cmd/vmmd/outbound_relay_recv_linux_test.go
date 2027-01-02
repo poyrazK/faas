@@ -44,6 +44,31 @@ func TestSpliceOutboundRelayPropagatesBytesAndHalfClose(t *testing.T) {
 	}
 }
 
+// The guest's side never ends by itself once the app is gone: Firecracker
+// passes no half-close on (ADR-989 am. 2).
+func TestSpliceOutboundRelayEndsWhenOutbounddCloses(t *testing.T) {
+	guestApp, guestHost := unixConnPair(t)
+	outboundd, upstream := unixConnPair(t)
+	done := make(chan struct{})
+	go func() {
+		spliceOutboundRelayReaders(guestHost, upstream, guestHost, upstream)
+		close(done)
+	}()
+	if _, err := io.WriteString(outboundd, "answer"); err != nil {
+		t.Fatal(err)
+	}
+	_ = outboundd.Close()
+	_ = guestApp.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if got, err := io.ReadAll(guestApp); err != nil || string(got) != "answer" {
+		t.Fatalf("guest read %q, %v", got, err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the splice waits for the guest after outboundd closed")
+	}
+}
+
 // A node without workload identity answers the app's request with a 503
 // problem instead of silently closing the relay connection.
 func TestOutboundRelayUnconfiguredAnswers503(t *testing.T) {
