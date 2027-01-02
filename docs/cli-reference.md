@@ -7294,7 +7294,7 @@ gregale sandbox job definition set ci --file sandbox-job.json
 
 Turn a GitHub Actions job into a job file, and list what does not carry over
 
-`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--secrets <PROJECT/ENVIRONMENT>] [--out <PATH>]`
+`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--secrets <PROJECT/ENVIRONMENT>] [--all] [--app <SLUG>] [--out <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7302,12 +7302,15 @@ Turn a GitHub Actions job into a job file, and list what does not carry over
 | `--job <ID>` | job to convert (default the only one) |  |
 | `--repo <OWNER/REPO>` | GitHub repository for the printed trigger command |  |
 | `--secrets <PROJECT/ENVIRONMENT>` | keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT |  |
-| `--out <PATH>` | new job file to write (default sandbox-job.json) |  |
+| `--all` | convert every job, and jobs that need each other into a pipeline |  |
+| `--app <SLUG>` | with --all: app that the pipeline belongs to |  |
+| `--out <PATH>` | new job file to write (default sandbox-job.json), or with --all a new directory (default sandbox-jobs) |  |
 
 Examples:
 
 ```sh
 gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api
+gregale sandbox job definition import ci --file .github/workflows/ci.yml --all --repo acme/api --app billing
 ```
 
 ##### sandbox job definition run

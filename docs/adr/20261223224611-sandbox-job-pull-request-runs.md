@@ -627,3 +627,50 @@ Behind `FAAS_SANDBOX_JOB_TRIGGER_SECRETS`, off until it is tested on production:
 
 The column has a default, so an older release ignores it. The older one still refuses a
 definition with secrets, so a mixed deployment fails closed.
+
+## Amendment 13 (2027-01-01): tool versions in the import
+
+The import left out `setup-python` always, and `setup-node` for any version except 22. Such a
+job then tested the wrong version, or failed because Alpine's Python refuses `pip install`.
+
+- **Both actions become a step that installs the version.** The actions themselves still do not
+  run (amendment 9). The version may come from the matrix, `.nvmrc`, `.node-version`,
+  `.python-version` or `pyproject.toml`.
+- **The step uses only hosts that the `registries` network allows.** Python comes from uv's builds
+  on GitHub, in a virtual environment. Node.js comes from `nodejs-wheel` on PyPI, a community
+  package with builds for Alpine Linux, because nodejs.org is not in that list. The import's notes
+  name the package, so that a person can decide against it.
+- **Always the newest release** of a Node.js major or a Python minor version. Neither source has
+  every exact release, and a job that stops for a missing patch release helps nobody.
+
+Not chosen: opening `registries` to nodejs.org and its unofficial Alpine builds. That changes the
+network of every sandbox for the sake of one step. A template stays the faster way, because it
+installs the version once.
+
+## Amendment 14 (2027-01-01): import a whole workflow
+
+Importing jobs one by one lost their order: a deploy no longer waited for the tests.
+`import --all` converts every job of a workflow.
+
+- **Jobs connected by `needs` become one pipeline.** Pipelines are a chain (ADR-20261206154100),
+  so the jobs run in one order that respects every `needs`. Jobs that GitHub runs side by side
+  then run one after another. Jobs that nothing connects stay separate, each with its own
+  trigger, matrix and Check, and still run side by side.
+- **A matrix inside a pipeline becomes one stage per combination**, with its values fixed in
+  the script, because a trigger takes a matrix or a pipeline and not both.
+- **A job that cannot be converted takes the jobs that need it with it.** In a single import, an
+  unsupported job condition only gives a note and the job always runs. In `--all` such a job
+  is left out, because nobody reviews each of many jobs as closely and it may be a deploy.
+- **A job takes over the conditions of all jobs before it in the chain**, unless its own uses
+  `always()`. GitHub skips everything after a skipped job, also behind a job with `always()`
+  that ran, and a skipped stage here counts as passed.
+- **A `run` step that is lost in a pipeline becomes a step that fails.** A note alone would let a
+  deploy follow half a test, in a later job or in the same one. Actions stay a note: most, such as an upload of
+  coverage, decide nothing, and the converter cannot tell which do.
+- **A pipeline tests a pull request's own commit**, because triggers with a workflow have no merge
+  result (amendment 7). The notes say so.
+- **It still changes nothing on the server.** It writes a directory of files and prints the
+  commands. It asks the server only for the ID of the app that owns the pipeline.
+
+Not chosen: stages that run side by side. This needs a change to pipelines themselves: their
+budgets, handoffs and receipts assume one stage at a time.

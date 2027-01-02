@@ -6361,8 +6361,10 @@ var cliCommands = []cliCommand{
 					{Name: "job", Short: "job to convert (default the only one)", Value: "ID"},
 					{Name: "repo", Short: "GitHub repository for the printed trigger command", Value: "OWNER/REPO"},
 					{Name: "secrets", Short: "keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT", Value: "PROJECT/ENVIRONMENT"},
-					{Name: "out", Short: "new job file to write (default sandbox-job.json)", Value: "PATH"},
-				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api"}},
+					{Name: "all", Short: "convert every job, and jobs that need each other into a pipeline", Bool: true},
+					{Name: "app", Short: "with --all: app that the pipeline belongs to", Value: "SLUG"},
+					{Name: "out", Short: "new job file to write (default sandbox-job.json), or with --all a new directory (default sandbox-jobs)", Value: "PATH"},
+				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api", "gregale sandbox job definition import ci --file .github/workflows/ci.yml --all --repo acme/api --app billing"}},
 				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO"},
 					{Name: "ref", Short: "branch, tag or commit", Value: "REF"},

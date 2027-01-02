@@ -172,7 +172,7 @@ func (c *converter) schedule(node *yaml.Node) *api.SandboxJobSchedule {
 		c.note("The schedule could not be read, so it is left out")
 		return nil
 	}
-	schedule := api.SandboxJobSchedule{Cron: entries[0].Cron, Timezone: entries[0].Timezone, Branch: scheduleBranch}
+	schedule := api.SandboxJobSchedule{Cron: entries[0].Cron, Timezone: entries[0].Timezone, Branch: defaultBranch}
 	if prob := schedule.Validate(); prob != nil {
 		c.note("The schedule %q is left out: %s", entries[0].Cron, prob.Detail)
 		return nil
@@ -180,6 +180,6 @@ func (c *converter) schedule(node *yaml.Node) *api.SandboxJobSchedule {
 	for _, extra := range entries[1:] {
 		c.note("The schedule %q is left out: a trigger has one. Save the job under a second name for it", extra.Cron)
 	}
-	c.note("The schedule tests the branch %s. If your default branch has another name, change --schedule-branch", scheduleBranch)
+	c.note("The schedule tests the branch %s. If your default branch has another name, change --schedule-branch", defaultBranch)
 	return &schedule
 }

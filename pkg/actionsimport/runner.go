@@ -248,7 +248,12 @@ func (c *converter) runnerSetup(p scriptParts, all string, readsOutputs bool) st
 func (c *converter) guards(p scriptParts, all string) string {
 	var out strings.Builder
 	for _, name := range slices.Sorted(maps.Values(c.matrix)) {
-		if strings.Contains(all, "${"+name+"}") {
+		if !strings.Contains(all, "${"+name+"}") {
+			continue
+		}
+		if value, ok := c.stage.value(name); ok {
+			fmt.Fprintf(&out, "export %s=%s\n", name, singleQuote(value))
+		} else {
 			fmt.Fprintf(&out, ": \"${%s:?only a trigger sets the matrix values}\"\n", name)
 			c.NeedsTrigger = true
 		}

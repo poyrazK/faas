@@ -51,7 +51,7 @@ required status check in the repository's branch rules.
 ## Start from a GitHub Actions workflow
 
 `import` turns one job of a workflow into a job file and prints the commands that
-save it and set its trigger. It reads and writes local files only:
+save it and set its trigger. It changes nothing on Gregale itself:
 
 ```sh
 gregale sandbox job definition import ci --file .github/workflows/ci.yml \
@@ -60,12 +60,13 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
 
 - **What carries over:** `run` steps with their variables, shell, directory and
   timeout; conditions such as `github.ref == 'refs/heads/main'`; values that steps pass
-  on with `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`; the matrix; caches and
+  on with `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`; the versions of `setup-node`
+  and `setup-python`; the matrix; caches and
   artifact directories inside the repository; and the pull requests, pushes, paths and
   schedule that start the workflow.
-- **What does not:** actions other than checkout, cache and upload-artifact, steps with
-  an unsupported expression, service containers, tool versions, and the approvals of a
-  GitHub environment. The command lists each one and why. Read that list before you save
+- **What does not:** actions other than checkout, cache, upload-artifact, setup-node and
+  setup-python, steps with an unsupported expression, service containers, and the
+  approvals of a GitHub environment. The command lists each one and why. Read that list before you save
   the job.
 - **Secrets:** steps that use `${{ secrets.NAME }}` are left out, unless you say where the
   job finds them with `--secrets PROJECT/ENVIRONMENT`. The command then prints how to
@@ -75,6 +76,12 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
 - **Another machine:** the default sandbox is Alpine Linux with Node.js 22 and
   Python 3, not Ubuntu. Install what is missing with `sudo apk add` in a step, or use a
   template.
+- **Tool versions** (CLI versions after `v0.1.18-rc.426`): `setup-node` and `setup-python` become steps that install the version,
+  also one from the matrix. They always take the newest release, so `3.12.4` becomes the
+  newest Python 3.12. Node.js comes from the PyPI package
+  [nodejs-wheel](https://pypi.org/project/nodejs-wheel/), which its community maintains, and
+  has 20, and 22 and later. This needs the default sandbox and its `registries` network. To
+  save the time in each run, use a template that has the version.
 - **Conditions:** a step whose condition is false says `Skipped` in its log and passes.
 - **No Git history:** the sandbox has the files of the commit, so `git log` and
   `git diff` do not work.
@@ -84,7 +91,44 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
   sets it, so a step that needs it fails when you run the job by hand.
 - **Time:** a job may run for 5 minutes on Free and Hobby, 30 on Pro and 60 on Scale.
   GitHub allows 6 hours, so split a longer job.
-- Each job of a workflow becomes its own saved job. Import them one by one.
+- **Files of other jobs:** a job starts with the files of the commit. `download-artifact`
+  is left out.
+
+### Import every job at once
+
+`--all` converts the whole workflow into a new directory. It needs a CLI version after
+`v0.1.18-rc.426`:
+
+```sh
+gregale sandbox job definition import ci --file .github/workflows/ci.yml \
+  --all --repo acme/api --app billing
+```
+
+- **Jobs that stand alone** each become a saved job with its own trigger and Check, such
+  as `Gregale / ci-lint`.
+- **Jobs that need each other** become one [pipeline](#run-a-pipeline), in an order in which
+  every job follows what it `needs`. The pipeline has one Check and belongs to an app that is
+  live: name it with `--app`. Without `needs` you can leave `--app` out.
+- **One after another:** the stages never run side by side, and the first failure ends the
+  pipeline. So it can take longer than on GitHub.
+- **Matrix:** in a pipeline each combination is a stage of its own, such as `ci-test-20`. A
+  pipeline holds 16 stages.
+- **Left out:** a job that a sandbox cannot run, one whose condition is not supported, and
+  every job that needs one of these. The command says why.
+- **Skipped jobs:** a job whose condition is false passes, and so do the jobs that need it,
+  without running their steps. GitHub skips them too.
+- **Lost steps:** if a `run` step in a pipeline cannot be converted, a step that fails takes
+  its place. Replace it or remove it, so that a deploy never follows half a test. The same
+  goes for `setup-node` and `setup-python` with an unsupported expression. Any other action
+  that is left out, such as a linter, gives a note only, and so does a version that is not
+  available.
+- **Pull requests:** a pipeline tests the newest commit of the pull request, not the
+  [merge result](#test-the-merge-result).
+- **Secrets:** if one stage uses a secret, pull requests do not start the pipeline. To test
+  them, import the jobs without secrets a second time under another name, with `--job`.
+
+Run the printed commands in order. They save the definitions, publish the pipeline and set
+what starts it.
 
 Keep the workflow on GitHub until the new Check gives the same results.
 

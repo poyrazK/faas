@@ -1,6 +1,7 @@
 package actionsimport
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -22,10 +23,17 @@ func (c *converter) convertStep(i int, s step) {
 		c.convertAction(i, label, s)
 		return
 	}
-	if strings.TrimSpace(s.Run) == "" {
+	if strings.TrimSpace(s.Run) != "" {
+		c.convertRun(i, label, s)
+	}
+}
+
+func (c *converter) convertRun(i int, label string, s step) {
+	run, err := c.runStep(i, s)
+	if err != nil && s.Uses == "" && c.stage != nil && c.stage.piped && !errors.Is(err, errNeverRuns) {
+		c.standIn(i, label, s, err)
 		return
 	}
-	run, err := c.runStep(i, s)
 	if err != nil {
 		c.note("%s is left out: %v", label, err)
 		c.unpublished(label, s)
@@ -47,6 +55,19 @@ func (c *converter) convertStep(i int, s step) {
 	c.published(s)
 }
 
+var errNeverRuns = errors.New("its condition is never true in a sandbox")
+
+// standIn puts a step that fails in the place of one that is not converted.
+// A deploy must not follow half of a test, in the same job or in a later one.
+func (c *converter) standIn(i int, label string, s step, err error) {
+	c.note("%s is not converted: %v. A step that fails stands in its place, so that the pipeline does not go on without it. Replace it or remove it", label, err)
+	c.unpublished(label, s)
+	message := fmt.Sprintf("%s was not converted: %v. Replace this step or remove it", label, err)
+	c.Spec.Steps = append(c.Spec.Steps, api.SandboxJobStep{Name: c.stepName(i, s),
+		Command: []string{"sh", "-c", "echo " + singleQuote(message) + " >&2; exit 1"}})
+	c.standIns++
+}
+
 func (c *converter) runStep(i int, s step) (api.SandboxJobStep, error) {
 	var out api.SandboxJobStep
 	own, err := c.stepEnv(s)
@@ -60,7 +81,7 @@ func (c *converter) runStep(i int, s step) (api.SandboxJobStep, error) {
 		return out, err
 	}
 	if condition = and(c.jobCondition, condition); condition.known && !condition.value {
-		return out, fmt.Errorf("its condition is never true in a sandbox")
+		return out, errNeverRuns
 	}
 	out.If = status
 	shell := s.Shell
@@ -207,9 +228,9 @@ func (c *converter) convertAction(i int, label string, s step) {
 			}
 		}
 	case "actions/setup-node":
-		c.setupNode(label, s)
+		c.setupNode(i, label, s)
 	case "actions/setup-python":
-		c.note("%s is left out. The default sandbox has the Python 3 of Alpine Linux. For another version, use a template", label)
+		c.setupPython(i, label, s)
 	case "actions/cache":
 		if err := c.convertCache(s); err != nil {
 			c.note("%s is left out, so the job runs without this cache: %v", label, err)
@@ -221,6 +242,8 @@ func (c *converter) convertAction(i int, label string, s step) {
 		if s.With["restore-keys"] != "" {
 			c.note("%s: restore-keys is not converted. Only an exact key restores the cache", label)
 		}
+	case "actions/download-artifact":
+		c.note("%s is left out. A saved job starts with the files of the commit, and not with those of another job. Make them again in a step, or start the stage with \"artifact\" instead of the repository", label)
 	case "actions/upload-artifact":
 		if err := c.refused[i]; err != nil { // readSteps converted it.
 			c.note("%s is left out: %v", label, err)
@@ -235,17 +258,6 @@ func (c *converter) convertAction(i int, label string, s step) {
 			return
 		}
 		c.note("%s is left out: a sandbox does not run GitHub actions. Replace it with a command", label)
-	}
-}
-
-func (c *converter) setupNode(label string, s step) {
-	version := strings.TrimPrefix(string(s.With["node-version"]), "v")
-	major, _, _ := strings.Cut(version, ".")
-	if major != builtInNodeMajor {
-		c.note("%s is left out. The default sandbox has Node.js %s. For another version, use a template", label, builtInNodeMajor)
-	}
-	if s.With["cache"] != "" {
-		c.note("%s: its %s cache is not converted. To cache dependencies, add \"cache\" with directories inside the repository", label, s.With["cache"])
 	}
 }
 
