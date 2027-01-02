@@ -850,6 +850,40 @@ type AgentContextSemanticSearch struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261218233807 amendment 15: requests for suggested fixes. evidence holds outcome notes and questions until the request ends; apid writes, outboundd stores drafts.
+type AgentContextSuggestion struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	PackageID     pgtype.UUID
+	BaseVersion   int32
+	IntegrationID pgtype.UUID
+	Model         string
+	FixesMax      int32
+	TestSamples   int32
+	Failures      int32
+	Questions     int32
+	Evidence      []byte
+	Drafts        []byte
+	State         string
+	ErrorCode     string
+	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+// ADR-20261218233807 amendment 15: the proposals a request led to, the runs and need topics each is about, and its test; apid only.
+type AgentContextSuggestionFix struct {
+	SuggestionID pgtype.UUID
+	N            int32
+	ProposalID   pgtype.UUID
+	Reason       string
+	RunKeys      []string
+	Topics       []string
+	EvaluationID pgtype.UUID
+	TestState    string
+	TestError    string
+}
+
 // ADR-20261218233807 §7.3 suite evaluations of a candidate package version against live; apid only.
 type AgentContextSuite struct {
 	ID                 pgtype.UUID
@@ -12228,6 +12262,22 @@ type IssueBrowserKey struct {
 	RevokedAt      pgtype.Timestamptz
 }
 
+type IssueBrowserSourceMap struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	Path         string
+	BundleSha256 string
+	MapSha256    string
+	CreatedAt    pgtype.Timestamptz
+}
+
+type IssueBrowserSourceMapFile struct {
+	AppID     pgtype.UUID
+	MapSha256 string
+	Content   []byte
+	SizeBytes int32
+}
+
 type IssueCompoundAlertReceipt struct {
 	AppID       pgtype.UUID
 	RuleKey     string
@@ -23497,6 +23547,7 @@ type SandboxConnectorDial struct {
 	SandboxID    pgtype.UUID
 	Service      string
 	ExpiresAt    pgtype.Timestamptz
+	AgentRunID   pgtype.UUID
 }
 
 type SandboxCredentialSealAudit struct {
@@ -23574,6 +23625,8 @@ type SandboxDesktopRun struct {
 	FilesError       pgtype.Text
 	FilesDeletedAt   pgtype.Timestamptz
 	InputFiles       []byte
+	GoalReached      pgtype.Bool
+	GoalProblem      pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {

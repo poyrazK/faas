@@ -1019,6 +1019,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-context-packages/{name}/versions/{version}":                 true,
 	"PUT /v1/agent-context-packages/{name}/live":                               true,
 	"POST /v1/agent-context-packages/{name}/rollback":                          true,
+	"GET /v1/agent-context-packages/{name}/usage":                              true,
 	"GET /v1/agent-context-packages/{name}/diff":                               true,
 	"POST /v1/agent-context-packages/{name}/versions/{version}/resolve":        true,
 	"GET /v1/agent-context-packages/{name}/versions/{version}/index":           true,
@@ -1048,6 +1049,9 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/promote":            true,
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/discard":            true,
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request":       true,
+	"POST /v1/agent-context-packages/{name}/proposals/{id}/redraft":            true,
+	"POST /v1/agent-context-packages/{name}/suggestions":                       true,
+	"GET /v1/agent-context-packages/{name}/suggestions/{id}":                   true,
 	"POST /v1/agent-context-packages/{name}/evaluations":                       true,
 	"GET /v1/agent-context-packages/{name}/evaluations":                        true,
 	"GET /v1/agent-context-packages/{name}/evaluations/{id}":                   true,
@@ -2362,6 +2366,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "issue_browser_source_maps.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "visual_check.go"),            // ADR-20261229210000
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes_delivery.go"),  // ADR-20261225190000
@@ -2810,6 +2815,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "commit.go"),
 		filepath.Join(root, "pkg", "api", "issues.go"),
 		filepath.Join(root, "pkg", "api", "issue_browser.go"),
+		filepath.Join(root, "pkg", "api", "issue_browser_source_maps.go"),
 		filepath.Join(root, "pkg", "api", "issue_frequency_alerts.go"),
 		filepath.Join(root, "pkg", "api", "issue_compound_alerts.go"),
 		filepath.Join(root, "pkg", "api", "issue_lifecycle_alerts.go"),

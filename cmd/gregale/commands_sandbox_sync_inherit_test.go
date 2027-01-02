@@ -24,6 +24,7 @@ const (
 func TestSandboxSessionSyncFork(t *testing.T) {
 	const was, forkEdit = "one\ntwo\nthree\nfour\n", "one\ntwo\nthree\nFOUR\n"
 	base := map[string]string{"a.txt": was, "b.txt": "b\n", "c.txt": "c\n", "gone.txt": "g\n"}
+	var forked *syncSandbox
 	setup := func(t *testing.T, view api.Sandbox) (local, source, fork string, syncSource, syncFork func(...string) int, out func() string, takeFork func()) {
 		t.Helper()
 		local, source, sb, syncSource, stdout, stderr := syncFixture(t, base, nil)
@@ -33,7 +34,7 @@ func TestSandboxSessionSyncFork(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = root.Close() })
-		forked := &syncSandbox{t: t, root: root}
+		forked = &syncSandbox{t: t, root: root}
 		stdout, stderr = commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 			switch rest, isFork := strings.CutPrefix(r.URL.Path, "/v1/sandboxes/"+syncForkID); {
 			case isFork && rest == "":
@@ -92,6 +93,27 @@ func TestSandboxSessionSyncFork(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("after a push that failed", func(t *testing.T) {
+		local, _, fork, _, syncFork, out, takeFork := setup(t, fromFork)
+		takeFork()
+		writeFiles(t, local, map[string]string{"c.txt": "mine\n"})
+		forked.failSyncs = 1
+		if code := syncFork(); code == 0 {
+			t.Fatalf("a failed push exited 0: %s", out())
+		}
+		// The source's contents still merge the edits of both sides.
+		writeFiles(t, local, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\n"})
+		writeFiles(t, fork, map[string]string{"app/a.txt": forkEdit})
+		if code := syncFork(); code != 0 {
+			t.Fatalf("exit %d: %s", code, out())
+		}
+		for _, dir := range []string{local, filepath.Join(fork, "app")} {
+			if a := textOf(t, dir, "a.txt"); a != "ONE\ntwo\nthree\nFOUR\n" {
+				t.Fatalf("%s: %q", dir, a)
+			}
+		}
+	})
 
 	t.Run("the source synced again", func(t *testing.T) {
 		local, _, fork, syncSource, syncFork, out, takeFork := setup(t, fromFork)

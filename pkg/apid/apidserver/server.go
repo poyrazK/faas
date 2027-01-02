@@ -321,6 +321,8 @@ type server struct {
 	flagsWorkloadVerifier *workloadidentity.Verifier
 	// issueBrowserLimit rate-limits POST /v1/issue-events/browser per key.
 	issueBrowserLimit issuebrowser.Limiter
+	// issueBrowserMaps caches the maps that name a browser error's source.
+	issueBrowserMaps issuebrowser.Maps
 
 	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
 	analyticsIngestLimit analyticsIngestLimiter
@@ -4750,6 +4752,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/versions/{version}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Version)))))
 	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/live", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).SetLive)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Rollback)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Usage)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/diff", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Diff)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/versions/{version}/resolve", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Resolve)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/versions/{version}/index", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Index)))))
@@ -4780,6 +4783,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/proposals/{id}/promote", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PromoteProposal)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/proposals/{id}/discard", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).DiscardProposal)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).OpenProposalPullRequest)))))
+	mux.HandleFunc("POST /v1/agent-context-packages/{name}/proposals/{id}/redraft", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).RedraftProposal)))))
+	mux.HandleFunc("POST /v1/agent-context-packages/{name}/suggestions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Suggest)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/suggestions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Suggestion)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CreateEvaluation)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).ListEvaluations)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/evaluations/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Evaluation)))))

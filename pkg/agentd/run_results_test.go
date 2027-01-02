@@ -201,6 +201,38 @@ func TestRunOpensAPullRequest(t *testing.T) {
 	}
 }
 
+// GitHub shows a team's check and pull request under the team's name.
+func TestTeamResultsNameTheirTeam(t *testing.T) {
+	const mission = "c0000000-0000-4000-8000-000000000001"
+	pool, store := openStore(t)
+	github, files := &fakeResults{}, &memStorage{}
+	deliverer := agentd.NewDeliverer(store, nil, agentd.DeliveryConfig{LeaseTTL: 3 * time.Second}, nil).WithGitHubResults(github, files)
+	body, _ := json.Marshal(agentrunproto.RepositoryChanges{Files: []agentrunproto.RepositoryChange{{Path: "a.go", Mode: agentrunproto.ModeFile, Content: []byte("x")}}})
+	fake := &fakeSchedd{result: json.RawMessage(`{"check":{"conclusion":"success","title":"t"}}`), files: []agentrunproto.OutputFile{agentrunproto.NewOutputFile(api.AgentRepositoryChangesFile, body)}}
+	source, _ := checkouts(t, &fakeSource{archive: repoArchive(t)})
+	a := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.RunResults = true }).WithCheckouts(source).
+		WithOutputFiles(&agentd.OutputFiles{Storage: files}).WithDeliveries(deliverer)
+	id := drive(t, store, a, agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"ok", "{prompt}"}},
+		Deliveries: []agentstore.Delivery{{Type: api.AgentDeliveryGitHubCheck}, {Type: api.AgentDeliveryGitHubPullRequest}}},
+		agentstore.Admission{Checkout: &agentstore.Checkout{Repository: "acme/app", Commit: commit, InstallationID: 42}, GitHub: &agentstore.GitHubTarget{Repository: "acme/app", Number: 7}})
+	if _, err := pool.Exec(context.Background(), `INSERT INTO agent_missions (id) VALUES ('`+mission+`');
+		INSERT INTO agent_mission_tasks (mission_id, number, title, state, created_by, created_by_name, created_at, updated_at, finished_at)
+		 VALUES ('`+mission+`', 1, 't', 'done', '`+account+`', 'x', now(), now(), now());
+		INSERT INTO agent_mission_task_claims (mission_id, number, claim_number, participant_id, participant, claimed_at, ended_at, outcome, run_id, run_budget_millicents)
+		 VALUES ('`+mission+`', 1, 1, '`+account+`', 'fixer', now(), now(), 'done', '`+id+`', 1);
+		INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, created_at)
+		 VALUES ('`+mission+`', '`+account+`', '`+account+`', 'docs', 'notes', 1, 1, now());`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := deliverer.DeliverOnce(context.Background()); err != nil || n != 2 {
+		t.Fatalf("deliver %d %v", n, err)
+	}
+	if github.name != "Gregale team: notes" || github.pr.Title != "Changes from team notes" ||
+		!strings.Contains(github.pr.Body, "Opened by the Gregale team `notes`, agent `fixer`, run `"+id+"`.") {
+		t.Fatalf("check %q, pull request %+v", github.name, github.pr)
+	}
+}
+
 // The fix of an issue returns its changes with no delivery to open a pull
 // request (ADR-20261226173000); an explanation of it does not.
 func TestIssueFixReturnsItsChanges(t *testing.T) {

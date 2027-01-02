@@ -13,7 +13,7 @@ import (
 
 func (s *server) releaseFunnelDropOffScope(w http.ResponseWriter, r *http.Request, acct state.Account) (insightsScope, api.AnalyticsReleaseReview, insights.FunnelDropOffStore, bool) {
 	scope, _, store, ok := s.analyticsReleaseReviewScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, scope.acct) {
+	if !ok || !s.advancedAnalyticsAllows(w, scope.acct) {
 		return scope, api.AnalyticsReleaseReview{}, nil, false
 	}
 	review, ok := readAnalyticsReleaseReview(w, r, scope.env.ID, store)
@@ -39,7 +39,7 @@ func (s *server) postReleaseFunnelDropOff(w http.ResponseWriter, r *http.Request
 	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
 	defer cancel()
 	result, err := insights.CompareReleaseFunnelDropOff(ctx, analytics, scope.env.ID, review, req,
-		api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), time.Now())
+		s.analyticsRetentionDays(scope.acct), time.Now())
 	if err != nil {
 		writeReleaseFunnelDropOffError(w, err)
 		return
@@ -60,7 +60,7 @@ func (s *server) postReleaseFunnelDropOffAccounts(w http.ResponseWriter, r *http
 	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
 	defer cancel()
 	result, err := insights.ReleaseFunnelDropOffAccounts(ctx, analytics, scope.env.ID, review, req,
-		api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), time.Now())
+		s.analyticsRetentionDays(scope.acct), time.Now())
 	if err == nil {
 		err = s.nameFunnelAccounts(ctx, scope.acct.ID, result.Accounts)
 	}

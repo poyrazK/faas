@@ -4,7 +4,8 @@ package fcvm
 // so the next one there starts without a download. Idle copies may take what
 // live sessions leave of the node's volume budget; past it, or when the disk
 // has no room for another session, the longest unused go first. One goes only
-// while the store holds a backup with everything in it.
+// while the store holds a backup with everything in it. The copies apps and
+// jobs read share the budget and go before these (ADR-20270101200000).
 
 import (
 	"context"
@@ -114,11 +115,16 @@ func (v *SandboxVolumes) idleVolumes() []idleVolume {
 // the budget the live sessions leave, or what the largest session would lack
 // to start with the free-disk floor kept.
 func (v *SandboxVolumes) idleExcess(idle int64) (int64, error) {
+	reads, err := v.budget.reads.usage(v.budget.readsKept())
+	if err != nil {
+		return 0, err
+	}
 	room := int64(api.LargestSandboxVolumeSessionGB()) << 30
 	var excess int64
 	if limit := v.budget.limitBytes(); limit > 0 {
-		left := max(limit-v.ClaimedBytes(), 0)
-		excess, room = idle-left, min(room, left)
+		claimed := v.ClaimedBytes()
+		excess = idle - max(limit-claimed-reads.total, 0)
+		room = min(room, max(limit-claimed-reads.kept, 0))
 	}
 	if v.budget.floor == nil {
 		return excess, nil
@@ -131,7 +137,8 @@ func (v *SandboxVolumes) idleExcess(idle int64) (int64, error) {
 	if err != nil {
 		return excess, fmt.Errorf("fcvm: free space for idle sandbox volumes: %w", err)
 	}
-	return max(excess, floor+room-free), nil
+	// A claim drops the read copies it may before it is refused.
+	return max(excess, floor+room-free-(reads.total-reads.kept)), nil
 }
 
 // evict removes an idle copy if the store holds a backup with everything in
