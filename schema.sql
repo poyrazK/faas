@@ -62828,6 +62828,36 @@ CREATE TABLE public.issue_browser_keys (
 
 
 --
+-- Name: issue_browser_source_map_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_source_map_files (
+    app_id uuid NOT NULL,
+    map_sha256 text NOT NULL,
+    content bytea NOT NULL,
+    size_bytes integer NOT NULL,
+    CONSTRAINT issue_browser_source_map_files_check CHECK ((size_bytes = octet_length(content))),
+    CONSTRAINT issue_browser_source_map_files_map_sha256_check CHECK ((map_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: issue_browser_source_maps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_source_maps (
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    path text NOT NULL,
+    bundle_sha256 text NOT NULL,
+    map_sha256 text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT issue_browser_source_maps_bundle_sha256_check CHECK ((bundle_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT issue_browser_source_maps_path_check CHECK (((path ~~ '/%'::text) AND (octet_length(path) <= 1024)))
+);
+
+
+--
 -- Name: issue_compound_alert_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82901,9 +82931,10 @@ CREATE TABLE public.sandbox_cli_apps (
 CREATE TABLE public.sandbox_connector_dials (
     ticket_sha256 bytea NOT NULL,
     connector_id uuid NOT NULL,
-    sandbox_id uuid NOT NULL,
+    sandbox_id uuid,
     service text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    agent_run_id uuid,
     CONSTRAINT sandbox_connector_dials_ticket_sha256_check CHECK ((octet_length(ticket_sha256) = 32))
 );
 
@@ -99196,6 +99227,22 @@ ALTER TABLE ONLY public.issue_browser_keys
 
 
 --
+-- Name: issue_browser_source_map_files issue_browser_source_map_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_map_files
+    ADD CONSTRAINT issue_browser_source_map_files_pkey PRIMARY KEY (app_id, map_sha256);
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_pkey PRIMARY KEY (app_id, deployment_id, path);
+
+
+--
 -- Name: issue_compound_alert_receipts issue_compound_alert_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107873,6 +107920,14 @@ ALTER TABLE ONLY public.sandbox_checkpoints
 
 ALTER TABLE ONLY public.sandbox_cli_apps
     ADD CONSTRAINT sandbox_cli_apps_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_connector_dials sandbox_connector_dials_caller_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_caller_check CHECK ((num_nonnulls(sandbox_id, agent_run_id) = 1)) NOT VALID;
 
 
 --
@@ -119560,6 +119615,27 @@ CREATE INDEX issue_browser_keys_app_idx ON public.issue_browser_keys USING btree
 
 
 --
+-- Name: issue_browser_source_maps_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_deployment_idx ON public.issue_browser_source_maps USING btree (deployment_id, app_id);
+
+
+--
+-- Name: issue_browser_source_maps_file_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_file_idx ON public.issue_browser_source_maps USING btree (app_id, map_sha256);
+
+
+--
+-- Name: issue_browser_source_maps_path_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_path_idx ON public.issue_browser_source_maps USING btree (app_id, path);
+
+
+--
 -- Name: issue_customer_links_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -126424,6 +126500,13 @@ CREATE INDEX sandbox_checkpoints_tool_version ON public.sandbox_checkpoints USIN
 --
 
 CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_connector_dials_agent_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_agent_run_idx ON public.sandbox_connector_dials USING btree (agent_run_id);
 
 
 --
@@ -150207,6 +150290,38 @@ ALTER TABLE ONLY public.issue_browser_keys
 
 
 --
+-- Name: issue_browser_source_map_files issue_browser_source_map_files_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_map_files
+    ADD CONSTRAINT issue_browser_source_map_files_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_deployment_owner_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_deployment_owner_fkey FOREIGN KEY (deployment_id, app_id) REFERENCES public.deployments(id, app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_file_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_file_fkey FOREIGN KEY (app_id, map_sha256) REFERENCES public.issue_browser_source_map_files(app_id, map_sha256);
+
+
+--
 -- Name: issue_compound_alert_receipts issue_compound_alert_receipts_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -160348,6 +160463,14 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 ALTER TABLE ONLY public.sandbox_cli_apps
     ADD CONSTRAINT sandbox_cli_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_connector_dials sandbox_connector_dials_agent_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_agent_run_id_fkey FOREIGN KEY (agent_run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

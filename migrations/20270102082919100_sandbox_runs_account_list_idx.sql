@@ -1,4 +1,4 @@
--- filename: 20270101205127100_sandbox_runs_account_list_idx.sql
+-- filename: 20270102082919100_sandbox_runs_account_list_idx.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- +goose Up

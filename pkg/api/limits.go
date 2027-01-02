@@ -21013,6 +21013,21 @@ const (
 	IssueBrowserKeyBurst             = 20
 )
 
+// Browser source maps (ADR-20261230093736). Measured without source text on a
+// React and a Next.js app with large libraries: 1.8 MiB and 332,000 mappings
+// for the largest script, 3.7 MiB for all of an app's scripts, 1 MiB stored.
+const (
+	IssueBrowserSourceMapSegmentsMax     = 1 << 20
+	IssueBrowserSourceMapMaxBytes        = 8 << 20
+	IssueBrowserSourceMapsUploadMaxBytes = 16 << 20
+	IssueBrowserSourceMapsPerUpload      = 100
+	IssueBrowserSourceMapsPerDeployment  = 1000
+	IssueBrowserSourceMapDeploymentsMax  = 20
+	IssueBrowserSourceMapsStoredMaxBytes = 64 << 20 // compressed, per app
+	IssueBrowserSourceMapsPerEvent       = 8
+	IssueBrowserSourceMapsCacheMaxBytes  = 64 << 20 // decoded, per apid
+)
+
 // BrowserShare is the part of the limits browser events may use.
 func (l IssueLimits) BrowserShare() IssueLimits {
 	l.IssuesPerApp /= IssueBrowserShareDivisor
@@ -26144,6 +26159,11 @@ const (
 	SandboxPrivateLookupsPerNode    = 3
 	SandboxPrivateConnectTimeoutSec = 10
 )
+
+// AgentPrivateRecheckSec is how often a gateway checks again that a hosted
+// agent run may keep an open connection that can change something
+// (ADR-20261230130000 §3). Runs share the sandbox sessions' other limits.
+const AgentPrivateRecheckSec = 5
 
 // SandboxConnectorsMax bounds the connectors an account registers to let its
 // sandbox sessions reach services of its own network (ADR-20261226073706).

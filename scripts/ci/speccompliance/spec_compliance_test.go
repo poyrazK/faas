@@ -114,9 +114,9 @@ var previewFields = map[string]map[string]bool{
 	"ResizeManagedPostgresDatabaseRequest": {"storage_limit_bytes": true},
 	"ManagedPostgresResize":                {"from_storage_limit_bytes": true, "target_storage_limit_bytes": true},
 	"ManagedPostgresCapabilities":          {"storage_resize": true},
-	// Agent outcome checks and agent connections are internal capabilities.
+	// Agent outcome checks, agent connections and private app access are internal capabilities.
 	"HostedAgentVersionSpec":      {"outcome_checks": true},
-	"HostedAgentCapabilityPolicy": {"data": true},
+	"HostedAgentCapabilityPolicy": {"data": true, "private": true},
 	// Sandbox checkpoints, named volumes, private networking and MCP servers are internal capabilities.
 	"CreateSandboxRequest": {"checkpoint": true, "mcp": true, "private": true, "volumes": true},
 	"Sandbox":              {"checkpoint_id": true, "mcp": true, "private": true, "volumes": true},
@@ -2341,6 +2341,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_redis.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "issue_browser_source_maps.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "visual_check.go"),            // ADR-20261229210000
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes_delivery.go"),  // ADR-20261225190000
@@ -2789,6 +2790,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "commit.go"),
 		filepath.Join(root, "pkg", "api", "issues.go"),
 		filepath.Join(root, "pkg", "api", "issue_browser.go"),
+		filepath.Join(root, "pkg", "api", "issue_browser_source_maps.go"),
 		filepath.Join(root, "pkg", "api", "issue_frequency_alerts.go"),
 		filepath.Join(root, "pkg", "api", "issue_compound_alerts.go"),
 		filepath.Join(root, "pkg", "api", "issue_lifecycle_alerts.go"),
