@@ -3,17 +3,11 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"path"
-	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/issues"
@@ -124,22 +118,12 @@ func publishBrowserMaps(ctx context.Context, c *api.Client, app, deployment stri
 // readBrowserMaps finds each script's map and counts the scripts without one.
 // It sends no source text.
 func readBrowserMaps(root fs.FS, prefix string) ([]api.IssueBrowserSourceMapUpload, int, error) {
-	if u := strings.TrimSpace(prefix); !strings.HasPrefix(u, "/") || strings.ContainsAny(u, "?#") {
+	if !issues.ValidBrowserMapPrefix(prefix) {
 		return nil, 0, errors.New("--url-prefix is a path that starts with /, such as /_next/static")
 	}
 	var out []api.IssueBrowserSourceMapUpload
 	without := 0
-	err := fs.WalkDir(root, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
-			return fs.SkipDir
-		}
-		if ext := path.Ext(name); !d.Type().IsRegular() || ext != ".js" && ext != ".mjs" {
-			return nil
-		}
-		upload, err := readBrowserMap(root, name)
+	err := issues.WalkBrowserMaps(root, prefix, func(name string, m api.IssueBrowserSourceMapUpload, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			without++
 			return nil
@@ -147,8 +131,7 @@ func readBrowserMaps(root fs.FS, prefix string) ([]api.IssueBrowserSourceMapUplo
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		upload.Path = path.Join(prefix, name)
-		out = append(out, upload)
+		out = append(out, m)
 		return nil
 	})
 	if err == nil && len(out) == 0 {
@@ -158,40 +141,4 @@ func readBrowserMaps(root fs.FS, prefix string) ([]api.IssueBrowserSourceMapUplo
 		err = fmt.Errorf("the directory has %d source maps; a deployment keeps up to %d", len(out), api.IssueBrowserSourceMapsPerDeployment)
 	}
 	return out, without, err
-}
-
-func readBrowserMap(root fs.FS, name string) (api.IssueBrowserSourceMapUpload, error) {
-	script, err := readBounded(root, name, api.IssueSourceMapBundlesMaxBytes)
-	if err != nil {
-		return api.IssueBrowserSourceMapUpload{}, err
-	}
-	file, err := issues.BrowserMapFile(script, name)
-	if err != nil {
-		return api.IssueBrowserSourceMapUpload{}, err
-	}
-	raw, err := readBounded(root, file, api.IssueSourceMapBundlesMaxBytes)
-	if err != nil {
-		return api.IssueBrowserSourceMapUpload{}, err
-	}
-	if raw, err = issues.WithoutSourceText(raw); err != nil {
-		return api.IssueBrowserSourceMapUpload{}, err
-	}
-	if len(raw) > api.IssueBrowserSourceMapMaxBytes {
-		return api.IssueBrowserSourceMapUpload{}, fmt.Errorf("the map is %d MiB without its source text; the limit is %d MiB", len(raw)>>20, api.IssueBrowserSourceMapMaxBytes>>20)
-	}
-	sum := sha256.Sum256(script)
-	return api.IssueBrowserSourceMapUpload{BundleSHA256: hex.EncodeToString(sum[:]), Map: json.RawMessage(raw)}, nil
-}
-
-func readBounded(root fs.FS, name string, limit int64) ([]byte, error) {
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err == nil && int64(len(raw)) > limit {
-		err = fmt.Errorf("%s is larger than %d MiB", name, limit>>20)
-	}
-	return raw, err
 }

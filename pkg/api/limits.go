@@ -21025,7 +21025,12 @@ const (
 	IssueBrowserSourceMapDeploymentsMax  = 20
 	IssueBrowserSourceMapsStoredMaxBytes = 64 << 20 // compressed, per app
 	IssueBrowserSourceMapsPerEvent       = 8
-	IssueBrowserSourceMapsCacheMaxBytes  = 64 << 20 // decoded, per apid
+	// What one Gregale build collects: compressed, and as read back.
+	IssueBrowserSourceMapsBuildMaxBytes     = 32 << 20
+	IssueBrowserSourceMapsBuildReadMaxBytes = 512 << 20
+	IssueBrowserSourceMapDirectoriesMax     = 10
+	IssueBrowserSourceMapProblemsMax        = 5
+	IssueBrowserSourceMapsCacheMaxBytes     = 64 << 20 // decoded, per apid
 )
 
 // BrowserShare is the part of the limits browser events may use.

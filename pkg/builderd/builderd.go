@@ -1074,13 +1074,15 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		b.markFailed(ctx, build, state.FailureUserError, "source-map build config: "+mapsErr.Error(), buildStart)
 		return BuildResult{}, mapsErr
 	}
-	if sourceMaps != nil {
+	if sourceMaps != nil && sourceMaps.Directory != "" {
 		if _, ok := b.store.(state.BuildIssueSourceMapStore); !ok {
 			mapsErr = errors.New("source-map build publication store unavailable")
 			b.markFailed(ctx, build, state.FailureInfra, mapsErr.Error(), buildStart)
 			return BuildResult{}, mapsErr
 		}
 	}
+
+	sourceMaps, browserMaps := b.splitSourceMapConfig(ctx, build.ID, app.ID, sourceMaps)
 
 	// The cache recipe includes the selected member as well as the complete
 	// source context. Sibling apps can share archive bytes without sharing
@@ -1192,6 +1194,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	if sourceMaps != nil {
 		recipe.IssueSourceMapsDirectory = sourceMaps.Directory
 	}
+	recipe.IssueBrowserSourceMaps = browserMaps != nil
 	buildEnvironment, cacheAvailable := b.resolveBuildEnvironment()
 	bypassBuildCache := dep.BypassesBuildCache()
 	if bypassBuildCache || reuseOptedIn && (reuseScope == "" || b.buildPublisher == nil) {
@@ -1251,7 +1254,11 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 				IssueSourceMaps: cached.Toolchain.IssueSourceMaps, IssueSourceMapsImageSHA256: cached.Toolchain.IssueSourceMapsImageSHA256}, buildStart)
 		if completeErr != nil || completed.BuildID == "" {
 			b.cache.ReleaseLease(cached.Path)
-		} else if reuseOptedIn && b.buildEnvironmentStillCurrent(buildEnvironment) {
+		}
+		if completeErr == nil && completed.BuildID != "" && browserMaps != nil {
+			b.copyBuildBrowserMaps(ctx, build, app, cached.Toolchain.OriginDeploymentID)
+		}
+		if completeErr == nil && completed.BuildID != "" && reuseOptedIn && b.buildEnvironmentStillCurrent(buildEnvironment) {
 			// Keep the verified origin. After its own signed completion this
 			// target becomes the fallback origin, used only once the current
 			// one stops being a live signed producer; a target that never
@@ -1351,6 +1358,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		Runtime:                runtimeName,
 		RuntimeBaseRef:         runtimeBaseRef,
 		IssueSourceMaps:        sourceMaps,
+		IssueBrowserSourceMaps: browserMaps,
 		Function:               app.Type == state.AppTypeFunction,
 		SharedRuntime:          sharedRuntime != "",
 		NextStandalone:         nextStandaloneBuild(sharedRuntime, os.Getenv),
@@ -1799,10 +1807,18 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		}
 		buildResult.IssueSourceMaps, buildResult.IssueSourceMapsImageSHA256 = &set.Request, digest
 	}
+	var browserMapSet buildBrowserMaps
+	if browserMaps != nil {
+		// Read now: imaging may remove the export once the build succeeds.
+		browserMapSet = readBuildBrowserMaps(out.OCIImage, vmReq)
+	}
 	phases.published = time.Now()
 	result, err := b.completeBuild(ctx, build, dep, app, acct, srcHash, ver, buildResult, buildStart)
 	if err != nil || result.BuildID == "" {
 		return result, err
+	}
+	if browserMaps != nil {
+		b.publishBuildBrowserMaps(ctx, build, app, browserMapSet)
 	}
 	phases.completed = time.Now()
 	b.log.Info("builderd: build phases", append(append([]any{"build", build.ID, "deployment", build.DeploymentID, "buildkit_seeded", out.BuildKitSeeded}, phases.attrs()...), guestTimingAttrs(out.Timings)...)...)

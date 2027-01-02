@@ -8,20 +8,21 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/issues"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // IssueBrowserSourceMap is one script's map, ready to store.
-type IssueBrowserSourceMap struct {
-	Path, BundleSHA256, MapSHA256 string
-	Content                       []byte
-}
+type IssueBrowserSourceMap = issues.PackedBrowserMap
 
 // IssueBrowserSourceMapStore keeps the maps of the scripts a deployment serves.
 type IssueBrowserSourceMapStore interface {
 	// PublishIssueBrowserSourceMaps adds maps to a deployment, replacing those
 	// of the same path. The oldest other releases lose theirs to make room.
 	PublishIssueBrowserSourceMaps(ctx context.Context, accountID, appID, deploymentID string, maps []IssueBrowserSourceMap) error
+	// CopyIssueBrowserSourceMaps gives a deployment the maps of another one of
+	// the account's that has the same image, and returns how many.
+	CopyIssueBrowserSourceMaps(ctx context.Context, accountID, appID, deploymentID, fromDeploymentID string) (int64, error)
 	ListIssueBrowserSourceMaps(ctx context.Context, accountID, appID, deploymentID string) ([]api.IssueBrowserSourceMapInfo, error)
 	DeleteIssueBrowserSourceMaps(ctx context.Context, accountID, appID, deploymentID string) error
 	// FindIssueBrowserSourceMaps returns the digest of the map to use for each path.
@@ -42,6 +43,22 @@ func (s *PgStore) PublishIssueBrowserSourceMaps(ctx context.Context, accountID, 
 		}
 		return makeIssueBrowserMapRoom(ctx, q, tx, appID, deploymentID)
 	})
+}
+
+func (s *PgStore) CopyIssueBrowserSourceMaps(ctx context.Context, accountID, appID, deploymentID, fromDeploymentID string) (int64, error) {
+	var copied int64
+	err := s.changeIssueBrowserMaps(ctx, accountID, appID, deploymentID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := q.IssueCopyBrowserMapFiles(ctx, tx, sqlc.IssueCopyBrowserMapFilesParams{AppID: issueUUID(appID), AccountID: issueUUID(accountID), FromDeploymentID: issueUUID(fromDeploymentID)}); err != nil {
+			return err
+		}
+		var err error
+		if copied, err = q.IssueCopyBrowserMaps(ctx, tx, sqlc.IssueCopyBrowserMapsParams{AppID: issueUUID(appID), DeploymentID: issueUUID(deploymentID),
+			AccountID: issueUUID(accountID), FromDeploymentID: issueUUID(fromDeploymentID)}); err != nil {
+			return err
+		}
+		return makeIssueBrowserMapRoom(ctx, q, tx, appID, deploymentID)
+	})
+	return copied, err
 }
 
 // makeIssueBrowserMapRoom removes the maps of the oldest releases while the

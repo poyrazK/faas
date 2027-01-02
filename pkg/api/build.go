@@ -25,9 +25,30 @@ const IssueSourceMapBuildConfigFile = "gregale.issue-source-maps.json"
 // BuildIssueSourceMapsFile is a sanitized sidecar in the existing build export.
 const BuildIssueSourceMapsFile = "issue-source-maps.json"
 
+// BuildIssueBrowserSourceMapsFile carries the maps of the scripts a site
+// serves, in the same export.
+const BuildIssueBrowserSourceMapsFile = "issue-browser-source-maps.tar.gz"
+
+// IssueSourceMapBuildConfig names the server's bundles, the browser's, or both.
 type IssueSourceMapBuildConfig struct {
-	Version   int    `json:"version"`
+	Version   int                              `json:"version"`
+	Directory string                           `json:"directory,omitempty"`
+	Browser   []IssueBrowserSourceMapDirectory `json:"browser,omitempty"`
+}
+
+// IssueBrowserSourceMapDirectory is a directory of the built image and the
+// path the site serves it at, "/" when empty.
+type IssueBrowserSourceMapDirectory struct {
 	Directory string `json:"directory"`
+	URLPrefix string `json:"url_prefix,omitempty"`
+}
+
+// Prefix is the path the directory is served at.
+func (d IssueBrowserSourceMapDirectory) Prefix() string {
+	if d.URLPrefix == "" {
+		return "/"
+	}
+	return d.URLPrefix
 }
 
 type BuildIssueSourceMaps struct {
@@ -128,6 +149,9 @@ type BuildManifest struct {
 	// readiness check rather than silently publishing an unsymbolicated build.
 	IssueSourceMaps *IssueSourceMapBuildConfig `json:"issue_source_maps,omitempty"`
 	SourceSHA256    string                     `json:"source_sha256,omitempty"`
+	// Browser maps are collected from the same export. A guest that does not
+	// know the field, or cannot read a map, does not fail the build.
+	IssueBrowserSourceMaps []IssueBrowserSourceMapDirectory `json:"issue_browser_source_maps,omitempty"`
 	// Function identifies source builds whose public contract is a handler
 	// rather than a long-running process. The guest uses this bit to provide a
 	// deterministic copy-only plan for handler-only Node/Python sources that

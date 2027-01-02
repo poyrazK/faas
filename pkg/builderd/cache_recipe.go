@@ -63,6 +63,9 @@ type BuildCacheRecipe struct {
 	DevWatchHost string `json:"dev_watch_host,omitempty"`
 	// Separate opted-in output from older builders that ignored the config.
 	IssueSourceMapsDirectory string `json:"issue_source_maps_directory,omitempty"`
+	// IssueBrowserSourceMaps keeps builds that collected browser maps apart
+	// from builds of the same source before the app had a browser key.
+	IssueBrowserSourceMaps bool `json:"issue_browser_source_maps,omitempty"`
 	// BuildSecretScope partitions builds that mount secrets (see
 	// buildSecretScope). Omitted when the build mounts none, so every
 	// existing recipe key is unchanged.

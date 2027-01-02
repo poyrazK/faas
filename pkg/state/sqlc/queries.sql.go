@@ -43755,6 +43755,52 @@ func (q *Queries) IssueCanonicalID(ctx context.Context, db DBTX, arg IssueCanoni
 	return canonical_issue_id, err
 }
 
+const issueCopyBrowserMapFiles = `-- name: IssueCopyBrowserMapFiles :exec
+INSERT INTO issue_browser_source_map_files(app_id,map_sha256,content,size_bytes)
+SELECT DISTINCT ON (f.map_sha256) $1::uuid,f.map_sha256,f.content,f.size_bytes FROM issue_browser_source_maps m
+JOIN apps a ON a.id=m.app_id AND a.account_id=$2
+JOIN issue_browser_source_map_files f ON f.app_id=m.app_id AND f.map_sha256=m.map_sha256
+WHERE m.deployment_id=$3 ON CONFLICT DO NOTHING
+`
+
+type IssueCopyBrowserMapFilesParams struct {
+	AppID            pgtype.UUID
+	AccountID        pgtype.UUID
+	FromDeploymentID pgtype.UUID
+}
+
+func (q *Queries) IssueCopyBrowserMapFiles(ctx context.Context, db DBTX, arg IssueCopyBrowserMapFilesParams) error {
+	_, err := db.Exec(ctx, issueCopyBrowserMapFiles, arg.AppID, arg.AccountID, arg.FromDeploymentID)
+	return err
+}
+
+const issueCopyBrowserMaps = `-- name: IssueCopyBrowserMaps :execrows
+INSERT INTO issue_browser_source_maps(app_id,deployment_id,path,bundle_sha256,map_sha256)
+SELECT $1::uuid,$2::uuid,m.path,m.bundle_sha256,m.map_sha256 FROM issue_browser_source_maps m
+JOIN apps a ON a.id=m.app_id AND a.account_id=$3
+WHERE m.deployment_id=$4 ON CONFLICT DO NOTHING
+`
+
+type IssueCopyBrowserMapsParams struct {
+	AppID            pgtype.UUID
+	DeploymentID     pgtype.UUID
+	AccountID        pgtype.UUID
+	FromDeploymentID pgtype.UUID
+}
+
+func (q *Queries) IssueCopyBrowserMaps(ctx context.Context, db DBTX, arg IssueCopyBrowserMapsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueCopyBrowserMaps,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.AccountID,
+		arg.FromDeploymentID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issueCount = `-- name: IssueCount :one
 SELECT count(*) FROM app_issues WHERE app_id = $1
 `

@@ -40,27 +40,14 @@ func ParseMaps(in api.PublishIssueBrowserSourceMapsRequest) ([]state.IssueBrowse
 		if slices.ContainsFunc(out, func(o state.IssueBrowserSourceMap) bool { return o.Path == m.Path }) {
 			return nil, api.ErrValidation(fmt.Sprintf("maps[%d] repeats the path %q", i, m.Path))
 		}
-		parsed, err := issues.ParseBrowserSourceMap(m.Map)
+		packed, err := issues.PackBrowserMap(m.Path, m.BundleSHA256, m.Map)
+		if errors.Is(err, issues.ErrBrowserMapTooLarge) {
+			return nil, api.ErrValidation(fmt.Sprintf("the map of %q is %v", m.Path, err)).WithLimit(api.IssueBrowserSourceMapMaxBytes, int64(len(m.Map)))
+		}
 		if err != nil {
 			return nil, api.ErrValidation(fmt.Sprintf("the map of %q is %v", m.Path, err))
 		}
-		stored, err := parsed.Encode()
-		if err != nil {
-			return nil, api.ErrInternal("could not store the source map")
-		}
-		if len(stored) > api.IssueBrowserSourceMapMaxBytes {
-			return nil, api.ErrValidation(fmt.Sprintf("the map of %q is too large without its source text", m.Path)).WithLimit(api.IssueBrowserSourceMapMaxBytes, int64(len(stored)))
-		}
-		sum := sha256.Sum256(stored)
-		var packed bytes.Buffer
-		w := gzip.NewWriter(&packed)
-		if _, err = w.Write(stored); err == nil {
-			err = w.Close()
-		}
-		if err != nil {
-			return nil, api.ErrInternal("could not store the source map")
-		}
-		out = append(out, state.IssueBrowserSourceMap{Path: m.Path, BundleSHA256: m.BundleSHA256, MapSHA256: hex.EncodeToString(sum[:]), Content: packed.Bytes()})
+		out = append(out, packed)
 	}
 	return out, nil
 }

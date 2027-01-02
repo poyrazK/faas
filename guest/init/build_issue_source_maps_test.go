@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/issues"
 )
 
 func TestBuildIssueSourceMapsExportFinalFilesystem(t *testing.T) {
@@ -61,6 +62,40 @@ func TestBuildIssueSourceMapsExportFinalFilesystem(t *testing.T) {
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatal("failed discovery published a handoff")
+	}
+}
+
+func TestBuildBrowserSourceMapsHandoff(t *testing.T) {
+	root, out := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "app/dist/assets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{"a.js": "a()", "a.js.map": `{"version":3,"sources":["a.ts"],"names":[],"mappings":"AAAA","sourcesContent":["PRIVATE"]}`} {
+		if err := os.WriteFile(filepath.Join(root, "app/dist/assets", name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := api.BuildManifest{BuildID: "build", DeploymentID: "deployment", SourceSHA256: strings.Repeat("a", 64), OutDir: out,
+		IssueBrowserSourceMaps: []api.IssueBrowserSourceMapDirectory{{Directory: "/app/dist"}}}
+	if err := writeBuildBrowserSourceMaps(m, root); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(out, api.BuildIssueBrowserSourceMapsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	maps, summary, err := issues.ReadBrowserMapHandoff(f, issues.BrowserMapBuild{BuildID: m.BuildID, DeploymentID: m.DeploymentID, SourceSHA256: m.SourceSHA256})
+	if err != nil || len(maps) != 1 || maps[0].Path != "/assets/a.js" || len(summary.Problems) != 0 {
+		t.Fatalf("maps = %+v, summary = %+v, err = %v", maps, summary, err)
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("temporary files stayed in the export: %v %v", entries, err)
+	}
+	m.Framework = api.FrameworkRailpackNode
+	if argv := strings.Join(buildArgv(m), " "); !strings.Contains(argv, "type=local,dest="+buildIssueSourceMapRootfs) {
+		t.Fatalf("a browser-only build does not export its filesystem: %s", argv)
 	}
 }
 
