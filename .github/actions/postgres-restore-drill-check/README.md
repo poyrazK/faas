@@ -20,7 +20,7 @@ Add this step after verification in the producing job.
 
 ```yaml
 - name: Upload the reviewed verification receipt
-  uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
   with:
     name: postgres-drill-verification
     path: verification.json
