@@ -199,7 +199,7 @@ const outboundAIRequestLogColumns = `log.id, log.created_at, log.caller, log.rou
 		       EXISTS (SELECT 1 FROM outbound_ai_request_content content WHERE content.log_id = log.id),
 		       COALESCE(log.tags, '{}'::text[]), COALESCE(log.trace_id, ''), COALESCE(log.tool_calls, '{}'::text[]),
 		       COALESCE(log.quality_flags, '{}'::text[]), COALESCE(log.feedback, ''), COALESCE(log.feedback_label, ''),
-		       log.evaluation_score`
+		       log.evaluation_score, COALESCE(log.usage_estimate, '')`
 
 func scanOutboundAIRequestLogRows(rows pgx.Rows) ([]OutboundAIRequestLogEntry, error) {
 	defer rows.Close()
@@ -214,7 +214,7 @@ func scanOutboundAIRequestLogRows(rows pgx.Rows) ([]OutboundAIRequestLogEntry, e
 		if err := rows.Scan(&id, &entry.CreatedAt, &entry.Caller, &routeID, &entry.Model, &status, &entry.Outcome,
 			&entry.InputTokens, &entry.CachedInputTokens, &entry.CacheWriteTokens, &entry.OutputTokens,
 			&entry.CostMillicents, &duration, &ttfb, &attempts, &entry.EndUser, &entry.ContentCaptured, &entry.Tags,
-			&entry.TraceID, &entry.ToolCalls, &entry.QualityFlags, &entry.Feedback, &entry.FeedbackLabel, &score); err != nil {
+			&entry.TraceID, &entry.ToolCalls, &entry.QualityFlags, &entry.Feedback, &entry.FeedbackLabel, &score, &entry.UsageEstimate); err != nil {
 			return nil, mapErr(err)
 		}
 		entry.ID, entry.CreatedAt = pgUUIDString(id), entry.CreatedAt.UTC()

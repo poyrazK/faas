@@ -112,7 +112,7 @@ func (f *fixture) seed(t *testing.T) {
 		RepeatedToolCalls: 1, Models: []string{"gpt-5"}})
 	f.store.SeedOutboundAIRequestLog(f.ai,
 		state.OutboundAIRequestLogEntry{ID: uuid.NewString(), CreatedAt: f.now.Add(-2 * time.Second), Caller: f.app.ID, Model: "gpt-5",
-			Status: 200, Outcome: "known", InputTokens: 100, OutputTokens: 50, CostMillicents: 3_000, DurationMS: 1_000, TTFBMS: &ttfb,
+			Status: 200, Outcome: "unknown", UsageEstimate: api.OutboundAIEstimateReceivedText, InputTokens: 100, OutputTokens: 50, CostMillicents: 3_000, DurationMS: 1_000, TTFBMS: &ttfb,
 			TraceID: "task/1", ToolCalls: []string{"lookup"}, QualityFlags: []string{"truncated"}, Feedback: "bad",
 			FeedbackLabel: "wrong_answer", EvaluationScore: &score},
 		state.OutboundAIRequestLogEntry{ID: uuid.NewString(), CreatedAt: f.now, Caller: f.app.ID, Model: "gpt-5", Status: 502,
@@ -184,7 +184,8 @@ func TestTraceExplorerAndTimeline(t *testing.T) {
 	body := w.Body.String()
 	if w.Code != http.StatusOK || strings.Count(body, `<rect class="call`) != 2 || !strings.Contains(body, `class="call error"`) ||
 		!strings.Contains(body, `class="call flagged"`) || !strings.Contains(body, "lookup") || !strings.Contains(body, "bad (wrong_answer)") ||
-		!strings.Contains(body, `class="ttfb"`) || !strings.Contains(body, "wrong_answer") {
+		!strings.Contains(body, `class="ttfb"`) || !strings.Contains(body, "wrong_answer") ||
+		strings.Count(body, "estimated from the text received") != 1 {
 		t.Fatalf("trace = %d\n%s", w.Code, body)
 	}
 	if w := f.get(t, "/dashboard/ai/"+f.ai+"/traces/missing"); w.Code != http.StatusNotFound {

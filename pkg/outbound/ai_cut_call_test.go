@@ -7,9 +7,11 @@ package outbound
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -335,6 +337,34 @@ func TestObservedBodyCleanEndAfterACut(t *testing.T) {
 			_, err := io.ReadAll(&observedBody{ReadCloser: io.NopCloser(strings.NewReader(cutEvents(`{"model":"gpt-4o","choices":[{"delta":{"content":"a"}}]}`))), observer: o, call: tc.call})
 			if err != nil || o.answer.ended != tc.ended || o.answer.bytes() != 1 {
 				t.Fatalf("ended %v with %d bytes, %v; want ended %v", o.answer.ended, o.answer.bytes(), err, tc.ended)
+			}
+		})
+	}
+}
+
+// The texts are Claude's own, and their counts come from Anthropic's token
+// counter, which counts them alike for Haiku 5.5, Sonnet 5.6 and Opus 5.6.
+func TestClaudeEstimateByLanguage(t *testing.T) {
+	raw, err := os.ReadFile("testdata/claude_token_counts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples []struct {
+		Language, Text string
+		Tokens         int64
+	}
+	if err := json.Unmarshal(raw, &samples); err != nil || len(samples) == 0 {
+		t.Fatalf("%d samples, %v", len(samples), err)
+	}
+	for _, sample := range samples {
+		t.Run(sample.Language, func(t *testing.T) {
+			var seen aiAnswerSeen
+			seen.add(sample.Text)
+			if seen.bytes() != int64(len(sample.Text)) {
+				t.Fatalf("counted %d of %d bytes", seen.bytes(), len(sample.Text))
+			}
+			if got := seen.outputTokens(false); got*100 < sample.Tokens*85 || got*100 > sample.Tokens*125 {
+				t.Fatalf("estimated %d tokens, counted %d", got, sample.Tokens)
 			}
 		})
 	}

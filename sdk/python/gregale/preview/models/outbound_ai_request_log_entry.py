@@ -20,6 +20,10 @@ from ..models.outbound_ai_request_log_entry_quality_flags_item import (
     OutboundAIRequestLogEntryQualityFlagsItem,
     check_outbound_ai_request_log_entry_quality_flags_item,
 )
+from ..models.outbound_ai_request_log_entry_usage_estimate import (
+    OutboundAIRequestLogEntryUsageEstimate,
+    check_outbound_ai_request_log_entry_usage_estimate,
+)
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="OutboundAIRequestLogEntry")
@@ -59,6 +63,9 @@ class OutboundAIRequestLogEntry:
     """The rating's label."""
     evaluation_score: int | Unset = UNSET
     """The online evaluation's score."""
+    usage_estimate: OutboundAIRequestLogEntryUsageEstimate | Unset = UNSET
+    """Why the tokens and cost are an estimate; the reasons are those of OutboundAIUsageEstimate. Left out when the
+    provider reported the usage."""
     trace_id: str | Unset = UNSET
     """The call's AI trace, when the integration records traces."""
     tool_calls: list[str] | Unset = UNSET
@@ -123,6 +130,10 @@ class OutboundAIRequestLogEntry:
 
         evaluation_score = self.evaluation_score
 
+        usage_estimate: str | Unset = UNSET
+        if not isinstance(self.usage_estimate, Unset):
+            usage_estimate = self.usage_estimate
+
         trace_id = self.trace_id
 
         tool_calls: list[str] | Unset = UNSET
@@ -161,6 +172,8 @@ class OutboundAIRequestLogEntry:
             field_dict["feedback_label"] = feedback_label
         if evaluation_score is not UNSET:
             field_dict["evaluation_score"] = evaluation_score
+        if usage_estimate is not UNSET:
+            field_dict["usage_estimate"] = usage_estimate
         if trace_id is not UNSET:
             field_dict["trace_id"] = trace_id
         if tool_calls is not UNSET:
@@ -250,6 +263,13 @@ class OutboundAIRequestLogEntry:
 
         evaluation_score = d.pop("evaluation_score", UNSET)
 
+        _usage_estimate = d.pop("usage_estimate", UNSET)
+        usage_estimate: OutboundAIRequestLogEntryUsageEstimate | Unset
+        if isinstance(_usage_estimate, Unset):
+            usage_estimate = UNSET
+        else:
+            usage_estimate = check_outbound_ai_request_log_entry_usage_estimate(_usage_estimate)
+
         trace_id = d.pop("trace_id", UNSET)
 
         tool_calls = cast(list[str], d.pop("tool_calls", UNSET))
@@ -277,6 +297,7 @@ class OutboundAIRequestLogEntry:
             feedback=feedback,
             feedback_label=feedback_label,
             evaluation_score=evaluation_score,
+            usage_estimate=usage_estimate,
             trace_id=trace_id,
             tool_calls=tool_calls,
         )

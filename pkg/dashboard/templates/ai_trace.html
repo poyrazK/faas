@@ -78,7 +78,7 @@
             <thead><tr><th>#</th><th>Started</th><th>Model</th><th>Status</th><th>Tokens in/out</th><th>Cost</th><th>Duration</th><th>First byte</th><th>Requested tools</th><th>Quality flags</th><th>Rating</th><th>Score</th></tr></thead>
             <tbody>
               {{range .Data.Calls}}
-                <tr{{if .Error}} class="error"{{end}}><td>{{.Number}}</td><td>{{.Started}}</td><td>{{.Model}}</td><td>{{.Status}}</td><td>{{.Tokens}}</td><td>{{.Cost}}</td><td>{{.Duration}}</td><td>{{.TTFB}}</td><td>{{.Tools}}</td><td>{{.Flags}}</td><td>{{.Feedback}}</td><td>{{.Score}}</td></tr>
+                <tr{{if .Error}} class="error"{{end}}><td>{{.Number}}</td><td>{{.Started}}</td><td>{{.Model}}</td><td>{{.Status}}</td><td>{{.Tokens}}</td><td>{{.Cost}}{{if .Estimate}}<br><small>{{.Estimate}}</small>{{end}}</td><td>{{.Duration}}</td><td>{{.TTFB}}</td><td>{{.Tools}}</td><td>{{.Flags}}</td><td>{{.Feedback}}</td><td>{{.Score}}</td></tr>
               {{end}}
             </tbody>
           </table>

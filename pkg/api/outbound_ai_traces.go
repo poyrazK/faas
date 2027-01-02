@@ -63,6 +63,9 @@ type OutboundAITraceCall struct {
 	DurationMS        int64     `json:"duration_ms"`
 	TimeToFirstByteMS *int64    `json:"ttfb_ms"`
 	ToolCalls         []string  `json:"tool_calls"`
+	// UsageEstimate is why the tokens and cost are an estimate; empty when
+	// the provider reported the usage.
+	UsageEstimate string `json:"usage_estimate,omitempty"`
 }
 
 // OutboundAITraceResponse is one trace with its logged calls, oldest first.

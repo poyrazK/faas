@@ -225,3 +225,30 @@ func TestCmdAIUsageShowsEstimates(t *testing.T) {
 		}
 	}
 }
+
+func TestCmdAILogsShowsEstimates(t *testing.T) {
+	main.ResetJSONOutput()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/outbound/integrations/int-1/ai-requests" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.OutboundAIRequestLogList{Items: []api.OutboundAIRequestLogEntry{
+			{ID: "cut-1", Model: "m", UsageEstimate: api.OutboundAIEstimateRunTime}, {ID: "cut-2", Model: "m", UsageEstimate: api.OutboundAIEstimateRunTime},
+			{ID: "whole", Model: "m"}}})
+	}))
+	defer srv.Close()
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	var buf bytes.Buffer
+	prev := (*main.OsStdout)
+	(*main.OsStdout) = &buf
+	defer func() { (*main.OsStdout) = prev }()
+	if code := main.CmdAI([]string{"logs", "int-1"}); code != 0 {
+		t.Fatalf("gregale ai logs = %d", code)
+	}
+	if out := buf.String(); strings.Count(out, "run_time") != 3 || strings.Count(out, "run_time: Cut off while output was hidden") != 1 {
+		t.Fatalf("logs:\n%s", out)
+	}
+}

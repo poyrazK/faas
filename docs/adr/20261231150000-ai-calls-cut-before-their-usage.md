@@ -132,5 +132,26 @@ count the provider gives away.
 - Charges do not change. The estimated cost is part of the totals, not added to
   them.
 
-Days before this release show no reasons. A call still has the reason only in
-the daily totals, not in its request log entry.
+Days before this release show no reasons.
+
+## Amendment 4 (2027-01-02): a logged call keeps its reason, and rates by script
+
+**The reason.** The request log entry of an estimated call has the reason of
+amendment 3 in `usage_estimate`. The request log API, traces, `gregale ai logs`,
+the dashboard's trace page and exported log lines show it.
+
+**The rates.** Amendment 1 measured Claude on English, code and data only.
+Anthropic's token counter on 63 answers Haiku 5.5 wrote in 21 languages gave the
+same counts for Haiku 5.5, Sonnet 5.6 and Opus 5.6, two tokens an answer below
+what Haiku billed. The estimate was 2.0 to 2.4 times the count for Russian and
+Ukrainian, 1.2 to 1.8 times for Greek, Hebrew, Arabic, Indic, Thai and East Asian
+text (Korean 1.1), and 0.7 to 0.8 times for most Latin languages besides English.
+
+Claude's non-ASCII text now counts at 4.8 bytes a token for Cyrillic, 3 for
+scripts from Indic to Chinese, and 2.6 for the rest. Letters count at 2.4 bytes a
+token instead of 3 when accented letters are at least 1% of them. On the same
+texts the estimate is now 1.00 times the count in total, and 0.86 to 1.23 times
+for each text except two languages: Dutch and Indonesian have hardly any accents
+and still come out a quarter too low, as would other such Latin text. Opus 5.6 reached 160 tokens a
+second on real streams, well under the 500 of amendment 2. OpenAI's rates are
+unchanged.

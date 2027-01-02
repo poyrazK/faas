@@ -769,16 +769,16 @@ func queueAIRequestLog(batch *pgx.Batch, integrationID uuid.UUID, record AIUsage
 		INSERT INTO outbound_ai_request_log
 		    (integration_id, caller, route_id, model, status, outcome, input_tokens, cached_input_tokens,
 		     cache_write_tokens, output_tokens, cost_millicents, duration_ms, ttfb_ms, attempts, end_user, tags,
-		     trace_id, tool_calls, id, quality_flags, prompt_id, prompt_version, platform_tenant_id)
+		     trace_id, tool_calls, id, quality_flags, prompt_id, prompt_version, platform_tenant_id, usage_estimate)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), $16, NULLIF($17, ''), $18,
-		        COALESCE($19::uuid, gen_random_uuid()), $20, $21, $22, $23)
+		        COALESCE($19::uuid, gen_random_uuid()), $20, $21, $22, $23, NULLIF($24, ''))
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id`,
 		integrationID, record.Caller, routeID, usage.Model, record.Log.Status, string(record.Outcome), usage.InputTokens,
 		usage.CachedInputTokens, usage.CacheWriteTokens, usage.OutputTokens, record.CostMillicents,
 		record.Log.DurationMS, record.Log.TTFBMS, record.Log.Attempts, record.EndUser, nilIfEmpty(record.Tags),
 		record.TraceID, nilIfEmpty(record.ToolCalls), nullableUUID(record.CallID), nilIfEmpty(record.QualityFlags),
-		promptID, promptVersion, nullableUUID(record.PlatformTenantID))
+		promptID, promptVersion, nullableUUID(record.PlatformTenantID), record.Estimate)
 }
 
 // queueAIOnlineEvaluation marks a sampled call pending for the online

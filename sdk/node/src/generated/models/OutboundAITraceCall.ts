@@ -6,6 +6,10 @@
  * One logged call of an AI trace.
  */
 export type OutboundAITraceCall = {
+  /**
+   * Why the tokens and cost are an estimate; the reasons are those of OutboundAIUsageEstimate. Left out when the provider reported the usage.
+   */
+  usage_estimate?: 'received_text' | 'run_time' | 'no_answer' | 'reserved_maximum';
   id: string;
   created_at: string;
   caller: string;

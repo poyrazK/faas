@@ -26,13 +26,16 @@ type aiLogExportLine struct {
 	CacheWriteTokens  int64  `json:"cache_write_tokens"`
 	OutputTokens      int64  `json:"output_tokens"`
 	CostMillicents    int64  `json:"cost_millicents"`
-	DurationMS        int64  `json:"duration_ms"`
-	TTFBMS            *int64 `json:"ttfb_ms,omitempty"`
-	Attempts          int    `json:"attempts"`
-	RouteID           string `json:"route_id,omitempty"`
-	RouteTarget       int    `json:"route_target,omitempty"`
-	Canary            bool   `json:"canary,omitempty"`
-	EndUser           string `json:"end_user,omitempty"`
+	// UsageEstimate is why the tokens and cost are an estimate
+	// (ADR-20261231150000 am. 4).
+	UsageEstimate string `json:"usage_estimate,omitempty"`
+	DurationMS    int64  `json:"duration_ms"`
+	TTFBMS        *int64 `json:"ttfb_ms,omitempty"`
+	Attempts      int    `json:"attempts"`
+	RouteID       string `json:"route_id,omitempty"`
+	RouteTarget   int    `json:"route_target,omitempty"`
+	Canary        bool   `json:"canary,omitempty"`
+	EndUser       string `json:"end_user,omitempty"`
 	// PlatformTenantID is the customer the call served
 	// (ADR-20261212122309).
 	PlatformTenantID string `json:"platform_tenant_id,omitempty"`
@@ -69,7 +72,8 @@ func aiLogExportFor(integration Integration, record AIUsageRecord, settlement ai
 		Source: aiLogExportSource, IntegrationID: integration.ID, Model: usage.Model, Status: settlement.status,
 		Outcome: string(record.Outcome), InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens,
 		CacheWriteTokens: usage.CacheWriteTokens, OutputTokens: usage.OutputTokens, CostMillicents: record.CostMillicents,
-		DurationMS: max(now.Sub(settlement.started).Milliseconds(), 0), Attempts: settlement.attempts,
+		UsageEstimate: record.Estimate,
+		DurationMS:    max(now.Sub(settlement.started).Milliseconds(), 0), Attempts: settlement.attempts,
 		RouteID: settlement.route.routeID, EndUser: record.EndUser, PlatformTenantID: record.PlatformTenantID, TraceID: record.TraceID, ToolCalls: record.ToolCalls,
 		CallID: record.CallID, QualityFlags: record.QualityFlags,
 		Moderation: settlement.moderation.result, ModerationCategories: settlement.moderation.categories,

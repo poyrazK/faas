@@ -6014,6 +6014,7 @@ from .outbound_ai_request_log_entry import OutboundAIRequestLogEntry
 from .outbound_ai_request_log_entry_feedback import OutboundAIRequestLogEntryFeedback
 from .outbound_ai_request_log_entry_outcome import OutboundAIRequestLogEntryOutcome
 from .outbound_ai_request_log_entry_quality_flags_item import OutboundAIRequestLogEntryQualityFlagsItem
+from .outbound_ai_request_log_entry_usage_estimate import OutboundAIRequestLogEntryUsageEstimate
 from .outbound_ai_request_log_list import OutboundAIRequestLogList
 from .outbound_ai_response_policy import OutboundAIResponsePolicy
 from .outbound_ai_response_policy_blocked_terms import OutboundAIResponsePolicyBlockedTerms
@@ -6043,6 +6044,7 @@ from .outbound_ai_tag_usage_response import OutboundAITagUsageResponse
 from .outbound_ai_trace import OutboundAITrace
 from .outbound_ai_trace_call import OutboundAITraceCall
 from .outbound_ai_trace_call_outcome import OutboundAITraceCallOutcome
+from .outbound_ai_trace_call_usage_estimate import OutboundAITraceCallUsageEstimate
 from .outbound_ai_trace_list import OutboundAITraceList
 from .outbound_ai_trace_response import OutboundAITraceResponse
 from .outbound_ai_usage_estimate import OutboundAIUsageEstimate
@@ -15364,6 +15366,7 @@ __all__ = (
     "OutboundAIRequestLogEntryFeedback",
     "OutboundAIRequestLogEntryOutcome",
     "OutboundAIRequestLogEntryQualityFlagsItem",
+    "OutboundAIRequestLogEntryUsageEstimate",
     "OutboundAIRequestLogList",
     "OutboundAIResponsePolicy",
     "OutboundAIResponsePolicyBlockedTerms",
@@ -15393,6 +15396,7 @@ __all__ = (
     "OutboundAITrace",
     "OutboundAITraceCall",
     "OutboundAITraceCallOutcome",
+    "OutboundAITraceCallUsageEstimate",
     "OutboundAITraceList",
     "OutboundAITraceResponse",
     "OutboundAIUsageEstimate",

@@ -20,10 +20,11 @@ import (
 
 // aiAnswerSeen is how much of a streamed answer arrived.
 type aiAnswerSeen struct {
-	// letters, symbols and wide are the bytes of text and tool calls that
-	// are English letters and spaces, other ASCII, and the rest: they have
-	// different numbers of bytes a token.
-	letters, symbols, wide int64
+	// letters, symbols and the rest are the bytes of text and tool calls that
+	// are English letters and spaces, other ASCII, accented Latin letters,
+	// Cyrillic, Indic to Chinese scripts with typographic marks, and anything
+	// else: they have different numbers of bytes a token.
+	letters, symbols, accented, cyrillic, asian, wide int64
 	// pieces counts the stream events they came in: some providers send one
 	// token in each. tools counts the tool calls.
 	pieces, tools int64
@@ -47,14 +48,20 @@ type aiAnswerSeen struct {
 func (a *aiAnswerSeen) add(texts ...string) {
 	before := a.bytes()
 	for _, text := range texts {
-		for i := range len(text) {
-			switch c := text[i]; {
-			case c >= utf8.RuneSelf:
-				a.wide++
-			case c == ' ' || (c|0x20 >= 'a' && c|0x20 <= 'z'):
+		for _, r := range text {
+			switch size := int64(utf8.RuneLen(r)); {
+			case r == ' ' || (r|0x20 >= 'a' && r|0x20 <= 'z'):
 				a.letters++
-			default:
+			case r < utf8.RuneSelf:
 				a.symbols++
+			case (r >= 0xC0 && r < 0x250) || (r >= 0x1E00 && r < 0x1F00):
+				a.accented += size
+			case r >= 0x400 && r < 0x530:
+				a.cyrillic += size
+			case r >= 0x800 && r < 0xAC00:
+				a.asian += size
+			default:
+				a.wide += size
 			}
 		}
 	}
@@ -63,7 +70,9 @@ func (a *aiAnswerSeen) add(texts ...string) {
 	}
 }
 
-func (a *aiAnswerSeen) bytes() int64 { return a.letters + a.symbols + a.wide }
+func (a *aiAnswerSeen) bytes() int64 { return a.letters + a.symbols + a.nonASCII() }
+
+func (a *aiAnswerSeen) nonASCII() int64 { return a.accented + a.cyrillic + a.asian + a.wide }
 
 // outputTokens estimates the tokens of the answer received. Models that are
 // not OpenAI's use Claude's numbers, which are higher.
@@ -71,11 +80,17 @@ func (a *aiAnswerSeen) outputTokens(openAI bool) int64 {
 	if openAI {
 		return max(tokensOfBytes(a.letters, api.OutboundAIAnswerLetterBytesPer100Tokens)+
 			tokensOfBytes(a.symbols, api.OutboundAIAnswerSymbolBytesPer100Tokens)+
-			tokensOfBytes(a.wide, api.OutboundAIAnswerWideBytesPer100Tokens), a.pieces)
+			tokensOfBytes(a.nonASCII(), api.OutboundAIAnswerWideBytesPer100Tokens), a.pieces)
 	}
-	return max(tokensOfBytes(a.letters, api.OutboundAIClaudeAnswerLetterBytesPer100Tokens)+
+	letterRate := api.OutboundAIClaudeAnswerLetterBytesPer100Tokens
+	if a.accented*api.OutboundAIClaudeAnswerAccentShare >= a.letters {
+		letterRate = api.OutboundAIClaudeAnswerAccentedLetterBytesPer100Tokens
+	}
+	return max(tokensOfBytes(a.letters, letterRate)+
 		tokensOfBytes(a.symbols, api.OutboundAIClaudeAnswerSymbolBytesPer100Tokens)+
-		tokensOfBytes(a.wide, api.OutboundAIClaudeAnswerWideBytesPer100Tokens)+
+		tokensOfBytes(a.cyrillic, api.OutboundAIClaudeAnswerCyrillicBytesPer100Tokens)+
+		tokensOfBytes(a.asian, api.OutboundAIClaudeAnswerAsianBytesPer100Tokens)+
+		tokensOfBytes(a.accented+a.wide, api.OutboundAIClaudeAnswerWideBytesPer100Tokens)+
 		a.tools*api.OutboundAIClaudeAnswerTokensPerToolCall, a.pieces)
 }
 
