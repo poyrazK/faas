@@ -26776,8 +26776,11 @@ const (
 	PreviewTestLeaseSecs     = 90
 	// PreviewTestRetrySecs is how long a test that found no place among the
 	// account's active runs waits, and PreviewTestQueueHours how long in all.
-	PreviewTestRetrySecs    = 30
-	PreviewTestQueueHours   = 6
+	PreviewTestRetrySecs  = 30
+	PreviewTestQueueHours = 6
+	// PreviewTestRunMinutes is how long a started test may go on. It is longer
+	// than the browser session, so nothing runs when the test is given up.
+	PreviewTestRunMinutes   = 60
 	PreviewTestCommentHours = 1
 )
 

@@ -45,7 +45,8 @@ gregale preview test --app shop --pr 42
 ```
 
 The command waits for the result, and exits with 1 when the agent found
-problems or could not finish. Use `--no-wait` to go on at once, and `--task` to
+problems or could not finish. A request that answered 5xx during the test
+counts as a problem, also when the agent did not notice it. Use `--no-wait` to go on at once, and `--task` to
 give other tasks for this test only.
 
 ```sh

@@ -114,6 +114,19 @@ func (w *Worker) warn(operation, id string, err error) {
 	w.Log.Warn("preview test: "+operation, "test", id, "err", err)
 }
 
+// overdue reports whether a test that keeps failing is given up. One that
+// runs is measured from its start: the time it waited for a place says nothing
+// about the run.
+func (w *Worker) overdue(t state.PreviewTest) bool {
+	switch {
+	case api.PreviewTestEnded(t.State):
+		return false
+	case t.StartedAt != nil:
+		return w.Now().Sub(*t.StartedAt) > api.PreviewTestRunMinutes*time.Minute
+	}
+	return w.Now().Sub(t.CreatedAt) > api.PreviewTestQueueHours*time.Hour
+}
+
 // step does the next thing a claimed test needs and records it.
 func (w *Worker) step(ctx context.Context, t state.PreviewTest) {
 	work, cancel := context.WithTimeout(ctx, api.PreviewTestStepSecs*time.Second)
@@ -127,7 +140,7 @@ func (w *Worker) step(ctx context.Context, t state.PreviewTest) {
 		wait = 0
 	default:
 		w.warn(t.State, t.ID, err)
-		if wait = api.PreviewTestRetrySecs * time.Second; !api.PreviewTestEnded(t.State) && w.Now().Sub(t.CreatedAt) > api.PreviewTestQueueHours*time.Hour {
+		if wait = api.PreviewTestRetrySecs * time.Second; w.overdue(t) {
 			w.finish(&t, api.PreviewTestFailed, "Gregale could not finish the test")
 		}
 	}

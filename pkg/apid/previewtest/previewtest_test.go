@@ -20,6 +20,7 @@ type fakeRuns struct {
 	refuse    *api.Problem
 	retry     bool
 	run       sandboxes.PreviewRun
+	readErr   error
 	cancelled int
 	onStart   func()
 }
@@ -36,7 +37,7 @@ func (f *fakeRuns) StartPreviewRun(_ context.Context, _ state.Account, body api.
 }
 
 func (f *fakeRuns) PreviewRun(context.Context, state.Account, string, string) (sandboxes.PreviewRun, error) {
-	return f.run, nil
+	return f.run, f.readErr
 }
 
 func (f *fakeRuns) CancelPreviewRun(context.Context, state.Account, string, string) error {
@@ -150,6 +151,29 @@ func TestWorkerTestsAPullRequestOnce(t *testing.T) {
 	f.tick(ctx)
 	if f.only(ctx, t); len(f.runs.started) != 1 {
 		t.Error("the same pull request was tested again")
+	}
+}
+
+// A test that waited hours for a place outlives a brief failure of its run's
+// reads, and is given up when they fail for longer than a run can take.
+func TestWorkerMeasuresARunFromItsStart(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(ctx, t)
+	f.runs.refuse, f.runs.retry = api.ErrCapacity("no room"), true
+	f.tick(ctx)
+	f.now = f.now.Add((api.PreviewTestQueueHours*60 - 5) * time.Minute)
+	f.runs.refuse = nil
+	f.tick(ctx)
+	f.runs.readErr = errors.New("database is away")
+	f.now = f.now.Add(10 * time.Minute)
+	f.tick(ctx)
+	if got := f.only(ctx, t); got.State != api.PreviewTestRunning {
+		t.Fatalf("after one failed read = %s %q; want it still running", got.State, got.Detail)
+	}
+	f.now = f.now.Add(api.PreviewTestRunMinutes * time.Minute)
+	f.tick(ctx)
+	if got := f.only(ctx, t); got.State != api.PreviewTestFailed {
+		t.Errorf("after an hour of failed reads = %s", got.State)
 	}
 }
 
