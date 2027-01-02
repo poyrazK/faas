@@ -46766,9 +46766,10 @@ CREATE TABLE public.analytics_events (
     properties jsonb DEFAULT '{}'::jsonb NOT NULL,
     flags jsonb DEFAULT '{}'::jsonb NOT NULL,
     source text DEFAULT 'app'::text NOT NULL,
+    import_id uuid,
     CONSTRAINT analytics_events_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND ((subject_hash IS NULL) OR (length(subject_hash) = 32)) AND (jsonb_typeof(properties) = 'object'::text) AND (jsonb_typeof(flags) = 'object'::text))),
-    CONSTRAINT analytics_events_customer_chk CHECK (((customer_id IS NOT NULL) OR ((subject_hash IS NOT NULL) AND (source = 'browser'::text)))),
-    CONSTRAINT analytics_events_source_chk CHECK ((source = ANY (ARRAY['app'::text, 'server'::text, 'browser'::text, 'request'::text])))
+    CONSTRAINT analytics_events_sources_chk CHECK ((source = ANY (ARRAY['app'::text, 'server'::text, 'browser'::text, 'request'::text, 'import'::text]))),
+    CONSTRAINT analytics_events_who_chk CHECK (((customer_id IS NOT NULL) OR ((subject_hash IS NOT NULL) AND (source = ANY (ARRAY['browser'::text, 'import'::text])))))
 );
 
 
@@ -46813,6 +46814,54 @@ CREATE TABLE public.analytics_export_destinations (
     last_error text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT analytics_export_destinations_chk CHECK (((kind = ANY (ARRAY['bucket'::text, 'webhook'::text])) AND (name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (jsonb_typeof(config) = 'object'::text) AND (length(last_error) <= 1024)))
+);
+
+
+--
+-- Name: analytics_import_months; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_import_months (
+    import_id uuid NOT NULL,
+    month date NOT NULL,
+    accepted bigint NOT NULL,
+    CONSTRAINT analytics_import_months_chk CHECK ((accepted >= 0))
+);
+
+
+--
+-- Name: analytics_import_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_import_usage (
+    account_id uuid NOT NULL,
+    month date NOT NULL,
+    accepted bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT analytics_import_usage_chk CHECK ((accepted >= 0))
+);
+
+
+--
+-- Name: analytics_imports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_imports (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    fingerprint text NOT NULL,
+    settings text NOT NULL,
+    name text NOT NULL,
+    status text DEFAULT 'running'::text NOT NULL,
+    from_at timestamp with time zone NOT NULL,
+    until_at timestamp with time zone NOT NULL,
+    next_seq bigint DEFAULT 0 NOT NULL,
+    accepted bigint DEFAULT 0 NOT NULL,
+    dropped bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    completed_at timestamp with time zone,
+    CONSTRAINT analytics_imports_chk CHECK (((fingerprint ~ '^[0-9a-f]{64}$'::text) AND (settings ~ '^[0-9a-f]{64}$'::text) AND ((length(name) >= 1) AND (length(name) <= 128)) AND (from_at < until_at) AND (next_seq >= 0) AND (accepted >= 0) AND (dropped >= 0))),
+    CONSTRAINT analytics_imports_status_chk CHECK ((status = ANY (ARRAY['running'::text, 'complete'::text, 'deleting'::text])))
 );
 
 
@@ -60111,6 +60160,7 @@ CREATE TABLE public.flag_event_names (
     name text NOT NULL,
     account_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    imported boolean DEFAULT false NOT NULL,
     CONSTRAINT flag_event_names_chk CHECK ((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text))
 );
 
@@ -91921,6 +91971,38 @@ ALTER TABLE ONLY public.analytics_export_destinations
 
 
 --
+-- Name: analytics_import_months analytics_import_months_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_import_months
+    ADD CONSTRAINT analytics_import_months_pkey PRIMARY KEY (import_id, month);
+
+
+--
+-- Name: analytics_import_usage analytics_import_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_import_usage
+    ADD CONSTRAINT analytics_import_usage_pkey PRIMARY KEY (account_id, month);
+
+
+--
+-- Name: analytics_imports analytics_imports_fingerprint_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_imports
+    ADD CONSTRAINT analytics_imports_fingerprint_key UNIQUE (environment_id, fingerprint);
+
+
+--
+-- Name: analytics_imports analytics_imports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_imports
+    ADD CONSTRAINT analytics_imports_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: analytics_ingest_keys analytics_ingest_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -113573,6 +113655,13 @@ CREATE INDEX analytics_events_env_id_idx ON public.analytics_events USING btree 
 --
 
 CREATE INDEX analytics_events_env_name_at_idx ON public.analytics_events USING btree (environment_id, name, at);
+
+
+--
+-- Name: analytics_events_import_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_events_import_idx ON public.analytics_events USING btree (import_id) WHERE (import_id IS NOT NULL);
 
 
 --
@@ -141663,6 +141752,38 @@ ALTER TABLE ONLY public.analytics_export_destinations
 
 ALTER TABLE ONLY public.analytics_export_destinations
     ADD CONSTRAINT analytics_export_destinations_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_import_months analytics_import_months_import_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_import_months
+    ADD CONSTRAINT analytics_import_months_import_id_fkey FOREIGN KEY (import_id) REFERENCES public.analytics_imports(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_import_usage analytics_import_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_import_usage
+    ADD CONSTRAINT analytics_import_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_imports analytics_imports_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_imports
+    ADD CONSTRAINT analytics_imports_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_imports analytics_imports_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_imports
+    ADD CONSTRAINT analytics_imports_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --

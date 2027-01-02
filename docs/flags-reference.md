@@ -47,6 +47,7 @@ Flag commands run in a linked checkout take the project from it; elsewhere add
 | `gregale insight key list` / `create` / `delete` | Manage ingest keys |
 | `gregale insight setting get` / `set` | Turn automatic request events on or off |
 | `gregale insight export` | Download raw events as NDJSON |
+| `gregale insight import create` / `list` / `delete` | Import past events from PostHog, Mixpanel or a file, and undo it |
 | `gregale insight destination list` / `create` / `delete` | Send events daily to a bucket or continuously to a webhook |
 
 Earlier spellings keep working: `flags on`, `off`, `percent`, `rule-add`,
@@ -297,6 +298,7 @@ with the read or deploy-write scopes and the account's MFA policy.
 | `GET`, `POST /insights/saved`; `GET`, `PUT`, `DELETE /insights/saved/{key}`; `GET /insights/saved/{key}/run` | Saved insights (`?format=csv` exports) |
 | `GET`, `POST /insights/keys`; `DELETE /insights/keys/{id}` | Ingest keys |
 | `POST /insights/event-names` | Register event names and property keys before their first event |
+| `GET`, `POST /insights/imports`; `POST /insights/imports/{id}/batches`; `DELETE /insights/imports/{id}` | Imports of past events, in numbered batches; repeat the `DELETE` until `done` |
 | `GET`, `PATCH /insights/settings` | Automatic request events |
 | `GET /insights/export` | Raw events (`from`, `until`, `event`, `cursor`; next page in `X-Gregale-Next-Cursor`) |
 | `GET`, `POST /insights/export/destinations`; `DELETE /insights/export/destinations/{name}` | Export destinations |
@@ -339,6 +341,11 @@ See [MCP](mcp.md#change-feature-flags) for their arguments and approvals.
 | `analytics_ingest_key_limit` | 409 | The environment has the most active ingest keys |
 | `analytics_event_name_limit` | 409 | Registering the names would pass 100 event names |
 | `analytics_property_key_limit` | 409 | Registering the keys would pass 50 property keys |
+| `analytics_import_quota_exceeded` | 402 | The batch does not fit this month's import allowance; none of it was stored |
+| `analytics_import_exists` | 409 | The same files were imported with other settings |
+| `analytics_import_out_of_order` | 409 | The batch is not the import's `next_batch` |
+| `analytics_import_closed` | 409 | The import is complete or being deleted |
+| `analytics_import_limit` | 409 | The environment has the most imports |
 | `analytics_export_destination_limit` | 409 | The environment has the most destinations |
 | `analytics_range_archived` | 422 | A query other than a daily event series reaches past 90 days |
 | `analytics_archive_unavailable` | 503 | Archived days could not be read |
@@ -366,6 +373,7 @@ See [MCP](mcp.md#change-feature-flags) for their arguments and approvals.
 | Cohorts per environment | 20 |
 | Saved insights per environment | 50, 5 channels each |
 | Export destinations per environment | 5 |
+| Event imports | 100 per environment, 1000 events and 4 MiB per batch, at most 90 days back; a month's imports hold as many events as the plan's monthly quota, on top of it. An import adds names up to 80 event names and 40 property keys; the rest is for live events |
 | Query range | 90 days (daily event series on Scale: whole retention) |
 | Funnel and retention units | 200,000 per query |
 | Breakdown values | 20, then `(other)` |

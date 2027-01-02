@@ -182,6 +182,10 @@ var routeActions = map[string]authz.OrgAction{
 	// metadata or download events. Credential and destination changes
 	// manage project secrets, and enabling automatic events configures
 	// the project.
+	"GET /v1/projects/{slug}/environments/{environment}/insights/imports":                       authz.OrgActionReadProject,
+	"POST /v1/projects/{slug}/environments/{environment}/insights/imports":                      authz.OrgActionConfigureProject,
+	"POST /v1/projects/{slug}/environments/{environment}/insights/imports/{id}/batches":         authz.OrgActionConfigureProject,
+	"DELETE /v1/projects/{slug}/environments/{environment}/insights/imports/{id}":               authz.OrgActionConfigureProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/keys":                          authz.OrgActionReadProject,
 	"POST /v1/projects/{slug}/environments/{environment}/insights/keys":                         authz.OrgActionManageProjectSecrets,
 	"DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}":                  authz.OrgActionManageProjectSecrets,

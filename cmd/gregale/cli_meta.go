@@ -9586,6 +9586,7 @@ var cliCommands = []cliCommand{
 					cliFlag{Name: "until", Short: "RFC 3339 end (default now)", Value: "TIME"},
 					cliFlag{Name: "event", Short: "only this event", Value: "EVENT"},
 					cliFlag{Name: "output", Short: "write to this file instead of stdout", Value: "FILE"})},
+			insightImportMeta(),
 			{Name: "destinations", Short: "Send events daily to a bucket or continuously to a webhook", Notes: []string{
 				"A bucket gets each complete UTC day as gzipped NDJSON at PREFIX/environment=ENV/date=YYYY-MM-DD/events-N.ndjson.gz (100,000 events a file) after 00:15 UTC. A webhook gets new events every minute in signed batches of up to 500. Failed runs retry every 30 minutes. 5 destinations per environment."}, Subcommands: []cliSub{
 				{Name: "list", Short: "List export destinations, their progress and last error", Flags: insightCohortMetaScope()},

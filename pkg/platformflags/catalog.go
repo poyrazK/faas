@@ -219,6 +219,11 @@ const (
 	// runs a release that reads events without one.
 	AnalyticsAnonymousVisitors = "analytics_anonymous_visitors"
 
+	// AnalyticsImport releases imports of event history from other tools
+	// (ADR-20270101182500). Turn it on only once every apid and meterd runs a
+	// release that keeps imported events out of experiments and cohorts.
+	AnalyticsImport = "analytics_import"
+
 	// FlagExperimentAICost releases the ai_cost experiment metric kind and
 	// the AI cost guardrail (ADR-20261215190241 §6). Off, apid refuses both;
 	// experiments that already use them keep running.
@@ -1063,6 +1068,18 @@ var catalog = []Spec{
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   AnalyticsImport,
+		Label: "Analytics history import",
+		Description: "Import past events from PostHog, Mixpanel or a file, up to the plan's analytics retention and a monthly allowance of its own. " +
+			"Imported events count in reports only, never in experiments, cohorts or export destinations. Turn it on only after every apid and meterd runs a release that keeps them apart. " +
+			"Off, no import starts or goes on; imports can still be listed and undone, and imported events stay.",
+		ADR:        "ADR-20270101182500",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     ProductAnalytics,
 	},
 	{
 		Key:   FlagExperimentAICost,

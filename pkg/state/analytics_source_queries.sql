@@ -39,9 +39,9 @@ WHERE account_id = sqlc.arg(account_id)::uuid AND external_ref = ANY(sqlc.arg(re
 -- InsertAnalyticsEvents with the events' source. The arrays are parallel; an
 -- empty subject hash is no subject, and a NULL customer an anonymous
 -- visitor (ADR-20261220100138 §3).
-INSERT INTO analytics_events (account_id, environment_id, customer_id, subject_hash, name, at, value, properties, flags, source)
+INSERT INTO analytics_events (account_id, environment_id, customer_id, subject_hash, name, at, value, properties, flags, source, import_id)
 SELECT sqlc.arg(account_id)::uuid, sqlc.arg(environment_id)::uuid, u.customer_id, NULLIF(u.subject_hash, ''::bytea),
-       u.name, u.at, u.value, u.properties::jsonb, u.flags::jsonb, sqlc.arg(source)::text
+       u.name, u.at, u.value, u.properties::jsonb, u.flags::jsonb, sqlc.arg(source)::text, sqlc.narg(import_id)::uuid
 FROM (
     SELECT unnest(sqlc.arg(customer_ids)::uuid[]) AS customer_id, unnest(sqlc.arg(subject_hashes)::bytea[]) AS subject_hash,
            unnest(sqlc.arg(names)::text[]) AS name, unnest(sqlc.arg(ats)::timestamptz[]) AS at,

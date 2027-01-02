@@ -81,9 +81,9 @@ func (q *Queries) AddFlagConversionDaily(ctx context.Context, db DBTX, arg AddFl
 }
 
 const addFlagEventName = `-- name: AddFlagEventName :execrows
-INSERT INTO flag_event_names (environment_id, name, account_id)
-SELECT $1::uuid, $2::text, $3::uuid
-WHERE (SELECT count(*) FROM flag_event_names n WHERE n.environment_id = $1::uuid) < $4::bigint
+INSERT INTO flag_event_names (environment_id, name, account_id, imported)
+SELECT $1::uuid, $2::text, $3::uuid, $4::boolean
+WHERE (SELECT count(*) FROM flag_event_names n WHERE n.environment_id = $1::uuid) < $5::bigint
 ON CONFLICT (environment_id, name) DO NOTHING
 `
 
@@ -91,15 +91,18 @@ type AddFlagEventNameParams struct {
 	EnvironmentID pgtype.UUID
 	Name          string
 	AccountID     pgtype.UUID
+	Imported      bool
 	MaxNames      int64
 }
 
 // Registers an event name while the environment holds fewer than max_names.
+// imported says an import added it, so undoing the import may free it.
 func (q *Queries) AddFlagEventName(ctx context.Context, db DBTX, arg AddFlagEventNameParams) (int64, error) {
 	result, err := db.Exec(ctx, addFlagEventName,
 		arg.EnvironmentID,
 		arg.Name,
 		arg.AccountID,
+		arg.Imported,
 		arg.MaxNames,
 	)
 	if err != nil {

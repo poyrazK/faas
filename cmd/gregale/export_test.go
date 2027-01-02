@@ -4058,6 +4058,14 @@ func ParseSandboxRemoteControl(args []string) error {
 	return err
 }
 
+// SetInsightImportRetryWait shortens the wait before an import batch is sent
+// again and returns a function that restores it.
+func SetInsightImportRetryWait(d time.Duration) func() {
+	old := insightImportRetryWait
+	insightImportRetryWait = d
+	return func() { insightImportRetryWait = old }
+}
+
 // SetInsightSetupPoll shortens `insight setup`'s wait between looks for the
 // first event and returns a function that restores it.
 func SetInsightSetupPoll(d time.Duration) func() {

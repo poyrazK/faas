@@ -51,6 +51,8 @@ type FlagEventIngest struct {
 	// app). Browser events are product analytics only: they never reach
 	// experiments or rollout metrics (ADR 20261205221000 §1).
 	Source string
+	// ImportID is the history import the events belong to, or empty.
+	ImportID string
 }
 
 // FlagEventIngestResult says what happened to each event of a batch.
@@ -171,6 +173,10 @@ func activeTenantEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, acct pg
 			out = append(out, e)
 			continue
 		}
+		if e, ok := in.withoutCustomer(e); ok {
+			out = append(out, e)
+			continue
+		}
 		res.DroppedUnknownCustomer++
 	}
 	return out, nil
@@ -186,7 +192,7 @@ func knownNameEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in FlagEve
 	}
 	list := slices.Sorted(maps.Keys(names))
 	for _, n := range slices.Sorted(maps.Keys(register)) {
-		if _, err := q.AddFlagEventName(ctx, tx, sqlc.AddFlagEventNameParams{EnvironmentID: env, Name: n, AccountID: acct, MaxNames: int64(in.MaxNames)}); err != nil {
+		if _, err := q.AddFlagEventName(ctx, tx, sqlc.AddFlagEventNameParams{EnvironmentID: env, Name: n, AccountID: acct, MaxNames: int64(in.MaxNames), Imported: in.ImportID != ""}); err != nil {
 			return nil, fmt.Errorf("flag events: name: %w", err)
 		}
 	}

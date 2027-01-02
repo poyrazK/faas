@@ -28,7 +28,7 @@ import (
 // between variants. AnalyticsUnitExposureCustomer counts customers for
 // experiments and cohorts. Both exposure units leave out browser events,
 // which anyone holding a page's publishable key can send
-// (ADR-20261205221000 §1). They are internal and never part of a request.
+// (ADR-20261205221000 §1), and imported history (ADR-20270101182500 §5). They are internal and never part of a request.
 const (
 	AnalyticsUnitCustomer         = "customer"
 	AnalyticsUnitSubject          = "subject"
@@ -245,7 +245,7 @@ func insertAnalyticsEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in F
 	if err != nil {
 		return err
 	}
-	p := sqlc.InsertAnalyticsEventsFromParams{AccountID: acct, EnvironmentID: env, Source: in.analyticsSource()}
+	p := sqlc.InsertAnalyticsEventsFromParams{AccountID: acct, EnvironmentID: env, Source: in.analyticsSource(), ImportID: uuidToPgtype(in.ImportID)}
 	for _, e := range events {
 		props := map[string]string{}
 		for k, v := range e.Properties {

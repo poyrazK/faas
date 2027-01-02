@@ -1868,6 +1868,16 @@ export type { InsightFunnelSegmentFilter } from './models/InsightFunnelSegmentFi
 export type { InsightFunnelSegmentImpact } from './models/InsightFunnelSegmentImpact.js';
 export type { InsightFunnelStep } from './models/InsightFunnelStep.js';
 export type { InsightFunnelStepTiming } from './models/InsightFunnelStepTiming.js';
+export type { InsightImport } from './models/InsightImport.js';
+export type { InsightImportAllowance } from './models/InsightImportAllowance.js';
+export type { InsightImportBatchRequest } from './models/InsightImportBatchRequest.js';
+export type { InsightImportBatchResult } from './models/InsightImportBatchResult.js';
+export type { InsightImportDeletion } from './models/InsightImportDeletion.js';
+export type { InsightImportDropped } from './models/InsightImportDropped.js';
+export type { InsightImportEvent } from './models/InsightImportEvent.js';
+export type { InsightImportIdentity } from './models/InsightImportIdentity.js';
+export type { InsightImportList } from './models/InsightImportList.js';
+export type { InsightImportNames } from './models/InsightImportNames.js';
 export type { InsightRequests } from './models/InsightRequests.js';
 export type { InsightRequestVariant } from './models/InsightRequestVariant.js';
 export type { InsightRetention } from './models/InsightRetention.js';
@@ -4874,6 +4884,7 @@ export type { StagedPreviewRouteRequest } from './models/StagedPreviewRouteReque
 export type { StageProjectReleaseRequest } from './models/StageProjectReleaseRequest.js';
 export type { StartConsumerUpgradeRequest } from './models/StartConsumerUpgradeRequest.js';
 export type { StartDeploymentCacheCandidateRequest } from './models/StartDeploymentCacheCandidateRequest.js';
+export type { StartInsightImportRequest } from './models/StartInsightImportRequest.js';
 export type { StartManagedPostgresBackupRefreshRequest } from './models/StartManagedPostgresBackupRefreshRequest.js';
 export type { StartManagedPostgresRestoreDrillRequest } from './models/StartManagedPostgresRestoreDrillRequest.js';
 export type { StartPostgresAppRehearsalRequest } from './models/StartPostgresAppRehearsalRequest.js';

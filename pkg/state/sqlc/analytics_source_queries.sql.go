@@ -444,14 +444,14 @@ func (q *Queries) ExportAnalyticsEvents(ctx context.Context, db DBTX, arg Export
 }
 
 const insertAnalyticsEventsFrom = `-- name: InsertAnalyticsEventsFrom :exec
-INSERT INTO analytics_events (account_id, environment_id, customer_id, subject_hash, name, at, value, properties, flags, source)
+INSERT INTO analytics_events (account_id, environment_id, customer_id, subject_hash, name, at, value, properties, flags, source, import_id)
 SELECT $1::uuid, $2::uuid, u.customer_id, NULLIF(u.subject_hash, ''::bytea),
-       u.name, u.at, u.value, u.properties::jsonb, u.flags::jsonb, $3::text
+       u.name, u.at, u.value, u.properties::jsonb, u.flags::jsonb, $3::text, $4::uuid
 FROM (
-    SELECT unnest($4::uuid[]) AS customer_id, unnest($5::bytea[]) AS subject_hash,
-           unnest($6::text[]) AS name, unnest($7::timestamptz[]) AS at,
-           unnest($8::bigint[]) AS value, unnest($9::text[]) AS properties,
-           unnest($10::text[]) AS flags
+    SELECT unnest($5::uuid[]) AS customer_id, unnest($6::bytea[]) AS subject_hash,
+           unnest($7::text[]) AS name, unnest($8::timestamptz[]) AS at,
+           unnest($9::bigint[]) AS value, unnest($10::text[]) AS properties,
+           unnest($11::text[]) AS flags
 ) u
 `
 
@@ -459,6 +459,7 @@ type InsertAnalyticsEventsFromParams struct {
 	AccountID     pgtype.UUID
 	EnvironmentID pgtype.UUID
 	Source        string
+	ImportID      pgtype.UUID
 	CustomerIds   []pgtype.UUID
 	SubjectHashes [][]byte
 	Names         []string
@@ -476,6 +477,7 @@ func (q *Queries) InsertAnalyticsEventsFrom(ctx context.Context, db DBTX, arg In
 		arg.AccountID,
 		arg.EnvironmentID,
 		arg.Source,
+		arg.ImportID,
 		arg.CustomerIds,
 		arg.SubjectHashes,
 		arg.Names,

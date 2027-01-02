@@ -3460,6 +3460,18 @@ from .insight_funnel_segment_impact import InsightFunnelSegmentImpact
 from .insight_funnel_step import InsightFunnelStep
 from .insight_funnel_step_timing import InsightFunnelStepTiming
 from .insight_funnel_unit import InsightFunnelUnit
+from .insight_import import InsightImport
+from .insight_import_allowance import InsightImportAllowance
+from .insight_import_batch_request import InsightImportBatchRequest
+from .insight_import_batch_result import InsightImportBatchResult
+from .insight_import_deletion import InsightImportDeletion
+from .insight_import_dropped import InsightImportDropped
+from .insight_import_event import InsightImportEvent
+from .insight_import_event_properties import InsightImportEventProperties
+from .insight_import_identity import InsightImportIdentity
+from .insight_import_list import InsightImportList
+from .insight_import_names import InsightImportNames
+from .insight_import_status import InsightImportStatus
 from .insight_request_variant import InsightRequestVariant
 from .insight_requests import InsightRequests
 from .insight_retention import InsightRetention
@@ -8824,6 +8836,7 @@ from .start_durable_entity_registry_cleanup_body import StartDurableEntityRegist
 from .start_durable_entity_registry_cleanup_response_200 import StartDurableEntityRegistryCleanupResponse200
 from .start_durable_entity_retirement_body import StartDurableEntityRetirementBody
 from .start_durable_entity_retirement_response_200 import StartDurableEntityRetirementResponse200
+from .start_insight_import_request import StartInsightImportRequest
 from .start_managed_postgres_backup_refresh_request import StartManagedPostgresBackupRefreshRequest
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_postgres_app_rehearsal_request import StartPostgresAppRehearsalRequest
@@ -13000,6 +13013,18 @@ __all__ = (
     "InsightFunnelStep",
     "InsightFunnelStepTiming",
     "InsightFunnelUnit",
+    "InsightImport",
+    "InsightImportAllowance",
+    "InsightImportBatchRequest",
+    "InsightImportBatchResult",
+    "InsightImportDeletion",
+    "InsightImportDropped",
+    "InsightImportEvent",
+    "InsightImportEventProperties",
+    "InsightImportIdentity",
+    "InsightImportList",
+    "InsightImportNames",
+    "InsightImportStatus",
     "InsightRequests",
     "InsightRequestVariant",
     "InsightRetention",
@@ -18040,6 +18065,7 @@ __all__ = (
     "StartDurableEntityRegistryCleanupResponse200",
     "StartDurableEntityRetirementBody",
     "StartDurableEntityRetirementResponse200",
+    "StartInsightImportRequest",
     "StartManagedPostgresBackupRefreshRequest",
     "StartManagedPostgresRestoreDrillRequest",
     "StartPostgresAppRehearsalRequest",
