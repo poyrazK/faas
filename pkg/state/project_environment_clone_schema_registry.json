@@ -33173,6 +33173,7 @@
       "revision",
       "seen_at",
       "seen_revision",
+      "services",
       "settings",
       "site_more",
       "site_read_at",

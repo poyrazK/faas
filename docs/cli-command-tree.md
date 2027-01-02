@@ -1049,6 +1049,7 @@ touch them. The tables below map each earlier name.
 | `gregale web-agents questions` | `gregale agent questions` |
 | `gregale web-agents settings` | `gregale agent settings` |
 | `gregale web-agents tests` | `gregale agent checks` |
+| `gregale web-agents tools` | `gregale agent tools` |
 | `gregale web-agents update` | `gregale agent update` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |

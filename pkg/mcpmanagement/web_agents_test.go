@@ -23,6 +23,8 @@ type webAgentsAPI struct {
 	started api.StartWebAgentTestRequest
 	calls   []string
 	same    bool // the change is what the agent has
+	service api.ConnectWebAgentServiceRequest
+	keyless bool // the service needs a key nobody gave
 }
 
 func (f *webAgentsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +65,17 @@ func (f *webAgentsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(nil, api.SecretEntryResponse{EntryURL: "https://console.test/cli-auth?secret=x", Ticket: "x", ExchangeCode: strings.Repeat("c", 43), ExpiresAt: now.Add(time.Minute).Format(time.RFC3339Nano)})
 	case "POST /v1/apps/shop-agent/secret-requests/status":
 		reply(nil, api.SecretEntryStatus{Status: api.SecretEntrySet, App: "shop-agent", Key: api.WebAgentKeyName})
+	case "POST /v1/apps/shop-agent/web-agent/services/inspect":
+		if f.keyless {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"status":422,"code":"validation","title":"The service needs a key","detail":"send it as authorization"}`))
+			return
+		}
+		reply(nil, api.WebAgentServiceOffer{Kind: "mcp", Actions: []api.WebAgentServiceActionOffer{{Name: "book"}}})
+	case "PUT /v1/apps/shop-agent/web-agent/services/calendar":
+		reply(&f.service, agent)
+	case "DELETE /v1/apps/shop-agent/web-agent/services/calendar":
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"status":404,"code":"not_found"}`))
@@ -185,5 +198,29 @@ func TestWebAgentToolsRefuse(t *testing.T) {
 	_, _, listed = connectWebAgents(t, Options{AllowWrites: true, AllowedApps: map[string]string{"shop-agent": "id"}})
 	if listed[createWebAgentTool] || !listed[changeWebAgentTool] {
 		t.Errorf("tools for one app = %v", listed)
+	}
+}
+
+// A key never passes through the assistant: the user enters it in the CLI.
+func TestWebAgentServiceTools(t *testing.T) {
+	f, call, _ := connectWebAgents(t, Options{AllowWrites: true})
+	source := map[string]any{"app": "shop-agent", "mcp": "https://calendar.test/mcp"}
+	if out, failed := call(inspectWebAgentServiceTool, source); failed || !strings.Contains(out, "book") || !strings.Contains(out, connectWebAgentServiceTool) {
+		t.Errorf("inspect = %s", out)
+	}
+	with := map[string]any{"app": "shop-agent", "name": "calendar", "mcp": "https://calendar.test/mcp", "actions": []map[string]any{{"name": "book", "fill": map[string]string{"email": "user.claims.email"}}}}
+	if out, failed := call(connectWebAgentServiceTool, with); failed || f.service.MCP != "https://calendar.test/mcp" || len(f.service.Actions) != 1 || f.service.Actions[0].Fill["email"] != "user.claims.email" {
+		t.Errorf("connect = %s; sent %+v", out, f.service)
+	}
+	if out, failed := call(disconnectWebAgentServiceTool, map[string]any{"app": "shop-agent", "name": "calendar"}); failed {
+		t.Errorf("disconnect = %s", out)
+	}
+	f.keyless = true
+	if out, failed := call(inspectWebAgentServiceTool, source); !failed || !strings.Contains(out, "gregale agent tools connect") {
+		t.Errorf("a service with a key = %s", out)
+	}
+	_, _, listed := connectWebAgents(t, Options{})
+	if listed[inspectWebAgentServiceTool] || listed[connectWebAgentServiceTool] || listed[disconnectWebAgentServiceTool] {
+		t.Errorf("read-only tools = %v", listed)
 	}
 }

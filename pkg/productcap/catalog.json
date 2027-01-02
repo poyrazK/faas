@@ -7828,7 +7828,8 @@
       ],
       "cli": [
         "web-agents settings",
-        "web-agents tests"
+        "web-agents tests",
+        "web-agents tools"
       ]
     },
     {

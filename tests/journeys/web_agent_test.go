@@ -63,6 +63,7 @@ func TestWebAgent(t *testing.T) {
 	s.check("hands_over_and_saves_questions", j.inbox)
 	s.check("changes_without_a_deploy", j.liveSettings)
 	s.check("tests_a_change_first", j.tests)
+	s.check("uses_a_service_without_code", j.service)
 	s.check("real_model_uses_a_page_tool", j.pageTool)
 }
 
@@ -308,6 +309,28 @@ func (j *webAgentJourney) liveSettings(t *testing.T) {
 	shows(greeting)
 	j.tg.ok(t, time.Minute, "agent", "settings", "restore", fmt.Sprint(int64(num(first, "revision"))), "--path", j.dir)
 	shows(before)
+}
+
+// service connects an MCP server without a deploy: the agent's own address,
+// which connect mcp turned on and which needs no key.
+func (j *webAgentJourney) service(t *testing.T) {
+	j.released(t)
+	address := j.base + "/mcp"
+	offer := object(t, j.tg.ok(t, time.Minute, "agent", "tools", "get", "--mcp", address, "--path", j.dir).stdout)
+	if len(items(offer, "actions")) == 0 {
+		t.Fatalf("the MCP server offers nothing: %v", offer)
+	}
+	uses := func(want float64) {
+		t.Helper()
+		eventually(t, fmt.Sprintf("the running agent to use %v services", want), time.Minute, 3*time.Second, func() (bool, string) {
+			got := num(j.config(t), "services")
+			return got == want, fmt.Sprint(got)
+		})
+	}
+	j.tg.ok(t, time.Minute, "agent", "tools", "connect", "self", "--mcp", address, "--allow-reads", "--path", j.dir)
+	uses(1)
+	j.tg.ok(t, time.Minute, "agent", "tools", "disconnect", "self", "--path", j.dir)
+	uses(0)
 }
 
 // pageTool plays the visitor's browser: the answer stops for a tool of the

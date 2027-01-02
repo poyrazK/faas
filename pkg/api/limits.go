@@ -26844,4 +26844,14 @@ const (
 	// WebAgentTestRunTimeout ends a run whose agent reported nothing for this
 	// long. One question may take 3 minutes.
 	WebAgentTestRunTimeout = 10 * time.Minute
+	// Services whose actions an agent uses (decision 18). The model reads every
+	// action with each message, so an agent has few.
+	WebAgentServicesMax             = 5
+	WebAgentServiceActionsMax       = 20 // that one service gives the agent
+	WebAgentServiceOffersMax        = 300
+	WebAgentServiceSchemaMaxBytes   = 16_000 // what one action takes
+	WebAgentServiceTextMaxChars     = 1_000  // an action's description
+	WebAgentServicesMaxBytes        = 200_000
+	WebAgentServiceDocumentMaxBytes = 2 << 20 // an OpenAPI file
+	WebAgentServiceReadTimeout      = 20 * time.Second
 )

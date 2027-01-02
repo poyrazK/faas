@@ -25,6 +25,8 @@ type fakePlaces struct {
 	api *fakeWebAgentAPI
 	// old is an agent whose starter predates the feature.
 	old bool
+	// beforeLive is one that cannot let a person join the chat.
+	beforeLive bool
 	// stale is an agent that never gets its new secrets.
 	stale      bool
 	slackError string
@@ -56,6 +58,9 @@ func (p *fakePlaces) handle(w http.ResponseWriter, r *http.Request) {
 		answer(404, map[string]string{"code": "not_found"})
 	case call == "GET /app/config.json":
 		config := map[string]any{"name": "Assistant", "handoff": p.secret("AGENT_HANDOFF_TO") != "", "notice": nil}
+		if !p.beforeLive {
+			config["live"] = p.secret("AGENT_HANDOFF_LIVE") == "on" && p.secret("SLACK_BOT_TOKEN") != ""
+		}
 		if p.secret("AGENT_SAVE_QUESTIONS") == "on" {
 			config["notice"] = "This chat is saved."
 		}

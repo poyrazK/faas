@@ -178,6 +178,18 @@ To disconnect, run `gregale env unset --app <slug> SLACK_BOT_TOKEN --restart`, o
 the same with `DISCORD_PUBLIC_KEY`, or set `"mcp": false` in `agent.json` and
 deploy.
 
+## Connect a service without code
+
+```sh
+gregale agent tools get --mcp https://mcp.example.com/mcp
+gregale agent tools connect calendar --mcp https://mcp.example.com/mcp --allow free_slots --allow book
+```
+
+It takes an MCP server or, with `--openapi`, an OpenAPI 3 file. Actions that may
+change something ask the visitor first. The service's key stays in Gregale's
+gateway; this app never has it. `--user-field customer_id=user.id` sets an input
+from the signed-in visitor. Visitors get it without a deploy.
+
 ## Let the agent change things on your server
 
 A tool in `tools.js` that books, cancels or refunds needs `approve: true`. The
@@ -223,6 +235,19 @@ the chat, and answering an email goes straight to the visitor.
   visitor (`handoffsPerVisitor`).
 - The address is what the visitor typed. Do not treat it as proof of who they
   are.
+
+With Slack, your team can also answer in the chat itself:
+
+```sh
+gregale agent connect handoff --to '#support' --live
+```
+
+- Replies in the thread appear in the visitor's chat, and the agent stays quiet.
+  The visitor need not leave an email address.
+- Write `!agent` in the thread to give the chat back. The visitor can also go
+  back to the assistant.
+- A line that starts with `//` stays in Slack.
+- The visitor reads replies only while the page is open.
 
 To stop, run `gregale env unset --app <slug> AGENT_HANDOFF_TO --restart`.
 

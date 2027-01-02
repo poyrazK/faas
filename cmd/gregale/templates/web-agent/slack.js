@@ -131,7 +131,7 @@ export function createSlack({ signingSecret, botToken, secret, answer, hand, log
 
 // isPerson leaves out bots, so two agents never talk to each other for ever,
 // and notices such as "joined the channel".
-const isPerson = (m) => Boolean(m.user) && !m.bot_id && (!m.subtype || m.subtype === "file_share" || m.subtype === "thread_broadcast");
+export const isPerson = (m) => Boolean(m.user) && !m.bot_id && (!m.subtype || m.subtype === "file_share" || m.subtype === "thread_broadcast");
 
 const isQuestion = (event) => isPerson(event) && typeof event.text === "string" &&
   (event.type === "app_mention" || (event.type === "message" && event.channel_type === "im"));

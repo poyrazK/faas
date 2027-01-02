@@ -34,6 +34,7 @@ type Store interface {
 	SetSite(ctx context.Context, appID, site string, more bool, pages []store.Page) error
 	TakeRead(ctx context.Context, accountID, appID string, now time.Time, limit int) error
 	Seen(ctx context.Context, appID string, revision int64) error
+	SetServices(ctx context.Context, appID string, change func([]api.WebAgentService) ([]api.WebAgentService, error)) error
 	Tests(ctx context.Context, appID string) ([]api.WebAgentTest, error)
 	SetTests(ctx context.Context, appID string, tests []api.WebAgentTest) error
 	StartRun(ctx context.Context, run store.NewRun, now time.Time) (store.Run, error)
@@ -54,6 +55,8 @@ type Handler struct {
 	// ReadSite reads a website over a connection that reaches only public
 	// addresses.
 	ReadSite func(ctx context.Context, site string, opts sitelearn.Options) (*sitelearn.Site, error)
+	// Services reads what services can do. It reaches only public addresses.
+	Services *http.Client
 	// EnterKey opens a one-time page on which the caller stores an
 	// integration's key.
 	EnterKey func(r *http.Request, acct state.Account, app state.App, integrationID, reason string) (api.SecretEntryResponse, error)
@@ -64,7 +67,7 @@ type Handler struct {
 	// Failed logs an error and returns the problem to answer with.
 	Failed func(ctx context.Context, operation string, err error) *api.Problem
 
-	// reading limits how many sites are read at once.
+	// reading limits how many sites and services are read at once.
 	reading chan struct{}
 }
 
@@ -131,7 +134,8 @@ func (h *Handler) describe(r *http.Request, appID, slug string) (api.WebAgent, e
 	if err != nil {
 		return api.WebAgent{}, err
 	}
-	out := api.WebAgent{App: slug, URL: address, Hosted: agent.Hosted, Revision: agent.Revision, SeenRevision: agent.SeenRevision, UpdatedAt: agent.UpdatedAt}
+	out := api.WebAgent{App: slug, URL: address, Hosted: agent.Hosted, Revision: agent.Revision, SeenRevision: agent.SeenRevision, UpdatedAt: agent.UpdatedAt,
+		Services: shownServices(agent.Services)}
 	if err := json.Unmarshal(agent.Settings, &out.Settings); err != nil {
 		return api.WebAgent{}, fmt.Errorf("read settings: %w", err)
 	}
@@ -220,7 +224,7 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request, app state.App) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	var out api.WebAgentLive
+	out := api.WebAgentLive{Services: liveServices(agent.Services)}
 	if err := json.Unmarshal(agent.Settings, &out.Settings); err != nil {
 		h.fail(w, r, "read live settings", err)
 		return

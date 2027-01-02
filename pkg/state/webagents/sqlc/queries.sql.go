@@ -265,7 +265,7 @@ func (q *Queries) FinishRun(ctx context.Context, db DBTX, arg FinishRunParams) e
 }
 
 const get = `-- name: Get :one
-SELECT w.app_id, w.hosted, w.revision, w.settings, w.pages_revision, w.site_url, w.site_more, w.site_read_at, w.reads_hour, w.reads, w.seen_revision, w.seen_at, w.created_at, w.updated_at, w.tests, (SELECT count(*) FROM web_agent_pages p WHERE p.app_id = w.app_id)::int AS pages
+SELECT w.app_id, w.hosted, w.revision, w.settings, w.pages_revision, w.site_url, w.site_more, w.site_read_at, w.reads_hour, w.reads, w.seen_revision, w.seen_at, w.created_at, w.updated_at, w.tests, w.services, (SELECT count(*) FROM web_agent_pages p WHERE p.app_id = w.app_id)::int AS pages
 FROM web_agents w WHERE w.app_id = $1
 `
 
@@ -285,6 +285,7 @@ type GetRow struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	Tests         []byte
+	Services      []byte
 	Pages         int32
 }
 
@@ -307,6 +308,7 @@ func (q *Queries) Get(ctx context.Context, db DBTX, appID pgtype.UUID) (GetRow, 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Tests,
+		&i.Services,
 		&i.Pages,
 	)
 	return i, err
@@ -376,6 +378,17 @@ func (q *Queries) LockRun(ctx context.Context, db DBTX, arg LockRunParams) (WebA
 		&i.FinishedAt,
 	)
 	return i, err
+}
+
+const lockServices = `-- name: LockServices :one
+SELECT services FROM web_agents WHERE app_id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockServices(ctx context.Context, db DBTX, appID pgtype.UUID) ([]byte, error) {
+	row := db.QueryRow(ctx, lockServices, appID)
+	var services []byte
+	err := row.Scan(&services)
+	return services, err
 }
 
 const pages = `-- name: Pages :many
@@ -543,6 +556,21 @@ type SetRunResultsParams struct {
 
 func (q *Queries) SetRunResults(ctx context.Context, db DBTX, arg SetRunResultsParams) error {
 	_, err := db.Exec(ctx, setRunResults, arg.AppID, arg.ID, arg.Results)
+	return err
+}
+
+const setServices = `-- name: SetServices :exec
+UPDATE web_agents SET services = $2, pages_revision = pages_revision + 1, updated_at = now() WHERE app_id = $1
+`
+
+type SetServicesParams struct {
+	AppID    pgtype.UUID
+	Services []byte
+}
+
+// The running agent sees by pages_revision that there is something new.
+func (q *Queries) SetServices(ctx context.Context, db DBTX, arg SetServicesParams) error {
+	_, err := db.Exec(ctx, setServices, arg.AppID, arg.Services)
 	return err
 }
 

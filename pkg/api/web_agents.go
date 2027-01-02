@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -72,6 +73,114 @@ type WebAgentSite struct {
 	ReadAt *time.Time `json:"read_at,omitempty"`
 }
 
+// The kinds of service an agent can use.
+const (
+	WebAgentServiceMCP     = "mcp"
+	WebAgentServiceOpenAPI = "openapi"
+)
+
+// WebAgentServiceAction is one thing a service does and the agent may use
+// (ADR-20261223163000 decision 18). Its description and what it takes are kept
+// as they were when its owner chose it.
+type WebAgentServiceAction struct {
+	// Tool is what the model calls it. Name is what the service does.
+	Tool        string `json:"tool"`
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	// InputSchema is left out where an agent is shown to its owner.
+	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+	// Ask makes the visitor approve each call first.
+	Ask bool `json:"ask,omitempty"`
+	// SignedIn offers it only to visitors your site signed in.
+	SignedIn bool `json:"signed_in,omitempty"`
+	// Fill sets inputs from the signed-in visitor: user.id or
+	// user.claims.NAME. The model neither sees nor chooses them.
+	Fill map[string]string `json:"fill,omitempty"`
+	// Method, Path and Query are set for an OpenAPI service.
+	Method string   `json:"method,omitempty"`
+	Path   string   `json:"path,omitempty"`
+	Query  []string `json:"query,omitempty"`
+}
+
+// WebAgentService is a service whose actions the agent uses.
+type WebAgentService struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	URL  string `json:"url"`
+	// Protocol is the MCP version the server speaks.
+	Protocol string `json:"protocol,omitempty"`
+	// IntegrationID is the gateway integration that holds its key. A service
+	// without a key has none.
+	IntegrationID string                  `json:"integration_id,omitempty"`
+	Actions       []WebAgentServiceAction `json:"actions"`
+}
+
+// WebAgentServiceSource says where a service is: exactly one of MCP,
+// OpenAPIURL and OpenAPI.
+type WebAgentServiceSource struct {
+	MCP string `json:"mcp,omitempty"` // the address of an MCP server
+	// OpenAPIURL is the address of an OpenAPI file, OpenAPI its text.
+	OpenAPIURL string `json:"openapi_url,omitempty"`
+	OpenAPI    string `json:"openapi,omitempty"`
+	// Server replaces the address an OpenAPI file names.
+	Server string `json:"server,omitempty"`
+	// Authorization is the service's key. It is stored in the gateway only.
+	Authorization string `json:"authorization,omitempty"`
+}
+
+// WebAgentServiceActionOffer is one thing a service can do.
+type WebAgentServiceActionOffer struct {
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	// ReadOnly is set when the service says that it changes nothing. Any other
+	// action asks the visitor first.
+	ReadOnly    bool            `json:"read_only,omitempty"`
+	InputSchema json.RawMessage `json:"input_schema"`
+	Method      string          `json:"method,omitempty"`
+	Path        string          `json:"path,omitempty"`
+}
+
+// WebAgentServiceSkip is an action an agent cannot use.
+type WebAgentServiceSkip struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// WebAgentServiceOffer is what a service can do for an agent.
+type WebAgentServiceOffer struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title,omitempty"`
+	URL   string `json:"url"`
+	// NeedsKey is set when an OpenAPI file says that calls need a key.
+	NeedsKey bool                         `json:"needs_key,omitempty"`
+	Actions  []WebAgentServiceActionOffer `json:"actions"`
+	Skipped  []WebAgentServiceSkip        `json:"skipped,omitempty"`
+}
+
+// WebAgentServiceChoice is an action the owner lets the agent use.
+type WebAgentServiceChoice struct {
+	Name string `json:"name"`
+	// ReadOnly says that it changes nothing although the service does not say
+	// so. The visitor is then not asked.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// Ask makes the visitor approve a read too.
+	Ask      bool              `json:"ask,omitempty"`
+	SignedIn bool              `json:"signed_in,omitempty"`
+	Fill     map[string]string `json:"fill,omitempty"`
+}
+
+// ConnectWebAgentServiceRequest gives an agent a service's actions. It
+// replaces what the agent used of a service with the same name.
+type ConnectWebAgentServiceRequest struct {
+	WebAgentServiceSource
+	// IntegrationID is an existing integration with the service's key, for an
+	// OpenAPI service.
+	IntegrationID string                  `json:"integration_id,omitempty"`
+	Actions       []WebAgentServiceChoice `json:"actions"`
+}
+
 // WebAgent is one agent.
 type WebAgent struct {
 	App       string `json:"app"`
@@ -83,6 +192,8 @@ type WebAgent struct {
 	Revision int64            `json:"revision"`
 	Settings WebAgentSettings `json:"settings"`
 	Site     *WebAgentSite    `json:"site,omitempty"`
+	// Services are the services it uses.
+	Services []WebAgentService `json:"services,omitempty"`
 	// SeenRevision and SeenAt say what the running agent last picked up. An
 	// agent nobody visits sleeps, and picks the settings up when it wakes.
 	SeenRevision int64      `json:"seen_revision,omitempty"`
@@ -131,6 +242,8 @@ type WebAgentPageList struct {
 type WebAgentLive struct {
 	Settings WebAgentSettings `json:"settings"`
 	Pages    []WebAgentPage   `json:"pages"`
+	// Services have the addresses at which the agent reaches them.
+	Services []WebAgentService `json:"services,omitempty"`
 }
 
 // WebAgentTest is a question to ask the agent before visitors get a change
@@ -309,6 +422,24 @@ func (c *Client) GetWebAgentTestRun(ctx context.Context, slug, run string) (WebA
 func (c *Client) ListWebAgentTestRuns(ctx context.Context, slug string) (WebAgentTestRunList, error) {
 	var out WebAgentTestRunList
 	return out, c.do(ctx, http.MethodGet, webAgentPath(slug, "/test-runs"), nil, &out)
+}
+
+// InspectWebAgentService lists what a service can do for the agent.
+func (c *Client) InspectWebAgentService(ctx context.Context, slug string, req WebAgentServiceSource) (WebAgentServiceOffer, error) {
+	var out WebAgentServiceOffer
+	return out, c.do(ctx, http.MethodPost, webAgentPath(slug, "/services/inspect"), req, &out)
+}
+
+// ConnectWebAgentService lets the agent use a service's actions.
+func (c *Client) ConnectWebAgentService(ctx context.Context, slug, name string, req ConnectWebAgentServiceRequest) (WebAgent, error) {
+	var out WebAgent
+	return out, c.do(ctx, http.MethodPut, webAgentPath(slug, "/services/"+url.PathEscape(name)), req, &out)
+}
+
+// DisconnectWebAgentService takes a service away from the agent, with the key
+// that was stored for it.
+func (c *Client) DisconnectWebAgentService(ctx context.Context, slug, name string) error {
+	return c.do(ctx, http.MethodDelete, webAgentPath(slug, "/services/"+url.PathEscape(name)), nil, nil)
 }
 
 // RequestWebAgentKey opens a one-time page for the agent's Anthropic key.

@@ -59,6 +59,13 @@ WHERE app_id = $1 AND (seen_revision IS DISTINCT FROM $2 OR seen_at IS NULL OR s
 -- name: SetTests :exec
 UPDATE web_agents SET tests = $2 WHERE app_id = $1;
 
+-- name: LockServices :one
+SELECT services FROM web_agents WHERE app_id = $1 FOR UPDATE;
+
+-- name: SetServices :exec
+-- The running agent sees by pages_revision that there is something new.
+UPDATE web_agents SET services = $2, pages_revision = pages_revision + 1, updated_at = now() WHERE app_id = $1;
+
 -- name: Tests :one
 SELECT tests FROM web_agents WHERE app_id = $1;
 

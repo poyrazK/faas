@@ -29,6 +29,7 @@ type WebAgent struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	Tests         []byte
+	Services      []byte
 }
 
 type WebAgentPage struct {

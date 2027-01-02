@@ -273,6 +273,11 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request, app state.App, run
 	if err == nil {
 		out.Pages, err = h.livePages(r.Context(), app.ID)
 	}
+	if err == nil {
+		var agent store.Agent
+		agent, err = h.Store.Get(r.Context(), app.ID)
+		out.Services = liveServices(agent.Services)
+	}
 	if err != nil {
 		h.fail(w, r, "read test job", err)
 		return

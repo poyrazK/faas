@@ -18,6 +18,7 @@ export async function carryOn({ results, waiting, messages, ...turn }, sent, { s
   if (!waiting.length) return { ...turn, messages };
   const all = new Map([...results, ...pageResults(waiting.filter((call) => !call.approve), sent)].map((result) => [result.tool_use_id, result]));
   const did = [...(turn.did ?? [])];
+  let team; // where a person took the chat over
   // One after the other: a second action may depend on the first.
   for (const call of waiting) {
     const denied = call.approve && !(Array.isArray(sent) && sent.some((r) => r?.id === call.id && r.approved === true));
@@ -28,12 +29,14 @@ export async function carryOn({ results, waiting, messages, ...turn }, sent, { s
       // Without the visitor's signal: closing the page must not stop it halfway.
       if (!acted.has(key)) acted.set(key, runTool(tools, call, { user, visitor, key, conversation }, log));
       if (acted.size > 1_000) acted.delete(acted.keys().next().value);
-      all.set(call.id, await acted.get(key));
+      const { team: joined, ...result } = await acted.get(key);
+      team = joined ?? team;
+      all.set(call.id, result);
     }
     did.push({ name: call.name, input: call.input, outcome: denied ? "the visitor did not allow it, so it was not done" : outcomeOf(all.get(call.id)) });
   }
   const uses = messages.at(-1).content.filter((block) => block.type === "tool_use");
-  return { ...turn, did, messages: [...messages, { role: "user", content: uses.map((use) => all.get(use.id)) }] };
+  return { ...turn, did, team, messages: [...messages, { role: "user", content: uses.map((use) => all.get(use.id)) }] };
 }
 
 const outcomeOf = (result) => (!result ? "it is not known whether it was done" : result.is_error ? "it failed, or may not have finished" : "it was done");

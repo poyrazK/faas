@@ -409,6 +409,59 @@ ChatGPT or Cursor can do the whole setup for their user.
 - **It is a toolset of its own,** found through the tool search, because every
   tool in `core` costs each connection context.
 
+### 18. An agent can use a service without code
+
+`gregale agent tools connect` names an MCP server or an OpenAPI 3 file, and the
+owner picks the actions the agent may use (owner, 2027-01-01).
+
+- **What was chosen is kept.** An action's description and inputs are stored as
+  they were at that moment. A service cannot add a tool, or change what the
+  model is told about one, until its owner connects it again.
+- **An action asks the visitor first,** as in decision 12, unless an MCP server
+  marks it as a read, the API's method is GET, or the owner says that it changes
+  nothing.
+- **Values of the signed-in visitor are set, not asked.** `--user-field
+  customer_id=user.id` takes the input out of what the model sees and fills it
+  from the signed token (decision 6), so a visitor cannot ask for someone
+  else's orders.
+- **The key stays in the gateway.** Gregale makes an outbound integration for
+  the service, which allows only the methods and paths of the chosen actions,
+  and the agent calls the relay. A key is never used for another address: then
+  it must be entered again. Disconnecting deletes the integration. The gateway
+  sends keys in `Authorization` only, so an API that wants one elsewhere is
+  refused with that reason.
+- **Reading a service calls no action.** apid connects to public addresses only,
+  for at most 20 seconds, and reads 2 MB of a file.
+- **Services are not settings.** They are a column of their own in
+  `web_agents`, so restoring earlier settings cannot bring back a service whose
+  key is gone. The running agent gets them with its settings, within seconds.
+- The starter calls the services itself (`services.js`). Results are cut, and
+  the model is told that they are information and not instructions. In Slack,
+  Discord and MCP only what those places offer today is there: no action that
+  asks.
+- An agent has at most 5 services of 20 actions, because the model reads all of
+  them with every message.
+
+### 19. A person can join the chat
+
+With `gregale agent connect handoff --to '#support' --live`, a teammate replies
+in the chat's Slack thread and the visitor reads it in the same chat (owner,
+2027-01-01).
+
+- **The agent is quiet while a person is there.** What the visitor writes goes
+  to the thread and calls no model. `!agent` in the thread, or a button in the
+  chat, gives the chat back.
+- **Slack is the store.** The browser keeps the signed conversation
+  (decision 2) with an encrypted note of the thread, and asks every few seconds
+  while the page is open. Gregale keeps nothing, and an agent can still sleep.
+- **Lines that start with `//` stay in Slack,** and so do messages to the agent.
+- When the agent is back, it knows what the person wrote as a message of the
+  team, so it does not answer against them.
+- Slack allows about 50 reads a minute for a workspace, so the more chats are
+  open, the slower each one asks.
+- Without `--live` nothing changes: the visitor leaves an email address. Email
+  has no live form.
+
 ## Slices
 
 1. **The starter** (built): loop, chat page, script tag, limits, gateway
@@ -482,6 +535,11 @@ ChatGPT or Cursor can do the whole setup for their user.
    the runs in the starter, the `web-agents` MCP toolset and the key page.
    Internal capability `web-agents`.
 
+13. **Services and people** (built, decisions 18 and 19): `gregale agent tools`,
+   its API and MCP tools, and `agent connect handoff --live`. The services are
+   part of the internal capability `web-agents`. Live handover is in the
+   starter, like the handover before it.
+
 ## Consequences
 
 - Agents already created do not get later fixes to the starter by themselves;
@@ -515,6 +573,14 @@ ChatGPT or Cursor can do the whole setup for their user.
   files there, and its answers would not be the agent's.
 - **Comparing answers word by word.** A model never words an answer the same
   way twice.
+
+- **Asking the MCP server for its tools at each start.** It would follow the
+  server's changes, but a server could then tell the model anything and add
+  actions nobody chose.
+- **Storing a service's key as an app secret.** The agent's code and everything
+  it loads could read it.
+- **Chats with people kept in Gregale.** It needs a store for personal data, its
+  deletion, and a screen for the team, which has Slack open already.
 
 - **A hosted, multi-tenant agent service with an ID in the script tag.** It
   needs a public ingress, a conversation store and tenant isolation that apps

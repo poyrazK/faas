@@ -28,7 +28,7 @@ func (s *server) configureWebAgents(pool *pgxpool.Pool) {
 }
 
 func (s *server) setWebAgents(store webagents.Store) {
-	// Anyone may name a site to read, so the reader connects only to public
+	// Anyone may name a site or a service to read, so the reader connects only to public
 	// addresses, checked at each connection, and never through a proxy.
 	client := &http.Client{Transport: &http.Transport{DialContext: publicdest.NewDialer().DialContext, TLSHandshakeTimeout: 10 * time.Second, MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second,
 		MaxResponseHeaderBytes: 64 << 10}}
@@ -38,6 +38,7 @@ func (s *server) setWebAgents(store webagents.Store) {
 		opts.Client = client
 		return sitelearn.Read(ctx, site, opts)
 	}
+	h.Services = client
 	h.EnterKey = s.enterIntegrationKey
 	h.Offers = func(ctx context.Context, accountID string) ([]state.OutboundIntegrationOffer, error) {
 		offers, ok := s.store.(state.OutboundBindingStore)
