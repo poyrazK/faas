@@ -99,7 +99,7 @@ func (f *fixture) seed(t *testing.T) {
 			CostMillicents: 300_000, TruncatedRequests: 4, RefusedRequests: 1, GoodFeedback: 7, BadFeedback: 2, EvaluatedRequests: 10,
 			EvaluationScoreSum: 42},
 		state.OutboundAIUsageItem{Caller: "runs", Model: "gpt-5-mini", Requests: 10, InputTokens: 500, OutputTokens: 100,
-			CostMillicents: 100_000})
+			CostMillicents: 100_000, Estimates: []api.OutboundAIUsageEstimate{{Reason: api.OutboundAIEstimateRunTime, Requests: 3, CostMillicents: 25_000}}})
 	f.store.SeedOutboundAITagUsage(f.ai, day, state.OutboundAITagUsageItem{Tag: "feature=search", Requests: 60, CostMillicents: 250_000})
 	f.store.SeedOutboundAIUserUsage(f.ai, day, state.OutboundAIUserUsageItem{EndUser: "u_42", Requests: 5, CostMillicents: 40_000})
 	f.store.SeedOutboundAIQualityAlert(f.ai, state.OutboundAIQualityAlert{ID: uuid.NewString(), IntegrationID: f.ai, UsageDate: day,
@@ -141,7 +141,7 @@ func TestIntegrationPageShowsTheDay(t *testing.T) {
 	w := f.get(t, "/dashboard/ai/"+f.ai)
 	body := w.Body.String()
 	for _, want := range []string{
-		"gpt-5-mini", "chat-api", "Runs", "truncated 4, refused 1", "7 good / 2 bad", "4.20", `width="75"`,
+		"Estimated calls", "estimated from the time it ran</td><td>3</td><td>USD 0.25000", "gpt-5-mini", "chat-api", "Runs", "truncated 4, refused 1", "7 good / 2 bad", "4.20", `width="75"`,
 		"feature=search", "u_42", "First byte p50", "300 ms", "50.0%", "Over the latest 2 logged calls",
 		"12.50%", "2.00%", `href="/dashboard/ai/` + f.ai + `/traces/task%2F1"`,
 	} {

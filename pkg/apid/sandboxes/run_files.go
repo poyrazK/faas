@@ -42,7 +42,11 @@ func (h *Handler) GetRunFile(w http.ResponseWriter, r *http.Request, acct state.
 	if !ok {
 		return
 	}
-	run, err := store.GetSandboxDesktopRun(r.Context(), acct.ID, r.PathValue("id"), r.PathValue("run_id"))
+	sb, ok := h.readableSandbox(w, r, acct, "sandbox.run.session")
+	if !ok {
+		return
+	}
+	run, err := store.GetSandboxDesktopRun(r.Context(), acct.ID, sb.ID, r.PathValue("run_id"))
 	if err != nil {
 		api.WriteProblem(w, h.runProblem(acct, err))
 		return

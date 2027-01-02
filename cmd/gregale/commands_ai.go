@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -428,7 +429,33 @@ func cmdAIUsage(args []string) int {
 	if saved != 0 {
 		_, _ = fmt.Fprintf(osStdout, "Saved today by the response cache and prompt caching: %s\n", formatSaved(saved))
 	}
+	printAIEstimates(osStdout, usage.Items)
 	return 0
+}
+
+// printAIEstimates lists the day's estimated calls by reason, and its free
+// calls, when there are any.
+func printAIEstimates(w io.Writer, items []api.OutboundAIUsageItem) {
+	var free int64
+	var estimates []api.OutboundAIUsageEstimate
+	for _, item := range items {
+		free += item.FreeRequests
+		estimates = append(estimates, item.Estimates...)
+	}
+	if free > 0 {
+		_, _ = fmt.Fprintf(w, "Free calls, such as counting tokens: %d\n", free)
+	}
+	estimates = api.SumOutboundAIEstimates(estimates)
+	if len(estimates) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(w, "\nEstimated, because the provider did not report the usage (included in the cost above):")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "CALLS\tCOST\tWHY")
+	for _, estimate := range estimates {
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\n", estimate.Requests, financialMoney(estimate.CostMillicents), api.OutboundAIEstimateText(estimate.Reason))
+	}
+	_ = tw.Flush()
 }
 
 // aiCallerLabel prints an app caller by slug; "runs" stays as is.

@@ -70,8 +70,10 @@ type WAFEdgeRuleMatcher interface {
 // finished with it. Header is a clone and Body is at most the rule's
 // InspectBodyBytes; neither aliases live request state.
 type WAFSample struct {
-	AppID            string
-	AccountID        string
+	AppID     string
+	AccountID string
+	// Plan sets the app's check budgets (ADR-831 amendment 31).
+	Plan             api.Plan
 	RuleID           string
 	RequestID        string
 	ParanoiaLevel    int
@@ -180,12 +182,12 @@ type WAFInlineChecker interface {
 
 // inlineDecodeAdmit is the kind=waf check's decode budget for app, nil
 // when the checker keeps none.
-func (h *Handler) inlineDecodeAdmit(appID string) wafDecodeAdmit {
+func (h *Handler) inlineDecodeAdmit(app App) wafDecodeAdmit {
 	b, ok := h.wafInline.(WAFInlineDecodeBudget)
 	if !ok {
 		return nil
 	}
-	return func() (bool, func(time.Duration)) { return b.AdmitInlineDecode(appID) }
+	return func() (bool, func(time.Duration)) { return b.AdmitInlineDecode(app.ID, app.Plan) }
 }
 
 // WithWAFInspector arms off-path kind=waf inspection (every mode).
@@ -249,7 +251,7 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 	sample.GraphQL = wafGraphQLRequest(r, rule) && h.edgeFeatureReleased(platformflags.EdgeWAFGraphQLValues, app)
 	if (rule.Mode == api.EdgeWAFModeWarn || rule.Mode == api.EdgeWAFModeBlock) && h.edgeFeatureReleased(platformflags.EdgeWAFBlocking, app) {
 		if sample.Strict && h.wafInline != nil && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app) {
-			body.inspect(w, r, app, api.EdgeWAFMaxInlineBodyBytes, h.inlineDecodeAdmit(app.ID)).apply(&sample)
+			body.inspect(w, r, app, api.EdgeWAFMaxInlineBodyBytes, h.inlineDecodeAdmit(app)).apply(&sample)
 		}
 		res := h.checkEdgeRuleWAFInline(rule, sample)
 		outcome := res.Outcome
@@ -399,7 +401,7 @@ type wafDecodeAdmit func() (ok bool, charge func(took time.Duration))
 // gateway decodes a body for a kind=waf check only while the app's check
 // budget allows, and charges the decode to it.
 type WAFInlineDecodeBudget interface {
-	AdmitInlineDecode(appID string) (ok bool, charge func(took time.Duration))
+	AdmitInlineDecode(appID string, plan api.Plan) (ok bool, charge func(took time.Duration))
 }
 
 // WAFEmergencyDecodeBudget is WAFInlineDecodeBudget for the emergency check,
@@ -546,9 +548,10 @@ func (h *Handler) matchEdgeRuleWAF(r *http.Request, app App) []*EdgeRuleWAFResol
 func newWAFSample(r *http.Request, app App, rule *EdgeRuleWAFResolved) WAFSample {
 	uri := originalRequestURI(r)
 	sample := WAFSample{
-		AppID: app.ID, AccountID: app.AccountID, RuleID: rule.ID,
-		RequestID:        requestIDFrom(r),
-		ParanoiaLevel:    rule.ParanoiaLevel,
+		AppID: app.ID, AccountID: app.AccountID, Plan: app.Plan, RuleID: rule.ID,
+		RequestID: requestIDFrom(r),
+		// A rule kept from a higher plan runs at the level this one has.
+		ParanoiaLevel:    min(rule.ParanoiaLevel, api.EdgeWAFLimitsFor(app.Plan).MaxParanoiaLevel),
 		AnomalyThreshold: rule.AnomalyThreshold,
 		ExcludeRuleIDs:   rule.ExcludeRuleIDs,
 		ExcludeFields:    api.EdgeWAFFieldExclusionsFor(rule.ExcludeFields, uri),

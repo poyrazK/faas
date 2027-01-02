@@ -230,7 +230,7 @@ func rolloutSettlement(ctx context.Context, i Integration, s aiSettlement, r AIU
 		c.attempts = 0
 	} else if r.Outcome == AIUsageOutcomeKnown {
 		_, priced := aiSettledCost(i, r.Usage, s.requestModel)
-		c.uncertain = !priced
+		c.uncertain = !priced && !r.Free
 	}
 	return c
 }

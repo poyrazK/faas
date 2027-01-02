@@ -390,6 +390,9 @@ func (s *Service) updateRule(ctx context.Context, acct state.Account, row state.
 		if prob != nil {
 			return m, prob
 		}
+		if prob := wafPlanProblem(string(row.Kind), *req.Action, acct.Plan, row.Action.WAF); prob != nil {
+			return m, prob
+		}
 		if prob := s.ValidateEdgeRuleAsyncDestinations(ctx, row.AppID, acct.ID, string(row.Kind), *req.Action); prob != nil {
 			return m, prob
 		}
