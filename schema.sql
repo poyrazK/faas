@@ -49091,6 +49091,30 @@ CREATE TABLE public.app_park_transitions (
 
 
 --
+-- Name: app_preview_testers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_preview_testers (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    tasks text[] NOT NULL,
+    automatic text NOT NULL,
+    max_steps integer NOT NULL,
+    logins jsonb DEFAULT '[]'::jsonb NOT NULL,
+    updated_by text NOT NULL,
+    enabled_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT app_preview_testers_automatic_check CHECK ((automatic = ANY (ARRAY['off'::text, 'pull_request'::text, 'push'::text]))),
+    CONSTRAINT app_preview_testers_logins_check CHECK ((jsonb_typeof(logins) = 'array'::text)),
+    CONSTRAINT app_preview_testers_max_steps_check CHECK (((max_steps >= 1) AND (max_steps <= 100))),
+    CONSTRAINT app_preview_testers_tasks_check CHECK (((cardinality(tasks) >= 0) AND (cardinality(tasks) <= 10))),
+    CONSTRAINT app_preview_testers_text_check CHECK ((((length(model) >= 1) AND (length(model) <= 200)) AND ((length(updated_by) >= 1) AND (length(updated_by) <= 320))))
+);
+
+
+--
 -- Name: app_private_network_attachment_nodes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -74360,6 +74384,39 @@ CREATE TABLE public.preview_browser_retries (
 
 
 --
+-- Name: preview_tests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.preview_tests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    pr_number integer NOT NULL,
+    deployment_id uuid,
+    commit_sha text DEFAULT ''::text NOT NULL,
+    tasks text[] NOT NULL,
+    requested_by text DEFAULT ''::text NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
+    sandbox_id text DEFAULT ''::text NOT NULL,
+    run_id text DEFAULT ''::text NOT NULL,
+    report jsonb DEFAULT '{}'::jsonb NOT NULL,
+    attempts bigint DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    comment_due boolean DEFAULT false NOT NULL,
+    comment_url text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    CONSTRAINT preview_tests_finished_check CHECK (((state = ANY (ARRAY['queued'::text, 'running'::text])) = (finished_at IS NULL))),
+    CONSTRAINT preview_tests_pr_number_check CHECK ((pr_number > 0)),
+    CONSTRAINT preview_tests_report_check CHECK ((jsonb_typeof(report) = 'object'::text)),
+    CONSTRAINT preview_tests_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'problems'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT preview_tests_text_check CHECK (((length(detail) <= 2000) AND (length(requested_by) <= 320) AND (length(comment_url) <= 1000)))
+);
+
+
+--
 -- Name: prewarm_intents; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -92961,6 +93018,14 @@ ALTER TABLE ONLY public.app_park_transitions
 
 
 --
+-- Name: app_preview_testers app_preview_testers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_preview_testers
+    ADD CONSTRAINT app_preview_testers_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: app_private_network_attachments app_private_network_attachment_app_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -104409,6 +104474,14 @@ ALTER TABLE ONLY public.preview_browser_retries
 
 
 --
+-- Name: preview_tests preview_tests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_tests
+    ADD CONSTRAINT preview_tests_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: prewarm_intents prewarm_intents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -114297,6 +114370,20 @@ CREATE INDEX app_park_transitions_pending_idx ON public.app_park_transitions USI
 
 
 --
+-- Name: app_preview_testers_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_preview_testers_account_idx ON public.app_preview_testers USING btree (account_id);
+
+
+--
+-- Name: app_preview_testers_automatic_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_preview_testers_automatic_idx ON public.app_preview_testers USING btree (app_id) WHERE (automatic <> 'off'::text);
+
+
+--
 -- Name: app_private_network_attachment_nodes_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -123895,6 +123982,41 @@ CREATE INDEX pr_preview_sets_members_idx ON public.pr_preview_sets USING gin (me
 --
 
 CREATE INDEX pr_preview_sets_root_idx ON public.pr_preview_sets USING btree (root_app_id);
+
+
+--
+-- Name: preview_tests_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_tests_account_idx ON public.preview_tests USING btree (account_id);
+
+
+--
+-- Name: preview_tests_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX preview_tests_active_idx ON public.preview_tests USING btree (app_id, pr_number) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: preview_tests_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_tests_app_idx ON public.preview_tests USING btree (app_id, created_at DESC);
+
+
+--
+-- Name: preview_tests_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_tests_deployment_idx ON public.preview_tests USING btree (deployment_id) WHERE (deployment_id IS NOT NULL);
+
+
+--
+-- Name: preview_tests_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_tests_due_idx ON public.preview_tests USING btree (next_attempt_at) WHERE ((state = ANY (ARRAY['queued'::text, 'running'::text])) OR comment_due);
 
 
 --
@@ -143202,6 +143324,22 @@ ALTER TABLE ONLY public.app_park_transitions
 
 
 --
+-- Name: app_preview_testers app_preview_testers_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_preview_testers
+    ADD CONSTRAINT app_preview_testers_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_preview_testers app_preview_testers_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_preview_testers
+    ADD CONSTRAINT app_preview_testers_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_private_network_attachment_nodes app_private_network_attachment_nodes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -155919,6 +156057,30 @@ ALTER TABLE ONLY public.preview_browser_retries
 
 ALTER TABLE ONLY public.preview_browser_retries
     ADD CONSTRAINT preview_browser_retries_root_app_id_fkey FOREIGN KEY (root_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_tests preview_tests_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_tests
+    ADD CONSTRAINT preview_tests_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_tests preview_tests_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_tests
+    ADD CONSTRAINT preview_tests_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_tests preview_tests_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_tests
+    ADD CONSTRAINT preview_tests_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
 
 
 --

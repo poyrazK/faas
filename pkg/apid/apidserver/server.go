@@ -7000,6 +7000,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
 	s.registerReleaseNotesRoutes(mux)
 	s.registerVisualCheckRoutes(mux)
+	s.registerPreviewTesterRoutes(mux)
 	s.registerReleaseNotesDeliveryRoutes(mux)
 	s.registerMigrationCheckRoutes(mux)
 	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))

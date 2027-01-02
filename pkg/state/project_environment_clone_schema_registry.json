@@ -149,6 +149,49 @@
     "kind": "operational"
   },
   {
+    "table": "app_preview_testers",
+    "columns": [
+      "account_id",
+      "app_id",
+      "automatic",
+      "enabled_at",
+      "integration_id",
+      "logins",
+      "max_steps",
+      "model",
+      "tasks",
+      "updated_at",
+      "updated_by"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "preview_tests",
+    "columns": [
+      "account_id",
+      "app_id",
+      "attempts",
+      "comment_due",
+      "comment_url",
+      "commit_sha",
+      "created_at",
+      "deployment_id",
+      "detail",
+      "finished_at",
+      "id",
+      "next_attempt_at",
+      "pr_number",
+      "report",
+      "requested_by",
+      "run_id",
+      "sandbox_id",
+      "started_at",
+      "state",
+      "tasks"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_visual_checks",
     "columns": [
       "account_id",

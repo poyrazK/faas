@@ -336,6 +336,7 @@ import "embed"
 //go:embed pr-preview-verify.md
 //go:embed preview-databases.md
 //go:embed preview-environments.md
+//go:embed preview-tester.md
 //go:embed private-networks.md
 //go:embed project-environments.md
 //go:embed project-releases.md
@@ -797,6 +798,7 @@ var Shipped = []ShippedPage{
 	{Slug: "pr-preview-verify", File: "pr-preview-verify.md"},
 	{Slug: "preview-databases", File: "preview-databases.md", Capabilities: []string{"preview-databases"}},
 	{Slug: "preview-environments", File: "preview-environments.md"},
+	{Slug: "preview-tester", File: "preview-tester.md"},
 	{Slug: "private-networks", File: "private-networks.md", Capabilities: []string{"private-networks"}},
 	{Slug: "project-environments", File: "project-environments.md"},
 	{Slug: "project-releases", File: "project-releases.md"},

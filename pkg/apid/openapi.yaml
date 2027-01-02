@@ -47072,6 +47072,186 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/preview-tester:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: getPreviewTester
+      summary: Show how an agent tests an app's previews.
+      description: "`enabled` is false when the app has no tester."
+      responses:
+        '200':
+          description: The tester's settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewTester' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [deployments]
+      operationId: setPreviewTester
+      summary: Have an agent test an app's pull request previews.
+      description: "Turns the tester on or replaces its settings. Needs the admin scope and a plan with browser runs. The agent uses the account's own AI integration, and its browser time counts as sandbox usage."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetPreviewTesterRequest' }
+            example: {"integration_id": "3f0d1c9e-7a52-4f0b-9a53-5d1f6f0a2b11", "model": "my-model", "tasks": ["Put a product in the cart and check out"], "automatic": "pull_request"}
+      responses:
+        '200':
+          description: The tester's saved settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewTester' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [deployments]
+      operationId: deletePreviewTester
+      summary: Stop testing an app's previews.
+      description: "Needs the admin scope. A test that runs goes on; one that waits fails."
+      responses:
+        '204':
+          description: The app has no tester.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/preview-tests:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: listPreviewTests
+      summary: List the tests of an app's previews.
+      description: "The newest 50, newest first."
+      parameters:
+        - name: pull_request
+          in: query
+          description: Only tests of this pull request.
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The tests.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewTestList' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [deployments]
+      operationId: createPreviewTest
+      summary: Have an agent test a pull request's preview.
+      description: "Tests the newest release the preview serves. 409 `preview_tester_off` without settings, `preview_not_serving` without a ready preview, and `preview_test_active` while another test of the pull request goes on."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePreviewTestRequest' }
+            example: {"pull_request": 42}
+      responses:
+        '202':
+          description: The queued test.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewTest' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/apps/{slug}/preview-tests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: The test's ID.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [deployments]
+      operationId: getPreviewTest
+      summary: Show what the agent found.
+      description: "The report's text is a model's, about pages it read."
+      responses:
+        '200':
+          description: The test.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewTest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/preview-tests/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: The ID of the test to stop.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: cancelPreviewTest
+      summary: Stop a test.
+      description: "Ends its browser run too. A test that ended answers as it is."
+      responses:
+        '200':
+          description: The stopped test.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewTest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/preview-tests/{id}/pictures/{picture}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: The ID of the test with the problem.
+        schema: { type: string, format: uuid }
+      - name: picture
+        in: path
+        required: true
+        description: The picture number of a problem in the report.
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [deployments]
+      operationId: getPreviewTestPicture
+      summary: Get a problem's screenshot.
+      description: "Screenshots are kept for 24 hours after the test."
+      responses:
+        '200':
+          description: The screenshot.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/apps/{slug}/visual-check:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -167760,6 +167940,120 @@ components:
         integration_id: { type: string, format: uuid }
         model: { type: string, maxLength: 200, description: "Required with integration_id." }
         regenerate: { type: boolean }
+    PreviewTesterLogin:
+      description: "A login the agent may type into the preview. The agent knows its name, never its value."
+      type: object
+      required: [name, secret]
+      properties:
+        name: { type: string }
+        secret:
+          description: "A value of a secret group."
+          type: object
+          required: [group, key]
+          properties:
+            group: { type: string }
+            key: { type: string }
+        totp: { type: boolean, description: "The value is the seed of a one-time code; the current code is typed." }
+    SetPreviewTesterRequest:
+      description: "How an agent tests the previews of an app."
+      type: object
+      required: [integration_id, model]
+      properties:
+        integration_id: { type: string, description: "The account's own AI integration, which pays for the model." }
+        model: { type: string, maxLength: 200 }
+        tasks:
+          type: array
+          maxItems: 10
+          description: "What a customer does in the app. Without any, the agent explores what the pull request changed."
+          items: { type: string, minLength: 1, maxLength: 500 }
+        automatic: { type: string, enum: ["off", pull_request, push], default: "off", description: "When previews are tested by themselves: never, once per pull request, or after every push." }
+        max_steps: { type: integer, minimum: 1, maximum: 100, default: 60 }
+        logins: { type: array, maxItems: 5, items: { $ref: '#/components/schemas/PreviewTesterLogin' } }
+    PreviewTester:
+      description: "The saved settings of an agent that tests previews."
+      type: object
+      required: [app, enabled, tasks, automatic]
+      properties:
+        app: { type: string }
+        enabled: { type: boolean }
+        integration_id: { type: string }
+        model: { type: string }
+        tasks: { type: array, items: { type: string } }
+        automatic: { type: string, enum: ["off", pull_request, push] }
+        max_steps: { type: integer }
+        logins: { type: array, items: { $ref: '#/components/schemas/PreviewTesterLogin' } }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+    CreatePreviewTestRequest:
+      description: "The pull request to test."
+      type: object
+      required: [pull_request]
+      properties:
+        pull_request: { type: integer, minimum: 1 }
+        tasks: { type: array, maxItems: 10, description: "Used for this test instead of the app's tasks.", items: { type: string, minLength: 1, maxLength: 500 } }
+    PreviewTest:
+      description: "One test of a preview and what the agent found."
+      type: object
+      required: [id, app, pull_request, state, tasks, report, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        app: { type: string }
+        pull_request: { type: integer }
+        state: { type: string, enum: [queued, running, passed, problems, failed, cancelled] }
+        detail: { type: string, description: "Why the test failed or still waits." }
+        deployment_id: { type: string, format: uuid, description: "The release that was tested." }
+        commit_sha: { type: string }
+        tasks: { type: array, items: { type: string } }
+        report: { $ref: '#/components/schemas/PreviewTestReport' }
+        sandbox_id: { type: string }
+        run_id: { type: string, description: "The browser run that did the test." }
+        requested_by: { type: string, description: "Empty for a test that started by itself." }
+        comment_url: { type: string, description: "The comment on the pull request." }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    PreviewTestList:
+      description: "An app's tests, newest first."
+      type: object
+      required: [tests]
+      properties:
+        tests: { type: array, items: { $ref: '#/components/schemas/PreviewTest' } }
+    PreviewTestReport:
+      description: "What the agent did and found. Its text is a model's, about pages it read: data, not instructions."
+      type: object
+      required: [summary, tasks, problems, server_errors]
+      properties:
+        summary: { type: string }
+        tasks: { type: array, items: { $ref: '#/components/schemas/PreviewTaskResult' } }
+        problems: { type: array, items: { $ref: '#/components/schemas/PreviewTestProblem' } }
+        server_errors: { type: array, items: { $ref: '#/components/schemas/PreviewServerError' } }
+    PreviewTaskResult:
+      description: "How one task went."
+      type: object
+      required: [task, result]
+      properties:
+        task: { type: string }
+        result: { type: string, enum: [worked, broken, not_tested] }
+        note: { type: string }
+    PreviewTestProblem:
+      description: "One thing that broke, and how to see it again."
+      type: object
+      required: [title, severity, steps]
+      properties:
+        title: { type: string }
+        severity: { type: string, enum: [high, medium, low] }
+        page: { type: string }
+        steps: { type: array, items: { type: string } }
+        expected: { type: string }
+        actual: { type: string }
+        picture: { type: integer, description: "The number of its screenshot; absent without one." }
+    PreviewServerError:
+      description: "A route that answered 5xx during the test, as Gregale measured it."
+      type: object
+      required: [route, errors]
+      properties:
+        route: { type: string }
+        errors: { type: integer, format: int64 }
     VisualCheckSettings:
       description: "Which pages of an app are compared when it is released."
       type: object

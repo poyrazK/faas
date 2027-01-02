@@ -5657,6 +5657,28 @@
       ]
     },
     {
+      "id": "preview-tester",
+      "name": "Agent tester for previews",
+      "category": "delivery",
+      "description": "Have a browser agent use a pull request's preview like a customer and report what breaks on the pull request.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/preview-tester",
+      "acceptance_test": "pkg/apid/apidserver/preview_tester_test.go::TestPreviewTesterAPI",
+      "routes": [
+        "/v1/apps/{}/preview-tester",
+        "/v1/apps/{}/preview-tests"
+      ],
+      "cli": [
+        "preview test",
+        "preview tester"
+      ]
+    },
+    {
       "id": "private-apps",
       "name": "Private apps",
       "category": "edge",

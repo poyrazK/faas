@@ -715,6 +715,8 @@ type Querier interface {
 	// Ends the app's pending schedule before another one is recorded.
 	CancelPendingScheduledReleasesForApp(ctx context.Context, db DBTX, arg CancelPendingScheduledReleasesForAppParams) ([]ScheduledRelease, error)
 	CancelPlannedEnvironmentWorkloadRetirement(ctx context.Context, db DBTX, arg CancelPlannedEnvironmentWorkloadRetirementParams) (int64, error)
+	// Raising attempts makes the worker that holds the test lose it.
+	CancelPreviewTest(ctx context.Context, db DBTX, arg CancelPreviewTestParams) (PreviewTest, error)
 	CancelProfileCanaryChecks(ctx context.Context, db DBTX, appID string) error
 	CancelProfileDeploymentChecks(ctx context.Context, db DBTX, appID string) error
 	// A data-less clone that will not publish cancels the deployments it created
@@ -951,6 +953,9 @@ type Querier interface {
 	ClaimPostgresMigrationRehearsalCleanup(ctx context.Context, db DBTX) (ManagedPostgresMigrationRehearsal, error)
 	ClaimPostgresPromotionQueryAlert(ctx context.Context, db DBTX, availableAt pgtype.Timestamptz) (pgtype.UUID, error)
 	ClaimPostgresRehearsalPullRequest(ctx context.Context, db DBTX, leaseID pgtype.UUID) (ManagedPostgresRehearsalPullRequest, error)
+	// Moving next_attempt_at forward is the lease; attempts tells a late worker
+	// that another one took over.
+	ClaimPreviewTests(ctx context.Context, db DBTX, arg ClaimPreviewTestsParams) ([]PreviewTest, error)
 	ClaimPrivateNetworkService(ctx context.Context, db DBTX, arg ClaimPrivateNetworkServiceParams) (string, error)
 	ClaimProductionLegacyQueueInvocations(ctx context.Context, db DBTX, arg ClaimProductionLegacyQueueInvocationsParams) ([]ClaimProductionLegacyQueueInvocationsRow, error)
 	ClaimProductionQueueTriggerInvocation(ctx context.Context, db DBTX, arg ClaimProductionQueueTriggerInvocationParams) (Invocation, error)
@@ -1619,6 +1624,7 @@ type Querier interface {
 	// sqlc surface cleanly and the existing precedent (CreateAppIfUnderQuota,
 	// ConsumeRecoveryCode, ApplyProjectPlan) renders those inline.
 	CreateOrg(ctx context.Context, db DBTX, arg CreateOrgParams) (CreateOrgRow, error)
+	CreatePreviewTest(ctx context.Context, db DBTX, arg CreatePreviewTestParams) (PreviewTest, error)
 	CreateProjectMigration(ctx context.Context, db DBTX, arg CreateProjectMigrationParams) error
 	CreateReleaseEventExecutionRecovery(ctx context.Context, db DBTX, arg CreateReleaseEventExecutionRecoveryParams) (pgtype.UUID, error)
 	CreateReleaseEventHandlerSandbox(ctx context.Context, db DBTX, arg CreateReleaseEventHandlerSandboxParams) (pgtype.UUID, error)
@@ -2026,6 +2032,9 @@ type Querier interface {
 	DeleteObjectDeriveRule(ctx context.Context, db DBTX, arg DeleteObjectDeriveRuleParams) (int64, error)
 	// Drops one owner's rules that a replacement did not keep.
 	DeleteObjectDeriveRulesNotKept(ctx context.Context, db DBTX, arg DeleteObjectDeriveRulesNotKeptParams) error
+	// The newest test of a pull request stays, so the pull request is not tested
+	// again by itself.
+	DeleteOldPreviewTests(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	DeleteOperationApprovalForm(ctx context.Context, db DBTX, arg DeleteOperationApprovalFormParams) (int64, error)
 	DeleteOperationConcurrencyPolicy(ctx context.Context, db DBTX, arg DeleteOperationConcurrencyPolicyParams) (int64, error)
 	DeleteOperationWebhookBinding(ctx context.Context, db DBTX, arg DeleteOperationWebhookBindingParams) (int64, error)
@@ -2041,6 +2050,7 @@ type Querier interface {
 	DeletePlatformTenantRefusalsBefore(ctx context.Context, db DBTX, before pgtype.Date) (int64, error)
 	DeletePostgresPromotionCapturePolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionCapturePolicyParams) error
 	DeletePostgresPromotionQueryAlertPolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionQueryAlertPolicyParams) error
+	DeletePreviewTester(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	DeletePrivateNetworkPeeringForRevocation(ctx context.Context, db DBTX, arg DeletePrivateNetworkPeeringForRevocationParams) (DeletePrivateNetworkPeeringForRevocationRow, error)
 	DeleteProductionDeadLetterEvent(ctx context.Context, db DBTX, arg DeleteProductionDeadLetterEventParams) (int64, error)
 	DeleteProductionDeadLetterEvents(ctx context.Context, db DBTX, arg DeleteProductionDeadLetterEventsParams) (int64, error)
@@ -3695,6 +3705,8 @@ type Querier interface {
 	GetPostgresRehearsalPRLockRisks(ctx context.Context, db DBTX, arg GetPostgresRehearsalPRLockRisksParams) (GetPostgresRehearsalPRLockRisksRow, error)
 	GetPostgresRehearsalPRTrafficSetup(ctx context.Context, db DBTX, arg GetPostgresRehearsalPRTrafficSetupParams) ([]byte, error)
 	GetPostgresRehearsalPullRequest(ctx context.Context, db DBTX, arg GetPostgresRehearsalPullRequestParams) (ManagedPostgresRehearsalPullRequest, error)
+	GetPreviewTest(ctx context.Context, db DBTX, arg GetPreviewTestParams) (PreviewTest, error)
+	GetPreviewTester(ctx context.Context, db DBTX, appID pgtype.UUID) (AppPreviewTester, error)
 	GetPrivateNetworkTransportIdentity(ctx context.Context, db DBTX, arg GetPrivateNetworkTransportIdentityParams) (int32, error)
 	GetProductionReplayDraft(ctx context.Context, db DBTX, id pgtype.UUID) ([]byte, error)
 	GetProjectBackupScheduleFirstRunNotificationContext(ctx context.Context, db DBTX, arg GetProjectBackupScheduleFirstRunNotificationContextParams) (GetProjectBackupScheduleFirstRunNotificationContextRow, error)
@@ -5142,6 +5154,9 @@ type Querier interface {
 	LatestOOMProfileCapture(ctx context.Context, db DBTX, arg LatestOOMProfileCaptureParams) ([]byte, error)
 	LatestPostgresPromotionQueryAlertConfirmation(ctx context.Context, db DBTX, arg LatestPostgresPromotionQueryAlertConfirmationParams) (LatestPostgresPromotionQueryAlertConfirmationRow, error)
 	LatestPromotionRecovery(ctx context.Context, db DBTX, arg LatestPromotionRecoveryParams) ([]byte, error)
+	// A preview is an app of its own, or a build of the production app in the
+	// pull request's environment branch.
+	LatestPullRequestPreview(ctx context.Context, db DBTX, arg LatestPullRequestPreviewParams) (LatestPullRequestPreviewRow, error)
 	LatestQueueCanaryID(ctx context.Context, db DBTX, arg LatestQueueCanaryIDParams) (string, error)
 	LatestReleaseAutomationCandidate(ctx context.Context, db DBTX, appID pgtype.UUID) (pgtype.UUID, error)
 	// With prefer_ready, a finished summary comes before a newer one that is
@@ -6026,6 +6041,7 @@ type Querier interface {
 	ListPostgresPromotionTimelineStarts(ctx context.Context, db DBTX, arg ListPostgresPromotionTimelineStartsParams) ([]ListPostgresPromotionTimelineStartsRow, error)
 	ListPreparedEventSubscriptionIntents(ctx context.Context, db DBTX) ([]string, error)
 	ListPreparingRollbackOutcomes(ctx context.Context, db DBTX, arg ListPreparingRollbackOutcomesParams) ([][]byte, error)
+	ListPreviewTests(ctx context.Context, db DBTX, arg ListPreviewTestsParams) ([]PreviewTest, error)
 	ListPrivateNetworkAttachmentPage(ctx context.Context, db DBTX, arg ListPrivateNetworkAttachmentPageParams) ([]ListPrivateNetworkAttachmentPageRow, error)
 	ListPrivateNetworkInstanceNetworks(ctx context.Context, db DBTX, arg ListPrivateNetworkInstanceNetworksParams) ([]string, error)
 	ListPrivateNetworkRuntimeMembers(ctx context.Context, db DBTX, instanceID string) ([]ListPrivateNetworkRuntimeMembersRow, error)
@@ -9914,6 +9930,9 @@ type Querier interface {
 	// Records the watch's explained decision (ADR-1447 shape) on the release.
 	RecordPostReleaseRolloutDecision(ctx context.Context, db DBTX, arg RecordPostReleaseRolloutDecisionParams) (int64, error)
 	RecordPostgresPromotionQueryAlert(ctx context.Context, db DBTX, arg RecordPostgresPromotionQueryAlertParams) error
+	// A preview that went live is tested once for each pull request, or once for
+	// each push. One that is being tested waits until that test ends.
+	RecordPreviewTests(ctx context.Context, db DBTX, arg RecordPreviewTestsParams) (int64, error)
 	RecordProjectBackupScheduleFirstRunOverdueWebhookDelivery(ctx context.Context, db DBTX, arg RecordProjectBackupScheduleFirstRunOverdueWebhookDeliveryParams) error
 	RecordProjectBackupScheduleFirstRunWebhookDelivery(ctx context.Context, db DBTX, arg RecordProjectBackupScheduleFirstRunWebhookDeliveryParams) error
 	RecordProjectBackupScheduleRecoveryWebhookDelivery(ctx context.Context, db DBTX, arg RecordProjectBackupScheduleRecoveryWebhookDeliveryParams) error
@@ -10971,6 +10990,7 @@ type Querier interface {
 	SavePostgresRehearsalPRLockRisks(ctx context.Context, db DBTX, arg SavePostgresRehearsalPRLockRisksParams) (int64, error)
 	SavePostgresRehearsalPRTrafficSetup(ctx context.Context, db DBTX, arg SavePostgresRehearsalPRTrafficSetupParams) error
 	SavePostgresRehearsalPullRequest(ctx context.Context, db DBTX, arg SavePostgresRehearsalPullRequestParams) (int64, error)
+	SavePreviewTest(ctx context.Context, db DBTX, arg SavePreviewTestParams) (int64, error)
 	SaveProjectMigration(ctx context.Context, db DBTX, arg SaveProjectMigrationParams) (int64, error)
 	SaveProjectReleaseCanary(ctx context.Context, db DBTX, arg SaveProjectReleaseCanaryParams) (int64, error)
 	SavePromotionHealth(ctx context.Context, db DBTX, arg SavePromotionHealthParams) (int64, error)
@@ -11290,6 +11310,9 @@ type Querier interface {
 	SetOrgRequireMFA(ctx context.Context, db DBTX, arg SetOrgRequireMFAParams) error
 	SetOutboundBindingProbePolicy(ctx context.Context, db DBTX, arg SetOutboundBindingProbePolicyParams) (pgtype.UUID, error)
 	SetPendingAgentApprovalComparisonAdvance(ctx context.Context, db DBTX, arg SetPendingAgentApprovalComparisonAdvanceParams) error
+	// Agent tests of pull request previews (ADR-20270101160000).
+	// Turning automatic tests on does not test what is already deployed.
+	SetPreviewTester(ctx context.Context, db DBTX, arg SetPreviewTesterParams) (AppPreviewTester, error)
 	SetProjectBindingVerificationRunStatus(ctx context.Context, db DBTX, arg SetProjectBindingVerificationRunStatusParams) error
 	SetProjectEnvironmentCloneDeploymentArtifact(ctx context.Context, db DBTX, arg SetProjectEnvironmentCloneDeploymentArtifactParams) error
 	// A clone's target deployment carries the build URLs captured from its source

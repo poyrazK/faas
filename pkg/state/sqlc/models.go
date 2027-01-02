@@ -4883,6 +4883,20 @@ type AppParkTransition struct {
 	SupersededAt pgtype.Timestamptz
 }
 
+type AppPreviewTester struct {
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	Tasks         []string
+	Automatic     string
+	MaxSteps      int32
+	Logins        []byte
+	UpdatedBy     string
+	EnabledAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type AppPrivateNetworkAttachment struct {
 	ID           pgtype.UUID
 	AccountID    pgtype.UUID
@@ -18854,6 +18868,29 @@ type PreviewBrowserRetry struct {
 	Review         []byte
 	Status         string
 	ExpiresAt      pgtype.Timestamptz
+}
+
+type PreviewTest struct {
+	ID            pgtype.UUID
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	PrNumber      int32
+	DeploymentID  pgtype.UUID
+	CommitSha     string
+	Tasks         []string
+	RequestedBy   string
+	State         string
+	Detail        string
+	SandboxID     string
+	RunID         string
+	Report        []byte
+	Attempts      int64
+	NextAttemptAt pgtype.Timestamptz
+	CommentDue    bool
+	CommentUrl    string
+	CreatedAt     pgtype.Timestamptz
+	StartedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
 }
 
 type PrewarmIntent struct {

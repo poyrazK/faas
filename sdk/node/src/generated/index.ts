@@ -839,6 +839,7 @@ export type { CreatePlatformTenantSelfHostnameRequest } from './models/CreatePla
 export type { CreatePlatformTenantWebhookRequest } from './models/CreatePlatformTenantWebhookRequest.js';
 export type { CreatePostgresDatabaseTaskRequest } from './models/CreatePostgresDatabaseTaskRequest.js';
 export type { CreatePreviewRequest } from './models/CreatePreviewRequest.js';
+export type { CreatePreviewTestRequest } from './models/CreatePreviewTestRequest.js';
 export type { CreatePrivateNetworkPeeringRequest } from './models/CreatePrivateNetworkPeeringRequest.js';
 export type { CreatePrivateNetworkRequest } from './models/CreatePrivateNetworkRequest.js';
 export type { CreateProfileCaptureRequest } from './models/CreateProfileCaptureRequest.js';
@@ -3586,7 +3587,15 @@ export type { PreviewRouteObservation } from './models/PreviewRouteObservation.j
 export type { PreviewRouteProduction } from './models/PreviewRouteProduction.js';
 export type { PreviewRoutePublication } from './models/PreviewRoutePublication.js';
 export type { PreviewRouteVerification } from './models/PreviewRouteVerification.js';
+export type { PreviewServerError } from './models/PreviewServerError.js';
 export type { PreviewServiceCallsPolicy } from './models/PreviewServiceCallsPolicy.js';
+export type { PreviewTaskResult } from './models/PreviewTaskResult.js';
+export type { PreviewTest } from './models/PreviewTest.js';
+export type { PreviewTester } from './models/PreviewTester.js';
+export type { PreviewTesterLogin } from './models/PreviewTesterLogin.js';
+export type { PreviewTestList } from './models/PreviewTestList.js';
+export type { PreviewTestProblem } from './models/PreviewTestProblem.js';
+export type { PreviewTestReport } from './models/PreviewTestReport.js';
 export type { PreviewURLInspection } from './models/PreviewURLInspection.js';
 export type { PreviewURLInspectionResult } from './models/PreviewURLInspectionResult.js';
 export type { PreviewVerificationDiagnostics } from './models/PreviewVerificationDiagnostics.js';
@@ -4821,6 +4830,7 @@ export type { SetPlatformTenantRequestBudgetRequest } from './models/SetPlatform
 export type { SetPlatformTenantStatusRequest } from './models/SetPlatformTenantStatusRequest.js';
 export type { SetPostgresPromotionQueryAlertRequest } from './models/SetPostgresPromotionQueryAlertRequest.js';
 export type { SetPostgresPromotionQueryCapturePolicyRequest } from './models/SetPostgresPromotionQueryCapturePolicyRequest.js';
+export type { SetPreviewTesterRequest } from './models/SetPreviewTesterRequest.js';
 export type { SetProjectEnvironmentSharedSecretRequest } from './models/SetProjectEnvironmentSharedSecretRequest.js';
 export type { SetQueueBindingReleasePolicyRequest } from './models/SetQueueBindingReleasePolicyRequest.js';
 export type { SetReleaseApprovalPolicyRequest } from './models/SetReleaseApprovalPolicyRequest.js';

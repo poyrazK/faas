@@ -1863,6 +1863,12 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("object", "release_evidence", "release_action")
 		add("object", "failure_evidence", "build_logs", "next")
 		add("string", "build_logs_status")
+	case name == startPreviewTestTool, name == getPreviewTestTool:
+		required = []string{"id", "app", "pull_request", "state", "tasks", "report", "created_at"}
+		add("string", "id", "app", "state", "detail", "deployment_id", "commit_sha", "sandbox_id", "run_id", "requested_by", "comment_url", "created_at", "started_at", "finished_at")
+		add("integer", "pull_request")
+		add("object", "report")
+		props["tasks"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	case name == releaseDiffTool:
 		required = []string{"app", "scope", "deployment_id", "against", "summary", "config", "dependencies", "runtime", "details_truncated"}
 		add("string", "app", "scope", "deployment_id", "against", "summary", "package_name")
