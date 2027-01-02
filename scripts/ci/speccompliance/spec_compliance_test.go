@@ -778,6 +778,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress/suggestion":                            true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
 	"GET /v1/sandboxes/{id}/traffic":                                      true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
 	"GET /v1/sandboxes/{id}/traffic/refusals":                             true, // ADR-20261228185458, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/sandboxes/{id}/private-calls":                                true, // ADR-20270101075000, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/sandboxes/{id}/private-calls/refusals":                       true, // ADR-20270101075000, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/apps/{slug}/sandbox-calls":                                   true, // ADR-20270101075000, dark behind FAAS_SANDBOX_TRAFFIC_LOG
+	"GET /v1/apps/{slug}/sandbox-calls/refusals":                          true, // ADR-20270101075000, dark behind FAAS_SANDBOX_TRAFFIC_LOG
 	"PATCH /v1/sandboxes/{id}/network":                                    true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES

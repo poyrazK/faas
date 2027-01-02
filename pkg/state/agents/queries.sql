@@ -3759,6 +3759,102 @@ SELECT r.id, r.refused_at, r.host, r.port, r.protocol, r.reason
    AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)
  ORDER BY r.id DESC LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: AddSandboxPrivateCalls :execrows
+-- Adds groups of private calls to their sessions' histories
+-- (ADR-20270101075000 §3); a group already there is added to. Rows go in
+-- key order, so two gateways that add to the same ones cannot deadlock.
+INSERT INTO sandbox_private_calls (sandbox_id, minute, direction, kind, peer_id, peer, environment, port, result, calls,
+       responses_2xx, responses_3xx, responses_4xx, responses_5xx, bytes_up, bytes_down, expires_at)
+SELECT s.id, x.minute, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.result, x.calls,
+       x.r2, x.r3, x.r4, x.r5, x.bytes_up, x.bytes_down, x.minute + make_interval(days => r.days)
+  FROM (SELECT unnest(sqlc.arg(sandbox_ids)::text[])::uuid AS sandbox_id, unnest(sqlc.arg(minutes)::timestamptz[]) AS minute,
+               unnest(sqlc.arg(directions)::text[]) AS direction, unnest(sqlc.arg(kinds)::text[]) AS kind,
+               unnest(sqlc.arg(peer_ids)::text[]) AS peer_id, unnest(sqlc.arg(peers)::text[]) AS peer,
+               unnest(sqlc.arg(environments)::text[]) AS environment, unnest(sqlc.arg(ports)::integer[]) AS port,
+               unnest(sqlc.arg(results)::text[]) AS result, unnest(sqlc.arg(calls)::bigint[]) AS calls,
+               unnest(sqlc.arg(responses_2xx)::bigint[]) AS r2, unnest(sqlc.arg(responses_3xx)::bigint[]) AS r3,
+               unnest(sqlc.arg(responses_4xx)::bigint[]) AS r4, unnest(sqlc.arg(responses_5xx)::bigint[]) AS r5,
+               unnest(sqlc.arg(bytes_up)::bigint[]) AS bytes_up, unnest(sqlc.arg(bytes_down)::bigint[]) AS bytes_down) x
+  JOIN sandbox_sessions s ON s.id = x.sandbox_id
+  JOIN accounts a ON a.id = s.account_id
+  JOIN (SELECT unnest(sqlc.arg(plans)::text[]) AS plan, unnest(sqlc.arg(retention_days)::integer[]) AS days) r ON r.plan = a.plan
+ ORDER BY s.id, x.minute, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.result
+ON CONFLICT ON CONSTRAINT sandbox_private_calls_group_key DO UPDATE
+   SET calls = sandbox_private_calls.calls + EXCLUDED.calls,
+       responses_2xx = sandbox_private_calls.responses_2xx + EXCLUDED.responses_2xx,
+       responses_3xx = sandbox_private_calls.responses_3xx + EXCLUDED.responses_3xx,
+       responses_4xx = sandbox_private_calls.responses_4xx + EXCLUDED.responses_4xx,
+       responses_5xx = sandbox_private_calls.responses_5xx + EXCLUDED.responses_5xx,
+       bytes_up = sandbox_private_calls.bytes_up + EXCLUDED.bytes_up,
+       bytes_down = sandbox_private_calls.bytes_down + EXCLUDED.bytes_down;
+
+-- name: TrimSandboxPrivateRefusals :many
+-- Deletes all but each session's newest refusals and returns the deleted ones.
+DELETE FROM sandbox_private_refusals d
+ USING (SELECT id, row_number() OVER (PARTITION BY sandbox_id ORDER BY id DESC) AS place FROM sandbox_private_refusals
+         WHERE sandbox_id = ANY (sqlc.arg(sandbox_ids)::text[]::uuid[])) o
+ WHERE d.id = o.id AND o.place > sqlc.arg(kept)::integer
+RETURNING d.sandbox_id::text AS sandbox_id, d.refused_at, d.direction, d.kind, d.peer_id, d.peer, d.environment, d.attempts;
+
+-- name: AddSandboxPrivateRefusals :execrows
+INSERT INTO sandbox_private_refusals (sandbox_id, refused_at, direction, kind, peer_id, peer, environment, port, reason, attempts, expires_at)
+SELECT s.id, x.refused_at, x.direction, x.kind, x.peer_id, x.peer, x.environment, x.port, x.reason, x.attempts, x.refused_at + make_interval(days => r.days)
+  FROM (SELECT unnest(sqlc.arg(sandbox_ids)::text[])::uuid AS sandbox_id, unnest(sqlc.arg(refused_at)::timestamptz[]) AS refused_at,
+               unnest(sqlc.arg(directions)::text[]) AS direction, unnest(sqlc.arg(kinds)::text[]) AS kind,
+               unnest(sqlc.arg(peer_ids)::text[]) AS peer_id, unnest(sqlc.arg(peers)::text[]) AS peer,
+               unnest(sqlc.arg(environments)::text[]) AS environment, unnest(sqlc.arg(ports)::integer[]) AS port,
+               unnest(sqlc.arg(reasons)::text[]) AS reason, unnest(sqlc.arg(attempts)::bigint[]) AS attempts) x
+  JOIN sandbox_sessions s ON s.id = x.sandbox_id
+  JOIN accounts a ON a.id = s.account_id
+  JOIN (SELECT unnest(sqlc.arg(plans)::text[]) AS plan, unnest(sqlc.arg(retention_days)::integer[]) AS days) r ON r.plan = a.plan
+ ORDER BY x.refused_at, s.id;
+
+-- name: ListSandboxPrivateCalls :many
+-- A page of a session's private calls for its account, newest minute first.
+-- Another session of its group is named by the name it has there.
+SELECT c.id, c.sandbox_id::text AS sandbox_id, c.minute, c.direction, c.kind, c.peer_id, c.peer, coalesce(m.name, '')::text AS member, c.environment, c.port,
+       c.result, c.calls, c.responses_2xx, c.responses_3xx, c.responses_4xx, c.responses_5xx, c.bytes_up, c.bytes_down
+  FROM sandbox_private_calls c JOIN sandbox_sessions s ON s.id = c.sandbox_id
+  LEFT JOIN sandbox_private_members m ON c.kind = 'sandbox' AND c.peer = '' AND m.sandbox_id::text = c.peer_id AND m.account_id = s.account_id
+ WHERE c.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND c.expires_at > now()
+   AND (sqlc.narg(before_minute)::timestamptz IS NULL OR (c.minute, c.id) < (sqlc.narg(before_minute)::timestamptz, sqlc.arg(before_id)::bigint))
+ ORDER BY c.minute DESC, c.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListAppSandboxCalls :many
+-- A page of the private calls between an app and sandbox sessions, newest
+-- minute first. The caller has checked who may read the app.
+SELECT c.id, c.sandbox_id::text AS sandbox_id, c.minute, c.direction, c.kind, c.peer_id, c.peer, ''::text AS member, c.environment, c.port,
+       c.result, c.calls, c.responses_2xx, c.responses_3xx, c.responses_4xx, c.responses_5xx, c.bytes_up, c.bytes_down
+  FROM sandbox_private_calls c
+ WHERE c.kind = 'app' AND c.peer_id=sqlc.arg(app_id)::text AND c.expires_at > now()
+   AND (sqlc.narg(before_minute)::timestamptz IS NULL OR (c.minute, c.id) < (sqlc.narg(before_minute)::timestamptz, sqlc.arg(before_id)::bigint))
+ ORDER BY c.minute DESC, c.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSandboxPrivateRefusals :many
+-- A page of a session's refused private calls for its account, newest first.
+SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, coalesce(m.name, '')::text AS member, r.environment, r.port, r.reason, r.attempts
+  FROM sandbox_private_refusals r JOIN sandbox_sessions s ON s.id = r.sandbox_id
+  LEFT JOIN sandbox_private_members m ON r.kind = 'sandbox' AND r.peer = '' AND m.sandbox_id::text = r.peer_id AND m.account_id = s.account_id
+ WHERE r.sandbox_id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid AND r.expires_at > now()
+   AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)
+ ORDER BY r.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListAppSandboxRefusals :many
+-- A page of the refused private calls between an app and sandbox sessions.
+SELECT r.id, r.sandbox_id::text AS sandbox_id, r.refused_at, r.direction, r.kind, r.peer_id, r.peer, ''::text AS member, r.environment, r.port, r.reason, r.attempts
+  FROM sandbox_private_refusals r
+ WHERE r.kind = 'app' AND r.peer_id=sqlc.arg(app_id)::text AND r.expires_at > now()
+   AND (sqlc.arg(before_id)::bigint = 0 OR r.id < sqlc.arg(before_id)::bigint)
+ ORDER BY r.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: PruneSandboxPrivateCalls :execrows
+DELETE FROM sandbox_private_calls WHERE id IN (
+  SELECT id FROM sandbox_private_calls WHERE expires_at <= now() ORDER BY expires_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED);
+
+-- name: PruneSandboxPrivateRefusals :execrows
+DELETE FROM sandbox_private_refusals WHERE id IN (
+  SELECT id FROM sandbox_private_refusals WHERE expires_at <= now() ORDER BY expires_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED);
+
 -- name: PruneSandboxTraffic :execrows
 DELETE FROM sandbox_traffic WHERE ctid = ANY (ARRAY(
   SELECT ctid FROM sandbox_traffic WHERE expires_at <= now() LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED));

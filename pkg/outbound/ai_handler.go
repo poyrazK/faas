@@ -202,6 +202,9 @@ type aiSettlement struct {
 	requestModel string
 	// cacheHit marks a response the cache served (ADR-1440).
 	cacheHit bool
+	// free marks a call the provider does not charge for, such as counting
+	// tokens: no usage in its answer means zero.
+	free bool
 	// contextRun is the call's context run (ADR-20261218233807 §4); nil
 	// when the call belongs to none.
 	contextRun *contextRunCall
@@ -296,12 +299,17 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 	if outcome == AIUsageOutcomeError {
 		usage = AIUsage{Model: usage.Model}
 	}
+	settlement.free = settlement.free && outcome != AIUsageOutcomeError
+	if settlement.free {
+		usage, outcome = AIUsage{Model: usage.Model, Known: true}, AIUsageOutcomeKnown
+	}
 	var timeToFirstByte time.Duration
 	if first := observer.FirstByteAt(); !first.IsZero() && first.After(upstreamStarted) {
 		timeToFirstByte = first.Sub(upstreamStarted)
 	}
-	cut := false
-	if usage, cut = observer.cutAIUsage(settlement, usage); cut {
+	usage, estimate := observer.cutAIUsage(settlement, usage)
+	cut := estimate != ""
+	if cut {
 		usage.Known, outcome = true, AIUsageOutcomeUnknown // Known while it is priced.
 	}
 	usage, outcome = speechUsage(integration, settlement, status, usage, outcome)
@@ -319,16 +327,16 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		usage.Known = false
 		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	} else if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
-		usage, cost = estimated, aiExactCost{Millicents: estimatedCost}
+		usage, cost, estimate = estimated, aiExactCost{Millicents: estimatedCost}, api.OutboundAIEstimateReservedMaximum
 		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	}
-	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, cut: cut, timeToFirstByte: timeToFirstByte, capture: observer.capture,
+	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, cut: cut, estimate: estimate, timeToFirstByte: timeToFirstByte, capture: observer.capture,
 		runCapture: observer.runCapture, runRequest: observer.runRequest}
 	if outcome != AIUsageOutcomeError {
 		settled.toolCalls, settled.toolSignature = observer.toolCalls()
 		settled.runToolCalls = runToolCalls(&observer.tools)
 	}
-	if outcome == AIUsageOutcomeKnown {
+	if outcome == AIUsageOutcomeKnown && !settlement.free {
 		settled.qualityFlags = observer.qualityFlags()
 	}
 	h.recordSettledAIUsage(ctx, integration, appID, settlement, settled, span, metricIntegrationID)
@@ -340,7 +348,9 @@ type settledAIUsage struct {
 	outcome AIUsageOutcome
 	cost    aiExactCost
 	// cut marks an estimate of the answer a cut stream received.
-	cut             bool
+	cut bool
+	// estimate says how the usage was estimated; empty when it was not.
+	estimate        string
 	timeToFirstByte time.Duration
 	capture         *aiContentCapture
 	runCapture      *runModelCapture
@@ -428,7 +438,8 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	record := AIUsageRecord{
 		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: exact.Millicents,
 		CostFraction: exact.Fraction,
-		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
+		Estimate:     settled.estimate, Free: settlement.free,
+		EndUser: settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
 		PlatformTenantID:           settlement.customer,
 		AgentRun:                   isAgentRun,
 		PromptCacheSavedMillicents: promptCacheSaved,
