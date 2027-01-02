@@ -62,8 +62,15 @@ func (s *server) listInsightImports(w http.ResponseWriter, r *http.Request, acct
 		s.writeInsightImportError(w, r, err)
 		return
 	}
+	events, properties, err := sc.imports.AnalyticsRegisteredNames(r.Context(), sc.env.ID)
+	if err != nil {
+		s.writeInsightImportError(w, r, err)
+		return
+	}
 	out := api.InsightImportList{Imports: make([]api.InsightImport, 0, len(imports)), Earliest: api.AnalyticsImportEarliest(now, plan.AnalyticsRetentionDays()),
-		Allowance: api.InsightImportAllowance{Limit: plan.AnalyticsImportEventsPerMonth(), Used: used}}
+		Allowance: api.InsightImportAllowance{Limit: plan.AnalyticsImportEventsPerMonth(), Used: used},
+		Names: api.InsightImportNames{Events: append([]string{}, events...), EventsMax: api.AnalyticsImportEventNamesMax,
+			Properties: append([]string{}, properties...), PropertiesMax: api.AnalyticsImportPropertyKeysMax}}
 	for _, i := range imports {
 		out.Imports = append(out.Imports, insightImportResponse(i))
 	}
@@ -109,9 +116,8 @@ func (s *server) addInsightImportBatch(w http.ResponseWriter, r *http.Request, a
 	if !decodeJSONLimit(w, r, &req, api.AnalyticsImportBatchMaxBytes) {
 		return
 	}
-	if len(req.Events) > api.AnalyticsImportBatchMaxEvents || req.Batch < 0 || (len(req.Events) == 0 && !req.Last) {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid import batch",
-			"a batch has a number from 0 and 1 to 1000 events; only the last one may be empty").WithLimit(api.AnalyticsImportBatchMaxEvents, int64(len(req.Events))))
+	if p := insightImportBatchProblem(req); p != nil {
+		api.WriteProblem(w, p)
 		return
 	}
 	now, plan := time.Now().UTC(), api.Plan(acct.Plan)
@@ -137,12 +143,43 @@ func (s *server) addInsightImportBatch(w http.ResponseWriter, r *http.Request, a
 	writeJSON(w, http.StatusOK, out)
 }
 
-// insightImportBatch resolves the batch's customers and checks its events
-// against the import's range. The range is checked again against now: an
+func insightImportBatchProblem(req api.InsightImportBatchRequest) *api.Problem {
+	switch {
+	case len(req.Identities) > api.AnalyticsIdentitiesPerBatch:
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid import batch",
+			"an import batch carries at most 100 identities").WithLimit(api.AnalyticsIdentitiesPerBatch, int64(len(req.Identities)))
+	case len(req.Events) > api.AnalyticsImportBatchMaxEvents || req.Batch < 0 || (len(req.Events)+len(req.Identities) == 0 && !req.Last):
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid import batch",
+			"a batch has a number from 0 and up to 1000 events; only the last one may be empty").WithLimit(api.AnalyticsImportBatchMaxEvents, int64(len(req.Events)))
+	}
+	return nil
+}
+
+// linkInsightImport records a batch's identities before its events: a batch
+// counts as sent once its events are in, so a failure here is tried again.
+// They follow the rule of a browser's identities and never re-point an
+// identifier that live events already linked.
+func (s *server) linkInsightImport(r *http.Request, sc insightImportScope, imp state.AnalyticsImport, req api.InsightImportBatchRequest, now time.Time) error {
+	if imp.Status != state.AnalyticsImportRunning || req.Batch != imp.NextSeq {
+		return nil
+	}
+	ids := make([]api.AnalyticsIdentify, 0, len(req.Identities))
+	for _, id := range req.Identities {
+		ids = append(ids, api.AnalyticsIdentify{AnonymousID: id.AnonymousID, Subject: id.Subject})
+	}
+	_, _, err := s.linkAnalyticsIdentities(r, sc.env.ID, state.AnalyticsSourceBrowser, ids, now)
+	return err
+}
+
+// insightImportBatch links the batch's identities, resolves its customers and
+// checks its events against the import's range. The range is checked again against now: an
 // import that goes on later must not write days that were archived since.
 func (s *server) insightImportBatch(r *http.Request, sc insightImportScope, id string, req api.InsightImportBatchRequest, now time.Time) (state.AnalyticsImportBatch, error) {
 	imp, err := insightImportByID(r, sc, id)
 	if err != nil {
+		return state.AnalyticsImportBatch{}, err
+	}
+	if err := s.linkInsightImport(r, sc, imp, req, now); err != nil {
 		return state.AnalyticsImportBatch{}, err
 	}
 	refs, ids := []string{}, map[string]string{}
@@ -162,7 +199,7 @@ func (s *server) insightImportBatch(r *http.Request, sc insightImportScope, id s
 	}
 	events, invalid := insights.ImportEvents(req.Events, ids, from, imp.Until)
 	return state.AnalyticsImportBatch{Scope: sc.flagScope(), ImportID: id, Seq: req.Batch, Events: events, Invalid: invalid, Last: req.Last, Now: now,
-		MaxNames: api.FlagEventNamesMaxPerEnvironment, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment}, nil
+		MaxNames: api.AnalyticsImportEventNamesMax, MaxPropertyKeys: api.AnalyticsImportPropertyKeysMax}, nil
 }
 
 // insightImportID is the route's import ID; one that is not a UUID is no

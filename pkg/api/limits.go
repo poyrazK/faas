@@ -4007,6 +4007,13 @@ const (
 	AnalyticsImportsMaxPerEnvironment = 100
 	// AnalyticsImportNameMax bounds an import's display name.
 	AnalyticsImportNameMax = 128
+	// AnalyticsImportEventNamesMax and AnalyticsImportPropertyKeysMax bound
+	// how far an import may fill an environment's event names
+	// (FlagEventNamesMaxPerEnvironment) and property keys
+	// (AnalyticsPropertyKeysMaxPerEnvironment): the rest stays free, so old
+	// names never keep a new live event out.
+	AnalyticsImportEventNamesMax   = 80
+	AnalyticsImportPropertyKeysMax = 40
 )
 
 // Analytics cold tier (ADR 20261208165344). A plan whose

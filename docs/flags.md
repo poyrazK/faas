@@ -1238,7 +1238,10 @@ reads:
 - **JSON lines** with `name`, `at`, and `subject`, `customer_id` or
   `customer_ref`, plus `value` and `properties` if you have them.
 - **CSV** with an `event`, a `timestamp` and a `user_id` column. Other columns
-  become properties.
+  become properties; an event holds 10, so name the ones you need with
+  `--property` when there are more.
+
+`--time-zone` applies to times that name no zone, and to Mixpanel's Unix times.
 
 Name several files to make them one import. Files may be gzipped.
 
@@ -1255,6 +1258,10 @@ What an import keeps:
 - The user identifier becomes the event's subject. When your live events use
   the same identifier, both are one person. `--customer-property org_id` also
   names the customer by its external reference.
+- PostHog sign-ins. An identifier from before the sign-in (`$anon_distinct_id`)
+  is [linked to its user](#join-anonymous-visitors-to-users), so a visit →
+  sign-up funnel counts one person. Links your live events made stay as they
+  are. Mixpanel exports only resolved users.
 - A whole number as the value, with `--value-property cents`.
 
 An import reaches back as far as your plan keeps events, at most 90 days. It
@@ -1264,6 +1271,14 @@ again: it goes on where it stopped, and the same files are never imported
 twice.
 
 Imported events count in series, funnels, retention, paths and saved insights.
+Reports count customers unless you say otherwise, so events that name no
+customer you have show only with `--unit subject`:
+
+```
+gregale insight event list sign_up --unit subject --from 90d
+```
+
+Reports that are always per customer, such as paths, leave those events out.
 They never count in experiments or cohorts, and export destinations do not get
 them.
 
@@ -1272,8 +1287,14 @@ gregale insight import list
 gregale insight import delete IMPORT_ID
 ```
 
-`delete` removes every event of the import and gives its events back to the
-allowance. On Scale, a day that moved to the archive since stays.
+`delete` removes every event of the import, gives its events back to the
+allowance of the months they came from, and frees the event names nothing else
+uses. Property keys and sign-in links stay. On Scale, a day that moved to the
+archive since stays.
+
+An import adds new event names while your environment has fewer than 80 of its
+100, and new property keys while it has fewer than 40 of its 50. The rest stays
+free for your live events. Pick what you need with `--event` and `--property`.
 
 ### Join anonymous visitors to users
 

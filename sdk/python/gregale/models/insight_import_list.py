@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 if TYPE_CHECKING:
     from ..models.insight_import import InsightImport
     from ..models.insight_import_allowance import InsightImportAllowance
+    from ..models.insight_import_names import InsightImportNames
 
 
 T = TypeVar("T", bound="InsightImportList")
@@ -24,6 +25,9 @@ class InsightImportList:
     """The account's import allowance for the calendar month (UTC), separate from its monthly event quota."""
     earliest: datetime.datetime
     """The earliest event time an import can hold now."""
+    names: InsightImportNames
+    """The event names and property keys an environment holds. An import adds no new one past events_max or
+    properties_max; live events may."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,6 +40,8 @@ class InsightImportList:
 
         earliest = self.earliest.isoformat()
 
+        names = self.names.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -43,6 +49,7 @@ class InsightImportList:
                 "imports": imports,
                 "allowance": allowance,
                 "earliest": earliest,
+                "names": names,
             }
         )
 
@@ -52,6 +59,7 @@ class InsightImportList:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.insight_import import InsightImport
         from ..models.insight_import_allowance import InsightImportAllowance
+        from ..models.insight_import_names import InsightImportNames
 
         d = dict(src_dict)
         imports = []
@@ -65,10 +73,13 @@ class InsightImportList:
 
         earliest = datetime.datetime.fromisoformat(d.pop("earliest"))
 
+        names = InsightImportNames.from_dict(d.pop("names"))
+
         insight_import_list = cls(
             imports=imports,
             allowance=allowance,
             earliest=earliest,
+            names=names,
         )
 
         insight_import_list.additional_properties = d

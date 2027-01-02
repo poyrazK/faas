@@ -46,10 +46,21 @@ useful for weeks, and the old tool had to stay paid for.
    hashed like a live one, so a person the site tracks under the same
    identifier is one person. An event may also name a customer by external
    reference. When the account has no such customer, the event is kept under
-   its subject alone.
+   its subject alone. A PostHog `$identify` event links the identifier from
+   before the sign-in to its user (ADR-20261220100138 §1). Such a link follows
+   the rule of a browser's: it never re-points an identifier that has a user.
+   A batch carries at most 100 of them and records them before its events, so
+   a batch that fails is sent again with its links.
 7. **An import can be undone.** Every event carries its import's ID.
-   `gregale insight import delete` removes them 10,000 at a time and gives the
-   events back to the allowance of the month the import started in.
+   `gregale insight import delete` removes them 10,000 at a time. An import
+   that waited for a new allowance took events from several months, so
+   `analytics_import_months` keeps what it took from each, and each gets its
+   own back. Event names that only imports added and nothing uses any more are
+   freed (`flag_event_names.imported`).
+8. **Old names leave room for new ones.** An environment holds 100 event names
+   and 50 property keys, and a live event over that is dropped. An import adds
+   names only up to 80 and 40. The CLI reads what the environment holds and
+   refuses files that do not fit before it starts.
 
 `analytics_import` is a platform flag, off by default. An older apid or meterd
 would count imported events in experiments and send them to destinations, so it
@@ -63,7 +74,12 @@ imports work without it.
   different identifiers are one event.
 - On Scale, an imported day that later moves to the archive can no longer be
   undone.
-- User profiles, identities, and feature flag decisions are not imported.
+- User profiles and feature flag decisions are not imported. Of identities,
+  only PostHog's `$identify` is; `$create_alias` does not say which of its two
+  identifiers is the user.
+- An undo keeps property keys, because finding out whether one is still used
+  reads every event of the environment, and sign-in links, which go with the
+  identifier's last event.
 - The importer knows two vendors' file formats, which can change. An unknown
   file is refused; CSV is the way around it.
 

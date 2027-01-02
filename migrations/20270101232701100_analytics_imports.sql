@@ -6,6 +6,9 @@
 -- import allowance, kept apart from flag_event_usage so a running import
 -- never waits for, or blocks, live events. Imported events carry their
 -- import's id, so an import can be undone.
+-- analytics_import_months is what an import took from each month, so its undo
+-- gives every month its own events back. flag_event_names.imported marks a
+-- name only an import added, which the undo frees again.
 -- 20270101232701200 lets analytics_events hold them.
 -- migration-compat: expand
 -- +goose Up
@@ -41,10 +44,21 @@ CREATE TABLE IF NOT EXISTS analytics_import_usage (
     CONSTRAINT analytics_import_usage_chk CHECK (accepted >= 0)
 );
 
+CREATE TABLE IF NOT EXISTS analytics_import_months (
+    import_id uuid NOT NULL REFERENCES analytics_imports(id) ON DELETE CASCADE,
+    month date NOT NULL,
+    accepted bigint NOT NULL,
+    PRIMARY KEY (import_id, month),
+    CONSTRAINT analytics_import_months_chk CHECK (accepted >= 0)
+);
+
 ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS import_id uuid;
+ALTER TABLE flag_event_names ADD COLUMN IF NOT EXISTS imported boolean NOT NULL DEFAULT false;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+ALTER TABLE flag_event_names DROP COLUMN IF EXISTS imported;
 ALTER TABLE analytics_events DROP COLUMN IF EXISTS import_id;
+DROP TABLE IF EXISTS analytics_import_months;
 DROP TABLE IF EXISTS analytics_import_usage;
 DROP TABLE IF EXISTS analytics_imports;

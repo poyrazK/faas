@@ -47,6 +47,9 @@ func (s *PgStore) RegisterAnalyticsNames(ctx context.Context, in AnalyticsNameRe
 				return fmt.Errorf("analytics names: event: %w", err)
 			}
 		}
+		if err := q.KeepFlagEventNames(ctx, tx, sqlc.KeepFlagEventNamesParams{EnvironmentID: env, Names: in.Events}); err != nil {
+			return fmt.Errorf("analytics names: keep events: %w", err)
+		}
 		for _, key := range slices.Sorted(slices.Values(in.Properties)) {
 			if _, err := q.AddAnalyticsPropertyKey(ctx, tx, sqlc.AddAnalyticsPropertyKeyParams{EnvironmentID: env, Key: key, MaxKeys: int64(in.MaxPropertyKeys)}); err != nil {
 				return fmt.Errorf("analytics names: property key: %w", err)

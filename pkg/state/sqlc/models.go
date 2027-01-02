@@ -3532,6 +3532,12 @@ type AnalyticsImport struct {
 	CompletedAt   pgtype.Timestamptz
 }
 
+type AnalyticsImportMonth struct {
+	ImportID pgtype.UUID
+	Month    pgtype.Date
+	Accepted int64
+}
+
 type AnalyticsImportUsage struct {
 	AccountID pgtype.UUID
 	Month     pgtype.Date
@@ -10776,6 +10782,7 @@ type FlagEventName struct {
 	Name          string
 	AccountID     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
+	Imported      bool
 }
 
 type FlagEventUsage struct {

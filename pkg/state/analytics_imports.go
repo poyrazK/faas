@@ -91,9 +91,13 @@ type AnalyticsImportStore interface {
 	// AnalyticsImportUsage is how many events the account imported in now's
 	// month.
 	AnalyticsImportUsage(ctx context.Context, accountID string, now time.Time) (int64, error)
+	// AnalyticsRegisteredNames lists the event names and property keys the
+	// environment holds.
+	AnalyticsRegisteredNames(ctx context.Context, environmentID string) (events, properties []string, err error)
 	// DeleteAnalyticsImport deletes up to batch of an import's events and,
-	// once none is left, the import, returning its events to the allowance of
-	// the month it started in.
+	// once none is left, the import: its events go back to the allowance of
+	// the months they were taken from, and event names only imports added are
+	// free again.
 	DeleteAnalyticsImport(ctx context.Context, environmentID, id string, batch int) (deleted int64, done bool, err error)
 }
 
@@ -200,6 +204,18 @@ func (s *PgStore) AnalyticsImportUsage(ctx context.Context, accountID string, no
 	return n, nil
 }
 
+// AnalyticsRegisteredNames implements AnalyticsImportStore.
+func (s *PgStore) AnalyticsRegisteredNames(ctx context.Context, environmentID string) (events, properties []string, err error) {
+	q, env := sqlc.New(), uuidToPgtype(environmentID)
+	if events, err = q.RegisteredEventNames(ctx, s.pool, env); err != nil {
+		return nil, nil, fmt.Errorf("analytics names: events: %w", err)
+	}
+	if properties, err = q.RegisteredPropertyKeys(ctx, s.pool, env); err != nil {
+		return nil, nil, fmt.Errorf("analytics names: property keys: %w", err)
+	}
+	return events, properties, nil
+}
+
 func lockAnalyticsImport(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, environmentID, id string) (AnalyticsImport, error) {
 	row, err := q.LockAnalyticsImport(ctx, tx, sqlc.LockAnalyticsImportParams{EnvironmentID: uuidToPgtype(environmentID), ID: uuidToPgtype(id)})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -254,13 +270,16 @@ func storeAnalyticsImportEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx,
 	if events, err = knownNameEvents(ctx, q, tx, ingest, acct, env, events, &res); err != nil || len(events) == 0 {
 		return 0, res, err
 	}
-	_, err = q.AddAnalyticsImportUsage(ctx, tx, sqlc.AddAnalyticsImportUsageParams{AccountID: acct,
-		Month: pgtype.Date{Time: analyticsImportMonth(in.Now), Valid: true}, Accepted: int64(len(events)), Quota: in.Quota})
+	month := pgtype.Date{Time: analyticsImportMonth(in.Now), Valid: true}
+	_, err = q.AddAnalyticsImportUsage(ctx, tx, sqlc.AddAnalyticsImportUsageParams{AccountID: acct, Month: month, Accepted: int64(len(events)), Quota: in.Quota})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, res, ErrAnalyticsImportQuota
 	}
 	if err != nil {
 		return 0, res, fmt.Errorf("analytics import: usage: %w", err)
+	}
+	if err := q.AddAnalyticsImportMonth(ctx, tx, sqlc.AddAnalyticsImportMonthParams{ImportID: uuidToPgtype(in.ImportID), Month: month, Accepted: int64(len(events))}); err != nil {
+		return 0, res, fmt.Errorf("analytics import: month: %w", err)
 	}
 	return len(events), res, insertAnalyticsEvents(ctx, q, tx, ingest, acct, env, events)
 }
@@ -283,9 +302,11 @@ func (s *PgStore) DeleteAnalyticsImport(ctx context.Context, environmentID, id s
 		if deleted == int64(batch) {
 			return nil
 		}
-		if err := q.ReturnAnalyticsImportUsage(ctx, tx, sqlc.ReturnAnalyticsImportUsageParams{AccountID: uuidToPgtype(imp.AccountID), Accepted: imp.Accepted,
-			Month: pgtype.Date{Time: analyticsImportMonth(imp.CreatedAt), Valid: true}}); err != nil {
+		if err := q.ReturnAnalyticsImportUsage(ctx, tx, sqlc.ReturnAnalyticsImportUsageParams{AccountID: uuidToPgtype(imp.AccountID), ImportID: uuidToPgtype(id)}); err != nil {
 			return fmt.Errorf("analytics import: return usage: %w", err)
+		}
+		if err := q.FreeImportedEventNames(ctx, tx, uuidToPgtype(environmentID)); err != nil {
+			return fmt.Errorf("analytics import: free names: %w", err)
 		}
 		if err := q.DeleteAnalyticsImport(ctx, tx, uuidToPgtype(id)); err != nil {
 			return fmt.Errorf("analytics import: delete: %w", err)

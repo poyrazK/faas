@@ -102,6 +102,8 @@ type Querier interface {
 	ActiveTCPListenerByPublicPort(ctx context.Context, db DBTX, publicPort int32) (AppTcpListener, error)
 	// Spend only grows: a change that lowers cost records nothing.
 	AddAgentBudgetSpend(ctx context.Context, db DBTX, arg AddAgentBudgetSpendParams) error
+	// Notes what an import took from a month's allowance.
+	AddAnalyticsImportMonth(ctx context.Context, db DBTX, arg AddAnalyticsImportMonthParams) error
 	// Takes events from the account's monthly import allowance; no row means
 	// they do not fit.
 	AddAnalyticsImportUsage(ctx context.Context, db DBTX, arg AddAnalyticsImportUsageParams) (int64, error)
@@ -113,6 +115,7 @@ type Querier interface {
 	AddDatabaseEgress(ctx context.Context, db DBTX, arg AddDatabaseEgressParams) error
 	AddFlagConversionDaily(ctx context.Context, db DBTX, arg AddFlagConversionDailyParams) error
 	// Registers an event name while the environment holds fewer than max_names.
+	// imported says an import added it, so undoing the import may free it.
 	AddFlagEventName(ctx context.Context, db DBTX, arg AddFlagEventNameParams) (int64, error)
 	AddFlagEventUsage(ctx context.Context, db DBTX, arg AddFlagEventUsageParams) (AddFlagEventUsageRow, error)
 	// Adds the experiment rule's requests in (from, until] to each variant's
@@ -3383,6 +3386,8 @@ type Querier interface {
 	// exposure.
 	FoldFlagExperimentValues(ctx context.Context, db DBTX, arg FoldFlagExperimentValuesParams) (int64, error)
 	ForgetOrphanedVisualCheckPictures(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (int64, error)
+	// Forgets names only imports added once nothing holds an event of theirs.
+	FreeImportedEventNames(ctx context.Context, db DBTX, environmentID pgtype.UUID) error
 	// ADR-1740, ADR-1741: read first when a VM freezes, before the rest of its
 	// ticket, so any change after it moves the generation the guarded thaw
 	// compares. selected is true when the thaw a ticket would allow is the one
@@ -5107,6 +5112,8 @@ type Querier interface {
 	JobTaskLogTarget(ctx context.Context, db DBTX, arg JobTaskLogTargetParams) (JobTaskLogTargetRow, error)
 	// The live attempt a runtime call presents a capability for.
 	JobTaskRuntimeAuthority(ctx context.Context, db DBTX, arg JobTaskRuntimeAuthorityParams) (JobTaskRuntimeAuthorityRow, error)
+	// Registered by hand, a name stays when the import that added it is undone.
+	KeepFlagEventNames(ctx context.Context, db DBTX, arg KeepFlagEventNamesParams) error
 	KeyedReplayAdvanceLane(ctx context.Context, db DBTX, arg KeyedReplayAdvanceLaneParams) error
 	KeyedReplayChild(ctx context.Context, db DBTX, id pgtype.UUID) (Invocation, error)
 	KeyedReplayChildID(ctx context.Context, db DBTX, parentInvocationID pgtype.UUID) (pgtype.UUID, error)
@@ -10078,6 +10085,8 @@ type Querier interface {
 	RegisterInvocationWorkEnvironmentDomain(ctx context.Context, db DBTX, arg RegisterInvocationWorkEnvironmentDomainParams) (pgtype.UUID, error)
 	RegisterLayerArtifactRetention(ctx context.Context, db DBTX, storageKey string) error
 	RegisterPromotionMigrationRuntime(ctx context.Context, db DBTX, arg RegisterPromotionMigrationRuntimeParams) (int64, error)
+	RegisteredEventNames(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]string, error)
+	RegisteredPropertyKeys(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]string, error)
 	ReleaseActivatedManagedPostgresCutoverAdmission(ctx context.Context, db DBTX, arg ReleaseActivatedManagedPostgresCutoverAdmissionParams) (int64, error)
 	ReleaseAdmissionTime(ctx context.Context, db DBTX) (pgtype.Timestamptz, error)
 	ReleaseAgentInboxDispatch(ctx context.Context, db DBTX, arg ReleaseAgentInboxDispatchParams) error
@@ -10686,6 +10695,7 @@ type Querier interface {
 	RetryReleaseNotesSend(ctx context.Context, db DBTX, arg RetryReleaseNotesSendParams) (int64, error)
 	RetryReleaseVisualCheck(ctx context.Context, db DBTX, arg RetryReleaseVisualCheckParams) (int64, error)
 	RetryStorageObjectDeletion(ctx context.Context, db DBTX, arg RetryStorageObjectDeletionParams) (int64, error)
+	// Gives an import's events back to the months they were taken from.
 	ReturnAnalyticsImportUsage(ctx context.Context, db DBTX, arg ReturnAnalyticsImportUsageParams) error
 	ReverseAccountInvoiceCreditConsumption(ctx context.Context, db DBTX, arg ReverseAccountInvoiceCreditConsumptionParams) (int64, error)
 	// Operator revert of the last confirmed email change (ADR 20261110100000).

@@ -52,7 +52,7 @@ func TestInsightImports(t *testing.T) {
 	call(http.MethodPost, base, bad, nil, http.StatusConflict, "analytics_import_exists")
 
 	at := time.Now().UTC().AddDate(0, 0, -20)
-	batch := api.InsightImportBatchRequest{Last: true, Events: []api.InsightImportEvent{
+	batch := api.InsightImportBatchRequest{Last: true, Identities: []api.InsightImportIdentity{{AnonymousID: "u2", Subject: "u1"}}, Events: []api.InsightImportEvent{
 		{Name: "signup", At: at, Subject: "u1", Properties: map[string]string{"plan": "pro"}},
 		{Name: "signup", At: at, Subject: "u2", CustomerRef: "nobody"},
 		{Name: "signup", At: at, CustomerID: customer},
@@ -64,6 +64,7 @@ func TestInsightImports(t *testing.T) {
 	batches := base + "/" + imp.ID + "/batches"
 	call(http.MethodPost, batches, api.InsightImportBatchRequest{Batch: 3, Events: batch.Events}, nil, http.StatusConflict, "analytics_import_out_of_order")
 	call(http.MethodPost, batches, api.InsightImportBatchRequest{}, nil, http.StatusBadRequest, "")
+	call(http.MethodPost, batches, api.InsightImportBatchRequest{Identities: make([]api.InsightImportIdentity, 101), Last: true}, nil, http.StatusBadRequest, "")
 	call(http.MethodPost, base+"/nope/batches", batch, nil, http.StatusNotFound, "")
 	var res api.InsightImportBatchResult
 	call(http.MethodPost, batches, batch, &res, http.StatusOK, "")
@@ -77,12 +78,13 @@ func TestInsightImports(t *testing.T) {
 
 	var series api.InsightEventSeries
 	call(http.MethodGet, analyticsSourcesBase+"/events?event=signup&unit=subject&from="+at.AddDate(0, 0, -1).Format(time.RFC3339), nil, &series, http.StatusOK, "")
-	if len(series.Points) != 1 || series.Points[0].Units != 2 {
-		t.Fatalf("series = %+v; want the two imported users", series)
+	if len(series.Points) != 1 || series.Points[0].Units != 1 {
+		t.Fatalf("series = %+v; want the two identifiers as one user", series)
 	}
 	var list api.InsightImportList
 	call(http.MethodGet, base, nil, &list, http.StatusOK, "")
-	if len(list.Imports) != 1 || list.Allowance != (api.InsightImportAllowance{Limit: api.PlanPro.FlagEventsPerMonth(), Used: 3}) {
+	if len(list.Imports) != 1 || list.Allowance != (api.InsightImportAllowance{Limit: api.PlanPro.FlagEventsPerMonth(), Used: 3}) ||
+		strings.Join(list.Names.Events, " ") != "signup" || list.Names.EventsMax != api.AnalyticsImportEventNamesMax || strings.Join(list.Names.Properties, " ") != "plan" {
 		t.Fatalf("list = %+v", list)
 	}
 

@@ -1183,7 +1183,9 @@ export type { InsightImportBatchResult } from './models/InsightImportBatchResult
 export type { InsightImportDeletion } from './models/InsightImportDeletion.js';
 export type { InsightImportDropped } from './models/InsightImportDropped.js';
 export type { InsightImportEvent } from './models/InsightImportEvent.js';
+export type { InsightImportIdentity } from './models/InsightImportIdentity.js';
 export type { InsightImportList } from './models/InsightImportList.js';
+export type { InsightImportNames } from './models/InsightImportNames.js';
 export type { InsightRequests } from './models/InsightRequests.js';
 export type { InsightRequestVariant } from './models/InsightRequestVariant.js';
 export type { InsightRetention } from './models/InsightRetention.js';

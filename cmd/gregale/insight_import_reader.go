@@ -35,7 +35,9 @@ type insightImportRecord struct {
 	value                                   any
 	props                                   map[string]any
 	key                                     uint64
-	badTime                                 bool
+	// anonymous is the identifier subject had before this sign-in.
+	anonymous string
+	badTime   bool
 }
 
 // insightImportFile reads one file's records. Close checks nothing: the
@@ -217,12 +219,15 @@ func insightImportJSONRecord(format string, obj map[string]any, zone *time.Locat
 	case insightImportPostHog:
 		rec.event, rec.subject = insightImportText(obj["event"]), insightImportText(obj["distinct_id"])
 		when, key = obj["timestamp"], insightImportText(obj["uuid"])
+		if rec.event == "$identify" {
+			rec.anonymous = insightImportText(rec.props["$anon_distinct_id"])
+		}
 	default:
 		rec.event, rec.subject = insightImportText(obj["name"]), insightImportText(obj["subject"])
 		rec.customerID, rec.customerRef = insightImportText(obj["customer_id"]), insightImportText(obj["customer_ref"])
 		when, rec.value = obj["at"], obj["value"]
 	}
-	at, ok := insightImportTime(when, zone)
+	at, ok := insightImportTime(when, zone, format == insightImportMixpanel)
 	rec.at, rec.badTime, rec.key = at, !ok, insightImportKey(key)
 	return rec
 }
@@ -287,7 +292,7 @@ func (f *insightImportFile) openCSV(in io.Reader, zone *time.Location) error {
 			}
 		}
 		var ok bool
-		rec.at, ok = insightImportTime(cell("time"), zone)
+		rec.at, ok = insightImportTime(cell("time"), zone, false)
 		rec.badTime = !ok
 		return rec, nil
 	}
@@ -314,16 +319,17 @@ var insightImportTimeLayouts = []string{
 var insightImportLocalLayouts = []string{"2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999", "2006-01-02"}
 
 // insightImportTime reads an ISO 8601 time, or Unix seconds or milliseconds.
-// zone is the clock of times that do not name one. Mixpanel projects created
-// before 2023 export such times too: Unix seconds of the local clock.
-func insightImportTime(v any, zone *time.Location) (time.Time, bool) {
+// zone is the clock of times that do not name one. Unix times are UTC, except
+// with localUnix: Mixpanel projects created before 2023 export Unix seconds of
+// the project's local clock.
+func insightImportTime(v any, zone *time.Location, localUnix bool) (time.Time, bool) {
 	raw := strings.TrimSpace(insightImportText(v))
 	if n, err := strconv.ParseFloat(raw, 64); err == nil && n > 0 && n < 1e14 {
 		if n >= 1e11 {
 			n /= 1000
 		}
 		t := time.UnixMilli(int64(n * 1000)).UTC()
-		if zone != time.UTC {
+		if localUnix && zone != time.UTC {
 			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), zone).UTC()
 		}
 		return t, true

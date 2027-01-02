@@ -19,8 +19,9 @@ RETURNING accepted, dropped;
 
 -- name: AddFlagEventName :execrows
 -- Registers an event name while the environment holds fewer than max_names.
-INSERT INTO flag_event_names (environment_id, name, account_id)
-SELECT sqlc.arg(environment_id)::uuid, sqlc.arg(name)::text, sqlc.arg(account_id)::uuid
+-- imported says an import added it, so undoing the import may free it.
+INSERT INTO flag_event_names (environment_id, name, account_id, imported)
+SELECT sqlc.arg(environment_id)::uuid, sqlc.arg(name)::text, sqlc.arg(account_id)::uuid, sqlc.arg(imported)::boolean
 WHERE (SELECT count(*) FROM flag_event_names n WHERE n.environment_id = sqlc.arg(environment_id)::uuid) < sqlc.arg(max_names)::bigint
 ON CONFLICT (environment_id, name) DO NOTHING;
 

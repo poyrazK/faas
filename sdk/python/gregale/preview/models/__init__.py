@@ -3468,7 +3468,9 @@ from .insight_import_deletion import InsightImportDeletion
 from .insight_import_dropped import InsightImportDropped
 from .insight_import_event import InsightImportEvent
 from .insight_import_event_properties import InsightImportEventProperties
+from .insight_import_identity import InsightImportIdentity
 from .insight_import_list import InsightImportList
+from .insight_import_names import InsightImportNames
 from .insight_import_status import InsightImportStatus
 from .insight_request_variant import InsightRequestVariant
 from .insight_requests import InsightRequests
@@ -13019,7 +13021,9 @@ __all__ = (
     "InsightImportDropped",
     "InsightImportEvent",
     "InsightImportEventProperties",
+    "InsightImportIdentity",
     "InsightImportList",
+    "InsightImportNames",
     "InsightImportStatus",
     "InsightRequests",
     "InsightRequestVariant",

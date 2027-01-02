@@ -25,6 +25,8 @@ type insightImportServer struct {
 	fail    map[int64]int // batch: how many 503s it still answers
 	stopAt  int64         // batch refused with 402, 0 for none
 	deletes int
+	held    []string // event names the environment has
+	links   []api.InsightImportIdentity
 }
 
 func (s *insightImportServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +38,8 @@ func (s *insightImportServer) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	switch path := r.Method + " " + r.URL.Path; path {
 	case "GET " + base:
-		list := api.InsightImportList{Earliest: time.Now().AddDate(0, 0, -89), Allowance: api.InsightImportAllowance{Limit: 5000, Used: s.used}, Imports: []api.InsightImport{}}
+		list := api.InsightImportList{Earliest: time.Now().AddDate(0, 0, -89), Allowance: api.InsightImportAllowance{Limit: 5000, Used: s.used}, Imports: []api.InsightImport{},
+			Names: api.InsightImportNames{Events: s.held, EventsMax: 80, PropertiesMax: 40}}
 		if s.imp.ID != "" {
 			list.Imports = append(list.Imports, s.imp)
 		}
@@ -69,7 +72,12 @@ func (s *insightImportServer) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			reply(http.StatusConflict, api.Problem{Status: http.StatusConflict, Code: "analytics_import_out_of_order"})
 			return
 		}
+		if len(req.Events) > 1000 || len(req.Identities) > 100 || len(req.Events)+len(req.Identities) == 0 {
+			reply(http.StatusBadRequest, api.Problem{Status: http.StatusBadRequest, Code: api.CodeValidation})
+			return
+		}
 		s.events = append(s.events, req.Events...)
+		s.links = append(s.links, req.Identities...)
 		s.imp.NextBatch++
 		s.imp.Accepted += int64(len(req.Events))
 		if req.Last {
@@ -105,7 +113,9 @@ func TestInsightImportPostHog(t *testing.T) {
 		`{"uuid":"1","event":"$pageview","distinct_id":"u1","timestamp":"` + day + `T10:00:00Z","properties":{"$pathname":"/pricing","$referring_domain":"$direct","plan":"pro","seats":3}}`,
 		`{"uuid":"1","event":"$pageview","distinct_id":"u1","timestamp":"` + day + `T10:00:00Z","properties":{"$pathname":"/pricing"}}`,
 		`{"uuid":"2","event":"Sign Up","distinct_id":"user with spaces","timestamp":"` + day + ` 10:05:00.123000+00:00","properties":"{\"utm_source\":\"news\",\"org\":\"acme\",\"cents\":1250}"}`,
-		`{"uuid":"3","event":"$identify","distinct_id":"u1","timestamp":"` + day + `T10:00:00Z","properties":{}}`,
+		`{"uuid":"3","event":"$identify","distinct_id":"u1","timestamp":"` + day + `T10:00:00Z","properties":{"$anon_distinct_id":"anon-1"}}`,
+		`{"uuid":"3b","event":"$identify","distinct_id":"u1","timestamp":"` + day + `T11:00:00Z","properties":{"$anon_distinct_id":"anon-1"}}`,
+		`{"uuid":"3c","event":"$identify","distinct_id":"u1","timestamp":"2019-01-01T00:00:00Z","properties":{"$anon_distinct_id":"anon-0"}}`,
 		`{"uuid":"4","event":"Sign Up","distinct_id":"u1","timestamp":"2019-01-01T00:00:00Z","properties":{}}`,
 		`{"uuid":"5","event":"Sign Up","distinct_id":"u1","timestamp":"soon","properties":{}}`,
 	}
@@ -114,11 +124,15 @@ func TestInsightImportPostHog(t *testing.T) {
 	args := []string{"create", path, "--project", "shop", "--property", "seats", "--customer-property", "org", "--value-property", "cents"}
 
 	code, out, errOut := runInsightImport(t, s, append(args, "--dry-run")...)
-	if code != 0 || s.imp.ID != "" || !strings.Contains(out, "2 posthog events") || !strings.Contains(out, `was "Sign Up"`) || !strings.Contains(out, "nothing was imported") || !strings.Contains(out, "add --until") {
+	if code != 0 || s.imp.ID != "" || !strings.Contains(out, "2 posthog events") || !strings.Contains(out, `was "Sign Up"`) || !strings.Contains(out, "nothing was imported") || !strings.Contains(out, "add --until") ||
+		!strings.Contains(out, "1 events name no customer") || !strings.Contains(out, "--unit subject --project shop") {
 		t.Fatalf("dry run = %d %s %s", code, out, errOut)
 	}
 	if code, out, errOut = runInsightImport(t, s, args...); code != 0 || !strings.Contains(out, "Imported 2 events (imp-1)") {
 		t.Fatalf("import = %d %s %s", code, out, errOut)
+	}
+	if fmt.Sprint(s.links) != "[{anon-1 u1}]" {
+		t.Errorf("identities = %v; want the one sign-in in range, once", s.links)
 	}
 	view, signup := s.events[0], s.events[1]
 	if view.Name != "page_viewed" || view.Subject != "u1" || fmt.Sprint(view.Properties) != "map[path:/pricing seats:3]" {
@@ -188,6 +202,69 @@ func TestInsightImportCSVAndZone(t *testing.T) {
 	}
 	if e := s.events[0]; e.Name != "order" || e.At.Hour() == 8 || e.Value != 0 || e.Properties["page_title"] != "Home" {
 		t.Errorf("event = %+v", e)
+	}
+}
+
+func TestInsightImportUnixTimesIgnoreTheZone(t *testing.T) {
+	at := time.Now().UTC().AddDate(0, 0, -5).Truncate(time.Second)
+	csv := fmt.Sprintf("event,timestamp,user_id\nsignup,%d,u1\n", at.Unix())
+	mixpanel := fmt.Sprintf(`{"event":"signup","properties":{"time":%d,"distinct_id":"u1"}}`, at.Unix())
+	for name, tc := range map[string]struct {
+		content string
+		shifted bool
+	}{"csv": {csv, false}, "mixpanel": {mixpanel, true}} {
+		s := &insightImportServer{}
+		code, out, errOut := runInsightImport(t, s, "create", writeHistoryFile(t, name, tc.content), "--project", "shop", "--time-zone", "America/New_York")
+		if code != 0 || len(s.events) != 1 || s.events[0].At.Equal(at) == tc.shifted {
+			t.Errorf("%s = %d %s %s %+v; want shifted %t from %s", name, code, out, errOut, s.events, tc.shifted, at)
+		}
+	}
+}
+
+func TestInsightImportColumnsPastTheLimit(t *testing.T) {
+	day := time.Now().UTC().AddDate(0, 0, -5).Format(time.RFC3339)
+	header, row, pick := "event,timestamp,user_id", "signup,"+day+",u1", []string{}
+	for i := range 12 {
+		header, row = header+fmt.Sprintf(",c%02d", i), row+fmt.Sprintf(",v%d", i)
+		pick = append(pick, "--property", fmt.Sprintf("c%02d", i))
+	}
+	path := writeHistoryFile(t, "wide.csv", header+"\n"+row+"\n")
+	s := &insightImportServer{}
+	code, out, errOut := runInsightImport(t, s, "create", path, "--project", "shop")
+	if code != 0 || len(s.events) != 1 || len(s.events[0].Properties) != 10 || !strings.Contains(out, "columns c10, c11; an event holds 10") {
+		t.Fatalf("wide = %d %s %s", code, out, errOut)
+	}
+	s = &insightImportServer{}
+	if code, _, errOut := runInsightImport(t, s, append([]string{"create", path, "--project", "shop"}, pick...)...); code == 0 || s.imp.ID != "" || !strings.Contains(errOut, "--property names 12") {
+		t.Fatalf("12 properties = %d %s; want a refusal before anything starts", code, errOut)
+	}
+}
+
+func TestInsightImportLeavesRoomForLiveNames(t *testing.T) {
+	day := time.Now().UTC().AddDate(0, 0, -5).Format(time.RFC3339)
+	path := writeHistoryFile(t, "a.jsonl", `{"name":"signup","at":"`+day+`","subject":"u1"}`+"\n"+`{"name":"order","at":"`+day+`","subject":"u1"}`)
+	s := &insightImportServer{held: []string{"signup"}}
+	for i := range 79 {
+		s.held = append(s.held, fmt.Sprintf("e%d", i))
+	}
+	if code, _, errOut := runInsightImport(t, s, "create", path, "--project", "shop"); code == 0 || s.imp.ID != "" || !strings.Contains(errOut, "1 event names that are new") || !strings.Contains(errOut, "room for 0") {
+		t.Fatalf("full = %d %s", code, errOut)
+	}
+	if code, _, errOut := runInsightImport(t, s, "create", path, "--project", "shop", "--event", "signup"); code != 0 || len(s.events) != 1 {
+		t.Fatalf("a known name = %d %s", code, errOut)
+	}
+}
+
+func TestInsightImportManySignIns(t *testing.T) {
+	day := time.Now().UTC().AddDate(0, 0, -5).Format(time.RFC3339)
+	var b strings.Builder
+	for i := range 250 {
+		fmt.Fprintf(&b, `{"uuid":"%d","event":"$identify","distinct_id":"u%d","timestamp":"%s","properties":{"$anon_distinct_id":"a%d"}}`+"\n", i, i, day, i)
+	}
+	fmt.Fprintf(&b, `{"uuid":"x","event":"signup","distinct_id":"u1","timestamp":"%s","properties":{}}`+"\n", day)
+	s := &insightImportServer{}
+	if code, out, errOut := runInsightImport(t, s, "create", writeHistoryFile(t, "a.jsonl", b.String()), "--project", "shop"); code != 0 || len(s.links) != 250 || len(s.events) != 1 || s.imp.NextBatch != 3 {
+		t.Fatalf("sign-ins = %d, %d links, %d events, %d batches %s %s", code, len(s.links), len(s.events), s.imp.NextBatch, out, errOut)
 	}
 }
 

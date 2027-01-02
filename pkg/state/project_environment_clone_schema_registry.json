@@ -29874,6 +29874,7 @@
       "account_id",
       "created_at",
       "environment_id",
+      "imported",
       "name"
     ],
     "kind": "operational"
@@ -30363,6 +30364,15 @@
     "columns": [
       "accepted",
       "account_id",
+      "month"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_import_months",
+    "columns": [
+      "accepted",
+      "import_id",
       "month"
     ],
     "kind": "operational"

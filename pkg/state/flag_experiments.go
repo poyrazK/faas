@@ -192,7 +192,7 @@ func knownNameEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in FlagEve
 	}
 	list := slices.Sorted(maps.Keys(names))
 	for _, n := range slices.Sorted(maps.Keys(register)) {
-		if _, err := q.AddFlagEventName(ctx, tx, sqlc.AddFlagEventNameParams{EnvironmentID: env, Name: n, AccountID: acct, MaxNames: int64(in.MaxNames)}); err != nil {
+		if _, err := q.AddFlagEventName(ctx, tx, sqlc.AddFlagEventNameParams{EnvironmentID: env, Name: n, AccountID: acct, MaxNames: int64(in.MaxNames), Imported: in.ImportID != ""}); err != nil {
 			return nil, fmt.Errorf("flag events: name: %w", err)
 		}
 	}

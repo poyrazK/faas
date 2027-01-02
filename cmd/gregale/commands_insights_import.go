@@ -125,11 +125,6 @@ func (f insightImportFlags) source(paths []string, now time.Time) (*insightImpor
 		}
 		rules.Properties[source] = key
 	}
-	if n := len(rules.Properties) + len(insightImportDefaultProperties[insightImportPostHog]); n > api.AnalyticsEventMaxProperties &&
-		rules.Format != insightImportCSV && rules.Format != insightImportGregale {
-		return nil, nil, nil, fmt.Errorf("an event holds %d properties and path, referrer and the three utm_ properties are always kept; name at most %d more",
-			api.AnalyticsEventMaxProperties, api.AnalyticsEventMaxProperties-len(insightImportDefaultProperties[insightImportPostHog]))
-	}
 	zone, err := time.LoadLocation(rules.TimeZone)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("--time-zone: %w", err)
@@ -176,8 +171,9 @@ func runInsightImport(ctx context.Context, client *Client, f insightImportFlags,
 	receipt := insightImportReceipt{Scan: scan, Allowance: list.Allowance, DryRun: *f.dryRun}
 	if !jsonOutput {
 		printInsightImportScan(receipt, start, end, until == nil)
+		printInsightImportReports(f, scan)
 	}
-	if err := checkInsightImport(scan); err != nil {
+	if err := checkInsightImport(scan, list.Names); err != nil {
 		return printErr("Import not started", err)
 	}
 	if *f.dryRun {
@@ -207,19 +203,39 @@ func runInsightImport(ctx context.Context, client *Client, f insightImportFlags,
 	return printInsightImported(receipt, imp, false)
 }
 
-// checkInsightImport refuses an import that would leave data behind.
-func checkInsightImport(scan insightImportScan) error {
+// checkInsightImport refuses an import that would leave data behind: held are
+// the names and property keys the environment already has.
+func checkInsightImport(scan insightImportScan, held api.InsightImportNames) error {
 	if scan.Total == 0 {
 		return errors.New("the files hold no event to import")
 	}
-	names := map[string]bool{}
+	names := make([]string, 0, len(scan.Events))
 	for _, e := range scan.Events {
-		names[e.Name] = true
+		names = append(names, e.Name)
 	}
-	if len(names) > api.FlagEventNamesMaxPerEnvironment {
-		return fmt.Errorf("the files hold %d different events and an environment holds %d; pick the ones you need with --event", len(names), api.FlagEventNamesMaxPerEnvironment)
+	if n, left := insightImportRoom(names, held.Events, held.EventsMax); n > left {
+		return fmt.Errorf("the files hold %d event names that are new to this environment, which has room for %d more from imports; pick the ones you need with --event", n, left)
+	}
+	if n, left := insightImportRoom(scan.Properties, held.Properties, held.PropertiesMax); n > left {
+		return fmt.Errorf("the events hold %d properties that are new to this environment, which has room for %d more from imports; pick the ones you need with --property", n, left)
 	}
 	return nil
+}
+
+// insightImportRoom is how many of names are not held yet, and how many more
+// an import may add.
+func insightImportRoom(names, held []string, limit int) (added, left int) {
+	known := map[string]bool{}
+	for _, name := range held {
+		known[name] = true
+	}
+	for _, name := range names {
+		if !known[name] {
+			known[name] = true
+			added++
+		}
+	}
+	return added, max(limit-len(held), 0)
 }
 
 // insightImportFits refuses an import the month's allowance cannot hold, and
@@ -234,6 +250,9 @@ func insightImportFits(ctx context.Context, client *Client, f insightImportFlags
 		if _, err := client.DeleteProjectInsightImport(ctx, *f.project, *f.environment, imp.ID); err != nil {
 			return err
 		}
+	} else {
+		return fmt.Errorf("the %d events still to come do not fit: %d of this month's %d imported events are left; run the same command again after the 1st (UTC), or undo the import: gregale insight import delete %s --project %s%s",
+			rest, left, receipt.Allowance.Limit, imp.ID, *f.project, insightEnvironmentArg(*f.environment))
 	}
 	return fmt.Errorf("%d events do not fit: %d of this month's %d imported events are left; start later with --from, or pick events with --event", rest, left, receipt.Allowance.Limit)
 }
@@ -242,13 +261,13 @@ func insightImportFits(ctx context.Context, client *Client, f insightImportFlags
 func sendInsightImport(ctx context.Context, client *Client, f insightImportFlags, source *insightImportSource, imp api.InsightImport, total int64) (api.InsightImport, error) {
 	next, sent := int64(0), int64(0)
 	progress := !jsonOutput && term.IsTerminal(int(os.Stderr.Fd()))
-	batches := insightImportBatches{send: func(events []api.InsightImportEvent, last bool) error {
+	batches := insightImportBatches{send: func(events []api.InsightImportEvent, identities []api.InsightImportIdentity, last bool) error {
 		batch := next
 		next, sent = next+1, sent+int64(len(events))
 		if batch < imp.NextBatch {
 			return nil
 		}
-		res, err := addInsightImportBatch(ctx, client, f, imp.ID, api.InsightImportBatchRequest{Batch: batch, Events: events, Last: last})
+		res, err := addInsightImportBatch(ctx, client, f, imp.ID, api.InsightImportBatchRequest{Batch: batch, Events: events, Identities: identities, Last: last})
 		if err != nil {
 			return err
 		}
@@ -261,7 +280,7 @@ func sendInsightImport(ctx context.Context, client *Client, f insightImportFlags
 		}
 		return nil
 	}}
-	if _, _, err := source.read(imp.From, imp.Until, batches.add); err != nil {
+	if _, _, err := source.read(imp.From, imp.Until, &batches); err != nil {
 		return imp, err
 	}
 	return imp, batches.finish()
@@ -316,9 +335,37 @@ func printInsightImportScan(r insightImportReceipt, from, until time.Time, openE
 	if s.ValuesSkipped > 0 {
 		_, _ = fmt.Fprintf(osStdout, "%d events have a value that is not a whole number; they are imported without it\n", s.ValuesSkipped)
 	}
+	if n := len(s.PropertiesLeftOff); n > 0 {
+		shown := strings.Join(s.PropertiesLeftOff[:min(n, 10)], ", ")
+		if n > 10 {
+			shown += fmt.Sprintf(" and %d more", n-10)
+		}
+		_, _ = fmt.Fprintf(osStdout, "Left out: columns %s; an event holds %d, so choose them with --property\n", terminalSafe(shown), api.AnalyticsEventMaxProperties)
+	}
+	if s.Identities > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Sign-ins: %d anonymous identifiers are linked to their users\n", s.Identities)
+	}
 	_, _ = fmt.Fprintf(osStdout, "Import allowance this month: %d of %d used\n", r.Allowance.Used, r.Allowance.Limit)
 	if openEnd {
 		_, _ = fmt.Fprintln(osStdout, "If this environment already gets live events, add --until with the time they started, or those days count twice.")
+	}
+}
+
+// printInsightImportReports says how to read events that name no customer:
+// reports count customers unless told otherwise.
+func printInsightImportReports(f insightImportFlags, s insightImportScan) {
+	if len(s.Events) == 0 {
+		return
+	}
+	example := fmt.Sprintf("gregale insight event list %s --unit subject --project %s%s", s.Events[0].Name, *f.project, insightEnvironmentArg(*f.environment))
+	switch {
+	case s.WithoutCustomer > 0:
+		_, _ = fmt.Fprintf(osStdout, "%d events name no customer, so they show only in reports by user: %s\n", s.WithoutCustomer, example)
+		if *f.customer == "" {
+			_, _ = fmt.Fprintln(osStdout, "To count them per customer, name the property that holds the customer's external reference with --customer-property.")
+		}
+	default:
+		_, _ = fmt.Fprintf(osStdout, "Events of a customer this account does not have show only in reports by user: %s\n", example)
 	}
 }
 

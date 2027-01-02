@@ -11,6 +11,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addAnalyticsImportMonth = `-- name: AddAnalyticsImportMonth :exec
+INSERT INTO analytics_import_months AS m (import_id, month, accepted)
+VALUES ($1::uuid, $2::date, $3::bigint)
+ON CONFLICT (import_id, month) DO UPDATE SET accepted = m.accepted + EXCLUDED.accepted
+`
+
+type AddAnalyticsImportMonthParams struct {
+	ImportID pgtype.UUID
+	Month    pgtype.Date
+	Accepted int64
+}
+
+// Notes what an import took from a month's allowance.
+func (q *Queries) AddAnalyticsImportMonth(ctx context.Context, db DBTX, arg AddAnalyticsImportMonthParams) error {
+	_, err := db.Exec(ctx, addAnalyticsImportMonth, arg.ImportID, arg.Month, arg.Accepted)
+	return err
+}
+
 const addAnalyticsImportUsage = `-- name: AddAnalyticsImportUsage :one
 INSERT INTO analytics_import_usage AS u (account_id, month, accepted)
 SELECT $1::uuid, $2::date, $3::bigint
@@ -202,6 +220,35 @@ func (q *Queries) DeleteAnalyticsImportEvents(ctx context.Context, db DBTX, arg 
 	return result.RowsAffected(), nil
 }
 
+const freeImportedEventNames = `-- name: FreeImportedEventNames :exec
+DELETE FROM flag_event_names n
+WHERE n.environment_id = $1::uuid AND n.imported
+  AND NOT EXISTS (SELECT 1 FROM analytics_events e WHERE e.environment_id = n.environment_id AND e.name = n.name)
+  AND NOT EXISTS (SELECT 1 FROM flag_conversion_daily c WHERE c.environment_id = n.environment_id AND c.event_name = n.name)
+`
+
+// Forgets names only imports added once nothing holds an event of theirs.
+func (q *Queries) FreeImportedEventNames(ctx context.Context, db DBTX, environmentID pgtype.UUID) error {
+	_, err := db.Exec(ctx, freeImportedEventNames, environmentID)
+	return err
+}
+
+const keepFlagEventNames = `-- name: KeepFlagEventNames :exec
+UPDATE flag_event_names SET imported = false
+WHERE environment_id = $1::uuid AND name = ANY($2::text[]) AND imported
+`
+
+type KeepFlagEventNamesParams struct {
+	EnvironmentID pgtype.UUID
+	Names         []string
+}
+
+// Registered by hand, a name stays when the import that added it is undone.
+func (q *Queries) KeepFlagEventNames(ctx context.Context, db DBTX, arg KeepFlagEventNamesParams) error {
+	_, err := db.Exec(ctx, keepFlagEventNames, arg.EnvironmentID, arg.Names)
+	return err
+}
+
 const listAnalyticsImports = `-- name: ListAnalyticsImports :many
 SELECT id, account_id, environment_id, fingerprint, settings, name, status, from_at, until_at, next_seq, accepted, dropped, created_at, completed_at FROM analytics_imports
 WHERE environment_id = $1::uuid
@@ -303,18 +350,67 @@ func (q *Queries) PruneAnalyticsImports(ctx context.Context, db DBTX, arg PruneA
 	return err
 }
 
+const registeredEventNames = `-- name: RegisteredEventNames :many
+SELECT name FROM flag_event_names WHERE environment_id = $1::uuid ORDER BY name
+`
+
+func (q *Queries) RegisteredEventNames(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, registeredEventNames, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const registeredPropertyKeys = `-- name: RegisteredPropertyKeys :many
+SELECT key FROM analytics_property_keys WHERE environment_id = $1::uuid ORDER BY key
+`
+
+func (q *Queries) RegisteredPropertyKeys(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, registeredPropertyKeys, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const returnAnalyticsImportUsage = `-- name: ReturnAnalyticsImportUsage :exec
-UPDATE analytics_import_usage SET accepted = GREATEST(accepted - $1::bigint, 0)
-WHERE account_id = $2::uuid AND month = $3::date
+UPDATE analytics_import_usage u SET accepted = GREATEST(u.accepted - m.accepted, 0)
+FROM analytics_import_months m
+WHERE m.import_id = $1::uuid AND u.account_id = $2::uuid AND u.month = m.month
 `
 
 type ReturnAnalyticsImportUsageParams struct {
-	Accepted  int64
+	ImportID  pgtype.UUID
 	AccountID pgtype.UUID
-	Month     pgtype.Date
 }
 
+// Gives an import's events back to the months they were taken from.
 func (q *Queries) ReturnAnalyticsImportUsage(ctx context.Context, db DBTX, arg ReturnAnalyticsImportUsageParams) error {
-	_, err := db.Exec(ctx, returnAnalyticsImportUsage, arg.Accepted, arg.AccountID, arg.Month)
+	_, err := db.Exec(ctx, returnAnalyticsImportUsage, arg.ImportID, arg.AccountID)
 	return err
 }

@@ -24,6 +24,9 @@ import (
 // insightImportBatchTarget keeps a batch clear of the API's body limit.
 const insightImportBatchTarget = api.AnalyticsImportBatchMaxBytes * 3 / 4
 
+// insightImportLeftOffMax bounds the left-off columns a scan remembers.
+const insightImportLeftOffMax = 200
+
 // insightImportRules say how a file's events are read. Their digest is the
 // import's settings, so a rerun with other rules is refused. Version changes
 // whenever the same file and rules would give other batches.
@@ -86,8 +89,19 @@ type insightImportScan struct {
 	Last          *time.Time                `json:"last,omitempty"`
 	Skipped       insightImportSkipped      `json:"skipped"`
 	ValuesSkipped int64                     `json:"values_not_whole"`
+	// WithoutCustomer counts the events that name no customer: customer
+	// reports leave them out.
+	WithoutCustomer int64 `json:"without_customer"`
+	// Identities is how many anonymous identifiers the files link to a user.
+	Identities int64 `json:"identities"`
+	// Properties are the keys the events keep; PropertiesLeftOff are columns
+	// that did not fit an event.
+	Properties        []string `json:"properties"`
+	PropertiesLeftOff []string `json:"properties_left_off,omitempty"`
 
-	counts map[[2]string]int64
+	counts        map[[2]string]int64
+	kept, leftOff map[string]bool
+	linked        map[api.InsightImportIdentity]bool
 }
 
 // insightImportSource is the files of one import.
@@ -97,12 +111,14 @@ type insightImportSource struct {
 	zone  *time.Location
 }
 
-// read calls emit for every event to import, and returns what the files held.
-func (s *insightImportSource) read(from, until time.Time, emit func(api.InsightImportEvent) error) (insightImportScan, []string, error) {
-	scan := insightImportScan{Files: len(s.paths), counts: map[[2]string]int64{}}
+// read gives out every event and identity to import, and returns what the
+// files held. Without out it only looks.
+func (s *insightImportSource) read(from, until time.Time, out *insightImportBatches) (insightImportScan, []string, error) {
+	scan := insightImportScan{Files: len(s.paths), counts: map[[2]string]int64{},
+		kept: map[string]bool{}, leftOff: map[string]bool{}, linked: map[api.InsightImportIdentity]bool{}}
 	digests, seen := make([]string, 0, len(s.paths)), map[uint64]struct{}{}
 	for _, path := range s.paths {
-		digest, err := s.readFile(path, from, until, &scan, seen, emit)
+		digest, err := s.readFile(path, from, until, &scan, seen, out)
 		if err != nil {
 			return scan, nil, err
 		}
@@ -117,10 +133,12 @@ func (s *insightImportSource) read(from, until time.Time, emit func(api.InsightI
 		}
 		return strings.Compare(a.Source, b.Source)
 	})
+	scan.Properties = append([]string{}, slices.Sorted(maps.Keys(scan.kept))...)
+	scan.PropertiesLeftOff = slices.Sorted(maps.Keys(scan.leftOff))
 	return scan, digests, nil
 }
 
-func (s *insightImportSource) readFile(path string, from, until time.Time, scan *insightImportScan, seen map[uint64]struct{}, emit func(api.InsightImportEvent) error) (string, error) {
+func (s *insightImportSource) readFile(path string, from, until time.Time, scan *insightImportScan, seen map[uint64]struct{}, out *insightImportBatches) (string, error) {
 	f, err := openInsightImportFile(path, s.rules.Format, s.zone)
 	if err != nil {
 		return "", err
@@ -130,6 +148,9 @@ func (s *insightImportSource) readFile(path string, from, until time.Time, scan 
 		return "", fmt.Errorf("%s is %s and the other files are %s; import each tool's files by themselves", path, f.format, scan.Format)
 	}
 	scan.Format = f.format
+	if err := s.rules.checkProperties(f.format); err != nil {
+		return "", err
+	}
 	for {
 		rec, err := f.next()
 		if errors.Is(err, io.EOF) {
@@ -138,13 +159,18 @@ func (s *insightImportSource) readFile(path string, from, until time.Time, scan 
 		if err != nil {
 			return "", err
 		}
+		if id, ok := insightImportIdentity(rec, from, scan); ok && out != nil {
+			if err := out.addIdentity(id); err != nil {
+				return "", err
+			}
+		}
 		e, ok := s.event(f.format, rec, from, until, scan, seen)
 		if !ok {
 			continue
 		}
 		scan.add(rec.event, e)
-		if emit != nil {
-			if err := emit(e); err != nil {
+		if out != nil {
+			if err := out.add(e); err != nil {
 				return "", err
 			}
 		}
@@ -154,6 +180,12 @@ func (s *insightImportSource) readFile(path string, from, until time.Time, scan 
 func (scan *insightImportScan) add(source string, e api.InsightImportEvent) {
 	scan.Total++
 	scan.counts[[2]string{source, e.Name}]++
+	if e.CustomerID == "" && e.CustomerRef == "" {
+		scan.WithoutCustomer++
+	}
+	for key := range e.Properties {
+		scan.kept[key] = true
+	}
 	at := e.At
 	if scan.First == nil || at.Before(*scan.First) {
 		scan.First = &at
@@ -161,6 +193,40 @@ func (scan *insightImportScan) add(source string, e api.InsightImportEvent) {
 	if scan.Last == nil || at.After(*scan.Last) {
 		scan.Last = &at
 	}
+}
+
+// checkProperties refuses rules that give one event more properties than it
+// holds: the API would refuse every such event.
+func (r insightImportRules) checkProperties(format string) error {
+	keys := map[string]bool{}
+	for _, key := range insightImportDefaultProperties[format] {
+		keys[key] = true
+	}
+	always := len(keys)
+	for _, key := range r.Properties {
+		keys[key] = true
+	}
+	if len(keys) <= api.AnalyticsEventMaxProperties {
+		return nil
+	}
+	if always == 0 {
+		return fmt.Errorf("an event holds %d properties and --property names %d", api.AnalyticsEventMaxProperties, len(keys))
+	}
+	return fmt.Errorf("an event holds %d properties and path, referrer and the three utm_ properties are always kept; --property can name %d more, not %d",
+		api.AnalyticsEventMaxProperties, api.AnalyticsEventMaxProperties-always, len(keys)-always)
+}
+
+// insightImportIdentity is the sign-in rec records, once per pair. One before
+// the range links identifiers the import has no events of. --event does not
+// choose among them.
+func insightImportIdentity(rec insightImportRecord, from time.Time, scan *insightImportScan) (api.InsightImportIdentity, bool) {
+	id := api.InsightImportIdentity{AnonymousID: insightImportSubject(rec.anonymous), Subject: insightImportSubject(rec.subject)}
+	if id.AnonymousID == "" || id.Subject == "" || id.AnonymousID == id.Subject || rec.badTime || rec.at.Before(from) || scan.linked[id] {
+		return id, false
+	}
+	scan.linked[id] = true
+	scan.Identities++
+	return id, true
 }
 
 // event is rec as a Gregale event; false when it is not imported.
@@ -211,7 +277,7 @@ func (s *insightImportSource) event(format string, rec insightImportRecord, from
 	if e.Value, whole = s.value(rec); !whole {
 		scan.ValuesSkipped++
 	}
-	e.Properties = s.properties(format, rec.props)
+	e.Properties = s.properties(format, rec.props, scan.leftOff)
 	return e, true
 }
 
@@ -232,21 +298,30 @@ func (s *insightImportSource) value(rec insightImportRecord) (int64, bool) {
 	return 0, false
 }
 
-func (s *insightImportSource) properties(format string, props map[string]any) map[string]string {
+// properties are the event's properties. leftOff collects the columns that did
+// not fit when the rules name none.
+func (s *insightImportSource) properties(format string, props map[string]any, leftOff map[string]bool) map[string]string {
 	out := map[string]string{}
 	keep := func(source, key string) {
 		v := strings.ReplaceAll(strings.ToValidUTF8(insightImportText(props[source]), ""), "\x00", "")
 		if len(v) > api.AnalyticsPropertyValueMaxBytes {
 			v = strings.ToValidUTF8(v[:api.AnalyticsPropertyValueMaxBytes], "")
 		}
-		if v != "" && v != "$direct" {
-			out[key] = v
+		if v == "" || v == "$direct" {
+			return
 		}
+		if _, held := out[key]; !held && len(out) == api.AnalyticsEventMaxProperties {
+			if len(leftOff) < insightImportLeftOffMax {
+				leftOff[source] = true
+			}
+			return
+		}
+		out[key] = v
 	}
 	if format == insightImportGregale || format == insightImportCSV {
 		if len(s.rules.Properties) == 0 {
 			for _, source := range slices.Sorted(maps.Keys(props)) {
-				if key := insightImportKeyName(source); insights.ValidPropertyKey(key) && len(out) < api.AnalyticsEventMaxProperties {
+				if key := insightImportKeyName(source); insights.ValidPropertyKey(key) {
 					keep(source, key)
 				}
 			}
@@ -345,12 +420,29 @@ func insightImportLabel(paths []string) string {
 	return label
 }
 
-// insightImportBatches groups events into batches. The same events always
-// give the same batches, which is what makes a stopped import resumable.
+// insightImportBatches groups events and identities into batches. The same
+// files always give the same batches, which is what makes a stopped import resumable.
 type insightImportBatches struct {
-	send   func(events []api.InsightImportEvent, last bool) error
-	events []api.InsightImportEvent
-	bytes  int
+	send       func(events []api.InsightImportEvent, identities []api.InsightImportIdentity, last bool) error
+	events     []api.InsightImportEvent
+	identities []api.InsightImportIdentity
+	bytes      int
+}
+
+func (b *insightImportBatches) flush() error {
+	err := b.send(b.events, b.identities, false)
+	b.events, b.identities, b.bytes = b.events[:0], b.identities[:0], 0
+	return err
+}
+
+func (b *insightImportBatches) addIdentity(id api.InsightImportIdentity) error {
+	if len(b.identities) == api.AnalyticsIdentitiesPerBatch {
+		if err := b.flush(); err != nil {
+			return err
+		}
+	}
+	b.identities = append(b.identities, id)
+	return nil
 }
 
 func (b *insightImportBatches) add(e api.InsightImportEvent) error {
@@ -359,14 +451,13 @@ func (b *insightImportBatches) add(e api.InsightImportEvent) error {
 		return err
 	}
 	if len(b.events) == api.AnalyticsImportBatchMaxEvents || (len(b.events) > 0 && b.bytes+len(raw)+1 > insightImportBatchTarget) {
-		if err := b.send(b.events, false); err != nil {
+		if err := b.flush(); err != nil {
 			return err
 		}
-		b.events, b.bytes = b.events[:0], 0
 	}
 	b.events = append(b.events, e)
 	b.bytes += len(raw) + 1
 	return nil
 }
 
-func (b *insightImportBatches) finish() error { return b.send(b.events, true) }
+func (b *insightImportBatches) finish() error { return b.send(b.events, b.identities, true) }

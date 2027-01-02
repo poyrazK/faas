@@ -46767,6 +46767,18 @@ CREATE TABLE public.analytics_export_destinations (
 
 
 --
+-- Name: analytics_import_months; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_import_months (
+    import_id uuid NOT NULL,
+    month date NOT NULL,
+    accepted bigint NOT NULL,
+    CONSTRAINT analytics_import_months_chk CHECK ((accepted >= 0))
+);
+
+
+--
 -- Name: analytics_import_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -60097,6 +60109,7 @@ CREATE TABLE public.flag_event_names (
     name text NOT NULL,
     account_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    imported boolean DEFAULT false NOT NULL,
     CONSTRAINT flag_event_names_chk CHECK ((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text))
 );
 
@@ -91786,6 +91799,14 @@ ALTER TABLE ONLY public.analytics_export_destinations
 
 ALTER TABLE ONLY public.analytics_export_destinations
     ADD CONSTRAINT analytics_export_destinations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analytics_import_months analytics_import_months_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_import_months
+    ADD CONSTRAINT analytics_import_months_pkey PRIMARY KEY (import_id, month);
 
 
 --
@@ -141488,6 +141509,14 @@ ALTER TABLE ONLY public.analytics_export_destinations
 
 ALTER TABLE ONLY public.analytics_export_destinations
     ADD CONSTRAINT analytics_export_destinations_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_import_months analytics_import_months_import_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_import_months
+    ADD CONSTRAINT analytics_import_months_import_id_fkey FOREIGN KEY (import_id) REFERENCES public.analytics_imports(id) ON DELETE CASCADE;
 
 
 --

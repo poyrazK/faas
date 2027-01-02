@@ -373,7 +373,7 @@ See [MCP](mcp.md#change-feature-flags) for their arguments and approvals.
 | Cohorts per environment | 20 |
 | Saved insights per environment | 50, 5 channels each |
 | Export destinations per environment | 5 |
-| Event imports | 100 per environment, 1000 events and 4 MiB per batch, at most 90 days back; a month's imports hold as many events as the plan's monthly quota, on top of it |
+| Event imports | 100 per environment, 1000 events and 4 MiB per batch, at most 90 days back; a month's imports hold as many events as the plan's monthly quota, on top of it. An import adds names up to 80 event names and 40 property keys; the rest is for live events |
 | Query range | 90 days (daily event series on Scale: whole retention) |
 | Funnel and retention units | 200,000 per query |
 | Breakdown values | 20, then `(other)` |

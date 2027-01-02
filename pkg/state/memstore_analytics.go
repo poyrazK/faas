@@ -398,6 +398,9 @@ func (m *MemStore) RegisterAnalyticsNames(_ context.Context, in AnalyticsNameReg
 		fe.propertyKeys = map[string]map[string]bool{}
 	}
 	fe.names[env], fe.propertyKeys[env] = names, keys
+	for _, name := range in.Events {
+		delete(m.analyticsImportsLocked().names[env], name)
+	}
 	return nil
 }
 

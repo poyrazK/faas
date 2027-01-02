@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -13,12 +14,17 @@ import (
 type memAnalyticsImports struct {
 	byID  map[string]*AnalyticsImport
 	usage map[string]int64 // account|month
+	// months is what each import took, by usage key; names are the event
+	// names only imports added, by environment.
+	months map[string]map[string]int64
+	names  map[string]map[string]bool
 }
 
 func (m *MemStore) analyticsImportsLocked() *memAnalyticsImports {
 	fe := m.flagEventsLocked()
 	if fe.imports == nil {
-		fe.imports = &memAnalyticsImports{byID: map[string]*AnalyticsImport{}, usage: map[string]int64{}}
+		fe.imports = &memAnalyticsImports{byID: map[string]*AnalyticsImport{}, usage: map[string]int64{},
+			months: map[string]map[string]int64{}, names: map[string]map[string]bool{}}
 	}
 	return fe.imports
 }
@@ -75,6 +81,49 @@ func (m *MemStore) AnalyticsImportUsage(_ context.Context, accountID string, now
 	return m.analyticsImportsLocked().usage[memAnalyticsImportUsageKey(accountID, now)], nil
 }
 
+// AnalyticsRegisteredNames implements AnalyticsImportStore.
+func (m *MemStore) AnalyticsRegisteredNames(_ context.Context, environmentID string) (events, properties []string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fe := m.flagEventsLocked()
+	return slices.Sorted(maps.Keys(fe.names[environmentID])), slices.Sorted(maps.Keys(fe.propertyKeys[environmentID])), nil
+}
+
+// memNoteImportedNamesLocked remembers the names a batch added to those the
+// environment held before it.
+func (m *MemStore) memNoteImportedNamesLocked(environmentID string, before map[string]bool) {
+	imported := m.analyticsImportsLocked().names
+	for name := range m.flagEventsLocked().names[environmentID] {
+		if before[name] {
+			continue
+		}
+		if imported[environmentID] == nil {
+			imported[environmentID] = map[string]bool{}
+		}
+		imported[environmentID][name] = true
+	}
+}
+
+// memFreeImportedNamesLocked forgets names only imports added once nothing
+// holds an event of theirs.
+func (m *MemStore) memFreeImportedNamesLocked(environmentID string) {
+	fe := m.flagEventsLocked()
+	used := map[string]bool{}
+	for _, e := range fe.analytics {
+		used[e.name] = used[e.name] || e.environmentID == environmentID
+	}
+	for k := range fe.daily {
+		used[k.name] = used[k.name] || k.environment == environmentID
+	}
+	imported := m.analyticsImportsLocked().names[environmentID]
+	for name := range imported {
+		if !used[name] {
+			delete(imported, name)
+			delete(fe.names[environmentID], name)
+		}
+	}
+}
+
 // AddAnalyticsImportBatch implements AnalyticsImportStore.
 func (m *MemStore) AddAnalyticsImportBatch(_ context.Context, in AnalyticsImportBatch) (AnalyticsImportBatchResult, error) {
 	m.mu.Lock()
@@ -90,13 +139,18 @@ func (m *MemStore) AddAnalyticsImportBatch(_ context.Context, in AnalyticsImport
 		return AnalyticsImportBatchResult{Import: *i, Replayed: true}, nil
 	}
 	var res FlagEventIngestResult
-	ingest := in.ingest()
+	ingest, before := in.ingest(), maps.Clone(m.flagEventsLocked().names[in.Scope.EnvironmentID])
 	events := m.memNamedEventsLocked(ingest, m.memTenantEventsLocked(ingest, &res), &res)
 	key := memAnalyticsImportUsageKey(in.Scope.AccountID, in.Now)
 	if len(events) > 0 && imports.usage[key]+int64(len(events)) > in.Quota {
 		return AnalyticsImportBatchResult{}, ErrAnalyticsImportQuota
 	}
+	m.memNoteImportedNamesLocked(in.Scope.EnvironmentID, before)
 	imports.usage[key] += int64(len(events))
+	if imports.months[i.ID] == nil {
+		imports.months[i.ID] = map[string]int64{}
+	}
+	imports.months[i.ID][key] += int64(len(events))
 	m.memAddAnalyticsLocked(ingest, events)
 	i.NextSeq++
 	i.Accepted += int64(len(events))
@@ -129,8 +183,11 @@ func (m *MemStore) DeleteAnalyticsImport(_ context.Context, environmentID, id st
 	if deleted == batch {
 		return int64(deleted), false, nil
 	}
-	key := memAnalyticsImportUsageKey(i.AccountID, i.CreatedAt)
-	imports.usage[key] = max(imports.usage[key]-i.Accepted, 0)
+	for key, n := range imports.months[id] {
+		imports.usage[key] = max(imports.usage[key]-n, 0)
+	}
+	m.memFreeImportedNamesLocked(environmentID)
+	delete(imports.months, id)
 	delete(imports.byID, id)
 	return int64(deleted), true, nil
 }

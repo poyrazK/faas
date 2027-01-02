@@ -119402,11 +119402,21 @@ components:
     InsightImportList:
       description: An environment's event history imports, newest first.
       type: object
-      required: [imports, allowance, earliest]
+      required: [imports, allowance, earliest, names]
       properties:
         imports: { type: array, items: { $ref: '#/components/schemas/InsightImport' } }
         allowance: { $ref: '#/components/schemas/InsightImportAllowance' }
         earliest: { type: string, format: date-time, description: The earliest event time an import can hold now. }
+        names: { $ref: '#/components/schemas/InsightImportNames' }
+    InsightImportNames:
+      description: The event names and property keys an environment holds. An import adds no new one past events_max or properties_max; live events may.
+      type: object
+      required: [events, events_max, properties, properties_max]
+      properties:
+        events: { type: array, items: { type: string } }
+        events_max: { type: integer }
+        properties: { type: array, items: { type: string } }
+        properties_max: { type: integer }
     StartInsightImportRequest:
       description: Starts an event history import.
       type: object
@@ -119434,6 +119444,14 @@ components:
           type: object
           maxProperties: 10
           additionalProperties: { type: string, maxLength: 256 }
+    InsightImportIdentity:
+      description: Says an anonymous identifier in the imported history is a user. It never changes the user an identifier already has.
+      type: object
+      additionalProperties: false
+      required: [anonymous_id, subject]
+      properties:
+        anonymous_id: { type: string, pattern: '^[!-~]{1,128}$' }
+        subject: { type: string, pattern: '^[!-~]{1,128}$' }
     InsightImportBatchRequest:
       description: One numbered batch of an import's events.
       type: object
@@ -119446,6 +119464,10 @@ components:
           maxItems: 1000
           description: Only the last batch may be empty.
           items: { $ref: '#/components/schemas/InsightImportEvent' }
+        identities:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/InsightImportIdentity' }
         last: { type: boolean, description: Completes the import. }
     InsightImportDropped:
       description: A batch's events that were not stored.

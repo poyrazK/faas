@@ -32,12 +32,23 @@ type InsightImportAllowance struct {
 	Used  int64 `json:"used"`
 }
 
+// InsightImportNames are the event names and property keys the environment
+// holds, and how many it may hold before an import can add no more. Live
+// events may go further, so an import never takes their last names.
+type InsightImportNames struct {
+	Events        []string `json:"events"`
+	EventsMax     int      `json:"events_max"`
+	Properties    []string `json:"properties"`
+	PropertiesMax int      `json:"properties_max"`
+}
+
 // InsightImportList is GET .../insights/imports, newest first. Earliest is
 // the oldest event time an import can start from now.
 type InsightImportList struct {
 	Imports   []InsightImport        `json:"imports"`
 	Allowance InsightImportAllowance `json:"allowance"`
 	Earliest  time.Time              `json:"earliest"`
+	Names     InsightImportNames     `json:"names"`
 }
 
 // StartInsightImportRequest is POST .../insights/imports. Fingerprint
@@ -65,13 +76,22 @@ type InsightImportEvent struct {
 	Properties  map[string]string `json:"properties,omitempty"`
 }
 
+// InsightImportIdentity says an anonymous identifier of the import is a user,
+// as AnalyticsIdentify does for live events. It never re-points an identifier
+// that already has a user.
+type InsightImportIdentity struct {
+	AnonymousID string `json:"anonymous_id"`
+	Subject     string `json:"subject"`
+}
+
 // InsightImportBatchRequest is POST .../insights/imports/{id}/batches: batch
 // number Batch, counted from 0. Sending a batch again adds nothing. Last
 // completes the import.
 type InsightImportBatchRequest struct {
-	Batch  int64                `json:"batch"`
-	Events []InsightImportEvent `json:"events"`
-	Last   bool                 `json:"last,omitempty"`
+	Batch      int64                   `json:"batch"`
+	Events     []InsightImportEvent    `json:"events"`
+	Identities []InsightImportIdentity `json:"identities,omitempty"`
+	Last       bool                    `json:"last,omitempty"`
 }
 
 // InsightImportDropped counts a batch's events that were not stored.
