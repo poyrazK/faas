@@ -348,8 +348,13 @@ touch them. The tables below map each earlier name.
 | `gregale agents score set` | `gregale agent score set` |
 | `gregale agents scoring get` | `gregale agent scoring get` |
 | `gregale agents stats` | `gregale agent stats` |
+| `gregale agents team invite` | `gregale agent team invite` |
+| `gregale agents team join` | `gregale agent team join` |
 | `gregale agents team list` | `gregale agent team list` |
+| `gregale agents team revoke` | `gregale agent team revoke` |
+| `gregale agents team role list` | `gregale agent team role list` |
 | `gregale agents team run` | `gregale agent team run` |
+| `gregale agents team serve` | `gregale agent team serve` |
 | `gregale agents telemetry create` | `gregale agent telemetry create` |
 | `gregale agents telemetry delete` | `gregale agent telemetry delete` |
 | `gregale agents telemetry list` | `gregale agent telemetry list` |
