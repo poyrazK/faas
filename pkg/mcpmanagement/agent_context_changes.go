@@ -8,6 +8,7 @@ package mcpmanagement
 // approves every change of the live version, which apid enforces.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -236,7 +237,16 @@ func (m *management) contextFileChanges(ctx context.Context, d api.AgentContextD
 				return nil, 0, err
 			}
 		}
-		diff, ok := textmerge.Unified(before, after)
+		var diff []byte
+		ok := true
+		switch c.Change {
+		case "added":
+			diff = signedLines('+', after)
+		case "removed":
+			diff = signedLines('-', before)
+		default:
+			diff, ok = textmerge.Unified(before, after)
+		}
 		if !ok {
 			c.Note = "not shown: the two versions differ too much; read both with gregale_context_read"
 			continue
@@ -253,6 +263,16 @@ func (m *management) contextFileChanges(ctx context.Context, d api.AgentContextD
 		c.Diff = string(diff)
 	}
 	return changes, more, nil
+}
+
+// signedLines is the diff of a whole file that is new or gone. Unified
+// gives up on long ones.
+func signedLines(sign byte, text []byte) []byte {
+	var out []byte
+	for line := range bytes.Lines(text) {
+		out = append(append(out, sign), line...)
+	}
+	return out
 }
 
 // contextFile is a package's file, which a package it requires may replace.

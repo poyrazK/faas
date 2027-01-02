@@ -49,8 +49,10 @@ func (f *contextAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = api.AgentContextUsage{Package: "shop", Version: 2, Runs: 5}
 	case route == "GET /proposals":
 		out = api.AgentContextProposalList{Proposals: []api.AgentContextProposal{f.proposal}}
-	case strings.HasPrefix(route, "GET /proposals/p1"), strings.HasPrefix(route, "POST /proposals"), route == "POST /v1/agent-context-needs/answer":
+	case strings.HasPrefix(route, "GET /proposals/p1"), strings.HasPrefix(route, "POST /proposals"):
 		out = f.proposal
+	case route == "POST /v1/agent-context-needs/answer":
+		out = api.AgentContextNeedAnswerResult{Answered: 1, Proposal: "p1"}
 	case route == "GET /diff":
 		out = api.AgentContextDiff{Package: "shop", From: 2, To: 3, Added: f.diffAdded, Changed: []string{"instructions/rules.md"}}
 	case strings.HasPrefix(route, "GET /versions/"):
