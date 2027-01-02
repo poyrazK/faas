@@ -25,7 +25,9 @@ RUN apt-get update && \
       xdotool wmctrl xclip imagemagick tesseract-ocr \
       at-spi2-core gir1.2-atspi-2.0 python3-gi \
       chromium \
-      fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji && \
+      libreoffice-calc libreoffice-writer libreoffice-impress libreoffice-gtk3 \
+      fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji \
+      fonts-noto-cjk fonts-crosextra-carlito fonts-crosextra-caladea && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* && \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} + && \
     (id app >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash app) && \
@@ -46,5 +48,13 @@ COPY --chmod=0644 images/sandbox-desktop/xfce4-panel.xml /etc/xdg/xfce4/xfconf/x
 # Xfce's preferred web browser: Debian's default, sensible-browser, made
 # `open` of a URL ask which program to use instead of opening Chromium.
 COPY --chmod=0644 images/sandbox-desktop/helpers.rc /etc/xdg/xfce4/helpers.rc
+# LibreOffice (amendment 28): settings for an agent, start options, and what
+# opens PDFs and plain text.
+COPY --chmod=0644 images/sandbox-desktop/libreoffice.xcd /usr/lib/libreoffice/share/registry/gregale.xcd
+COPY --chmod=0644 images/sandbox-desktop/mimeapps.list /etc/xdg/mimeapps.list
+COPY --chmod=0755 images/sandbox-desktop/office-launcher /usr/local/bin/libreoffice
+RUN for name in soffice localc lowriter loimpress; do \
+      test -x "/usr/bin/${name}" && ln -s libreoffice "/usr/local/bin/${name}" || exit 1; \
+    done
 ENV DISPLAY=:0
 WORKDIR /workspace

@@ -127,7 +127,7 @@ func Desktop(o DesktopOptions) Tool {
 func desktopAll() Tool {
 	return Tool{
 		Name: NameDesktop,
-		Description: "Use a Linux desktop (Xfce with the Chromium web browser, a terminal, the Mousepad editor and the Thunar file manager), one action, or a few as steps, per call. open starts " +
+		Description: "Use a Linux desktop (Xfce with the Chromium web browser, LibreOffice, a terminal, the Mousepad editor and the Thunar file manager), one action, or a few as steps, per call. open starts " +
 			"a desktop and returns its session_id with a screenshot of it. screenshot, click/double_click/triple_click (selects a line)/right_click/middle_click " +
 			"and move (x, y), drag (x, y to to_x, to_y), mouse_down/mouse_up (button, optional x, y to move there first), scroll (direction, amount, optional x, y), " +
 			"type (text), key (keys: key names or chords like ctrl+l), launch (app, args), open_target (a file path or URL) and " +
@@ -165,7 +165,7 @@ func desktopAll() Tool {
 				"text":      map[string]any{"type": "string", "maxLength": api.SandboxDesktopActionTypeMaxChars, "description": desktopTextField + desktopTextClick},
 				"keys": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": api.SandboxDesktopActionKeysMax,
 					"description": "key's keys or chords, pressed in order, e.g. [\"ctrl+l\"] or [\"Return\"]"},
-				"app":    map[string]any{"type": "string", "description": "launch's program: chromium (the web browser), xfce4-terminal, mousepad (text editor) or thunar (file manager); or tree's program filter"},
+				"app":    map[string]any{"type": "string", "description": "launch's program: chromium (the web browser), localc, lowriter or loimpress (LibreOffice spreadsheets, documents and slides), xfce4-terminal, mousepad (text editor) or thunar (file manager); or tree's program filter"},
 				"args":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": api.SandboxDesktopAppArgsMax, "description": "launch's arguments"},
 				"target": map[string]any{"type": "string", "description": desktopTargetField + "; or choose_file's file path"},
 				"scope": map[string]any{"type": "string", "enum": api.SandboxDesktopTreeScopes,
@@ -191,7 +191,7 @@ func desktopAll() Tool {
 			"required":             []string{"action"},
 			"additionalProperties": false,
 		},
-		GatewayDescription: "Use a Linux desktop (Xfce with the Chromium web browser, a terminal, the Mousepad editor and the Thunar file manager), " +
+		GatewayDescription: "Use a Linux desktop (Xfce with the Chromium web browser, LibreOffice, a terminal, the Mousepad editor and the Thunar file manager), " +
 			"one action per call; each result has the screen after the action as an image beside its text. open starts a desktop and " +
 			"returns its session_id. screenshot, click/double_click/triple_click (selects a line)/right_click/middle_click " +
 			"and move (x, y), drag (x, y to to_x, to_y), mouse_down/mouse_up (button, optional x, y to move there first), scroll (direction, amount, optional x, y), " +

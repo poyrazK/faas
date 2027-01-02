@@ -508,6 +508,9 @@ def detach(argv, name):
 # (Chromium) opens a tab in its window instead.
 LAUNCH_WAIT_S = 8.0
 LAUNCH_REUSE_S = 1.5
+# LibreOffice maps its window first and loads the file into it: until then the
+# window has this line, and keys sent to it are lost (amendment 28).
+LOADING_WINDOW_RE = re.compile(r"\tsoffice\.Soffice\tLibreOffice [0-9.]+$")
 
 
 def window_ids():
@@ -533,7 +536,8 @@ def wait_new_window(before, app=None, timeout=LAUNCH_WAIT_S, lines=None, active=
     that follows a launch at once would otherwise land on the window behind
     it. After LAUNCH_REUSE_S a focused window that was there already counts
     as well when its class names app or its line changed since before: a
-    tab opened in a running browser retitles its window."""
+    tab opened in a running browser retitles its window. A window that is
+    still loading its file counts only at the deadline."""
     lines = lines or (lambda: list(window_lines(None)))
     active = active or active_window
     started = now()
@@ -544,14 +548,15 @@ def wait_new_window(before, app=None, timeout=LAUNCH_WAIT_S, lines=None, active=
             windows = {}
         focused = active()
         line = windows.get(focused, "")
-        if line and focused not in before:
+        loading = bool(LOADING_WINDOW_RE.search(line))
+        if line and focused not in before and not loading:
             return line
-        if line and now() - started >= LAUNCH_REUSE_S:
+        if line and not loading and now() - started >= LAUNCH_REUSE_S:
             ours = app and app.lower() in (line.split("\t") + [""])[1].lower()
             if ours or line != before.get(focused):
                 return line
         if now() - started >= timeout:
-            return ""
+            return line if loading else ""
         sleep(0.1)
 
 
@@ -1660,8 +1665,9 @@ class A11yNode:
     the element itself some resolve to deprecated Accessible methods of
     another signature."""
 
-    def __init__(self, acc, at):
-        self.acc, self.at, self._ifaces = acc, at, None
+    def __init__(self, acc, at, parent=None):
+        self.acc, self.at, self.parent = acc, at, parent
+        self._ifaces, self._role, self._shift = None, None, None
 
     def has(self, iface):
         if self._ifaces is None:
@@ -1669,7 +1675,9 @@ class A11yNode:
         return iface in self._ifaces
 
     def role(self):
-        return self.acc.get_role_name() or "unknown"
+        if self._role is None:
+            self._role = self.acc.get_role_name() or "unknown"
+        return self._role
 
     def name(self):
         return self.acc.get_name() or ""
@@ -1679,7 +1687,30 @@ class A11yNode:
 
     def child(self, i):
         c = self.acc.get_child_at_index(i)
-        return A11yNode(c, self.at) if c is not None else None
+        return A11yNode(c, self.at, self) if c is not None else None
+
+    def cell(self, row, column):
+        c = self.at.Table.get_accessible_at(self.acc, row, column)
+        return A11yNode(c, self.at, self) if c is not None else None
+
+    def visible_cells(self, screen):
+        """The rows and columns of a sheet that are on the screen, as two
+        ranges, from the cells in the corners of what shows of it."""
+        x, y, w, h = self.reported_box()
+        left, top = max(x, 0) + 2, max(y, 0) + 2
+        right, bottom = min(x + w, screen[0]) - 3, min(y + h, screen[1]) - 3
+        rows, columns = [], []
+        for px, py in ((left, top), (right, top), (left, bottom), (right, bottom)):
+            c = self.at.Component.get_accessible_at_point(self.acc, px, py, self.at.CoordType.SCREEN)
+            if c is None:
+                continue
+            ok, row, column = self.at.TableCell.get_position(c)
+            if ok:
+                rows.append(row)
+                columns.append(column)
+        if not rows:
+            return range(0), range(0)
+        return range(min(rows), max(rows) + 1), range(min(columns), max(columns) + 1)
 
     def states(self):
         ss, st = self.acc.get_state_set(), self.at.StateType
@@ -1689,11 +1720,33 @@ class A11yNode:
                if ss.contains(s)}
         if ss.contains(st.EXPANDABLE) and "expanded" not in out:
             out.add("collapsed")
-        if not ss.contains(st.SENSITIVE):
+        # LibreOffice's documents and cells are enabled and never sensitive.
+        if not ss.contains(st.SENSITIVE) and not ss.contains(st.ENABLED):
             out.add("disabled")
         return out
 
     def box(self):
+        box = self.reported_box()
+        if box is None:
+            return None
+        dx, dy = self.shift()
+        return (box[0] + dx, box[1] + dy, box[2], box[3])
+
+    def shift(self):
+        """How far the element is from where it says it is. Until the first
+        mouse event in a new window, LibreOffice puts everything in its root
+        pane a menu bar's height too high, so a click on a cell would land a
+        row or two above it (amendment 28). The pane fills the panel around
+        it, whose place is right."""
+        if self._shift is None:
+            self._shift = self.parent.shift() if self.parent else (0, 0)
+            if self.parent and self.role() == "root pane":
+                pane, around = self.reported_box(), self.parent.box()
+                if pane and around and pane[2:] == around[2:]:
+                    self._shift = (around[0] - pane[0], around[1] - pane[1])
+        return self._shift
+
+    def reported_box(self):
         if not self.has("Component"):
             return None
         r = self.at.Component.get_extents(self.acc, self.at.CoordType.SCREEN)
@@ -1813,6 +1866,9 @@ class TreeWalk:
             self.refs.append({"ref": ref, "pid": pid, "app": app, "path": list(path), "role": role, "name": name})
             self.lines.append(tree_line(ref, depth, role, name, box, states, actions, value))
             depth += 1
+        if role == "table" and count > TREE_CHILDREN_MAX:
+            self.visit_sheet(node, path, depth, pid, app)
+            return
         for i in range(min(count, TREE_CHILDREN_MAX)):
             try:
                 child = node.child(i)
@@ -1820,6 +1876,29 @@ class TreeWalk:
                 continue
             if child is not None:
                 self.visit(child, [*path, i], depth, pid, app)
+
+    def visit_sheet(self, node, path, depth, pid, app):
+        """Walks a spreadsheet's cells that are on the screen and hold
+        something, or have focus (amendment 28). A sheet has 16,384 cells in
+        every row, so its first children are all in row 1, and the index of a
+        cell far down does not fit the accessibility bus's integers: a cell's
+        step in a ref's path is its [row, column]."""
+        rows, columns = optional(lambda: node.visible_cells(self.screen), (range(0), range(0)))
+        for row in rows:
+            for column in columns:
+                if self.visited >= TREE_VISIT_MAX or self.now() > self.deadline:
+                    self.truncated = True
+                if self.truncated:
+                    return
+                try:
+                    cell = node.cell(row, column)
+                    if cell is None or not (cell.value() or "focused" in cell.states()):
+                        self.visited += 1
+                        continue
+                except Exception:  # noqa: BLE001 - as in visit
+                    continue
+                self.visit(cell, [*path, [row, column]], depth, pid, app)
+        self.lines.append("  " * depth + "(cells that are empty or off the screen are not listed)")
 
 
 NO_PID = 0
@@ -1926,7 +2005,10 @@ def resolve_ref(ref, apps, path=None):
         raise RuntimeError(f"ref {ref}'s program ({entry['app']}) has exited; take a new tree")
     try:
         for i in entry["path"]:
-            node = node.child(i) if i < node.child_count() else None
+            if isinstance(i, list):
+                node = node.cell(*i)
+            else:
+                node = node.child(i) if i < node.child_count() else None
             if node is None:
                 break
         if node is None:
@@ -1973,6 +2055,17 @@ def element_do(node, entry, action, text, screen, xdo):
         if not node.grab_focus():
             raise RuntimeError(f"{label} did not take focus")
         return f"{label}: focused"
+    if action == "set_text" and isinstance(entry["path"][-1], list):
+        # A spreadsheet's cell (amendment 28): ctrl+a would select the whole
+        # sheet. Typing over a selected cell replaces what it holds.
+        x, y = element_center(node, screen)
+        xdo(["xdotool", "mousemove", str(x), str(y), "click", "1"])
+        if text:
+            xdo(type_argv(text))
+            xdo(["xdotool", "key", "--clearmodifiers", "Return"])
+        else:
+            xdo(["xdotool", "key", "--clearmodifiers", "Delete"])
+        return f"{label}: cell set"
     if action == "set_text":
         if optional(lambda: node.set_text(text), False):
             return f"{label}: text set"

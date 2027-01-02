@@ -645,3 +645,21 @@ Typed credentials count against `SandboxCredentialsMax` (20 per session).
 - A metal check before the type switch goes on: a desktop with a typed credential for a local `https` test host types it into a password field, refuses another host's page and a non-field, and the value appears in no action row, log or recording frame.
 
 **Rejected:** a separate credential store for desktops (the broker's credentials, secret groups and sealing already do it); typing through the broker's placeholder swap (the broker never rewrites bodies, ADR-20261208174206 rejected alternatives, and a placeholder cannot be a TOTP code); a free-text help message from the model (it would reach a person's inbox from Gregale's address); holding every action while anyone watches on 6080 (people watch an agent work there today).
+
+## Amendment 28 (2027-01-02): LibreOffice in the desktop image
+
+Owner decision, 2027-01-02. Runs take files in and hand files back (ADR-20261215080439 amendments 8 and 9), but the desktop had no program for spreadsheets, documents or slides.
+
+1. **The image.** It gains LibreOffice Calc, Writer and Impress with the GTK interface, fonts with the metrics of Calibri and Cambria (Carlito, Caladea), and Noto's Chinese, Japanese and Korean fonts. It grows from 456 to 681 MB compressed and from 1.71 to 2.43 GB on disk (arm64 Docker host, linux/amd64 image). It is one read-only base per node (amendment 2), so sessions store none of it, and a desktop reads the files only when a program opens them. There is no PDF viewer: Chromium opens PDFs, and `mimeapps.list` makes it the default, because LibreOffice registers for PDF and plain text too.
+2. **Settings for an agent** (`libreoffice.xcd`, system-wide; a user's own settings win). Every desktop is new, so what LibreOffice shows once is shown every time: the welcome wizard, tips, release notes and the slide template chooser are off. So is the question about keeping the Excel or Word format at each save.
+3. **What is typed is what is saved.** Completion and automatic correction are off. By default typing `App` under `Apple` saved `Apple`, `TWo` became `Two`, `1/2` became `½` and straight quotes became curly ones, with nothing to tell the agent. A spreadsheet still reads `00123` as a number, as Excel does.
+4. **No lock files.** One person uses a desktop, and a run hands everything in `/workspace/outputs` to the customer, `.~lock.orders.xlsx#` included.
+5. **No recovery window.** Runs end and profiles are saved (amendment 10) with programs open, after which LibreOffice opens its recovery window instead of the file. `/usr/local/bin` has its commands with `--norestore --nologo`.
+6. **The tree of a spreadsheet.** A sheet has 16,384 cells in each row, so the first 500 children were all in row 1 and the tree showed one row. `tree` now asks for the cells at the corners of what shows and lists the cells between them that hold something or have focus. Past row 131,072 a cell's index does not fit the accessibility bus's integers, so a cell's step in a ref's path is its row and column.
+7. **Places.** Until the first mouse event in a new window, LibreOffice reports everything in its root pane a menu bar's height (27 pixels) too high, more than a row, so a click on a cell acted on another one. The pane fills the panel around it, whose place is right; the difference corrects everything inside.
+8. **`set_text` on a cell** clicks it and types over it, then presses Return, or Delete for no text. The path for editable text without its own set operation presses ctrl+a, which in a sheet selects every cell.
+9. **`open` and `launch`** wait for LibreOffice to load the file, not only for its window.
+
+Rollout: the tool descriptions name LibreOffice from this release, so the release pins the image built from it (`release.sandbox_desktop_digest`). On an older image, launching one answers that there is no program of that name.
+
+**Rejected:** a second desktop image with office programs (a choice every caller would have to make, and a second base to stage, scan and warm, to save disk that is shared already); LibreOffice Base and Math (no use in the runs seen); a PDF viewer (Atril adds 380 MB).

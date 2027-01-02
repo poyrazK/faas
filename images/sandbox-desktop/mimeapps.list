@@ -1,0 +1,5 @@
+# ADR-20261124075005 amendment 28: LibreOffice registers for plain text and
+# PDF too; the text editor and Chromium open those.
+[Default Applications]
+application/pdf=chromium.desktop
+text/plain=org.xfce.mousepad.desktop

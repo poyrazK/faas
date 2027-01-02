@@ -51,7 +51,8 @@ case "${runtime_image}" in
     # input and screenshot tools, and the one command that drives them.
     required=(etc/passwd usr/bin/python3 usr/local/bin/gregale-desktop usr/bin/Xvfb usr/bin/xfwm4 usr/bin/xfce4-panel usr/bin/xfdesktop usr/bin/dbus-run-session
       usr/bin/x11vnc usr/bin/websockify usr/share/novnc/vnc.html usr/share/novnc/index.html usr/bin/xdotool
-      usr/bin/wmctrl usr/bin/chromium workspace)
+      usr/bin/wmctrl usr/bin/chromium usr/bin/localc usr/bin/lowriter usr/local/bin/libreoffice usr/local/bin/localc
+      usr/lib/libreoffice/share/registry/gregale.xcd etc/xdg/mimeapps.list workspace)
     ;;
   agent-base)
     # ADR-20261027090010 §2: the preset harnesses, their catalog, and the tools agents

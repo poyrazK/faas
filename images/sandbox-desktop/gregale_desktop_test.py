@@ -14,6 +14,7 @@ import io
 import json
 import os
 import struct
+import types
 import unittest
 import unittest.mock
 import zlib
@@ -236,6 +237,30 @@ class Launch(unittest.TestCase):
                                   now=lambda: clock[0], sleep=sleep)
         self.assertEqual(line, "")
         self.assertGreaterEqual(clock[0], 2)
+
+    def test_waits_for_libreoffice_to_load_its_file(self):
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        def lines():
+            return ["5\tsoffice.Soffice\tLibreOffice 26.8" if clock[0] < 3 else
+                    "5\tlibreoffice.libreoffice-calc\torders.xlsx — LibreOffice Calc"]
+
+        line = gd.wait_new_window({}, timeout=8, lines=lines, active=lambda: "5", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "5\tlibreoffice.libreoffice-calc\torders.xlsx — LibreOffice Calc")
+        self.assertGreaterEqual(clock[0], 3)
+        # One that never loads is still named at the deadline.
+        clock[0] = 0.0
+        line = gd.wait_new_window({}, timeout=2, lines=lines, active=lambda: "5", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "5\tsoffice.Soffice\tLibreOffice 26.8")
+        # A dialog of its own is a window like any other.
+        clock[0] = 0.0
+        line = gd.wait_new_window({}, timeout=2, lines=lambda: ["5\tsoffice.Soffice\tText Import - [b.csv]"], active=lambda: "5",
+                                  now=lambda: clock[0], sleep=sleep)
+        self.assertIn("Text Import", line)
+        self.assertEqual(clock[0], 0.0)
 
     def test_launch_expands_home(self):
         home = os.path.expanduser("~")
@@ -512,6 +537,27 @@ class FakeNode:
         return True
 
 
+class FakeSheet(FakeNode):
+    """A spreadsheet: more cells than a tree walks, a few on the screen."""
+
+    def __init__(self, cells, rows, columns):
+        super().__init__("table", "Sheet orders", (36, 200, 900, 480), ("showing", "editable", "focusable"))
+        self.cells, self.rows, self.columns, self.asked = cells, rows, columns, []
+
+    def child_count(self):
+        return 2**31 - 1
+
+    def child(self, i):
+        raise AssertionError("a sheet's cells are not its children by index")
+
+    def visible_cells(self, _screen):
+        return self.rows, self.columns
+
+    def cell(self, row, column):
+        self.asked.append((row, column))
+        return self.cells.get((row, column)) or FakeNode("table cell", "empty", (0, 0, 80, 17), ("showing", "editable"))
+
+
 class Tree(unittest.TestCase):
     """The accessibility tree and element actions (ADR-20261124075005
     amendment 9), on fake elements: the image smoke test reads a real one."""
@@ -612,6 +658,63 @@ class Tree(unittest.TestCase):
         self.save.a = ["press", "Expand or contract"]
         self.element("2", "expand_or_contract")
         self.assertEqual(self.save.done[-1], "Expand or contract")
+
+    def test_sheet_lists_the_cells_on_screen(self):
+        # Rows past 131,072 have no index that fits the bus (amendment 28).
+        far = 199_999
+        name = FakeNode("table cell", "A200000", (36, 200, 80, 20), ("showing", "editable"), value="Apple")
+        price = FakeNode("table cell", "C200001", (200, 220, 80, 20), ("showing", "editable"), value="1.2")
+        empty = FakeNode("table cell", "B200000", (116, 200, 80, 20), ("showing", "editable", "focused"))
+        sheet = FakeSheet({(far, 0): name, (far, 1): empty, (far + 1, 2): price}, range(far, far + 3), range(3))
+        self.apps = [(42, "soffice", FakeNode("application", "soffice", children=[sheet]))]
+        lines = self.tree()
+        self.assertEqual([line.split("@")[0].strip() for line in lines if "table cell" in line],
+                         ['[2] table cell "A200000"', '[3] table cell "B200000"', '[4] table cell "C200001"'])
+        self.assertIn("empty or off the screen are not listed", "\n".join(lines))
+        self.assertEqual(len(sheet.asked), 9)
+        # A cell is set by typing over it: ctrl+a would select the sheet, and
+        # clearing it then would empty every cell.
+        xdo = []
+        self.assertEqual(self.element("4", "set_text", "--", "2.5", xdo=xdo), '[4] table cell "C200001": cell set')
+        self.assertEqual(xdo, [["xdotool", "mousemove", "240", "230", "click", "1"],
+                               ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "2.5"],
+                               ["xdotool", "key", "--clearmodifiers", "Return"]])
+        xdo = []
+        self.element("2", "set_text", "--", "", xdo=xdo)
+        self.assertEqual(xdo[-1], ["xdotool", "key", "--clearmodifiers", "Delete"])
+        self.assertNotIn("ctrl+a", str(xdo))
+
+    def test_boxes_in_a_pane_libreoffice_misplaces(self):
+        class Acc:
+            def __init__(self, role, box, *kids):
+                self.role, self.rect, self.kids = role, box, kids
+
+            def get_role_name(self):
+                return self.role
+
+            def get_child_at_index(self, i):
+                return self.kids[i]
+
+            def get_interfaces(self):
+                return ["Component"]
+
+        class At:
+            class CoordType:
+                SCREEN = 0
+
+            class Component:
+                @staticmethod
+                def get_extents(acc, _kind):
+                    return types.SimpleNamespace(**dict(zip(("x", "y", "width", "height"), acc.rect)))
+
+        def cell_box(pane):
+            cell = Acc("table cell", (36, 226, 44, 17))
+            around = Acc("panel", (0, 78, 1024, 690), Acc("root pane", pane, Acc("panel", (0, 129, 1024, 587), cell)))
+            return gd.A11yNode(around, At).child(0).child(0).child(0).box()
+
+        self.assertEqual(cell_box((0, 51, 1024, 690)), (36, 253, 44, 17))
+        self.assertEqual(cell_box((0, 78, 1024, 690)), (36, 226, 44, 17))  # in its place
+        self.assertEqual(cell_box((0, 51, 1024, 600)), (36, 226, 44, 17))  # not one that fills it
 
     def test_element_refusals(self):
         self.tree()

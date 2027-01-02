@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ADR-20261124075005 amendment 28: LibreOffice for an agent on a desktop
+     that is new every time. No welcome wizard, tips, release notes or template
+     chooser over the document, and no question about the format when an Excel or Word file is
+     saved as what it was. What is typed is what the document holds: no
+     completion from other cells and no corrections. No .~lock files beside
+     documents: one person uses this desktop, and a run hands everything in
+     its output folder to the customer. A user's own settings win over these. -->
+<oor:data xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dependency file="main"/>
+  <oor:component-data oor:package="org.openoffice.Office" oor:name="Common">
+    <node oor:name="Misc">
+      <prop oor:name="FirstRun"><value>false</value></prop>
+      <prop oor:name="ShowTipOfTheDay"><value>false</value></prop>
+      <prop oor:name="ShowDonation"><value>false</value></prop>
+      <prop oor:name="UseLocking"><value>false</value></prop>
+      <prop oor:name="UseDocumentOOoLockFile"><value>false</value></prop>
+    </node>
+    <node oor:name="Save">
+      <node oor:name="Document">
+        <prop oor:name="WarnAlienFormat"><value>false</value></prop>
+      </node>
+    </node>
+    <node oor:name="AutoCorrect">
+      <prop oor:name="CapitalAtStartSentence"><value>false</value></prop>
+      <prop oor:name="ChangeDash"><value>false</value></prop>
+      <prop oor:name="ChangeOrdinalNumber"><value>false</value></prop>
+      <prop oor:name="CorrectAccidentalCapsLock"><value>false</value></prop>
+      <prop oor:name="ReplaceDoubleQuote"><value>false</value></prop>
+      <prop oor:name="ReplaceSingleQuote"><value>false</value></prop>
+      <prop oor:name="SetInetAttribute"><value>false</value></prop>
+      <prop oor:name="TwoCapitalsAtStart"><value>false</value></prop>
+      <prop oor:name="UseReplacementTable"><value>false</value></prop>
+    </node>
+  </oor:component-data>
+  <oor:component-data oor:package="org.openoffice.Office" oor:name="Calc">
+    <node oor:name="Input">
+      <prop oor:name="AutoInput"><value>false</value></prop>
+    </node>
+  </oor:component-data>
+  <oor:component-data oor:package="org.openoffice.Office" oor:name="Impress">
+    <node oor:name="Misc">
+      <node oor:name="NewDoc">
+        <prop oor:name="AutoPilot"><value>false</value></prop>
+      </node>
+    </node>
+  </oor:component-data>
+  <oor:component-data oor:package="org.openoffice.Office" oor:name="Writer">
+    <node oor:name="AutoFunction">
+      <node oor:name="Completion">
+        <prop oor:name="Enable"><value>false</value></prop>
+      </node>
+      <node oor:name="Format">
+        <node oor:name="ByInput">
+          <prop oor:name="ChangeDash"><value>false</value></prop>
+        </node>
+      </node>
+    </node>
+  </oor:component-data>
+  <oor:component-data oor:package="org.openoffice" oor:name="Setup">
+    <node oor:name="Product">
+      <prop oor:name="WhatsNew"><value>false</value></prop>
+      <prop oor:name="WhatsNewDialog"><value>false</value></prop>
+    </node>
+  </oor:component-data>
+</oor:data>

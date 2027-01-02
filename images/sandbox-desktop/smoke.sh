@@ -188,6 +188,72 @@ gd element 9999 click 2>/dev/null; [[ $? == 1 ]] || { echo "an unknown ref did n
 set -e
 echo "tree: $(head -1 "${out}/page-tree"); field ${field} set, button ${go} pressed"
 
+# LibreOffice (amendment 28): a spreadsheet opens with nothing over it, a cell
+# set through the tree and one typed by hand are saved as given with no
+# question asked, no lock file stays beside it, and a start after a kill opens
+# the file and not the recovery window. PDFs open in Chromium.
+docker exec "${name}" sh -c 'mkdir -p /tmp/office && cd /tmp/office && printf "item,qty\nApple,3\nPear,5\n" >orders.csv &&
+  soffice --headless --convert-to xlsx orders.csv >/dev/null 2>&1 && soffice --headless --convert-to pdf orders.csv >/dev/null 2>&1 && test -s orders.xlsx && test -s orders.pdf'
+# office_opens opens the spreadsheet and waits for its window, which must be
+# the only one LibreOffice shows.
+office_opens() {
+  gd open /tmp/office/orders.xlsx >"${out}/office-open"
+  for _ in $(seq 1 60); do
+    if gd windows | grep -q 'orders\.xlsx'; then break; fi
+    sleep 0.5
+  done
+  sleep 2
+  gd windows >"${out}/office-windows"
+  if [[ $(grep -ci 'office' "${out}/office-windows") == 1 ]] && grep -q 'orders\.xlsx' "${out}/office-windows"; then return 0; fi
+  echo "opening a spreadsheet showed other windows ($1):" >&2
+  cat "${out}/office-open" "${out}/office-windows" >&2
+  exit 1
+}
+office_opens "first start"
+gd tree >"${out}/sheet-tree"
+for want in 'table cell "A1".*value="item"' 'table cell "B3".*value="5"'; do
+  grep -q "${want}" "${out}/sheet-tree" || { echo "the sheet's tree lacks ${want}:" >&2; cat "${out}/sheet-tree" >&2; exit 1; }
+done
+! grep 'table cell' "${out}/sheet-tree" | grep -q disabled || { echo "the sheet's cells read as disabled" >&2; exit 1; }
+cell=$(sed -n -E 's/^ *\[([0-9]+)\] table cell "A3".*/\1/p' "${out}/sheet-tree")
+# Without completion and corrections these stay what they are.
+gd element "${cell}" set_text -- 'TWo "1/2"'
+gd type -- 'App'
+gd key Return ctrl+s
+sleep 2
+gd windows | grep -ci 'office' | grep -qx 1 || { echo "saving asked a question:" >&2; gd windows >&2; exit 1; }
+strings=$(docker exec "${name}" python3 -I -c 'import re, zipfile; print(re.findall(r"<t[^>]*>([^<]*)</t>", zipfile.ZipFile("/tmp/office/orders.xlsx").read("xl/sharedStrings.xml").decode()))')
+for want in "'TWo \"1/2\"'" "'App'" "'Apple'"; do
+  grep -qF "${want}" <<<"${strings//&quot;/\"}" || { echo "the saved sheet lacks ${want}: ${strings}" >&2; exit 1; }
+done
+[[ -z "$(docker exec "${name}" sh -c 'ls -A /tmp/office | grep lock || true')" ]] || { echo "a lock file is beside the document" >&2; exit 1; }
+docker exec "${name}" pkill -9 -f soffice.bin
+sleep 1
+office_opens "after a kill"
+docker exec "${name}" pkill -9 -f soffice.bin
+# New slides open without the template chooser over them.
+gd launch loimpress >/dev/null
+for _ in $(seq 1 60); do
+  if gd windows | grep -q 'LibreOffice Impress'; then break; fi
+  sleep 0.5
+done
+sleep 2
+gd windows >"${out}/impress-windows"
+if [[ $(grep -ci 'office' "${out}/impress-windows") != 1 ]] || ! grep -q 'LibreOffice Impress' "${out}/impress-windows"; then
+  echo "new slides showed other windows:" >&2
+  cat "${out}/impress-windows" >&2
+  exit 1
+fi
+docker exec "${name}" pkill -9 -f soffice.bin
+gd open /tmp/office/orders.pdf >/dev/null
+for _ in $(seq 1 40); do
+  if gd windows --app chromium | grep -q 'orders\.pdf'; then break; fi
+  sleep 0.25
+done
+gd windows --app chromium | grep -q 'orders\.pdf' || { echo "a PDF did not open in chromium:" >&2; gd windows >&2; exit 1; }
+[[ $(docker exec "${name}" fc-match -f '%{family}' ':lang=ja') == *CJK* ]] || { echo "no font for Japanese" >&2; exit 1; }
+echo "office: spreadsheet read, edited and saved; $(grep -c 'table cell' "${out}/sheet-tree") cells in its tree"
+
 # Desktop profiles (amendment 10): save home without its caches, change
 # home, then load the save into the running desktop, as vmmd does after
 # unpacking it: the session's programs stop and Xfce starts again on the
