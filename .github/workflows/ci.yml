@@ -1996,6 +1996,8 @@ jobs:
         run: make adr-number-uniqueness-check-test
       - name: Cloudflare range check tests
         run: make cloudflare-ranges-check-test
+      - name: Safe Browsing check tests
+        run: make safe-browsing-check-test
       - name: migration-version gate checker tests
         run: make migration-version-hygiene-check-test
       # The two encoding/quoting gates run in `make lint`, but the tests that
