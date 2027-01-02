@@ -423,6 +423,11 @@ var catalog = map[string]Render{
 		Why:  "this release has an agent with harness.build in gregale.yaml; Gregale builds that folder's Dockerfile before the release takes traffic and the build failed, so the previous release and its agents keep running",
 		Fix:  "• read the build error in the deployment's failure message\n• build the folder locally with `docker build`, or run `gregale agent dev <name>`, which builds it too\n• fix the Dockerfile, then deploy again",
 	},
+	api.CodeAgentDefinitionInvalid: {
+		Hint: "the settings of one of your agents cannot be used, so the release was not promoted",
+		Why:  "this release has an agent written in code; Gregale read the settings of its defineAgent after the build and refused one, so the previous release and its agents keep running",
+		Fix:  "• read the setting's name in the deployment's failure message\n• check the agent with `gregale agent validate`\n• add the integration, bucket or webhook endpoint it names, or fix the setting, then deploy again",
+	},
 	api.CodeAgentTestsFailed: {
 		Hint: "a test case of one of your agents did not pass, so the release was not promoted",
 		Why:  "this release changes an agent that declares tests in gregale.yaml; Gregale ran them before the release took traffic and a required case failed, so the previous release and its agents keep running",

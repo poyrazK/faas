@@ -23,6 +23,9 @@ func TestDrainAICallsSettlesCallsStillRunning(t *testing.T) {
 		w.(http.Flusher).Flush()
 		select {
 		case <-r.Context().Done():
+			// Returning would end the stream cleanly, and now and then that
+			// reaches the gateway before its own cut: a whole answer.
+			panic(http.ErrAbortHandler)
 		case <-time.After(30 * time.Second):
 		}
 	}))

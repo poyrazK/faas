@@ -139,6 +139,21 @@ func (t *callerTool) Call(ctx context.Context, run AgentRunIdentity, raw json.Ra
 
 // refuses says why the arguments are not sent, or "".
 func (t *callerTool) refuses(raw json.RawMessage) string {
+	if problem := argumentsProblem(raw); problem != "" {
+		return problem
+	}
+	schema, err := executionworkflow.CompileResultSchema(t.tool.InputSchema)
+	if err != nil {
+		return "" // the version was stored with it; the account's code decides
+	}
+	if detail := executionworkflow.ValidateResult(raw, schema); detail != "" {
+		return "the arguments do not match the input schema: " + strings.TrimPrefix(detail, "result ")
+	}
+	return ""
+}
+
+// argumentsProblem says why arguments cannot be kept or judged, or "".
+func argumentsProblem(raw json.RawMessage) string {
 	switch {
 	case len(raw) > api.AgentCallerToolArgumentsMaxBytes:
 		return fmt.Sprintf("the arguments are %d bytes; at most %d are allowed", len(raw), api.AgentCallerToolArgumentsMaxBytes)
@@ -148,13 +163,6 @@ func (t *callerTool) refuses(raw json.RawMessage) string {
 	var arguments map[string]json.RawMessage
 	if json.Unmarshal(raw, &arguments) != nil || arguments == nil {
 		return "the arguments must be a JSON object"
-	}
-	schema, err := executionworkflow.CompileResultSchema(t.tool.InputSchema)
-	if err != nil {
-		return "" // the version was stored with it; the account's code decides
-	}
-	if detail := executionworkflow.ValidateResult(raw, schema); detail != "" {
-		return "the arguments do not match the input schema: " + strings.TrimPrefix(detail, "result ")
 	}
 	return ""
 }

@@ -919,6 +919,7 @@ var CmdDashboard = cmdDashboard
 var CmdDashboards = cmdDashboards
 var CmdIncidents = cmdIncidents
 var CmdDataAPI = cmdDataAPI
+var CmdKnowledge = cmdKnowledge
 var DefaultDataAPIAuthApp = defaultDataAPIAuthApp
 var CmdDataAPIConfigure = cmdDataAPIConfigure
 var CmdDataAPICreate = cmdDataAPICreate

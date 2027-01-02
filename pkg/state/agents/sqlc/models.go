@@ -169,6 +169,22 @@ type AgentCard struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentCodeVersion struct {
+	AgentID      pgtype.UUID
+	Version      int32
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	Scope        string
+	File         string
+	State        string
+	Error        pgtype.Text
+	PendingSince pgtype.Timestamptz
+	BundleDigest pgtype.Text
+	SameAs       pgtype.Int4
+	Preview      bool
+	Description  string
+}
+
 type AgentContext struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -535,6 +551,9 @@ type AgentImage struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	LastUsedAt   pgtype.Timestamptz
+	Definition   pgtype.Text
+	BundleDigest pgtype.Text
+	DefinedAt    pgtype.Timestamptz
 }
 
 type AgentListing struct {
@@ -1859,6 +1878,7 @@ type AgentVersion struct {
 	Rollout               []byte
 	Offer                 []byte
 	OutcomeChecks         []byte
+	Egress                []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -2970,6 +2990,27 @@ type SandboxPrivateApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxPrivateCall struct {
+	ID           int64
+	SandboxID    pgtype.UUID
+	Minute       pgtype.Timestamptz
+	Direction    string
+	Kind         string
+	PeerID       string
+	Peer         string
+	Environment  string
+	Port         int32
+	Result       string
+	Calls        int64
+	Responses2xx int64
+	Responses3xx int64
+	Responses4xx int64
+	Responses5xx int64
+	BytesUp      int64
+	BytesDown    int64
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxPrivateCaller struct {
 	SandboxID              pgtype.UUID
 	AppID                  pgtype.UUID
@@ -2989,6 +3030,21 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+type SandboxPrivateRefusal struct {
+	ID          int64
+	SandboxID   pgtype.UUID
+	RefusedAt   pgtype.Timestamptz
+	Direction   string
+	Kind        string
+	PeerID      string
+	Peer        string
+	Environment string
+	Port        int32
+	Reason      string
+	Attempts    int64
+	ExpiresAt   pgtype.Timestamptz
 }
 
 type SandboxPrivateService struct {
@@ -3570,6 +3626,25 @@ type SandboxWorkspaceSnapshot struct {
 
 type ScenarioTestActionPolicy struct {
 	AppID pgtype.UUID
+}
+
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type SecretGroupLink struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	AppID     pgtype.UUID
+}
+
+type SecretGroupValue struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+	Key       string
 }
 
 type StoredWorkflow struct {
