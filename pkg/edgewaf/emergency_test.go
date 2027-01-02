@@ -267,7 +267,7 @@ func TestCheckEmergency(t *testing.T) {
 	inlineFull, _ := newClockedInspector(&recordingObserver{})
 	inlineFull.WithEmergencyRules(rules)
 	fillInlineSlots(inlineFull)
-	for inlineFull.admitInline(attack.AppID, estimateInline(0)) {
+	for inlineFull.admitInline(attack.AppID, "", estimateInline(0)) {
 	}
 	if res := inlineFull.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineDetected {
 		t.Errorf("inline slots and budget spent = %+v, want detected", res)
@@ -277,7 +277,7 @@ func TestCheckEmergency(t *testing.T) {
 	for range 100 {
 		fresh.CheckEmergency(attack, nil)
 	}
-	if !fresh.admitInline(attack.AppID, estimateInline(0)) {
+	if !fresh.admitInline(attack.AppID, "", estimateInline(0)) {
 		t.Error("emergency checks spent the app's inline budget")
 	}
 
