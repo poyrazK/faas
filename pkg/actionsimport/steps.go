@@ -22,9 +22,12 @@ func (c *converter) convertStep(i int, s step) {
 		c.convertAction(i, label, s)
 		return
 	}
-	if strings.TrimSpace(s.Run) == "" {
-		return
+	if strings.TrimSpace(s.Run) != "" {
+		c.convertRun(i, label, s)
 	}
+}
+
+func (c *converter) convertRun(i int, label string, s step) {
 	run, err := c.runStep(i, s)
 	if err != nil {
 		c.note("%s is left out: %v", label, err)
@@ -207,9 +210,9 @@ func (c *converter) convertAction(i int, label string, s step) {
 			}
 		}
 	case "actions/setup-node":
-		c.setupNode(label, s)
+		c.setupNode(i, label, s)
 	case "actions/setup-python":
-		c.note("%s is left out. The default sandbox has the Python 3 of Alpine Linux. For another version, use a template", label)
+		c.setupPython(i, label, s)
 	case "actions/cache":
 		if err := c.convertCache(s); err != nil {
 			c.note("%s is left out, so the job runs without this cache: %v", label, err)
@@ -235,17 +238,6 @@ func (c *converter) convertAction(i int, label string, s step) {
 			return
 		}
 		c.note("%s is left out: a sandbox does not run GitHub actions. Replace it with a command", label)
-	}
-}
-
-func (c *converter) setupNode(label string, s step) {
-	version := strings.TrimPrefix(string(s.With["node-version"]), "v")
-	major, _, _ := strings.Cut(version, ".")
-	if major != builtInNodeMajor {
-		c.note("%s is left out. The default sandbox has Node.js %s. For another version, use a template", label, builtInNodeMajor)
-	}
-	if s.With["cache"] != "" {
-		c.note("%s: its %s cache is not converted. To cache dependencies, add \"cache\" with directories inside the repository", label, s.With["cache"])
 	}
 }
 
