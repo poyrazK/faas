@@ -52,7 +52,7 @@ CREATE POLICY gregale_kb_manage ON api.gregale_kb_knowledge_members
   USING ((SELECT api.gregale_kb_manager())) WITH CHECK ((SELECT api.gregale_kb_manager()));
 DROP POLICY IF EXISTS gregale_kb_own ON api.gregale_kb_knowledge_members;
 CREATE POLICY gregale_kb_own ON api.gregale_kb_knowledge_members FOR SELECT
-  USING (tenant = (SELECT api.gregale_kb_knowledge_tenant())
+  USING ((SELECT current_setting('gregale_kb.read', true) = 'on') AND tenant = (SELECT api.gregale_kb_knowledge_tenant())
     AND subject = (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'));
 
 -- What the caller answers to. Null, which matches no document, for anonymous
@@ -84,7 +84,6 @@ CREATE TABLE IF NOT EXISTS api.gregale_kb_knowledge_documents (
   digest text,
   generation integer NOT NULL DEFAULT 0,
   last_generation integer NOT NULL DEFAULT 0,
-  chunks integer NOT NULL DEFAULT 0, -- of generation
   next jsonb,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -95,36 +94,69 @@ CREATE TABLE IF NOT EXISTS api.gregale_kb_knowledge_documents (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS gregale_kb_knowledge_documents_external
   ON api.gregale_kb_knowledge_documents (coalesce(tenant, ''), source, external_id);
+CREATE INDEX IF NOT EXISTS gregale_kb_knowledge_documents_same_id ON api.gregale_kb_knowledge_documents (source, external_id);
+CREATE INDEX IF NOT EXISTS gregale_kb_knowledge_documents_tenant ON api.gregale_kb_knowledge_documents (tenant);
+CREATE INDEX IF NOT EXISTS gregale_kb_knowledge_documents_shared ON api.gregale_kb_knowledge_documents (id) WHERE shared;
 ALTER TABLE api.gregale_kb_knowledge_documents ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS gregale_kb_manage ON api.gregale_kb_knowledge_documents;
 CREATE POLICY gregale_kb_manage ON api.gregale_kb_knowledge_documents
   USING ((SELECT api.gregale_kb_manager())) WITH CHECK ((SELECT api.gregale_kb_manager()));
+-- Only the search function turns gregale_kb.read on, and no request can. A row
+-- names its other readers, so reading the table directly, or through a foreign
+-- key of another table, returns nothing.
 DROP POLICY IF EXISTS gregale_kb_read ON api.gregale_kb_knowledge_documents;
 CREATE POLICY gregale_kb_read ON api.gregale_kb_knowledge_documents FOR SELECT
-  USING (generation > 0 AND readers && (SELECT api.gregale_kb_knowledge_principals())
+  USING ((SELECT current_setting('gregale_kb.read', true) = 'on') AND generation > 0 AND readers && (SELECT api.gregale_kb_knowledge_principals())
     AND (shared OR tenant = (SELECT api.gregale_kb_knowledge_tenant())));
 
+-- JavaScript's trim decides what the embedder skips, so text that is blank to
+-- it may not be stored: its vector would never come.
+CREATE OR REPLACE FUNCTION api.gregale_kb_blank(content text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT coalesce(btrim(content, E' \t\n\u000b\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff') = '', true)
+$$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_blank(text) TO PUBLIC;
+
+-- A document's distinct passages. One row serves every version that has the
+-- passage, so an edit writes no vector that is already stored.
 CREATE TABLE IF NOT EXISTS api.gregale_kb_knowledge_chunks (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   document_id uuid NOT NULL REFERENCES api.gregale_kb_knowledge_documents (id) ON DELETE CASCADE,
+  heading text NOT NULL DEFAULT '',
+  content text NOT NULL CHECK (NOT api.gregale_kb_blank(content)),
+  digest text NOT NULL,
+  UNIQUE (document_id, digest)
+);
+
+-- Where a version of a document has each passage.
+CREATE TABLE IF NOT EXISTS api.gregale_kb_knowledge_placements (
+  document_id uuid NOT NULL REFERENCES api.gregale_kb_knowledge_documents (id) ON DELETE CASCADE,
   generation integer NOT NULL,
   position integer NOT NULL,
-  heading text NOT NULL DEFAULT '',
+  chunk_id bigint NOT NULL REFERENCES api.gregale_kb_knowledge_chunks (id) ON DELETE CASCADE,
   locator jsonb NOT NULL DEFAULT '{}',
-  content text NOT NULL CHECK (content ~ '\S'),
-  digest text NOT NULL,
-  UNIQUE (document_id, generation, position)
+  PRIMARY KEY (document_id, generation, position)
 );
+CREATE INDEX IF NOT EXISTS gregale_kb_knowledge_placements_chunk ON api.gregale_kb_knowledge_placements (chunk_id);
+ALTER TABLE api.gregale_kb_knowledge_placements ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS gregale_kb_manage ON api.gregale_kb_knowledge_placements;
+CREATE POLICY gregale_kb_manage ON api.gregale_kb_knowledge_placements
+  USING ((SELECT api.gregale_kb_manager())) WITH CHECK ((SELECT api.gregale_kb_manager()));
+-- The document's own policy applies inside this subquery, and this one inside
+-- the next: a passage is readable only with its document, and only when the
+-- current version has it.
+DROP POLICY IF EXISTS gregale_kb_read ON api.gregale_kb_knowledge_placements;
+CREATE POLICY gregale_kb_read ON api.gregale_kb_knowledge_placements FOR SELECT
+  USING (EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_documents d
+    WHERE d.id = document_id AND d.generation = gregale_kb_knowledge_placements.generation));
+
 ALTER TABLE api.gregale_kb_knowledge_chunks ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS gregale_kb_manage ON api.gregale_kb_knowledge_chunks;
 CREATE POLICY gregale_kb_manage ON api.gregale_kb_knowledge_chunks
   USING ((SELECT api.gregale_kb_manager())) WITH CHECK ((SELECT api.gregale_kb_manager()));
--- The document's own policy applies inside this subquery, so a chunk is
--- readable only with its document, and only in the current generation.
 DROP POLICY IF EXISTS gregale_kb_read ON api.gregale_kb_knowledge_chunks;
 CREATE POLICY gregale_kb_read ON api.gregale_kb_knowledge_chunks FOR SELECT
-  USING (EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_documents d
-    WHERE d.id = document_id AND d.generation = gregale_kb_knowledge_chunks.generation));
+  USING (EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_placements p WHERE p.chunk_id = gregale_kb_knowledge_chunks.id));
 
 -- Another model's vectors cannot be compared with these.
 DO $$
@@ -537,7 +569,7 @@ UPDATE api.gregale_embed_targets SET hybrid_function = 'knowledge_search' WHERE 
 COMMENT ON FUNCTION api.match_gregale_kb_knowledge_chunks(text, double precision[], integer) IS NULL;
 COMMENT ON FUNCTION api.search_gregale_kb_knowledge_chunks(text, integer) IS NULL;
 
-CREATE INDEX IF NOT EXISTS gregale_kb_knowledge_chunks_waiting ON api.gregale_kb_knowledge_chunks (document_id, generation) WHERE embedding IS NULL;
+CREATE INDEX IF NOT EXISTS gregale_kb_knowledge_chunks_waiting ON api.gregale_kb_knowledge_chunks (document_id) WHERE embedding IS NULL;
 
 -- Failed chunks are counted for the owner, and queued again when the same
 -- text is added again.
@@ -549,11 +581,11 @@ CREATE POLICY gregale_kb_retry ON api.gregale_embed_jobs FOR UPDATE
   WITH CHECK (relation_name LIKE 'gregale\_kb\_%' AND (SELECT api.gregale_kb_manager()));
 
 -- promote makes a waiting update current once every chunk has its vector, and
--- drops chunks of replaced versions. The row lock makes two embedders that
+-- drops chunks that only replaced versions had. The row lock makes two embedders that
 -- store the last two vectors at once see each other's work. An embedder locks
 -- chunks before the document, so a caller that holds the document must not
 -- wait for a chunk: locked ones are skipped, and the embedder that holds them
--- drops them here when it commits. No policy shows them meanwhile.
+-- drops them when it commits. No policy shows them meanwhile.
 CREATE OR REPLACE FUNCTION api.gregale_kb_knowledge_promote(target uuid) RETURNS boolean
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -563,16 +595,19 @@ BEGIN
   SELECT * INTO d FROM api.gregale_kb_knowledge_documents WHERE id = target FOR UPDATE;
   IF d.id IS NULL THEN RETURN false; END IF;
   ready := d.next IS NOT NULL AND NOT EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_chunks c
-             WHERE c.document_id = target AND c.generation = d.last_generation AND c.embedding IS NULL);
+               JOIN api.gregale_kb_knowledge_placements p ON p.chunk_id = c.id AND p.generation = d.last_generation
+             WHERE c.document_id = target AND c.embedding IS NULL);
   IF ready THEN
     UPDATE api.gregale_kb_knowledge_documents SET generation = last_generation, next = NULL, indexed_at = clock_timestamp(),
-      chunks = (SELECT count(*) FROM api.gregale_kb_knowledge_chunks c WHERE c.document_id = target AND c.generation = d.last_generation),
       title = d.next ->> 'title', url = d.next ->> 'url', source_version = d.next ->> 'source_version', digest = d.next ->> 'digest',
       readers = ARRAY(SELECT jsonb_array_elements_text(d.next -> 'readers'))
      WHERE id = target RETURNING * INTO d;
   END IF;
-  DELETE FROM api.gregale_kb_knowledge_chunks WHERE id IN (SELECT c.id FROM api.gregale_kb_knowledge_chunks c
-    WHERE c.document_id = target AND c.generation < d.last_generation AND c.generation <> d.generation FOR UPDATE SKIP LOCKED);
+  DELETE FROM api.gregale_kb_knowledge_placements p WHERE p.document_id = target AND p.generation < d.last_generation AND p.generation <> d.generation;
+  IF FOUND THEN
+    DELETE FROM api.gregale_kb_knowledge_chunks WHERE id IN (SELECT c.id FROM api.gregale_kb_knowledge_chunks c
+      WHERE c.document_id = target AND NOT EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_placements p WHERE p.chunk_id = c.id) FOR UPDATE SKIP LOCKED);
+  END IF;
   RETURN ready;
 END
 $$;
@@ -585,6 +620,9 @@ CREATE OR REPLACE FUNCTION gregale_knowledge.knowledge_embedded() RETURNS trigge
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM api.gregale_kb_knowledge_promote(NEW.document_id);
+  -- A version that no longer exists asked for this vector.
+  DELETE FROM api.gregale_kb_knowledge_chunks c WHERE c.id = NEW.id
+    AND NOT EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_placements p WHERE p.chunk_id = c.id);
   RETURN NULL;
 END
 $$;
@@ -632,9 +670,17 @@ END
 $$;
 GRANT EXECUTE ON FUNCTION api.gregale_kb_require_manager() TO PUBLIC;
 
+CREATE OR REPLACE FUNCTION api.gregale_kb_digest(chunk jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT encode(sha256(convert_to(coalesce(chunk ->> 'heading', '') || E'\n' || (chunk ->> 'content'), 'UTF8')), 'hex')
+$$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_digest(jsonb) TO PUBLIC;
+
 -- put_document adds a document or replaces it. document: external_id, source
 -- (default push), tenant or shared: true, readers, title, url,
--- source_version. chunks: [{content, heading, locator}].
+-- source_version. chunks: [{content, heading, locator}]. An ID is per tenant:
+-- same_id_elsewhere names other tenants' documents with this one, because a
+-- document added for the wrong tenant stays there.
 CREATE OR REPLACE FUNCTION api.knowledge_put_document(document jsonb, chunks jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
 DECLARE
@@ -659,7 +705,7 @@ BEGIN
   IF jsonb_typeof(chunks) IS DISTINCT FROM 'array' OR jsonb_array_length(chunks) NOT BETWEEN 1 AND 5000 THEN
     RAISE EXCEPTION 'a document has 1 to 5000 chunks' USING ERRCODE = '22023';
   END IF;
-  IF EXISTS (SELECT 1 FROM jsonb_array_elements(chunks) c WHERE jsonb_typeof(c) <> 'object' OR coalesce(c ->> 'content', '') !~ '\S'
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(chunks) c WHERE jsonb_typeof(c) <> 'object' OR api.gregale_kb_blank(c ->> 'content')
              OR char_length(coalesce(c ->> 'heading', '')) > 500
              -- The model reads both, two line ends apart. A token is at least one byte.
              OR octet_length(c ->> 'content') + octet_length(coalesce(c ->> 'heading', '')) + 2 > 8000) THEN
@@ -675,37 +721,35 @@ BEGIN
   ON CONFLICT (coalesce(tenant, ''), source, external_id) DO UPDATE SET updated_at = clock_timestamp()
   RETURNING * INTO d;
 
-  -- The same text as the current or the waiting version: no new chunks.
-  IF d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint THEN
-    SELECT count(*) INTO reused FROM api.gregale_kb_knowledge_chunks c
-     WHERE c.document_id = d.id AND c.generation = d.last_generation AND c.embedding IS NOT NULL;
-    UPDATE api.gregale_embed_jobs j SET failed_at = NULL, failure_code = NULL, attempts = 0, available_at = '-infinity'
-      FROM api.gregale_kb_knowledge_chunks c
-     WHERE c.document_id = d.id AND c.generation = d.last_generation AND c.embedding IS NULL AND j.failed_at IS NOT NULL
-       AND j.relation_name = 'gregale_kb_knowledge_chunks' AND j.row_key = jsonb_build_object('id', c.id);
-  ELSE
+  -- The same text as the current or the waiting version needs no new one.
+  IF NOT coalesce(d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint, false) THEN
     UPDATE api.gregale_kb_knowledge_documents SET last_generation = last_generation + 1 WHERE id = d.id RETURNING * INTO d;
-    -- A chunk with the same text keeps its vector.
-    WITH incoming AS (
-      SELECT n - 1 AS position, coalesce(c ->> 'heading', '') AS heading, coalesce(c -> 'locator', '{}') AS locator, c ->> 'content' AS content,
-        encode(sha256(convert_to(coalesce(c ->> 'heading', '') || E'\n' || (c ->> 'content'), 'UTF8')), 'hex') AS digest
+    -- A passage the document has keeps its row and its vector.
+    INSERT INTO api.gregale_kb_knowledge_chunks (document_id, heading, content, digest)
+    SELECT d.id, i.heading, i.content, i.digest FROM (
+      SELECT DISTINCT ON (x.digest) x.* FROM (
+        SELECT n, coalesce(c ->> 'heading', '') AS heading, c ->> 'content' AS content, api.gregale_kb_digest(c) AS digest
+          FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)) x ORDER BY x.digest, x.n) i
+     ORDER BY i.n
+    ON CONFLICT (document_id, digest) DO NOTHING;
+    INSERT INTO api.gregale_kb_knowledge_placements (document_id, generation, position, chunk_id, locator)
+    SELECT d.id, d.last_generation, e.n - 1, k.id, coalesce(e.c -> 'locator', '{}')
       FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)
-    ), known AS (
-      SELECT DISTINCT ON (c.digest) c.digest, c.embedding FROM api.gregale_kb_knowledge_chunks c
-       WHERE c.document_id = d.id AND c.embedding IS NOT NULL
-    ), added AS (
-      INSERT INTO api.gregale_kb_knowledge_chunks (document_id, generation, position, heading, locator, content, digest, embedding)
-      SELECT d.id, d.last_generation, i.position, i.heading, i.locator, i.content, i.digest, k.embedding
-        FROM incoming i LEFT JOIN known k USING (digest) ORDER BY i.position
-      RETURNING embedding IS NOT NULL AS kept
-    )
-    SELECT count(*) FILTER (WHERE kept) INTO reused FROM added;
+      JOIN api.gregale_kb_knowledge_chunks k ON k.document_id = d.id AND k.digest = api.gregale_kb_digest(e.c);
   END IF;
+  SELECT count(*) INTO reused FROM api.gregale_kb_knowledge_placements p JOIN api.gregale_kb_knowledge_chunks c ON c.id = p.chunk_id
+   WHERE p.document_id = d.id AND p.generation = d.last_generation AND c.embedding IS NOT NULL;
+  UPDATE api.gregale_embed_jobs j SET failed_at = NULL, failure_code = NULL, attempts = 0, available_at = '-infinity'
+    FROM api.gregale_kb_knowledge_chunks c
+   WHERE c.document_id = d.id AND c.embedding IS NULL AND j.failed_at IS NOT NULL
+     AND j.relation_name = 'gregale_kb_knowledge_chunks' AND j.row_key = jsonb_build_object('id', c.id);
 
   UPDATE api.gregale_kb_knowledge_documents SET next = update_, readers = api.gregale_kb_common_readers(readers, wanted) WHERE id = d.id;
   ready := api.gregale_kb_knowledge_promote(d.id);
   RETURN jsonb_build_object('id', d.id, 'state', CASE WHEN ready THEN 'ready' ELSE 'indexing' END,
-    'chunks', jsonb_array_length(chunks), 'chunks_reused', reused, 'readers', to_jsonb(wanted));
+    'chunks', jsonb_array_length(chunks), 'chunks_reused', reused, 'readers', to_jsonb(wanted),
+    'same_id_elsewhere', coalesce((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'tenant', o.tenant, 'shared', o.shared)) FROM (
+      SELECT t.* FROM api.gregale_kb_knowledge_documents t WHERE t.source = d.source AND t.external_id = d.external_id AND t.id <> d.id ORDER BY t.id LIMIT 3) o), '[]'));
 END
 $$;
 
@@ -785,9 +829,9 @@ BEGIN
         'readers', coalesce(p.next -> 'readers', to_jsonb(p.readers)), 'title', CASE WHEN p.next IS NULL THEN p.title ELSE p.next ->> 'title' END,
         'source_version', CASE WHEN p.next IS NULL THEN p.source_version ELSE p.next ->> 'source_version' END,
         'state', CASE WHEN p.next IS NULL THEN 'ready'
-          WHEN EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_chunks c JOIN api.gregale_embed_jobs j
+          WHEN EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_chunks c JOIN api.gregale_kb_knowledge_placements s ON s.chunk_id = c.id AND s.generation = p.last_generation JOIN api.gregale_embed_jobs j
               ON j.relation_name = 'gregale_kb_knowledge_chunks' AND j.row_key = jsonb_build_object('id', c.id)
-            WHERE c.document_id = p.id AND c.generation = p.last_generation AND c.embedding IS NULL AND j.failed_at IS NOT NULL) THEN 'failed'
+            WHERE c.document_id = p.id AND c.embedding IS NULL AND j.failed_at IS NOT NULL) THEN 'failed'
           ELSE 'indexing' END,
         'searchable', p.generation > 0, 'indexed_at', p.indexed_at) ORDER BY p.id)
       FROM (SELECT * FROM api.gregale_kb_knowledge_documents t WHERE after IS NULL OR t.id > after
@@ -796,9 +840,12 @@ END
 $$;
 
 -- ranked merges the keyword and the vector ranking by reciprocal rank
--- (ADR-20261129190000). An index scan over every tenant's vectors finds
--- little for a caller who may read few of them, so up to 5000 readable
--- chunks are compared one by one, and the index serves only larger readers.
+-- (ADR-20261129190000). Both start from what the caller may read. PostgreSQL
+-- applies a policy before the text match, so a keyword search of the whole
+-- table would test every tenant's chunks. An index scan over every tenant's
+-- vectors finds little for a caller who may read few of them, so up to
+-- 5000 readable chunks are compared one by one, and the vector
+-- index serves only larger readers.
 DO $gregale_kb$
 DECLARE
   ext text;
@@ -812,13 +859,13 @@ DECLARE
   tsq tsquery := websearch_to_tsquery('english'::regconfig, query);
   pool integer := 3 * match_count;
   nearest bigint[];
+  readable bigint[] := ARRAY(SELECT DISTINCT p.chunk_id FROM api.gregale_kb_knowledge_documents d
+    JOIN api.gregale_kb_knowledge_placements p ON p.document_id = d.id AND p.generation = d.generation);
 BEGIN
-  IF (SELECT coalesce(sum(d.chunks), 0) FROM api.gregale_kb_knowledge_documents d) <= 5000 THEN
-    WITH readable AS MATERIALIZED (
-      SELECT c.id, c.embedding OPERATOR(@ext@.<=>) v AS distance
-        FROM api.gregale_kb_knowledge_documents d JOIN api.gregale_kb_knowledge_chunks c ON c.document_id = d.id AND c.generation = d.generation
-       WHERE c.embedding IS NOT NULL)
-    SELECT array_agg(r.id ORDER BY r.distance, r.id) INTO nearest FROM (SELECT * FROM readable ORDER BY distance, id LIMIT pool) r;
+  IF cardinality(readable) <= 5000 THEN
+    SELECT array_agg(r.id ORDER BY r.distance, r.id) INTO nearest FROM (
+      SELECT c.id, c.embedding OPERATOR(@ext@.<=>) v AS distance FROM unnest(readable) i(id) JOIN api.gregale_kb_knowledge_chunks c ON c.id = i.id
+       WHERE c.embedding IS NOT NULL ORDER BY distance, c.id LIMIT pool) r;
   ELSE
     SELECT array_agg(r.id ORDER BY r.distance) INTO nearest FROM (
       SELECT c.id, c.embedding OPERATOR(@ext@.<=>) v AS distance FROM api.gregale_kb_knowledge_chunks c
@@ -827,7 +874,7 @@ BEGIN
   RETURN QUERY
   WITH keyword AS (
     SELECT k.id, row_number() OVER (ORDER BY k.rank DESC, k.id) AS r FROM (
-      SELECT c.id, ts_rank_cd(c.search_text, tsq) AS rank FROM api.gregale_kb_knowledge_chunks c
+      SELECT c.id, ts_rank_cd(c.search_text, tsq) AS rank FROM unnest(readable) i(id) JOIN api.gregale_kb_knowledge_chunks c ON c.id = i.id
        WHERE c.search_text @@ tsq ORDER BY rank DESC, c.id LIMIT pool) k)
   SELECT u.id, sum(1.0 / (60 + u.r)) FROM (
     SELECT k.id, k.r FROM keyword k UNION ALL SELECT n.id, n.r FROM unnest(nearest) WITH ORDINALITY n(id, r)) u
@@ -842,13 +889,14 @@ GRANT EXECUTE ON FUNCTION api.gregale_kb_knowledge_ranked(text, integer) TO PUBL
 -- citation needs. updating says that a newer version of a readable document
 -- is still being indexed.
 CREATE OR REPLACE FUNCTION api.knowledge_search(query text, match_count integer DEFAULT 8) RETURNS jsonb
-LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.read = 'on' AS $$
   SELECT jsonb_build_object(
     'passages', coalesce((SELECT jsonb_agg(jsonb_build_object('document_id', d.id, 'title', d.title, 'url', d.url,
-        'external_id', d.external_id, 'source_version', d.source_version, 'heading', c.heading, 'locator', c.locator, 'content', c.content,
-        'position', c.position, 'indexed_at', d.indexed_at) ORDER BY r.score DESC, c.id)
+        'external_id', d.external_id, 'source_version', d.source_version, 'heading', c.heading, 'locator', p.locator, 'content', c.content,
+        'position', p.position, 'indexed_at', d.indexed_at) ORDER BY r.score DESC, c.id)
       FROM api.gregale_kb_knowledge_ranked(query, least(greatest(coalesce(match_count, 8), 1), 50)) r
       JOIN api.gregale_kb_knowledge_chunks c ON c.id = r.chunk_id
+      CROSS JOIN LATERAL (SELECT * FROM api.gregale_kb_knowledge_placements s WHERE s.chunk_id = c.id ORDER BY s.position LIMIT 1) p
       JOIN api.gregale_kb_knowledge_documents d ON d.id = c.document_id), '[]'::jsonb),
     'updating', EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_documents WHERE next IS NOT NULL))
 $$;

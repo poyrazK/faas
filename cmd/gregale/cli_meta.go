@@ -10170,7 +10170,7 @@ var cliCommands = []cliCommand{
 				{Name: "audience", Value: "AUD", Short: "application JWT audience, for --setup"},
 				{Name: "yes", Short: "do not ask before --setup creates the Data API"},
 			}, Examples: []string{"gregale knowledge create shop-data", "gregale knowledge create shop-data --setup --database shop"}},
-			{Name: "add", Short: "Add Markdown or text files, or replace them", Positionals: []string{"<api>", "<file>..."}, Notes: []string{"Files go to your Data API, never to Gregale. Adding the same ID again replaces the document once its new text is indexed."}, Flags: []cliFlag{
+			{Name: "add", Short: "Add Markdown or text files, or replace them", Positionals: []string{"<api>", "<file>..."}, Notes: []string{"Files go to your Data API, never to Gregale. Adding the same ID again for the same customer replaces the document once its new text is indexed. An ID is per customer: a document added for the wrong one stays there until you delete it."}, Flags: []cliFlag{
 				{Name: "tenant", Value: "TENANT", Short: "the customer the documents belong to"},
 				{Name: "shared", Short: "the documents belong to all customers"},
 				{Name: "readers", Value: "READER,...", Short: "everyone, user:SUBJECT, group:NAME, or none"},

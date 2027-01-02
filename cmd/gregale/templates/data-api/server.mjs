@@ -27,7 +27,7 @@ import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAl
 import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
 import { createEngineBatching, engineBatchingReport, engineBatchingSupported } from './engine-batching.mjs'
-import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverTenant, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety, isKnowledgeTable, namesKnowledgeTable } from './access.mjs'
+import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverTenant, utf8Header, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety, isKnowledgeTable, namesKnowledgeTable } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { createJobs, jobRequest } from './jobs.mjs'
@@ -205,8 +205,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       access = 'server'
       if (req.headers.origin !== undefined) return problem(res, 403, 'server_key_browser_forbidden')
       serverKeySlot = matchServerKey(config.serverKeys, token)
-      const named = serverSubject(req.headers['x-gregale-subject'])
       const customer = serverTenant(req.headers['x-gregale-tenant'])
+      const named = serverSubject(customer.tenant ? utf8Header(req.headers['x-gregale-subject']) : req.headers['x-gregale-subject'])
       const listed = serverAgent(req.headers['x-gregale-agent'])
       if (!serverKeySlot || named.invalid || customer.invalid || listed.invalid) return problem(res, 401, 'token_invalid')
       subject = named.subject

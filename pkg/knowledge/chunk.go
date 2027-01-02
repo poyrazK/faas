@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -121,7 +122,7 @@ func (s *splitter) heading() string {
 }
 
 func (s *splitter) add(line string, number int, fenced bool) {
-	if strings.TrimSpace(line) == "" {
+	if blank(line) {
 		// Code may hold blank lines; it is only cut there when it is long.
 		if len(s.lines) == 0 || (!fenced && s.size >= api.KnowledgeChunkTargetChars) {
 			s.flush()
@@ -153,10 +154,10 @@ func (s *splitter) append(line string, number int) {
 
 func (s *splitter) flush() {
 	first, last := 0, len(s.lines)
-	for first < last && strings.TrimSpace(s.lines[first]) == "" {
+	for first < last && blank(s.lines[first]) {
 		first++
 	}
-	for last > first && strings.TrimSpace(s.lines[last-1]) == "" {
+	for last > first && blank(s.lines[last-1]) {
 		last--
 	}
 	if first < last {
@@ -167,6 +168,11 @@ func (s *splitter) flush() {
 		})
 	}
 	s.lines, s.size, s.bytes = nil, 0, 0
+}
+
+// blank also counts the byte order mark, as the embedder does.
+func blank(text string) bool {
+	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }) == ""
 }
 
 // cut returns at most limit characters of text.

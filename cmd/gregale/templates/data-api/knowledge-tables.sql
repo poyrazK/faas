@@ -52,7 +52,7 @@ CREATE POLICY gregale_kb_manage ON {{schema}}.gregale_kb_{{kb}}_members
   USING ((SELECT {{schema}}.gregale_kb_manager())) WITH CHECK ((SELECT {{schema}}.gregale_kb_manager()));
 DROP POLICY IF EXISTS gregale_kb_own ON {{schema}}.gregale_kb_{{kb}}_members;
 CREATE POLICY gregale_kb_own ON {{schema}}.gregale_kb_{{kb}}_members FOR SELECT
-  USING (tenant = (SELECT {{schema}}.gregale_kb_{{kb}}_tenant())
+  USING ((SELECT current_setting('gregale_kb.read', true) = 'on') AND tenant = (SELECT {{schema}}.gregale_kb_{{kb}}_tenant())
     AND subject = (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'));
 
 -- What the caller answers to. Null, which matches no document, for anonymous
@@ -84,7 +84,6 @@ CREATE TABLE IF NOT EXISTS {{schema}}.gregale_kb_{{kb}}_documents (
   digest text,
   generation integer NOT NULL DEFAULT 0,
   last_generation integer NOT NULL DEFAULT 0,
-  chunks integer NOT NULL DEFAULT 0, -- of generation
   next jsonb,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -95,36 +94,69 @@ CREATE TABLE IF NOT EXISTS {{schema}}.gregale_kb_{{kb}}_documents (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS gregale_kb_{{kb}}_documents_external
   ON {{schema}}.gregale_kb_{{kb}}_documents (coalesce(tenant, ''), source, external_id);
+CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_documents_same_id ON {{schema}}.gregale_kb_{{kb}}_documents (source, external_id);
+CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_documents_tenant ON {{schema}}.gregale_kb_{{kb}}_documents (tenant);
+CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_documents_shared ON {{schema}}.gregale_kb_{{kb}}_documents (id) WHERE shared;
 ALTER TABLE {{schema}}.gregale_kb_{{kb}}_documents ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS gregale_kb_manage ON {{schema}}.gregale_kb_{{kb}}_documents;
 CREATE POLICY gregale_kb_manage ON {{schema}}.gregale_kb_{{kb}}_documents
   USING ((SELECT {{schema}}.gregale_kb_manager())) WITH CHECK ((SELECT {{schema}}.gregale_kb_manager()));
+-- Only the search function turns gregale_kb.read on, and no request can. A row
+-- names its other readers, so reading the table directly, or through a foreign
+-- key of another table, returns nothing.
 DROP POLICY IF EXISTS gregale_kb_read ON {{schema}}.gregale_kb_{{kb}}_documents;
 CREATE POLICY gregale_kb_read ON {{schema}}.gregale_kb_{{kb}}_documents FOR SELECT
-  USING (generation > 0 AND readers && (SELECT {{schema}}.gregale_kb_{{kb}}_principals())
+  USING ((SELECT current_setting('gregale_kb.read', true) = 'on') AND generation > 0 AND readers && (SELECT {{schema}}.gregale_kb_{{kb}}_principals())
     AND (shared OR tenant = (SELECT {{schema}}.gregale_kb_{{kb}}_tenant())));
 
+-- JavaScript's trim decides what the embedder skips, so text that is blank to
+-- it may not be stored: its vector would never come.
+CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_blank(content text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT coalesce(btrim(content, E' \t\n\u000b\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff') = '', true)
+$$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_blank(text) TO PUBLIC;
+
+-- A document's distinct passages. One row serves every version that has the
+-- passage, so an edit writes no vector that is already stored.
 CREATE TABLE IF NOT EXISTS {{schema}}.gregale_kb_{{kb}}_chunks (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   document_id uuid NOT NULL REFERENCES {{schema}}.gregale_kb_{{kb}}_documents (id) ON DELETE CASCADE,
+  heading text NOT NULL DEFAULT '',
+  content text NOT NULL CHECK (NOT {{schema}}.gregale_kb_blank(content)),
+  digest text NOT NULL,
+  UNIQUE (document_id, digest)
+);
+
+-- Where a version of a document has each passage.
+CREATE TABLE IF NOT EXISTS {{schema}}.gregale_kb_{{kb}}_placements (
+  document_id uuid NOT NULL REFERENCES {{schema}}.gregale_kb_{{kb}}_documents (id) ON DELETE CASCADE,
   generation integer NOT NULL,
   position integer NOT NULL,
-  heading text NOT NULL DEFAULT '',
+  chunk_id bigint NOT NULL REFERENCES {{schema}}.gregale_kb_{{kb}}_chunks (id) ON DELETE CASCADE,
   locator jsonb NOT NULL DEFAULT '{}',
-  content text NOT NULL CHECK (content ~ '\S'),
-  digest text NOT NULL,
-  UNIQUE (document_id, generation, position)
+  PRIMARY KEY (document_id, generation, position)
 );
+CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_placements_chunk ON {{schema}}.gregale_kb_{{kb}}_placements (chunk_id);
+ALTER TABLE {{schema}}.gregale_kb_{{kb}}_placements ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS gregale_kb_manage ON {{schema}}.gregale_kb_{{kb}}_placements;
+CREATE POLICY gregale_kb_manage ON {{schema}}.gregale_kb_{{kb}}_placements
+  USING ((SELECT {{schema}}.gregale_kb_manager())) WITH CHECK ((SELECT {{schema}}.gregale_kb_manager()));
+-- The document's own policy applies inside this subquery, and this one inside
+-- the next: a passage is readable only with its document, and only when the
+-- current version has it.
+DROP POLICY IF EXISTS gregale_kb_read ON {{schema}}.gregale_kb_{{kb}}_placements;
+CREATE POLICY gregale_kb_read ON {{schema}}.gregale_kb_{{kb}}_placements FOR SELECT
+  USING (EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_documents d
+    WHERE d.id = document_id AND d.generation = gregale_kb_{{kb}}_placements.generation));
+
 ALTER TABLE {{schema}}.gregale_kb_{{kb}}_chunks ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS gregale_kb_manage ON {{schema}}.gregale_kb_{{kb}}_chunks;
 CREATE POLICY gregale_kb_manage ON {{schema}}.gregale_kb_{{kb}}_chunks
   USING ((SELECT {{schema}}.gregale_kb_manager())) WITH CHECK ((SELECT {{schema}}.gregale_kb_manager()));
--- The document's own policy applies inside this subquery, so a chunk is
--- readable only with its document, and only in the current generation.
 DROP POLICY IF EXISTS gregale_kb_read ON {{schema}}.gregale_kb_{{kb}}_chunks;
 CREATE POLICY gregale_kb_read ON {{schema}}.gregale_kb_{{kb}}_chunks FOR SELECT
-  USING (EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_documents d
-    WHERE d.id = document_id AND d.generation = gregale_kb_{{kb}}_chunks.generation));
+  USING (EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_placements p WHERE p.chunk_id = gregale_kb_{{kb}}_chunks.id));
 
 -- Another model's vectors cannot be compared with these.
 DO $$

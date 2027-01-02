@@ -77,7 +77,7 @@ func TestKnowledgeCreateWritesOneMigration(t *testing.T) {
 		}
 		return len(entries)
 	}
-	_, restore := main.CaptureStdout(t)
+	out, restore := main.CaptureStdout(t)
 	defer restore()
 	create := []string{"create", "shop-data", "--migrations", migrations}
 	for _, verifier := range [][]string{
@@ -92,6 +92,9 @@ func TestKnowledgeCreateWritesOneMigration(t *testing.T) {
 		if code := main.CmdKnowledge(create); code != 0 || files() != 1 {
 			t.Fatalf("exit %d, %d files", code, files())
 		}
+	}
+	if !strings.Contains(out.String(), "--migrations "+migrations) {
+		t.Errorf("the next steps lose the migration directory:\n%s", out.String())
 	}
 	if code := main.CmdKnowledge(append(create, "--name", "manuals")); code != 0 || files() != 2 {
 		t.Fatalf("another knowledge base: exit %d, %d files", code, files())
@@ -147,10 +150,10 @@ func TestKnowledgeAddAndSearch(t *testing.T) {
 		_ = json.Unmarshal(raw, &c.body)
 		calls = append(calls, c)
 		if strings.HasSuffix(r.URL.Path, "_search") {
-			_, _ = io.WriteString(w, `{"passages":[{"title":"Refunds","url":"https://x.example/r","heading":"Cards","locator":{"line_start":3,"line_end":4},"content":"Five\n days"}],"updating":true}`)
+			_, _ = io.WriteString(w, `{"passages":[{"title":"Refunds","url":"https://x.example/r","heading":"Cards","locator":{"line_start":3,"line_end":4},"content":"Five\n \u001b]52;c;x\u0007days"}],"updating":true}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"id":"d1","state":"indexing","chunks":1,"chunks_reused":0,"readers":["user:ann"]}`)
+		_, _ = io.WriteString(w, `{"id":"d1","state":"indexing","chunks":1,"chunks_reused":0,"readers":["user:ann"],"same_id_elsewhere":[{"id":"d0","tenant":"globex"}]}`)
 	}))
 	defer srv.Close()
 	base = srv.URL
@@ -186,10 +189,13 @@ func TestKnowledgeAddAndSearch(t *testing.T) {
 	if calls[1].path != "/rest/v1/rpc/knowledge_search" || calls[1].tenant != "acme" || calls[1].subject != "ann" {
 		t.Fatalf("search sent %+v", calls[1])
 	}
-	for _, want := range []string{"1. Refunds › Cards (lines 3–4)", "https://x.example/r", "Five days", "still being indexed"} {
+	for _, want := range []string{"1. Refunds › Cards (lines 3–4)", "https://x.example/r", "Five ]52;c;x days", "still being indexed", "also belongs to customer globex (d0)", "search drain shop-data"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
+	}
+	if strings.ContainsAny(out.String(), "\x1b\x07") {
+		t.Errorf("a document reached the terminal with control characters: %q", out.String())
 	}
 	for _, args := range [][]string{
 		{"add", "shop-data", file, "--readers", "everyone"},

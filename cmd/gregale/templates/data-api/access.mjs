@@ -81,10 +81,17 @@ export function serverSubject(value) {
 // claim (ADR-20270101112429). Only a server key may name one. Node reads header
 // bytes as Latin-1; the name is UTF-8, as documents store it.
 export function serverTenant(value) {
-  const bytes = typeof value === 'string' ? Buffer.from(value, 'latin1') : null
-  const named = serverSubject(bytes ? bytes.toString('utf8') : value)
-  if (named.invalid || bytes && !Buffer.from(named.subject).equals(bytes)) return { invalid: true }
-  return { tenant: named.subject }
+  const named = serverSubject(utf8Header(value))
+  return named.invalid ? named : { tenant: named.subject }
+}
+
+// utf8Header reads a header's bytes as UTF-8; an empty string, which no name
+// may be, stands for bytes that are not. A subject is read this way only
+// beside a tenant: alone it keeps the claim value deployed applications store.
+export function utf8Header(value) {
+  if (typeof value !== 'string') return value
+  const bytes = Buffer.from(value, 'latin1'), text = bytes.toString('utf8')
+  return Buffer.from(text).equals(bytes) ? text : ''
 }
 
 // A listed MCP agent's name (ADR-20261205134954), which becomes the

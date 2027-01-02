@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -34,6 +35,7 @@ const (
 	knowledgeDeleteUsage   = "usage: gregale knowledge delete API DOCUMENT_ID [--yes]" + knowledgeCommonUsage
 	knowledgeNobody        = "none"
 	knowledgePreviewLength = 240
+	knowledgeURLLength     = 2048
 )
 
 func cmdKnowledge(args []string) int {
@@ -190,6 +192,12 @@ type knowledgePutReceipt struct {
 	Chunks       int      `json:"chunks"`
 	ChunksReused int      `json:"chunks_reused"`
 	Readers      []string `json:"readers"`
+	// Documents of other tenants with the same ID.
+	SameIDElsewhere []struct {
+		ID     string `json:"id"`
+		Tenant string `json:"tenant"`
+		Shared bool   `json:"shared"`
+	} `json:"same_id_elsewhere"`
 }
 
 type knowledgeDocument struct {
@@ -260,10 +268,20 @@ func cmdKnowledgeAdd(args []string) int {
 		receipts = append(receipts, receipt)
 		if !jsonOutput {
 			PrintOK(osStdout, "%s: %s, %d passages (%d unchanged), id %s", u.file, receipt.State, receipt.Chunks, receipt.ChunksReused, receipt.ID)
+			for _, other := range receipt.SameIDElsewhere {
+				owner := "customer " + terminalSafeLine(other.Tenant, knowledgePreviewLength)
+				if other.Shared {
+					owner = "all customers"
+				}
+				_, _ = fmt.Fprintf(osStdout, "  The same ID also belongs to %s (%s). That document stays; delete it if it is there by mistake.\n", owner, other.ID)
+			}
 		}
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(map[string]any{"documents": receipts}))
+	}
+	if slices.ContainsFunc(receipts, func(r knowledgePutReceipt) bool { return r.State == "indexing" }) {
+		_, _ = fmt.Fprintf(osStdout, "Documents are indexed while the API is awake. To wake it for that: gregale data-api search drain %s --every 1h\n", fs.Arg(0))
 	}
 	if len(who) == 0 {
 		_, _ = fmt.Fprintln(osStdout, "Nobody can read these documents yet. Choose readers with gregale knowledge reader set.")
@@ -356,22 +374,18 @@ func knowledgeAnswerText(answer knowledgeAnswer, tenant string) string {
 		if title == "" {
 			title = p.ExternalID
 		}
-		fmt.Fprintf(&b, "%d. %s", i+1, title)
+		fmt.Fprintf(&b, "%d. %s", i+1, terminalSafeLine(title, knowledgePreviewLength))
 		if p.Heading != "" {
-			fmt.Fprintf(&b, " › %s", p.Heading)
+			fmt.Fprintf(&b, " › %s", terminalSafeLine(p.Heading, knowledgePreviewLength))
 		}
 		if where := knowledgeLocatorText(p.Locator); where != "" {
 			fmt.Fprintf(&b, " (%s)", where)
 		}
 		b.WriteString("\n")
 		if p.URL != "" {
-			fmt.Fprintf(&b, "   %s\n", p.URL)
+			fmt.Fprintf(&b, "   %s\n", terminalSafeLine(p.URL, knowledgeURLLength))
 		}
-		text := strings.Join(strings.Fields(p.Content), " ")
-		if runes := []rune(text); len(runes) > knowledgePreviewLength {
-			text = string(runes[:knowledgePreviewLength-1]) + "…"
-		}
-		fmt.Fprintf(&b, "   %s\n", text)
+		fmt.Fprintf(&b, "   %s\n", terminalSafeLine(p.Content, knowledgePreviewLength))
 	}
 	if answer.Updating {
 		b.WriteString("Newer versions of some documents are still being indexed.\n")
@@ -449,7 +463,7 @@ func cmdKnowledgeList(args []string) int {
 		if who == "" {
 			who = "nobody"
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s  %-8s  %s  readers: %s  %s\n", d.ID, d.State, owner, who, d.ExternalID)
+		_, _ = fmt.Fprintf(osStdout, "%s  %-8s  %s  readers: %s  %s\n", d.ID, d.State, terminalSafeLine(owner, knowledgePreviewLength), terminalSafeLine(who, knowledgePreviewLength), terminalSafeLine(d.ExternalID, knowledgePreviewLength))
 	}
 	if len(listing.Documents) == *limit {
 		_, _ = fmt.Fprintf(osStdout, "More: --after %s\n", listing.Documents[len(listing.Documents)-1].ID)
@@ -490,7 +504,7 @@ func cmdKnowledgeReaders(args []string) int {
 		PrintOK(osStdout, "Nobody can read %s", out.ID)
 		return 0
 	}
-	PrintOK(osStdout, "%s is read by %s", out.ID, strings.Join(out.Readers, ", "))
+	PrintOK(osStdout, "%s is read by %s", out.ID, terminalSafeLine(strings.Join(out.Readers, ", "), knowledgePreviewLength))
 	return 0
 }
 

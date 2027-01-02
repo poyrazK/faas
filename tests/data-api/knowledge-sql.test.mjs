@@ -81,9 +81,8 @@ test('each caller finds only the documents it may read', async t => {
     ['no claims', {}, []],
   ]) {
     assert.deepEqual(await kb.search(claims), want, name)
-    const rest = await kb.as(claims, 'SELECT content FROM api.gregale_kb_knowledge_chunks ORDER BY content')
-    assert.deepEqual(rest.map(r => r.content), want, `${name}, reading the table`)
-    assert.equal((await kb.as(claims, 'SELECT id FROM api.gregale_kb_knowledge_documents')).length, want.length, `${name}, documents`)
+    for (const table of ['documents', 'chunks', 'placements', 'members'])
+      assert.deepEqual(await kb.as(claims, `SELECT * FROM api.gregale_kb_knowledge_${table}`), [], `${name}, reading ${table}`)
   }
 })
 
@@ -172,6 +171,30 @@ test('new readers of a waiting update do not get the text it removes', async t =
   assert.deepEqual([await kb.search(alice), await kb.search(bob)], [[], ['refund safe']], 'applies at once without an update')
 })
 
+test('an edit keeps the rows of unchanged passages, and repeated passages are cited where they stand', async t => {
+  const kb = await setup(t)
+  const rows = async () => (await kb.db.query('SELECT id, content FROM api.gregale_kb_knowledge_chunks ORDER BY id')).rows
+  await kb.put(doc('a'), ['refund one', 'refund two', 'refund one'].map((content, i) => ({ content, locator: { line_start: i + 1, line_end: i + 1 } })))
+  assert.equal(await kb.embed(), 2)
+  const before = await rows()
+  const second = await kb.put(doc('a'), ['refund zero', 'refund two', 'refund one'].map((content, i) => ({ content, locator: { line_start: i + 11, line_end: i + 11 } })))
+  assert.deepEqual([second.chunks, second.chunks_reused], [3, 2])
+  const where = async () => Object.fromEntries((await kb.searchAll(user('x', 'acme'))).passages.map(p => [p.content, p.locator.line_start]))
+  assert.deepEqual(await where(), { 'refund one': 1, 'refund two': 2 })
+  await kb.embed()
+  assert.deepEqual(await where(), { 'refund zero': 11, 'refund two': 12, 'refund one': 13 })
+  assert.deepEqual((await rows()).slice(0, 2), before)
+  await kb.put(doc('a'), ['refund two'])
+  assert.deepEqual((await rows()).map(r => r.content), ['refund two'])
+})
+
+test('an ID is per tenant, and adding it elsewhere says so', async t => {
+  const kb = await setup(t)
+  const wrong = await kb.put(doc('contract', { tenant: 'globex' }), ['refund'])
+  assert.deepEqual(wrong.same_id_elsewhere, [])
+  assert.deepEqual((await kb.put(doc('contract'), ['refund'])).same_id_elsewhere, [{ id: wrong.id, tenant: 'globex', shared: false }])
+})
+
 test('adding a failed document again queues it again', async t => {
   const kb = await setup(t)
   const fail = () => kb.db.exec(`UPDATE api.gregale_embed_jobs SET failed_at=now(), failure_code='x', attempts=8 WHERE row_key=(SELECT jsonb_build_object('id',id) FROM api.gregale_kb_knowledge_chunks WHERE content='refund b')`)
@@ -246,6 +269,7 @@ test('bad documents are refused and change nothing', async t => {
     [doc('a', { readers: Array.from({ length: 201 }, (_, i) => `user:${i}`) }), ['x'], /at most 200/],
     [doc('a'), [], /1 to 5000/],
     [doc('a'), [' \n'], /each chunk/],
+    [doc('a'), ['refund', '\u00a0\ufeff'], /each chunk/],
     [doc('a'), ['x'.repeat(7999)], /each chunk/],
     [doc('a'), ['返'.repeat(2667)], /each chunk/],
     [doc('a'), [{ content: 'x'.repeat(7990), heading: 'nine char' }], /each chunk/],
@@ -286,7 +310,7 @@ test('a reader of more chunks than are compared one by one uses the index', asyn
   await kb.db.exec(`ALTER TABLE api.gregale_kb_knowledge_chunks DISABLE TRIGGER gregale_kb_embedded;
     UPDATE api.gregale_kb_knowledge_chunks SET embedding = ('['||cos(id/900.0)||','||sin(id/900.0)||',0]')::vector;
     ALTER TABLE api.gregale_kb_knowledge_chunks ENABLE TRIGGER gregale_kb_embedded;
-    UPDATE api.gregale_kb_knowledge_chunks SET embedding = embedding WHERE position = 0; ANALYZE`)
+    UPDATE api.gregale_kb_knowledge_chunks SET embedding = embedding WHERE content LIKE '% 0'; ANALYZE`)
   const exact = (await kb.db.query(`SELECT content FROM api.gregale_kb_knowledge_chunks ORDER BY embedding <=> '[1,0,0]' LIMIT 10`)).rows.map(r => r.content)
   const found = await kb.search(user('x', 'acme'), 'unmatched words', 10)
   assert.equal(found.length, 10)

@@ -81,7 +81,7 @@ func TestSplitRefusesWhatItCannotIndex(t *testing.T) {
 	}{
 		"binary":   {"a\x00b", knowledge.ErrNotText},
 		"latin-1":  {"caf\xe9", knowledge.ErrNotText},
-		"blank":    {" \n\t\n", knowledge.ErrEmpty},
+		"blank":    {" \n\t\n\u00a0\n\ufeff\n", knowledge.ErrEmpty},
 		"headings": {"# Only\n## Headings\n", knowledge.ErrEmpty},
 		"huge":     {strings.Repeat("# h\nx\n", api.KnowledgeChunksMax+1), knowledge.ErrTooLarge},
 	} {

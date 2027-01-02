@@ -246,8 +246,13 @@ test('server keys sign server claims, may act for a subject and stay out of brow
   assert.equal(state.calls.at(-1).claims.gregale_server_tenant, 'acme')
   assert.equal(state.calls[1].claims.gregale_server_tenant, undefined)
   // The header's bytes are UTF-8, which Node shows as Latin-1.
-  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': Buffer.from('Zürich').toString('latin1') } })).status, 200)
+  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': Buffer.from('Zürich').toString('latin1'), 'X-Gregale-Subject': Buffer.from('josé').toString('latin1') } })).status, 200)
   assert.equal(state.calls.at(-1).claims.gregale_server_tenant, 'Zürich')
+  assert.equal(state.calls.at(-1).claims.sub, 'josé')
+  // Without a tenant the subject claim stays what deployed applications store.
+  const latin1 = Buffer.from('josé').toString('latin1')
+  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Subject': latin1 } })).status, 200)
+  assert.equal(state.calls.at(-1).claims.sub, latin1)
   assert.equal((await send('/openapi.json', { headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
   for (const [headers, status, code] of [
     [{ Authorization: `Bearer ${keyA}`, Origin: 'https://app.example' }, 403, 'server_key_browser_forbidden'],
@@ -262,7 +267,7 @@ test('server keys sign server claims, may act for a subject and stay out of brow
     assert.equal(response.status, status)
     assert.equal(JSON.parse(response.body).code, code)
   }
-  assert.equal(state.calls.length, 6)
+  assert.equal(state.calls.length, 7)
   assert.deepEqual(state.logs.filter(entry => entry.access?.kind === 'server').map(entry => entry.access.server_key_slot).slice(0, 2), ['a', 'b'])
   assert.doesNotMatch(JSON.stringify(state.logs), /gdsk_|user-42/)
 })

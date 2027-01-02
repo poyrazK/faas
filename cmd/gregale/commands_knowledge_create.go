@@ -237,7 +237,7 @@ func knowledgeNextSteps(app, name string, exists bool, migrations string) []stri
 			"gregale postgres create DB  (skip it if you have a managed database)",
 			fmt.Sprintf("gregale data-api create %s --database DB --migrations %s  (or run this command again with --setup --database DB)", app, migrations))
 	} else {
-		steps = append(steps, fmt.Sprintf("gregale data-api deploy %s", app))
+		steps = append(steps, fmt.Sprintf("gregale data-api deploy %s --migrations %s", app, migrations))
 	}
 	return append(steps, knowledgeAfterDeploySteps(app, name)...)
 }
@@ -249,6 +249,7 @@ func knowledgeAfterDeploySteps(app, name string) []string {
 	}
 	return []string{
 		fmt.Sprintf("gregale add ai --app %s  (skip it if the API has an AI integration)", app),
+		fmt.Sprintf("gregale data-api search drain %s --every 1h  (so a sleeping API wakes to finish indexing)", app),
 		fmt.Sprintf("gregale data-api server-key create %s  (save the key as %s)", app, knowledgeServerKeyEnv),
 		fmt.Sprintf("gregale knowledge add %s FILE --tenant CUSTOMER --readers everyone%s", app, suffix),
 	}

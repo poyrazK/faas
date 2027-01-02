@@ -8,7 +8,7 @@ UPDATE {{schema}}.gregale_embed_targets SET hybrid_function = '{{kb}}_search' WH
 COMMENT ON FUNCTION {{schema}}.match_gregale_kb_{{kb}}_chunks(text, double precision[], integer) IS NULL;
 COMMENT ON FUNCTION {{schema}}.search_gregale_kb_{{kb}}_chunks(text, integer) IS NULL;
 
-CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_chunks_waiting ON {{schema}}.gregale_kb_{{kb}}_chunks (document_id, generation) WHERE embedding IS NULL;
+CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_chunks_waiting ON {{schema}}.gregale_kb_{{kb}}_chunks (document_id) WHERE embedding IS NULL;
 
 -- Failed chunks are counted for the owner, and queued again when the same
 -- text is added again.
@@ -20,11 +20,11 @@ CREATE POLICY gregale_kb_retry ON {{schema}}.gregale_embed_jobs FOR UPDATE
   WITH CHECK (relation_name LIKE 'gregale\_kb\_%' AND (SELECT {{schema}}.gregale_kb_manager()));
 
 -- promote makes a waiting update current once every chunk has its vector, and
--- drops chunks of replaced versions. The row lock makes two embedders that
+-- drops chunks that only replaced versions had. The row lock makes two embedders that
 -- store the last two vectors at once see each other's work. An embedder locks
 -- chunks before the document, so a caller that holds the document must not
 -- wait for a chunk: locked ones are skipped, and the embedder that holds them
--- drops them here when it commits. No policy shows them meanwhile.
+-- drops them when it commits. No policy shows them meanwhile.
 CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_{{kb}}_promote(target uuid) RETURNS boolean
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -34,16 +34,19 @@ BEGIN
   SELECT * INTO d FROM {{schema}}.gregale_kb_{{kb}}_documents WHERE id = target FOR UPDATE;
   IF d.id IS NULL THEN RETURN false; END IF;
   ready := d.next IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c
-             WHERE c.document_id = target AND c.generation = d.last_generation AND c.embedding IS NULL);
+               JOIN {{schema}}.gregale_kb_{{kb}}_placements p ON p.chunk_id = c.id AND p.generation = d.last_generation
+             WHERE c.document_id = target AND c.embedding IS NULL);
   IF ready THEN
     UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET generation = last_generation, next = NULL, indexed_at = clock_timestamp(),
-      chunks = (SELECT count(*) FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = target AND c.generation = d.last_generation),
       title = d.next ->> 'title', url = d.next ->> 'url', source_version = d.next ->> 'source_version', digest = d.next ->> 'digest',
       readers = ARRAY(SELECT jsonb_array_elements_text(d.next -> 'readers'))
      WHERE id = target RETURNING * INTO d;
   END IF;
-  DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks WHERE id IN (SELECT c.id FROM {{schema}}.gregale_kb_{{kb}}_chunks c
-    WHERE c.document_id = target AND c.generation < d.last_generation AND c.generation <> d.generation FOR UPDATE SKIP LOCKED);
+  DELETE FROM {{schema}}.gregale_kb_{{kb}}_placements p WHERE p.document_id = target AND p.generation < d.last_generation AND p.generation <> d.generation;
+  IF FOUND THEN
+    DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks WHERE id IN (SELECT c.id FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+      WHERE c.document_id = target AND NOT EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_placements p WHERE p.chunk_id = c.id) FOR UPDATE SKIP LOCKED);
+  END IF;
   RETURN ready;
 END
 $$;
@@ -56,6 +59,9 @@ CREATE OR REPLACE FUNCTION gregale_knowledge.{{kb}}_embedded() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM {{schema}}.gregale_kb_{{kb}}_promote(NEW.document_id);
+  -- A version that no longer exists asked for this vector.
+  DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.id = NEW.id
+    AND NOT EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_placements p WHERE p.chunk_id = c.id);
   RETURN NULL;
 END
 $$;
@@ -103,9 +109,17 @@ END
 $$;
 GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_require_manager() TO PUBLIC;
 
+CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_digest(chunk jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT encode(sha256(convert_to(coalesce(chunk ->> 'heading', '') || E'\n' || (chunk ->> 'content'), 'UTF8')), 'hex')
+$$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_digest(jsonb) TO PUBLIC;
+
 -- put_document adds a document or replaces it. document: external_id, source
 -- (default push), tenant or shared: true, readers, title, url,
--- source_version. chunks: [{content, heading, locator}].
+-- source_version. chunks: [{content, heading, locator}]. An ID is per tenant:
+-- same_id_elsewhere names other tenants' documents with this one, because a
+-- document added for the wrong tenant stays there.
 CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_put_document(document jsonb, chunks jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
 DECLARE
@@ -130,7 +144,7 @@ BEGIN
   IF jsonb_typeof(chunks) IS DISTINCT FROM 'array' OR jsonb_array_length(chunks) NOT BETWEEN 1 AND {{max_chunks}} THEN
     RAISE EXCEPTION 'a document has 1 to {{max_chunks}} chunks' USING ERRCODE = '22023';
   END IF;
-  IF EXISTS (SELECT 1 FROM jsonb_array_elements(chunks) c WHERE jsonb_typeof(c) <> 'object' OR coalesce(c ->> 'content', '') !~ '\S'
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(chunks) c WHERE jsonb_typeof(c) <> 'object' OR {{schema}}.gregale_kb_blank(c ->> 'content')
              OR char_length(coalesce(c ->> 'heading', '')) > {{max_heading_chars}}
              -- The model reads both, two line ends apart. A token is at least one byte.
              OR octet_length(c ->> 'content') + octet_length(coalesce(c ->> 'heading', '')) + 2 > {{max_chunk_bytes}}) THEN
@@ -146,37 +160,35 @@ BEGIN
   ON CONFLICT (coalesce(tenant, ''), source, external_id) DO UPDATE SET updated_at = clock_timestamp()
   RETURNING * INTO d;
 
-  -- The same text as the current or the waiting version: no new chunks.
-  IF d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint THEN
-    SELECT count(*) INTO reused FROM {{schema}}.gregale_kb_{{kb}}_chunks c
-     WHERE c.document_id = d.id AND c.generation = d.last_generation AND c.embedding IS NOT NULL;
-    UPDATE {{schema}}.gregale_embed_jobs j SET failed_at = NULL, failure_code = NULL, attempts = 0, available_at = '-infinity'
-      FROM {{schema}}.gregale_kb_{{kb}}_chunks c
-     WHERE c.document_id = d.id AND c.generation = d.last_generation AND c.embedding IS NULL AND j.failed_at IS NOT NULL
-       AND j.relation_name = 'gregale_kb_{{kb}}_chunks' AND j.row_key = jsonb_build_object('id', c.id);
-  ELSE
+  -- The same text as the current or the waiting version needs no new one.
+  IF NOT coalesce(d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint, false) THEN
     UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET last_generation = last_generation + 1 WHERE id = d.id RETURNING * INTO d;
-    -- A chunk with the same text keeps its vector.
-    WITH incoming AS (
-      SELECT n - 1 AS position, coalesce(c ->> 'heading', '') AS heading, coalesce(c -> 'locator', '{}') AS locator, c ->> 'content' AS content,
-        encode(sha256(convert_to(coalesce(c ->> 'heading', '') || E'\n' || (c ->> 'content'), 'UTF8')), 'hex') AS digest
+    -- A passage the document has keeps its row and its vector.
+    INSERT INTO {{schema}}.gregale_kb_{{kb}}_chunks (document_id, heading, content, digest)
+    SELECT d.id, i.heading, i.content, i.digest FROM (
+      SELECT DISTINCT ON (x.digest) x.* FROM (
+        SELECT n, coalesce(c ->> 'heading', '') AS heading, c ->> 'content' AS content, {{schema}}.gregale_kb_digest(c) AS digest
+          FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)) x ORDER BY x.digest, x.n) i
+     ORDER BY i.n
+    ON CONFLICT (document_id, digest) DO NOTHING;
+    INSERT INTO {{schema}}.gregale_kb_{{kb}}_placements (document_id, generation, position, chunk_id, locator)
+    SELECT d.id, d.last_generation, e.n - 1, k.id, coalesce(e.c -> 'locator', '{}')
       FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)
-    ), known AS (
-      SELECT DISTINCT ON (c.digest) c.digest, c.embedding FROM {{schema}}.gregale_kb_{{kb}}_chunks c
-       WHERE c.document_id = d.id AND c.embedding IS NOT NULL
-    ), added AS (
-      INSERT INTO {{schema}}.gregale_kb_{{kb}}_chunks (document_id, generation, position, heading, locator, content, digest, embedding)
-      SELECT d.id, d.last_generation, i.position, i.heading, i.locator, i.content, i.digest, k.embedding
-        FROM incoming i LEFT JOIN known k USING (digest) ORDER BY i.position
-      RETURNING embedding IS NOT NULL AS kept
-    )
-    SELECT count(*) FILTER (WHERE kept) INTO reused FROM added;
+      JOIN {{schema}}.gregale_kb_{{kb}}_chunks k ON k.document_id = d.id AND k.digest = {{schema}}.gregale_kb_digest(e.c);
   END IF;
+  SELECT count(*) INTO reused FROM {{schema}}.gregale_kb_{{kb}}_placements p JOIN {{schema}}.gregale_kb_{{kb}}_chunks c ON c.id = p.chunk_id
+   WHERE p.document_id = d.id AND p.generation = d.last_generation AND c.embedding IS NOT NULL;
+  UPDATE {{schema}}.gregale_embed_jobs j SET failed_at = NULL, failure_code = NULL, attempts = 0, available_at = '-infinity'
+    FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+   WHERE c.document_id = d.id AND c.embedding IS NULL AND j.failed_at IS NOT NULL
+     AND j.relation_name = 'gregale_kb_{{kb}}_chunks' AND j.row_key = jsonb_build_object('id', c.id);
 
   UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET next = update_, readers = {{schema}}.gregale_kb_common_readers(readers, wanted) WHERE id = d.id;
   ready := {{schema}}.gregale_kb_{{kb}}_promote(d.id);
   RETURN jsonb_build_object('id', d.id, 'state', CASE WHEN ready THEN 'ready' ELSE 'indexing' END,
-    'chunks', jsonb_array_length(chunks), 'chunks_reused', reused, 'readers', to_jsonb(wanted));
+    'chunks', jsonb_array_length(chunks), 'chunks_reused', reused, 'readers', to_jsonb(wanted),
+    'same_id_elsewhere', coalesce((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'tenant', o.tenant, 'shared', o.shared)) FROM (
+      SELECT t.* FROM {{schema}}.gregale_kb_{{kb}}_documents t WHERE t.source = d.source AND t.external_id = d.external_id AND t.id <> d.id ORDER BY t.id LIMIT 3) o), '[]'));
 END
 $$;
 
@@ -256,9 +268,9 @@ BEGIN
         'readers', coalesce(p.next -> 'readers', to_jsonb(p.readers)), 'title', CASE WHEN p.next IS NULL THEN p.title ELSE p.next ->> 'title' END,
         'source_version', CASE WHEN p.next IS NULL THEN p.source_version ELSE p.next ->> 'source_version' END,
         'state', CASE WHEN p.next IS NULL THEN 'ready'
-          WHEN EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c JOIN {{schema}}.gregale_embed_jobs j
+          WHEN EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c JOIN {{schema}}.gregale_kb_{{kb}}_placements s ON s.chunk_id = c.id AND s.generation = p.last_generation JOIN {{schema}}.gregale_embed_jobs j
               ON j.relation_name = 'gregale_kb_{{kb}}_chunks' AND j.row_key = jsonb_build_object('id', c.id)
-            WHERE c.document_id = p.id AND c.generation = p.last_generation AND c.embedding IS NULL AND j.failed_at IS NOT NULL) THEN 'failed'
+            WHERE c.document_id = p.id AND c.embedding IS NULL AND j.failed_at IS NOT NULL) THEN 'failed'
           ELSE 'indexing' END,
         'searchable', p.generation > 0, 'indexed_at', p.indexed_at) ORDER BY p.id)
       FROM (SELECT * FROM {{schema}}.gregale_kb_{{kb}}_documents t WHERE after IS NULL OR t.id > after
@@ -267,9 +279,12 @@ END
 $$;
 
 -- ranked merges the keyword and the vector ranking by reciprocal rank
--- (ADR-20261129190000). An index scan over every tenant's vectors finds
--- little for a caller who may read few of them, so up to {{exact_chunks}} readable
--- chunks are compared one by one, and the index serves only larger readers.
+-- (ADR-20261129190000). Both start from what the caller may read. PostgreSQL
+-- applies a policy before the text match, so a keyword search of the whole
+-- table would test every tenant's chunks. An index scan over every tenant's
+-- vectors finds little for a caller who may read few of them, so up to
+-- {{exact_chunks}} readable chunks are compared one by one, and the vector
+-- index serves only larger readers.
 DO $gregale_kb$
 DECLARE
   ext text;
@@ -283,13 +298,13 @@ DECLARE
   tsq tsquery := websearch_to_tsquery('{{language}}'::regconfig, query);
   pool integer := 3 * match_count;
   nearest bigint[];
+  readable bigint[] := ARRAY(SELECT DISTINCT p.chunk_id FROM {{schema}}.gregale_kb_{{kb}}_documents d
+    JOIN {{schema}}.gregale_kb_{{kb}}_placements p ON p.document_id = d.id AND p.generation = d.generation);
 BEGIN
-  IF (SELECT coalesce(sum(d.chunks), 0) FROM {{schema}}.gregale_kb_{{kb}}_documents d) <= {{exact_chunks}} THEN
-    WITH readable AS MATERIALIZED (
-      SELECT c.id, c.embedding OPERATOR(@ext@.<=>) v AS distance
-        FROM {{schema}}.gregale_kb_{{kb}}_documents d JOIN {{schema}}.gregale_kb_{{kb}}_chunks c ON c.document_id = d.id AND c.generation = d.generation
-       WHERE c.embedding IS NOT NULL)
-    SELECT array_agg(r.id ORDER BY r.distance, r.id) INTO nearest FROM (SELECT * FROM readable ORDER BY distance, id LIMIT pool) r;
+  IF cardinality(readable) <= {{exact_chunks}} THEN
+    SELECT array_agg(r.id ORDER BY r.distance, r.id) INTO nearest FROM (
+      SELECT c.id, c.embedding OPERATOR(@ext@.<=>) v AS distance FROM unnest(readable) i(id) JOIN {{schema}}.gregale_kb_{{kb}}_chunks c ON c.id = i.id
+       WHERE c.embedding IS NOT NULL ORDER BY distance, c.id LIMIT pool) r;
   ELSE
     SELECT array_agg(r.id ORDER BY r.distance) INTO nearest FROM (
       SELECT c.id, c.embedding OPERATOR(@ext@.<=>) v AS distance FROM {{schema}}.gregale_kb_{{kb}}_chunks c
@@ -298,7 +313,7 @@ BEGIN
   RETURN QUERY
   WITH keyword AS (
     SELECT k.id, row_number() OVER (ORDER BY k.rank DESC, k.id) AS r FROM (
-      SELECT c.id, ts_rank_cd(c.search_text, tsq) AS rank FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+      SELECT c.id, ts_rank_cd(c.search_text, tsq) AS rank FROM unnest(readable) i(id) JOIN {{schema}}.gregale_kb_{{kb}}_chunks c ON c.id = i.id
        WHERE c.search_text @@ tsq ORDER BY rank DESC, c.id LIMIT pool) k)
   SELECT u.id, sum(1.0 / (60 + u.r)) FROM (
     SELECT k.id, k.r FROM keyword k UNION ALL SELECT n.id, n.r FROM unnest(nearest) WITH ORDINALITY n(id, r)) u
@@ -313,13 +328,14 @@ GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_{{kb}}_ranked(text, integer) TO 
 -- citation needs. updating says that a newer version of a readable document
 -- is still being indexed.
 CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_search(query text, match_count integer DEFAULT 8) RETURNS jsonb
-LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.read = 'on' AS $$
   SELECT jsonb_build_object(
     'passages', coalesce((SELECT jsonb_agg(jsonb_build_object('document_id', d.id, 'title', d.title, 'url', d.url,
-        'external_id', d.external_id, 'source_version', d.source_version, 'heading', c.heading, 'locator', c.locator, 'content', c.content,
-        'position', c.position, 'indexed_at', d.indexed_at) ORDER BY r.score DESC, c.id)
+        'external_id', d.external_id, 'source_version', d.source_version, 'heading', c.heading, 'locator', p.locator, 'content', c.content,
+        'position', p.position, 'indexed_at', d.indexed_at) ORDER BY r.score DESC, c.id)
       FROM {{schema}}.gregale_kb_{{kb}}_ranked(query, least(greatest(coalesce(match_count, 8), 1), {{max_matches}})) r
       JOIN {{schema}}.gregale_kb_{{kb}}_chunks c ON c.id = r.chunk_id
+      CROSS JOIN LATERAL (SELECT * FROM {{schema}}.gregale_kb_{{kb}}_placements s WHERE s.chunk_id = c.id ORDER BY s.position LIMIT 1) p
       JOIN {{schema}}.gregale_kb_{{kb}}_documents d ON d.id = c.document_id), '[]'::jsonb),
     'updating', EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_documents WHERE next IS NOT NULL))
 $$;
