@@ -21654,7 +21654,7 @@ Show what customers did instead of a funnel&#39;s next step
 |---|---|---|
 | `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
 | `--env <slug>` | named environment (default production) (also --environment) |  |
-| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 7 days) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default: 7 days and the window) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--cursor <CURSOR>` | the cursor a longer list ended with (also --after) |  |
 | `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
@@ -21668,7 +21668,7 @@ gregale insight funnel explain signup add_to_cart order_completed --project shop
 gregale insight funnel explain signup order_completed --next help_opened --project shop
 ```
 
-Ranks the first event each customer sent after the step they stopped at. Customers who still have time left to convert are counted apart. --next lists the customers behind one row.
+Ranks the first event each customer sent after the step they stopped at. Customers who still have time left to convert are counted apart, so without --from the range is the 7 days before the last full window, and everything since. --next lists the customers behind one row.
 
 ### insight path
 

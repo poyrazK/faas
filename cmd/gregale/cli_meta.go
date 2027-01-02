@@ -9496,8 +9496,8 @@ var cliCommands = []cliCommand{
 			{Name: "funnel", Short: "Count units that complete steps in order within a window", Positionals: []string{"<step>", "<step>", "[<step>...]"}, Flags: append(insightsMetaCommon(),
 				cliFlag{Name: "window", Short: "conversion window, 1h to 720h (default 168h)", Value: "DURATION"})},
 			{Name: "drop-off", Short: "Show what customers did instead of a funnel's next step", Positionals: []string{"<step>", "<step>", "[<step>...]"}, Notes: []string{
-				"Ranks the first event each customer sent after the step they stopped at. Customers who still have time left to convert are counted apart. --next lists the customers behind one row."},
-				Examples: []string{"gregale insight funnel explain signup add_to_cart order_completed --project shop", "gregale insight funnel explain signup order_completed --next help_opened --project shop"}, Flags: append(insightAccountsMetaCommon(),
+				"Ranks the first event each customer sent after the step they stopped at. Customers who still have time left to convert are counted apart, so without --from the range is the 7 days before the last full window, and everything since. --next lists the customers behind one row."},
+				Examples: []string{"gregale insight funnel explain signup add_to_cart order_completed --project shop", "gregale insight funnel explain signup order_completed --next help_opened --project shop"}, Flags: append(insightDropOffMetaCommon(),
 					cliFlag{Name: "window", Short: "conversion window, 1h to 720h (default 168h)", Value: "DURATION"},
 					cliFlag{Name: "step", Short: "explain the loss after this step, from 1 (default: the largest loss)", Value: "N"},
 					cliFlag{Name: "next", Short: "list the customers whose next event was this one; none for no further event", Value: "EVENT"})},

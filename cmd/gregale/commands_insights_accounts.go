@@ -70,6 +70,7 @@ func insightExactly(n int) func(int) bool { return func(got int) bool { return g
 func cmdInsightDropOff(args []string) int {
 	fs := newFlagSet("insights-drop-off", flag.ContinueOnError)
 	f := newInsightAccountsFlags(fs)
+	fs.Lookup("from").Usage = "start: an RFC 3339 time or a duration ago such as 14d (default: 7 days and the window)"
 	window := fs.String("window", "", "conversion window, 1h to 720h (default 168h)")
 	step := fs.Int("step", 0, "explain the loss after this step, from 1 (default: the largest loss)")
 	next := fs.String("next", "", "list the customers whose next event was this one; none for no further event")
@@ -112,6 +113,9 @@ func printInsightDropOff(steps []string, at int, out api.InsightFunnelDropOffRes
 		out.From.Format(time.RFC3339), out.Until.Format(time.RFC3339))
 	if out.OpenWindows > 0 {
 		_, _ = fmt.Fprintf(osStdout, "%d more have not done it yet but still have time.\n", out.OpenWindows)
+		if out.Total == 0 {
+			_, _ = fmt.Fprintln(osStdout, "To see who was lost, start earlier with --from or shorten --window.")
+		}
 	}
 	if out.AccountPage != nil {
 		_, _ = fmt.Fprintf(osStdout, "%d of them: next event %s\n", out.AccountPage.Total, next)

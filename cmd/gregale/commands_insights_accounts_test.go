@@ -19,6 +19,9 @@ type insightAccountsAPI struct {
 	now      time.Time
 	funnel   []api.InsightFunnelStep
 	funnels  int
+	lost     map[int]int // step: customers lost for good; 40 when unset
+	asked    []int       // steps read
+	query    api.InsightFunnelRequest
 	dropOff  api.InsightFunnelDropOffRequest
 	paths    api.InsightEventPathsRequest
 	branch   api.InsightEventPathAccountsRequest
@@ -34,12 +37,18 @@ func (f *insightAccountsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "POST " + base + "/funnel":
 		f.funnels++
+		f.query = api.InsightFunnelRequest{}
+		_ = json.NewDecoder(r.Body).Decode(&f.query)
 		send(api.InsightFunnel{From: from, Until: f.now, Steps: f.funnel})
 	case "POST " + base + "/funnel/drop-off":
 		f.dropOff = api.InsightFunnelDropOffRequest{}
 		_ = json.NewDecoder(r.Body).Decode(&f.dropOff)
 		out := api.InsightFunnelDropOffResult{From: from, Until: f.now, Total: 40, OpenWindows: 3,
 			Paths: []api.InsightFunnelDropOffPath{{Event: "help_opened", Accounts: 30}, {Event: "", Accounts: 10}}}
+		f.asked = append(f.asked, f.dropOff.Step)
+		if lost, ok := f.lost[f.dropOff.Step]; ok {
+			out.Total = lost
+		}
 		if f.dropOff.AccountsFor != nil {
 			out.AccountPage = &api.InsightFunnelAccountsPage{Total: 30, NextCursor: insightTestCustomer, Accounts: []api.InsightFunnelAccount{{
 				CustomerID: insightTestCustomer, Name: "Acme\x1b[2J", Events: []api.InsightFunnelAccountEvent{{Step: 1, Event: "signup", At: from}},
@@ -122,6 +131,34 @@ func TestInsightFunnelExplain(t *testing.T) {
 		if code, _, _ := run(append(steps, bad...)...); code != 1 {
 			t.Errorf("%v = %d; want a usage error", bad, code)
 		}
+	}
+}
+
+func TestInsightFunnelExplainPicksWhoIsLostForGood(t *testing.T) {
+	f, run := newInsightAccountsAPI(t)
+	f.funnel = []api.InsightFunnelStep{{Event: "signup", Units: 100}, {Event: "add_to_cart", Units: 40}, {Event: "order_completed", Units: 10}}
+	steps := []string{"insight", "funnel", "explain", "signup", "add_to_cart", "order_completed"}
+
+	// Step 1 misses 60, but 55 of them still have time.
+	f.lost = map[int]int{1: 5, 2: 25}
+	code, out, errOut := run(steps...)
+	if code != 0 || len(f.asked) != 2 || !strings.Contains(out, "25 customers did add_to_cart (step 2)") {
+		t.Fatalf("explain = %d %q %q; steps read %v", code, out, errOut, f.asked)
+	}
+	// The default range holds 7 days of customers whose 7-day window closed.
+	if f.query.From == nil || time.Since(*f.query.From).Round(time.Hour) != 14*24*time.Hour {
+		t.Fatalf("funnel from = %v; want 14 days ago", f.query.From)
+	}
+	if code, _, _ = run(append(steps, "--window", "24h", "--step", "1")...); code != 0 || f.dropOff.Funnel.From == nil || time.Since(*f.dropOff.Funnel.From).Round(time.Hour) != 8*24*time.Hour {
+		t.Fatalf("from with a day's window = %d %v; want 8 days ago", code, f.dropOff.Funnel.From)
+	}
+	if code, _, _ = run(append(steps, "--from", "3d", "--step", "1")...); code != 0 || time.Since(*f.dropOff.Funnel.From).Round(time.Hour) != 3*24*time.Hour {
+		t.Fatalf("--from = %d %v; want it kept", code, f.dropOff.Funnel.From)
+	}
+
+	f.lost = map[int]int{1: 0, 2: 0}
+	if code, out, _ = run(steps...); code != 0 || !strings.Contains(out, "3 more have not done it yet") || !strings.Contains(out, "shorten --window") {
+		t.Fatalf("all still open = %d %q", code, out)
 	}
 }
 

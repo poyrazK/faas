@@ -44,8 +44,8 @@ func (a insightAccountRangeArgs) week() (from, until time.Time, err error) {
 type insightDropOffArgs struct {
 	insightAccountRangeArgs
 	Steps       []api.InsightStepRequest `json:"steps" jsonschema:"2 to 6 steps in order, each an event and optional where filter"`
-	Window      string                   `json:"window,omitempty" jsonschema:"Time from first to last step, Go duration 1h to 720h; default 168h"`
-	Step        int                      `json:"step,omitempty" jsonschema:"Explain the loss after this step, from 1; omit for the step with the largest loss"`
+	Window      string                   `json:"window,omitempty" jsonschema:"Time from first to last step, Go duration 1h to 720h; default 168h. A customer is lost only once it has passed, so without from the range starts this long plus 7 days before until"`
+	Step        int                      `json:"step,omitempty" jsonschema:"Explain the loss after this step, from 1; omit for the step that lost the most customers"`
 	AccountsFor *string                  `json:"accounts_for,omitempty" jsonschema:"Also list the customers behind this event of paths; an empty string selects those who sent nothing more"`
 }
 

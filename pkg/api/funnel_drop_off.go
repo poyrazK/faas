@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -72,34 +74,85 @@ type InsightFunnelAccountsPage struct {
 	Truncated  bool                   `json:"truncated"`
 }
 
-// LargestLoss is the step (from 1) after which the funnel lost the most
-// units, the one worth explaining first; 0 when no step lost any.
-func (f InsightFunnel) LargestLoss() int {
-	step, most := 0, int64(0)
+// funnelDropOffStep is a step (from 1) and how many units did not reach the
+// next one, counting those that still have time.
+type funnelDropOffStep struct {
+	step int
+	lost int64
+}
+
+// dropOffSteps are the steps that lost units, most first.
+func (f InsightFunnel) dropOffSteps() []funnelDropOffStep {
+	var out []funnelDropOffStep
 	for i := 1; i < len(f.Steps); i++ {
-		if lost := f.Steps[i-1].Units - f.Steps[i].Units; lost > most {
-			step, most = i, lost
+		if lost := f.Steps[i-1].Units - f.Steps[i].Units; lost > 0 {
+			out = append(out, funnelDropOffStep{step: i, lost: lost})
 		}
 	}
-	return step
+	slices.SortStableFunc(out, func(a, b funnelDropOffStep) int { return cmp.Compare(b.lost, a.lost) })
+	return out
+}
+
+// closedFunnel gives a funnel without From one that reaches a full window
+// past the last 7 days. A customer counts as lost only once their window has
+// closed, so in the plain 7-day default with a 7-day window nobody is.
+func closedFunnel(f InsightFunnelRequest, now time.Time) InsightFunnelRequest {
+	window := AnalyticsFunnelDefaultWindow
+	if f.Window != "" {
+		w, err := time.ParseDuration(f.Window)
+		if err != nil || w < AnalyticsFunnelMinWindow || w > AnalyticsFunnelMaxWindow {
+			return f // the API says what is wrong with it
+		}
+		window = w
+	}
+	if f.From == nil {
+		until := now
+		if f.Until != nil {
+			until = *f.Until
+		}
+		from := until.UTC().Add(-window).AddDate(0, 0, -7)
+		f.From = &from
+	}
+	return f
 }
 
 // ProjectInsightFunnelDropOff ranks what customers did instead of a
-// funnel's next step. A Step of 0 picks the one with the largest loss and
-// returns it; the result is empty when no step lost anyone.
+// funnel's next step. Without From it covers the customers of the 7 days
+// before the last full window. A Step of 0 picks the step that lost the most
+// customers for good and returns it; it is 0 when every customer went on.
 func (c *Client) ProjectInsightFunnelDropOff(ctx context.Context, project, environment string, req InsightFunnelDropOffRequest) (int, InsightFunnelDropOffResult, error) {
-	var out InsightFunnelDropOffResult
-	if req.Step == 0 {
-		funnel, err := c.ProjectInsightFunnel(ctx, project, environment, req.Funnel)
-		if err != nil {
-			return 0, out, err
+	req.Funnel = closedFunnel(req.Funnel, time.Now())
+	if req.Step != 0 {
+		out, err := c.funnelDropOff(ctx, project, environment, req)
+		return req.Step, out, err
+	}
+	funnel, err := c.ProjectInsightFunnel(ctx, project, environment, req.Funnel)
+	if err != nil {
+		return 0, InsightFunnelDropOffResult{}, err
+	}
+	// Every step is read over one range.
+	req.Funnel.From, req.Funnel.Until = &funnel.From, &funnel.Until
+	best, out := 0, InsightFunnelDropOffResult{From: funnel.From, Until: funnel.Until, Truncated: funnel.Truncated, Paths: []InsightFunnelDropOffPath{}}
+	for _, s := range funnel.dropOffSteps() {
+		if best != 0 && int64(out.Total) >= s.lost {
+			break // no later step can have lost more
 		}
-		if req.Step = funnel.LargestLoss(); req.Step == 0 {
-			return 0, InsightFunnelDropOffResult{From: funnel.From, Until: funnel.Until, Truncated: funnel.Truncated, Paths: []InsightFunnelDropOffPath{}}, nil
+		req.Step = s.step
+		got, err := c.funnelDropOff(ctx, project, environment, req)
+		if err != nil {
+			return s.step, InsightFunnelDropOffResult{}, err
+		}
+		if best == 0 || got.Total > out.Total {
+			best, out = s.step, got
 		}
 	}
+	return best, out, nil
+}
+
+func (c *Client) funnelDropOff(ctx context.Context, project, environment string, req InsightFunnelDropOffRequest) (InsightFunnelDropOffResult, error) {
+	var out InsightFunnelDropOffResult
 	err := c.do(ctx, http.MethodPost, insightsPath(project, environment)+"/funnel/drop-off", req, &out)
-	return req.Step, out, err
+	return out, err
 }
 
 // ProjectInsightEventAccounts lists the customers who sent an event. Without

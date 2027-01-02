@@ -1353,10 +1353,11 @@ gregale insight account list order_completed --project shop
 gregale insight account get CUSTOMER_ID --project shop
 ```
 
-- `funnel explain` takes the step with the largest loss, or `--step`, and
+- `funnel explain` takes the step that lost the most customers, or `--step`, and
   ranks the first event each customer sent after it. `none` is customers who
   sent nothing more. Customers who still have time left in the window are
-  counted apart. `--next` lists the customers behind one row.
+  counted apart. They are not lost yet, so the range starts 7 days before the
+  last full window (14 days ago with the default window), or at `--from`. `--next` lists the customers behind one row.
 - `path get` follows each customer from their first such event for 30 minutes,
   up to 3 more events. `--then EVENT` (repeatable) and `--stopped` list the
   customers on one branch. It refuses an event that more than 50,000 customers
@@ -1365,7 +1366,7 @@ gregale insight account get CUSTOMER_ID --project shop
   `account get` one customer's events, newest first.
 - All of them count verified customers. Visitors who have not signed up, and
   other events with only a subject, are not included. They read at most the
-  last 90 days, 7 by default.
+  last 90 days; `path get` and `account` read 7 by default.
 
 ### Target a cohort
 
