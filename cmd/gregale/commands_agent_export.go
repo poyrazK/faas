@@ -105,11 +105,14 @@ func cmdAgentExport(args []string) int {
 // exportAgentTests writes every task, or none.
 func exportAgentTests(ctx context.Context, o agentExportOptions) (agentExportReport, error) {
 	report := agentExportReport{Agent: o.agent, Tasks: []agentExportedTask{}}
-	req, err := agentDevRequest(agentDevOptions{name: o.agent, dir: o.dir, noFiles: true})
+	if _, inCode := localCodeAgent(agentDevOptions{name: o.agent, dir: o.dir}); inCode {
+		return report, errors.New("the agent is written in code, which a Harbor agent would replace; only agents with a preset harness can be exported")
+	}
+	req, err := agentDevRequest(ctx, agentDevOptions{name: o.agent, dir: o.dir, noFiles: true})
 	if err != nil {
 		return report, err
 	}
-	cases, err := localAgentTests(o.dir, o.agent, o.only)
+	cases, err := localAgentTests(ctx, o.dir, o.agent, o.only)
 	if err != nil {
 		return report, err
 	}
@@ -398,7 +401,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 // archivedAgentCase returns the gregale.yaml in the archive that declares the
 // case, whose expected values the task's agent could read; "" when none does.
 func archivedAgentCase(archive, name string) (string, error) {
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return "", err
 	}

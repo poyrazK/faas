@@ -13,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -30,28 +31,37 @@ type agentPins struct{ versions, teams json.RawMessage }
 // be released to an account that cannot declare them yet.
 const agentsAsCodeCapability = "agents-as-code"
 
+// agentSDKCapability is a sub-feature of agents as code: agents written in
+// TypeScript (ADR-20261226200000).
+const agentSDKCapability = "agent-sdk"
+
+func (s *server) agentSDKAllowed(acct state.Account) bool {
+	return s.capGate == nil || s.capGate.Enabled(agentSDKCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+}
+
 // agentsAsCodeAllowed reports whether acct may declare agents in gregale.yaml.
 func (s *server) agentsAsCodeAllowed(acct state.Account) bool {
 	return s.capGate == nil || s.capGate.Enabled(agentsAsCodeCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
 }
 
 // declaredAgentsAllowed reports whether acct may declare agents in
-// gregale.yaml, and teams of them (ADR-20261229103500) in an app of the
-// organization orgID, as the team routes decide it.
-func (s *server) declaredAgentsAllowed(acct state.Account, orgID string) (agents, teams bool) {
+// gregale.yaml, write them in code, and declare teams of them
+// (ADR-20261229103500) in an app of the organization orgID, as the team routes
+// decide it.
+func (s *server) declaredAgentsAllowed(acct state.Account, orgID string) (agents, code, teams bool) {
 	agents = s.agentsAsCodeAllowed(acct)
-	return agents, agents && s.platformFlagFor(platformflags.AgentTeams, appFlagSubject(acct, state.App{OrgID: orgID}))
+	return agents, s.agentSDKAllowed(acct), agents && s.platformFlagFor(platformflags.AgentTeams, appFlagSubject(acct, state.App{OrgID: orgID}))
 }
 
 func (s *server) manifestAgents(acct state.Account, orgID string) manifestAgents {
-	declared, teams := s.declaredAgentsAllowed(acct, orgID)
-	return manifestAgents{steps: s.agentStepsAllowed(acct), declared: declared, teams: teams}
+	declared, code, teams := s.declaredAgentsAllowed(acct, orgID)
+	return manifestAgents{steps: s.agentStepsAllowed(acct), declared: declared, code: code, teams: teams}
 }
 
 func (b *githubdBridge) manifestAgents(acct state.Account, orgID string) manifestAgents {
 	out := manifestAgents{steps: b.agentSteps != nil && b.agentSteps(acct)}
 	if b.agentsAsCode != nil {
-		out.declared, out.teams = b.agentsAsCode(acct, orgID)
+		out.declared, out.code, out.teams = b.agentsAsCode(acct, orgID)
 	}
 	return out
 }
@@ -68,7 +78,7 @@ func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app s
 	target := agentstore.DeployTarget{AppID: app.ID, Scope: scope}
 	if app.PlatformTenantRequired && declaresAgentTriggers(m) {
 		return agentPins{}, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest",
-			"agents: triggers cannot start runs in an app that requires a platform tenant; remove them")
+			agents.TenantTriggersRefused)
 	}
 	if target.Scope == "" {
 		target.Scope = api.DefaultEnvScope
@@ -142,6 +152,9 @@ func resolveSourceAgents(sourcePath, manifestPath string, m *gregalemanifest.Man
 	if err := resolveSourceAgentBuilds(sourcePath, dir, m); err != nil {
 		return err
 	}
+	if err := resolveSourceAgentCode(sourcePath, dir, m); err != nil {
+		return err
+	}
 	var files map[string][]byte
 	return m.ResolveAgents(func(file string, limit int) ([]byte, error) {
 		if files == nil {
@@ -182,6 +195,26 @@ func resolveSourceAgentBuilds(sourcePath, dir string, m *gregalemanifest.Manifes
 		digests[build] = found[folders[i]]
 	}
 	return m.ResolveAgentBuilds(digests)
+}
+
+// resolveSourceAgentCode finds the packages of the agents written in code
+// (ADR-20261226200000 §3) and names their content.
+func resolveSourceAgentCode(sourcePath, dir string, m *gregalemanifest.Manifest) error {
+	files := m.AgentCodeFiles()
+	if len(files) == 0 {
+		return nil
+	}
+	m.AgentSource = gregalemanifest.AgentSource{Archive: sourcePath, Dir: dir}
+	f, err := openSpoolFile(sourcePath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	codes, err := agentimage.Codes(f, dir, files)
+	if err != nil {
+		return err
+	}
+	return m.ResolveAgentCode(codes)
 }
 
 // agentPinStatus is the bridge's answer to a refused agents section: githubd
