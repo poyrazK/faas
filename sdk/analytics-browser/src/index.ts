@@ -29,7 +29,11 @@ export interface AnalyticsOptions {
   key: string;
   /** Your ID for the customer the visitor belongs to, once you know it. */
   customerRef?: string;
-  /** Send `page_viewed` with the page's `path` on load and on every client-side navigation. */
+  /**
+   * Send `page_viewed` with the page's `path` on load and on every client-side
+   * navigation. The first one also says where the visitor came from:
+   * `referrer`, `utm_source`, `utm_medium` and `utm_campaign`.
+   */
   pageviews?: boolean;
   /** Where the visitor's identifier is kept. `memory` stores nothing on the device. Default `browser`. */
   persistence?: 'browser' | 'memory';
@@ -58,6 +62,33 @@ type Item =
   | { kind: 'events'; body: Record<string, unknown> }
   | { kind: 'identities'; body: Record<string, unknown> }
   | { kind: 'profiles'; body: Record<string, unknown> };
+
+const UTM = ['utm_source', 'utm_medium', 'utm_campaign'];
+// An @, also one a mail tool encoded more than once.
+const ADDRESS = /@|%(25)*40/i;
+
+// arrival is where a page load came from: the other site's host and the
+// campaign tags of the link. Nothing else of either address is read, since a
+// query string can hold tokens.
+function arrival(): Properties {
+  const out: Properties = {};
+  // A reload or the back button repeats the address of an earlier arrival.
+  const [load] = performance.getEntriesByType?.('navigation') ?? [];
+  const type = (load as PerformanceNavigationTiming | undefined)?.type;
+  if (type === 'reload' || type === 'back_forward') return out;
+  const site = (host: string) => host.replace(/^www\./, '');
+  try {
+    const { host } = new URL(document.referrer);
+    if (host && site(host) !== site(location.host)) out.referrer = host;
+  } catch { /* typed in, a bookmark, or the other site hides it */ }
+  const query = new URLSearchParams(location.search);
+  for (const key of UTM) {
+    const value = query.get(key)?.trim();
+    // Some mail tools put the recipient's address in a tag.
+    if (value && !ADDRESS.test(value)) out[key] = value;
+  }
+  return out;
+}
 
 const inBrowser = () => typeof window !== 'undefined' && typeof document !== 'undefined';
 const bytes = (s: string) => new TextEncoder().encode(s).length;
@@ -98,6 +129,7 @@ class Client {
   private keepaliveBytes = 0; // in flight
   private customerRef: string | undefined;
   private path: string | undefined;
+  private arrival: Properties = {};
   private watching = false;
   private identified = '';
   private identifiedUser: string | undefined; // whom this tab last named
@@ -106,6 +138,8 @@ class Client {
 
   constructor(private options: AnalyticsOptions) {
     this.identity = openIdentity(options.persistence !== 'memory');
+    // Read now: the app's router may drop the query before the first view.
+    this.guard(() => { this.arrival = arrival(); });
     this.url = `${(options.apiUrl ?? DEFAULT_URL).replace(/\/+$/, '')}/v1/events`;
     if (options.customerRef !== undefined) this.setCustomer(options.customerRef);
     addEventListener('pagehide', () => this.sendAllNow());
@@ -373,7 +407,8 @@ class Client {
       if (location.pathname === this.path) return;
       this.path = location.pathname;
       // The path only: query strings and fragments can hold tokens.
-      this.track('page_viewed', { path: this.path });
+      this.track('page_viewed', { path: this.path, ...this.arrival });
+      this.arrival = {};
     });
     for (const method of ['pushState', 'replaceState'] as const) {
       const original = history[method];

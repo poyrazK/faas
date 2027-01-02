@@ -68,13 +68,30 @@ Anyone can copy a browser key, so Gregale limits what it can do:
 Turn on `debug: true` while you set it up: it logs every dropped event and the
 reason.
 
+## Where visitors come from
+
+With `pageviews`, the first `page_viewed` after someone arrives carries what
+the browser knows about it:
+
+| Property | From |
+|---|---|
+| `referrer` | The host of the site they came from, such as `news.example`. Left out for your own pages. |
+| `utm_source`, `utm_medium`, `utm_campaign` | The campaign tags of the link they followed. A tag with an `@` is left out, because it may be an email address. |
+
+`gregale insight setup` registers these properties. Then ask which source
+brings people who sign up:
+
+```sh
+gregale insight funnel get page_viewed signup --unit subject --by property:utm_source --project my-site
+```
+
 ## Options
 
 | Option | Default | |
 |---|---|---|
 | `key` | required | A browser ingest key (`gik_p_…`). A server key is refused. |
 | `customerRef` | none | Your ID for the customer, when you know it at load. |
-| `pageviews` | `false` | Send `page_viewed` with the page's `path`, on load and on client-side navigation. The query string and fragment are never sent. |
+| `pageviews` | `false` | Send `page_viewed` with the page's `path`, on load and on client-side navigation. The first one of a page load also carries [where the visitor came from](#where-visitors-come-from). The rest of the query string and the fragment are never sent. |
 | `persistence` | `browser` | `memory` stores nothing on the device. |
 | `debug` | `false` | Log dropped events to the console. |
 

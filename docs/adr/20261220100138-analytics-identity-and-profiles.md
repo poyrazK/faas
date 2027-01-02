@@ -278,7 +278,12 @@ CLI `gregale insight user show`, and an MCP tool in the diagnose toolset.
   before the age and skew limits apply, so a device with a wrong clock keeps
   its events;
 - reads who the visitor is from storage at every call, so a sign-out in one
-  tab holds in the others, and keeps one client per key and page.
+  tab holds in the others, and keeps one client per key and page;
+- with `pageviews`, the first `page_viewed` of an arrival (not a reload or the
+  back button) carries the other site's host as `referrer` and the link's
+  `utm_source`, `utm_medium` and `utm_campaign`. Nothing else of the query is
+  sent, and a tag with an `@`, encoded or not, is left out, because both can hold personal data
+  or tokens. `gregale insight setup` registers the five properties.
 
 The snippet stays documented for pages that cannot load a package.
 

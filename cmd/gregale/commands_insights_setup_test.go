@@ -129,10 +129,10 @@ func TestInsightSetup(t *testing.T) {
 	setup := []string{"insight", "setup", "--project", "my-site", "--origin", "https://shop.example", "--event", "signup", "--property", "plan"}
 	code, out, errOut := runInsightCLI(t, s, append(setup, "--wait", "5s")...)
 	if code != 0 || !slices.Equal(s.created, []string{"my-site"}) || !slices.Equal(s.registered.Events, []string{"page_viewed", "signup"}) ||
-		!slices.Equal(s.registered.Properties, []string{"path", "plan"}) || len(s.keys) != 1 || s.keys[0].Kind != "browser" {
+		!slices.Equal(s.registered.Properties, []string{"path", "referrer", "utm_source", "utm_medium", "utm_campaign", "plan"}) || len(s.keys) != 1 || s.keys[0].Kind != "browser" {
 		t.Fatalf("setup = %d %q %q; server %+v", code, out, errOut, s)
 	}
-	for _, want := range []string{`("gik_p_abcdef")`, "/v1/events", `gregaleVisit("page_viewed", { path: location.pathname })`, "Send signup", "First event arrived: page_viewed"} {
+	for _, want := range []string{`("gik_p_abcdef")`, "/v1/events", `{ path: location.pathname }`, `gregaleVisit("page_viewed", view)`, "view.referrer", "utm_source", `"back_forward"`, `replace(/^www\./, "")`, `/@|%(25)*40/i`, "Send signup", "First event arrived: page_viewed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

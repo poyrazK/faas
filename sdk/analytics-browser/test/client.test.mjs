@@ -6,7 +6,7 @@ const CLIENTS = Symbol.for('gregale.analytics.clients');
 let page;
 
 // A page: storage, cookies, history and a fetch that records each batch.
-function openPage({ storage = new Map(), blockStorage = false, statuses = [] } = {}) {
+function openPage({ storage = new Map(), blockStorage = false, statuses = [], referrer = '', search = '', navigation = 'navigate' } = {}) {
   const target = new EventTarget();
   const doc = new EventTarget();
   const cookies = new Map();
@@ -16,9 +16,10 @@ function openPage({ storage = new Map(), blockStorage = false, statuses = [] } =
     set: (line) => { const [k, v] = line.split(';')[0].split('='); cookies.set(k, v); },
   });
   doc.visibilityState = 'visible';
+  doc.referrer = referrer;
   const batches = [];
   const warnings = [];
-  const loc = { pathname: '/', protocol: 'https:' };
+  const loc = { pathname: '/', protocol: 'https:', host: 'shop.example', search };
   const go = (_s, _t, url) => { loc.pathname = new URL(url, 'https://shop.example').pathname; };
   const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   delete globalThis[CLIENTS];
@@ -26,6 +27,7 @@ function openPage({ storage = new Map(), blockStorage = false, statuses = [] } =
   set('document', doc);
   set('location', loc);
   set('history', { pushState: go, replaceState: go });
+  set('performance', { getEntriesByType: () => [{ type: navigation }] });
   set('navigator', { onLine: true });
   set('addEventListener', target.addEventListener.bind(target));
   set('localStorage', {
@@ -195,6 +197,41 @@ test('pageviews follow client-side navigation and leave out the query', async ()
   page.target.dispatchEvent(new Event('popstate'));
   await a.flush();
   assert.deepEqual(page.events().map((e) => [e.name, e.properties.path]), [['page_viewed', '/'], ['page_viewed', '/pricing'], ['page_viewed', '/']]);
+});
+
+test('the first pageview says where the visitor came from, and only that one', async () => {
+  page = openPage({ referrer: 'https://news.example:8443/item?id=secret', search: '?utm_source=newsletter&utm_medium=email&utm_campaign=%20spring%20&utm_term=t&token=secret' });
+  const a = open({ pageviews: true });
+  history.pushState({}, '', '/pricing');
+  await a.flush();
+  assert.deepEqual(page.events().map((e) => e.properties), [
+    { path: '/', referrer: 'news.example:8443', utm_source: 'newsletter', utm_medium: 'email', utm_campaign: 'spring' },
+    { path: '/pricing' },
+  ]);
+});
+
+test('the arrival is kept when the router drops the query before pageviews start', async () => {
+  page = openPage({ search: '?utm_source=ads' });
+  open();
+  location.search = '';
+  const a = again({ pageviews: true });
+  await a.flush();
+  assert.deepEqual(page.events()[0].properties, { path: '/', utm_source: 'ads' });
+});
+
+test('own pages, reloads, addresses in tags and no referrer leave the source out', async () => {
+  for (const options of [
+    { referrer: 'https://www.shop.example/cart' },
+    { referrer: 'https://news.example/', search: '?utm_source=ads', navigation: 'reload' },
+    { referrer: 'https://news.example/', navigation: 'back_forward' },
+    { search: '?utm_source=jo@example.com&utm_medium=&utm_campaign=%20' },
+    { search: '?utm_source=jo%2540example.com&utm_medium=jo%252540example.com&utm_campaign=jo%40example.com' },
+  ]) {
+    page = openPage(options);
+    const a = open({ pageviews: true });
+    await a.flush();
+    assert.deepEqual(page.events().map((e) => e.properties), [{ path: '/' }], JSON.stringify(options));
+  }
 });
 
 test('a server key is refused and a server render does nothing', async () => {
