@@ -1,0 +1,61 @@
+name: tmp-upload
+on:
+  push:
+    branches: [tmp/sandbox-upload-check]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: agents, pkgs: ./pkg/state/agents, run: 'Sandbox|NetworkPolicy|Upload|Fork'}
+          - {name: refusals, pkgs: ./pkg/state, run: 'PgSandboxRefusals|CloneSchema|SchemaRegistry|AlertRule'}
+          - {name: agentd, pkgs: ./pkg/agentd, run: 'Sandbox|Network'}
+          - {name: fcvm, pkgs: ./pkg/fcvm, run: 'Sandbox|Upload|Network|Park'}
+          - {name: vmmd, pkgs: ./pkg/vmmdgrpc ./pkg/api ./pkg/alerts, run: 'Sandbox|Alert|Upload'}
+          - {name: apid, pkgs: ./pkg/apid/apidserver, run: 'AlertRule|Alerts'}
+          - {name: sandboxes, pkgs: ./pkg/apid/sandboxes ./pkg/netns ./pkg/scheddgrpc, run: '.'}
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env: {POSTGRES_USER: faas, POSTGRES_PASSWORD: faas, POSTGRES_DB: faas, POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512"}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U faas -d faas" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, ref: "${{ matrix.ref || github.sha }}"}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - env:
+          DATABASE_URL: postgres://faas:faas@localhost:5432/faas?sslmode=disable
+          FAAS_PGTEST_TEMPLATE_DATABASE: "1"
+        run: |
+          set -o pipefail
+          go test -count=1 -timeout 40m -run '${{ matrix.run }}' ${{ matrix.pkgs }} 2>&1 | grep -vE '^(time=|\{"|20[0-9]{2}/|=== )' | tail -150
+  vet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: |
+          go vet ./tests/journeys ./pkg/sched ./cmd/vmmd ./cmd/schedd
+          go vet -tags metal ./pkg/netns ./pkg/fcvm
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: |
+          set -o pipefail
+          make lint-changed 2>&1 | tail -80
