@@ -29,10 +29,11 @@ const (
 // Connector is a registered connector a token opens.
 type Connector struct{ ID, AccountID string }
 
-// Dial is what a ticket allows: one connection of a session to a service.
+// Dial is what a ticket allows: one connection of a session, or of a hosted
+// agent run, to a service.
 type Dial struct {
-	ConnectorID, AccountID, SandboxID, Service string
-	ExpiresAt                                  time.Time
+	ConnectorID, AccountID, SandboxID, AgentRunID, Service string
+	ExpiresAt                                              time.Time
 }
 
 // Store is what the relay reads. Both answer ErrUnauthorized for a digest that
@@ -164,8 +165,11 @@ func (s *Server) dial(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrBusy):
 		refuse(w, http.StatusTooManyRequests, "the connector has as many open connections as it may")
 		return
+	case errors.Is(err, ErrNotConnected):
+		refuse(w, http.StatusNotFound, "no connected connector serves the service")
+		return
 	case err != nil:
-		refuse(w, http.StatusServiceUnavailable, "no connected connector reaches the service")
+		refuse(w, http.StatusBadGateway, "the connector did not reach the service")
 		return
 	}
 	socket, err := upgrade(w, r, dialProtocol)

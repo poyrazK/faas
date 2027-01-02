@@ -60,6 +60,12 @@ class FakeGregale {
   sessionEnv?: Record<string, string>;
   code: Record<string, unknown>[] = [];
   /** Stream the first result as an "output" event, as a current gateway does. */
+  /** The session is from before the files API reached outside /workspace. */
+  insideOnly = false;
+  runAs: (string | undefined)[] = [];
+  reads: Record<string, string>[] = [];
+  /** Whether a command read may wait for output. */
+  waits: 'yes' | 'no' | 'busy' = 'yes';
   streamOutputs = false;
   watches: Record<string, string>[] = [];
   links: Record<string, unknown>[] = [];
@@ -198,6 +204,9 @@ class FakeGregale {
       c.polls++;
       const running = c.polls < c.finishAfter && !c.killed;
       const offset = Number(url.searchParams.get('stdout_offset'));
+      this.reads.push(Object.fromEntries(url.searchParams));
+      const waitFor = url.searchParams.get('wait_for');
+      if (waitFor && this.waits === 'busy') return json(429, { code: 'sandbox_busy', status: 429 });
       return json(200, {
         handle: one[1],
         running,
@@ -206,7 +215,17 @@ class FakeGregale {
         stderr: null,
         stdout_offset: c.out.length,
         stderr_offset: 0,
+        ...(waitFor && this.waits === 'yes' ? { waited_for: waitFor } : {}),
       });
+    }
+    if (sub.startsWith('/files')) {
+      const named = text && sub !== '/files' ? JSON.parse(text) : {};
+      this.runAs.push(url.searchParams.get('run_as') ?? named.run_as);
+      const paths = [rel, named.path, named.from, named.to].filter((p): p is string => typeof p === 'string');
+      if (this.insideOnly && paths.some((p) => p.startsWith('/'))) return json(422, { code: 'sandbox_unsupported', status: 422, detail: 'files outside /workspace: this session was started before they worked. Start a new session, or use a command' });
+      if (sub === '/files:rename' && named.to.startsWith('/tmp/') !== named.from.startsWith('/tmp/')) {
+        return json(422, { code: 'sandbox_unsupported', status: 422, detail: `${named.from} and ${named.to} are on different filesystems; move it with a command` });
+      }
     }
     switch (`${method} ${sub}`) {
       case 'POST /code': {
@@ -250,11 +269,13 @@ class FakeGregale {
         this.files.set(rel, new Uint8Array(init.body as Uint8Array));
         return json(200, { bytes: 1 });
       case 'GET /files:stat':
+        if (rel === '/root/.config') return json(403, { code: 'sandbox_permission_denied', status: 403, detail: 'permission denied' });
+        if (rel === '/etc/passwd/x') return json(400, { code: 'sandbox_not_a_directory', status: 400, detail: 'not a directory' });
         return this.files.has(rel)
-          ? json(200, { path: rel, type: 'file', size: this.files.get(rel)!.length, mode: 0o644, mtime_unix_ms: 0 })
+          ? json(200, { path: rel, type: 'file', size: this.files.get(rel)!.length, mode: 0o644, mtime_unix_ms: 0, ...(rel.startsWith('/') ? { owner: 'root', group: 'app' } : {}) })
           : json(404, { code: 'sandbox_entry_not_found', status: 404 });
       case 'GET /files:list':
-        return json(200, { entries: [...this.files.keys()].map((p) => ({ path: p, type: 'file', size: 1, mode: 0o644, mtime_unix_ms: 0 })) });
+        return json(200, { entries: [...this.files.keys()].filter((p) => !rel.startsWith('/') || p.startsWith(`${rel}/`)).map((p) => ({ path: p, type: 'file', size: 1, mode: 0o644, mtime_unix_ms: 0, ...(rel.startsWith('/') ? { owner: 'root', group: 'app' } : {}) })) });
       case 'GET /files:watch': {
         this.watches.push(Object.fromEntries(url.searchParams));
         if (rel === 'gone') return json(404, { code: 'sandbox_entry_not_found', status: 404, detail: 'gone does not exist' });
@@ -266,6 +287,7 @@ class FakeGregale {
         return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
       }
       case 'POST /files:mkdir':
+        if (this.files.has(JSON.parse(text).path)) return json(400, { code: 'sandbox_not_a_directory', status: 400, detail: 'not a directory' });
         return json(200, {});
       case 'POST /files:rename': {
         const { from, to } = JSON.parse(text);
@@ -453,7 +475,7 @@ test('background commands give a pid that list, kill and wait use', async () => 
   assert.equal(await sbx.commands.kill(99), false);
 });
 
-test('files inside /workspace use the files API; outside paths go through commands', async () => {
+test('files outside /workspace use the files API too, and commands on an old session', async () => {
   const { fake, opts } = setup();
   const sbx = await Sandbox.create(opts);
   const info = await sbx.files.write('notes/a.txt', 'hello');
@@ -472,11 +494,74 @@ test('files inside /workspace use the files API; outside paths go through comman
   await sbx.files.remove('notes/b.txt');
   assert.equal(fake.files.size, 0);
   await assert.rejects(sbx.files.read('/workspace/missing'), NotFoundError);
+
+  const big = new Uint8Array(300 << 10);
+  assert.deepEqual(await sbx.files.write('/tmp/big', big, { user: 'root' }), { name: 'big', path: '/tmp/big', type: 'file' });
+  assert.equal(fake.runAs.at(-1), 'root');
+  assert.equal((await sbx.files.read('/tmp/big', { format: 'bytes' })).length, big.length);
+  assert.equal(fake.runAs.at(-1), undefined);
+  assert.deepEqual(
+    (await sbx.files.list('/tmp')).map((e) => [e.path, e.name, e.owner]),
+    [['/tmp/big', 'big', 'root']],
+  );
+  assert.equal(await sbx.files.exists('/workspace/../tmp/big'), true);
+  assert.equal(await sbx.files.exists('/root/.config'), false);
+  assert.equal(await sbx.files.exists('/etc/passwd/x'), false);
+  assert.equal(await sbx.files.makeDir('/tmp/new'), true);
+  await assert.rejects(sbx.files.makeDir('/tmp/big'), /not a directory/);
+  assert.equal((await sbx.files.rename('/tmp/big', '/tmp/big2')).path, '/tmp/big2');
+  await sbx.files.remove('/tmp/big2');
+  assert.equal(fake.execs.length, 0);
+  // Another filesystem: the rename is a move.
+  await sbx.files.write('/tmp/there', 'x');
+  await sbx.files.write('a', 'x');
+  await sbx.files.rename('a', '/tmp/there');
+  assert.equal(fake.execs.at(-1)!.cmd.at(-1), "mv -T -- '/workspace/a' '/tmp/there'");
+  await assert.rejects(sbx.files.list('/etc', { user: 'nobody' }), UnsupportedError);
+
+  fake.insideOnly = true;
   assert.equal(await sbx.files.read('/home/user/outside.txt'), 'outside');
   await sbx.files.write('/home/user/x.txt', 'abc');
   assert.match(fake.execs.at(-1)!.cmd.at(-1)!, /base64 -d > '\/home\/user\/x.txt'/);
   await assert.rejects(sbx.files.write('/tmp/big', new Uint8Array(300 << 10)), UnsupportedError);
   await assert.rejects(sbx.files.list('/etc'), UnsupportedError);
+  const before = fake.execs.length;
+  await assert.rejects(sbx.files.rename('/tmp/a', '/tmp/b'), UnsupportedError);
+  assert.equal(fake.execs.length, before);
+});
+
+test('command output is waited for, and polled when the session cannot wait', async () => {
+  for (const waits of ['yes', 'no', 'busy'] as const) {
+    const { fake, opts } = setup();
+    fake.waits = waits;
+    const sbx = await Sandbox.create(opts);
+    const cmd = await sbx.commands.run('echo hi', { background: true });
+    assert.equal((await cmd.wait()).stdout, 'serving\n');
+    assert.deepEqual(
+      fake.reads.map((r) => r.wait_for),
+      fake.reads.map((_, i) => (waits === 'yes' || i === 0 ? 'output' : undefined)),
+      waits,
+    );
+    assert.ok(fake.reads.length > 1);
+  }
+});
+
+test('disconnect ends a read that is waiting for output', async () => {
+  const { fake, opts } = setup();
+  const real = opts.fetch!;
+  let waiting = false;
+  const held: typeof fetch = (input, init) => {
+    if (!String(input).includes('wait_for=output')) return real(input, init);
+    waiting = true;
+    return new Promise((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)));
+  };
+  const sbx = await Sandbox.create({ ...opts, fetch: held });
+  const cmd = await sbx.commands.run('npm run server', { background: true });
+  const done = cmd.wait();
+  while (!waiting) await new Promise((r) => setTimeout(r, 5));
+  await cmd.disconnect();
+  await assert.rejects(done, (err) => err instanceof CommandExitError && err.error === 'disconnected');
+  assert.ok(fake);
 });
 
 test('files.watchDir streams changes until the watch ends', async () => {
@@ -627,7 +712,9 @@ test('runCode answers results, logs, errors and the value; contexts are managed'
   await sbx.restartCodeContext(ctx);
   await sbx.removeCodeContext('abc123');
   assert.deepEqual(fake.code.slice(-2), [{ POST: '/code/contexts/abc123/restart' }, { DELETE: '/code/contexts/abc123' }]);
-  await assert.rejects(sbx.runCode('1', { envs: { A: '1' } }), UnsupportedError);
+  await sbx.runCode('echo $A', { language: 'bash', envs: { A: '1' } });
+  assert.deepEqual(fake.code.at(-1), { code: 'echo $A', language: 'bash', envs: { A: '1' } });
+  await assert.rejects(sbx.runCode('1', { language: 'bash', context: 'abc123' }), InvalidArgumentError);
 });
 
 test('background commands take stdin and its end', async () => {

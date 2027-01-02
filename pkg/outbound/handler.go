@@ -1185,6 +1185,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if aiPlan != nil {
 			settlement.reserve, settlement.billable = aiPlan.reserve, aiPlan.endpoint.billable()
+			settlement.free = !aiPlan.endpoint.metered() && aiFreeQuestion(aiPlan.path)
 			settlement.media, settlement.characters = aiPlan.endpoint.media, aiPlan.facts.characters
 			settlement.videoSeconds, settlement.videoResolution = aiPlan.facts.videoSeconds, aiPlan.facts.videoResolution
 			settlement.codeGB = aiPlan.facts.tools.codeGB

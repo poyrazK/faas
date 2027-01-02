@@ -182,7 +182,8 @@ func TestCutAIUsage(t *testing.T) {
 			o.answer.ended = o.answer.ended || tc.ended
 			settlement := aiSettlement{status: http.StatusOK, billable: true,
 				reserve: aiReservation{tokens: 1, estimate: AIUsage{InputTokens: 40, OutputTokens: reserved}}}
-			usage, cut := o.cutAIUsage(settlement, o.Finish())
+			usage, estimate := o.cutAIUsage(settlement, o.Finish())
+			cut := estimate != ""
 			if !cut {
 				if tc.output != -1 {
 					t.Fatalf("not estimated, want %d output tokens", tc.output)
@@ -201,8 +202,9 @@ func TestCutAIUsageKeepsTheSearchFee(t *testing.T) {
 	o := newAIUsageObserverFormat(aiFormatOpenAI, "text/event-stream", nil)
 	o.chatSearch = true
 	_, _ = o.Write([]byte(cutEvents(`{"model":"gpt-4o-search-preview","choices":[{"delta":{"content":"a"}}]}`)))
-	usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true,
+	usage, estimate := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true,
 		reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 5000, WebSearches: 1}}}, o.Finish())
+	cut := estimate != ""
 	if !cut || usage.OutputTokens != 1 || usage.WebSearches != 1 {
 		t.Fatalf("settled at %+v, estimated %v; want one token and one search", usage, cut)
 	}
@@ -245,10 +247,21 @@ func TestCutClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
 				}
 				_, _ = o.Write([]byte(cutEvents(event)))
 			}
-			usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, outlivesCaller: tc.outlives, started: now.Add(-tc.ran),
+			usage, estimate := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, outlivesCaller: tc.outlives, started: now.Add(-tc.ran),
 				reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: reserved}}}, o.Finish())
+			cut := estimate != ""
 			if !cut || usage.OutputTokens != tc.output || usage.InputTokens != 7 {
 				t.Fatalf("settled at %+v, estimated %v; want %d output tokens", usage, cut, tc.output)
+			}
+			want := api.OutboundAIEstimateRunTime
+			switch tc.name {
+			case "provider tool, whose results are billed as input", "body not read", "another model on this format":
+				want = api.OutboundAIEstimateReservedMaximum
+			case "shown in full":
+				want = api.OutboundAIEstimateReceivedText
+			}
+			if estimate != want {
+				t.Fatalf("estimated by %q, want %q", estimate, want)
 			}
 		})
 	}
@@ -260,8 +273,9 @@ func TestCutConverseClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
 	for model, want := range map[string]int64{"us.anthropic.claude-opus-5-6-v1:0": 2000, "amazon.nova-pro-v1:0": -1} {
 		o := newAIUsageObserverFormat(aiFormatBedrockConverse, awsEventStreamMediaType, func() time.Time { return now })
 		_, _ = o.Write(encodeAWSEventMessage(awsEventStreamStringHeader(":message-type", "event"), []byte(`{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"x"}}}`)))
-		usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, requestModel: model, started: now.Add(-4 * time.Second),
+		usage, estimate := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, requestModel: model, started: now.Add(-4 * time.Second),
 			reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 32000}}}, o.Finish())
+		cut := estimate != ""
 		if cut != (want >= 0) || (cut && (usage.OutputTokens != want || usage.InputTokens != 40)) {
 			t.Fatalf("%s settled at %+v, estimated %v; want %d output tokens", model, usage, cut, want)
 		}
@@ -295,9 +309,10 @@ func TestCutClaudeBehindOpenAIFormats(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			o := newAIUsageObserverFormat(aiFormatOpenAI, "text/event-stream", func() time.Time { return now })
 			_, _ = o.Write([]byte(cutEvents(tc.event)))
-			usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, requestModel: "anthropic/claude-opus-5-6",
+			usage, estimate := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true, requestModel: "anthropic/claude-opus-5-6",
 				started: now.Add(-4 * time.Second), choices: tc.choices,
 				reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 32000, WebSearches: tc.search}}}, o.Finish())
+			cut := estimate != ""
 			if cut != (tc.output >= 0) || (cut && (usage.OutputTokens != tc.output || usage.InputTokens != 40)) {
 				t.Fatalf("settled at %+v, estimated %v; want %d output tokens", usage, cut, tc.output)
 			}

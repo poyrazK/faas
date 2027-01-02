@@ -72,7 +72,7 @@ func cmdAgentDevLocal(o agentDevOptions) int {
 	if err != nil {
 		return failed("Docker is not available", err)
 	}
-	run, err := newAgentLocalRun(o)
+	run, err := newAgentLocalRun(ctx, o)
 	if err != nil {
 		return printErr("Could not prepare the run", err)
 	}
@@ -113,8 +113,8 @@ func dockerAppArmor(ctx context.Context) (bool, error) {
 	return false, errors.New("--local runs the agent in a container; install and start Docker, or run without --local")
 }
 
-func newAgentLocalRun(o agentDevOptions) (*agentLocalRun, error) {
-	req, err := agentDevRequest(o)
+func newAgentLocalRun(ctx context.Context, o agentDevOptions) (*agentLocalRun, error) {
+	req, err := agentDevRequest(ctx, o)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +235,7 @@ func (r *agentLocalRun) stage(o agentDevOptions, prompt string, inputs []byte) e
 		return err
 	}
 	defer func() { _ = os.Remove(archive) }()
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func (r *agentLocalRun) buildImage(ctx context.Context, dir string) error {
 			return err
 		}
 		defer func() { _ = os.Remove(archive) }()
-		f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+		f, err := openCustomerFile(archive)
 		if err != nil {
 			return err
 		}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -114,6 +115,9 @@ func (a *AgentConfig) validateAccess() error {
 	if _, err := a.AgentCallerTools(); err != nil {
 		return err
 	}
+	if _, problem := api.NormalizeAgentPrivate(a.Private.Access()); problem != nil {
+		return errors.New(strings.ReplaceAll(problem.Detail, "capability_policy.", ""))
+	}
 	if err := a.validateMemory(); err != nil {
 		return err
 	}
@@ -169,6 +173,9 @@ func (a *AgentConfig) usable(tool string) bool {
 				return t.Mode != api.AgentCapabilityDeny
 			}
 		}
+	}
+	if slices.ContainsFunc(a.CodeTools, func(t api.AgentCodeTool) bool { return t.Name == tool }) {
+		return true
 	}
 	return slices.ContainsFunc(a.CallerTools, func(t AgentCallerToolConfig) bool {
 		return t.Name == tool && t.Mode != api.AgentCapabilityDeny

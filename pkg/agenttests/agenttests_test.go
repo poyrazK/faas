@@ -142,6 +142,16 @@ func TestPolicyCallerTools(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §5 — a test run only reads the account's own services.
+func TestPolicyPrivateAccess(t *testing.T) {
+	declared := &api.AgentCapabilityPolicy{Private: &api.AgentPrivateAccess{Apps: []api.AgentPrivateApp{{App: "orders"}},
+		Connectors: []api.AgentPrivateConnector{{Connector: "lab", Services: []string{"printer"}, Trusted: true}}}}
+	got := Policy(declared, []string{api.AgentCapabilitySandbox}).Private
+	if got == nil || len(got.Apps) != 1 || !got.Apps[0].ReadOnly || len(got.Connectors) != 0 || declared.Private.Apps[0].ReadOnly {
+		t.Errorf("got %+v from %+v", got, declared.Private)
+	}
+}
+
 // adr: 20261228090000 — nobody decides in a test run, so its calls never
 // wait: rules that refuse stay, those that ask go for a tool the case allows,
 // and the policy is marked so that the gateway refuses the rest.
@@ -165,5 +175,33 @@ func TestPolicyToolRules(t *testing.T) {
 	}
 	if Policy(&api.AgentCapabilityPolicy{CallerTools: declared.CallerTools}, nil).Unattended {
 		t.Fatal("a policy without rules is marked")
+	}
+}
+
+// adr: 20261226200000 §5 — the agent's own tools: a test run only reads unless
+// its case names a tool, and a dev run also keeps those a person decides on.
+func TestPolicyCodeTools(t *testing.T) {
+	declared := &api.AgentCapabilityPolicy{CodeTools: []api.AgentCodeTool{{Name: "find", ReadOnly: true}, {Name: "refund"},
+		{Name: "send", Mode: api.AgentCapabilityApprove}}}
+	names := func(p *api.AgentCapabilityPolicy) []string { return p.ListedTools() }
+	for _, tc := range []struct {
+		name string
+		got  *api.AgentCapabilityPolicy
+		want []string
+	}{
+		{"test", Policy(declared, nil), []string{"find"}},
+		{"test with names", Policy(declared, []string{"refund", "send"}), []string{"find", "refund", "send"}},
+		{"dev", DevPolicy(declared, nil), []string{"find", "send"}},
+		{"dev with names", DevPolicy(declared, []string{"refund"}), []string{"find", "refund", "send"}},
+	} {
+		if !reflect.DeepEqual(names(tc.got), tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, names(tc.got), tc.want)
+		}
+	}
+	if Policy(declared, []string{"send"}).Mode("send") != api.AgentCapabilityAllow || DevPolicy(declared, nil).Mode("send") != api.AgentCapabilityApprove {
+		t.Error("only a test run must not wait for a person")
+	}
+	if len(declared.CodeTools) != 3 || DevPolicy(nil, nil) != nil {
+		t.Error("the declared policy changed")
 	}
 }

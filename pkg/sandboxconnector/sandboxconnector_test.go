@@ -178,6 +178,32 @@ func TestSessionReachesAListedService(t *testing.T) {
 	r.idle(t)
 }
 
+// adr: 20261230130000 §3 — the connector's log names the run that called.
+func TestAgentRunReachesAListedService(t *testing.T) {
+	r := newRig(t)
+	events := r.run(t, Services{"echo": service(t, echo)})
+	ticket := r.store.ticket(t, "echo", accountID)
+	r.store.mu.Lock()
+	d := r.store.tickets[string(Hash(ticket))]
+	d.SandboxID, d.AgentRunID = "", sandboxID
+	r.store.tickets[string(Hash(ticket))] = d
+	r.store.mu.Unlock()
+	guest, result := r.connect(t, ticket)
+	if _, err := io.WriteString(guest, "ping"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(guest, make([]byte, 4)); err != nil {
+		t.Fatal(err)
+	}
+	_ = guest.Close()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if e := <-events; e.Err != nil || e.AgentRunID != sandboxID || e.SandboxID != "" {
+		t.Fatalf("event = %+v", e)
+	}
+}
+
 // idle waits until the relay counts no connection.
 func (r *rig) idle(t *testing.T) {
 	t.Helper()
@@ -220,12 +246,15 @@ func TestDialRefusals(t *testing.T) {
 	}
 	closed := service(t, echo)
 	r.run(t, Services{"echo": service(t, echo), "down": "127.0.0.1:1", "other": closed})
-	for name, tc := range map[string]struct{ service, account string }{
-		"unlisted service":   {"billing", accountID},
-		"another account":    {"echo", "44444444-4444-4444-4444-444444444444"},
-		"unreachable server": {"down", accountID},
+	for name, tc := range map[string]struct {
+		service, account string
+		want             error
+	}{
+		"unlisted service":   {"billing", accountID, ErrNotConnected},
+		"another account":    {"echo", "44444444-4444-4444-4444-444444444444", ErrNotConnected},
+		"unreachable server": {"down", accountID, ErrUnreachable},
 	} {
-		if _, result := r.connect(t, r.store.ticket(t, tc.service, tc.account)); !errors.Is(<-result, ErrNotConnected) {
+		if _, result := r.connect(t, r.store.ticket(t, tc.service, tc.account)); !errors.Is(<-result, tc.want) {
 			t.Errorf("%s was not refused", name)
 		}
 	}

@@ -244,7 +244,7 @@ func (s *PgStore) GetOutboundAIUsage(ctx context.Context, accountID, integration
 		       images, audio_seconds, characters, video_seconds, web_searches, file_searches, code_session_gb,
 		       cached_requests, cache_saved_millicents, prompt_cache_saved_millicents, input_audio_tokens, output_audio_tokens,
 		       truncated_requests, refused_requests, empty_requests, invalid_json_requests, tool_error_requests,
-		       good_feedback, bad_feedback, evaluated_requests, evaluation_score_sum, evaluation_errors
+		       good_feedback, bad_feedback, evaluated_requests, evaluation_score_sum, evaluation_errors, free_requests
 		  FROM outbound_ai_usage_daily
 		 WHERE integration_id = $1 AND usage_date = $2::date
 		 ORDER BY caller, model
@@ -262,7 +262,7 @@ func (s *PgStore) GetOutboundAIUsage(ctx context.Context, accountID, integration
 			&item.CodeSessionGB, &item.CachedRequests, &item.CacheSavedMillicents, &item.PromptCacheSavedMillicents,
 			&item.InputAudioTokens, &item.OutputAudioTokens, &item.TruncatedRequests, &item.RefusedRequests, &item.EmptyRequests,
 			&item.InvalidJSONRequests, &item.ToolErrorRequests, &item.GoodFeedback, &item.BadFeedback, &item.EvaluatedRequests,
-			&item.EvaluationScoreSum, &item.EvaluationErrors); err != nil {
+			&item.EvaluationScoreSum, &item.EvaluationErrors, &item.FreeRequests); err != nil {
 			return OutboundAIUsage{}, mapErr(err)
 		}
 		rollupTokens += item.InputTokens + item.OutputTokens
@@ -276,7 +276,38 @@ func (s *PgStore) GetOutboundAIUsage(ctx context.Context, accountID, integration
 	if isToday {
 		usage.DailyTokenCount = liveTokenCount
 	}
+	if err := s.addOutboundAIUsageEstimates(ctx, integrationID, usageDate, usage.Items); err != nil {
+		return OutboundAIUsage{}, err
+	}
 	return usage, nil
+}
+
+// addOutboundAIUsageEstimates fills the items' estimated calls by reason.
+func (s *PgStore) addOutboundAIUsageEstimates(ctx context.Context, integrationID, usageDate string, items []OutboundAIUsageItem) error {
+	byKey := make(map[[2]string]*OutboundAIUsageItem, len(items))
+	for i := range items {
+		byKey[[2]string{items[i].Caller, items[i].Model}] = &items[i]
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT caller, model, reason, requests, cost_millicents
+		  FROM outbound_ai_usage_estimates_daily
+		 WHERE integration_id = $1 AND usage_date = $2::date
+		 ORDER BY caller, model, array_position($3::text[], reason)`, mustPgUUID(integrationID), usageDate, api.OutboundAIEstimates)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key [2]string
+		var estimate api.OutboundAIUsageEstimate
+		if err := rows.Scan(&key[0], &key[1], &estimate.Reason, &estimate.Requests, &estimate.CostMillicents); err != nil {
+			return mapErr(err)
+		}
+		if item := byKey[key]; item != nil {
+			item.Estimates = append(item.Estimates, estimate)
+		}
+	}
+	return mapErr(rows.Err())
 }
 
 // SetOutboundBindingAITokenLimit sets or clears one app's daily AI token

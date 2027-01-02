@@ -217,14 +217,18 @@ func (t *tunnel) dial(ctx context.Context, d Dial) (*stream, error) {
 		return nil, err
 	}
 	req.Header.Set(serviceHeader, d.Service)
-	req.Header.Set(sandboxHeader, d.SandboxID)
+	if d.AgentRunID != "" {
+		req.Header.Set(agentRunHeader, d.AgentRunID)
+	} else {
+		req.Header.Set(sandboxHeader, d.SandboxID)
+	}
 	resp, err := t.transport.RoundTrip(req)
 	if !timer.Stop() && err == nil {
 		err = context.DeadlineExceeded
 		_ = resp.Body.Close()
 	}
 	if err == nil && resp.StatusCode != http.StatusOK {
-		err = ErrNotConnected
+		err = ErrUnreachable
 		_ = resp.Body.Close()
 	}
 	if err != nil {

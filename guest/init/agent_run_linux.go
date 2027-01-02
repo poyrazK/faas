@@ -29,7 +29,7 @@ func runAgentGuest(log *slog.Logger) error {
 		log = slog.Default()
 	}
 	defer func() { _ = poweroffExecution() }()
-	// A run VM has no network interface, so nothing has brought loopback up
+	// Most run VMs have no network interface, so nothing has brought loopback up
 	// for the relay listener yet (ADR-20261027090010 §7). Without it the harness's
 	// model calls fail fast; the run itself still runs.
 	if err := bringUpLoopback(); err != nil {
@@ -95,6 +95,13 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			log.Error("agent run: prepare", "err", err)
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
+		if len(req.PrivateHosts) > 0 {
+			// Also after a preset snapshot's restore: the relay is this run's.
+			if err := startPrivateAccess(newPrivateNames(req.PrivateHosts), log); err != nil { //nolint:contextcheck // The relay lives as long as the guest, which serves one run.
+				log.Error("agent run: private access", "err", err)
+				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
+			}
+		}
 		var baseline agentrunproto.CheckoutBaseline
 		if req.Checkout != nil {
 			var code string
@@ -130,7 +137,12 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			log.Error("agent run: image environment", "err", err)
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
-		env := agentRunDeadline(agentRunEnv(home, imageEnv, req.Env), req.Env, time.Now())
+		requested, err := agentRunTrustEnv("/", req)
+		if err != nil {
+			log.Error("agent run: egress trust", "err", err)
+			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
+		}
+		env := agentRunDeadline(agentRunEnv(home, imageEnv, requested), req.Env, time.Now())
 		if req.PresetBase != "" {
 			env = agentPresetPath(env)
 			if err := checkAgentPresetShell("/", req.PresetBase, env); err != nil {

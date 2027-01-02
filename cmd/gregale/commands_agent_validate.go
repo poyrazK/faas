@@ -2,12 +2,15 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path"
 	"strings"
+	"syscall"
 
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -35,15 +38,18 @@ type validatedTeam struct {
 
 type validatedAgent struct {
 	Name        string `json:"name"`
+	Code        string `json:"code,omitempty"`
 	Preset      string `json:"preset,omitempty"`
 	Build       string `json:"build,omitempty"`
-	Prompt      string `json:"prompt"`
-	PromptBytes int    `json:"prompt_bytes"`
+	Prompt      string `json:"prompt,omitempty"`
+	PromptBytes int    `json:"prompt_bytes,omitempty"`
 	Tests       int    `json:"tests,omitempty"`
 	// OutcomeChecks is how many outcome checks the agent declares, and
 	// Warnings how one could pass without the run having done the work.
 	OutcomeChecks int      `json:"outcome_checks,omitempty"`
 	Warnings      []string `json:"warnings,omitempty"`
+	// ExposedSecrets are the secrets whose values the agent's code gets.
+	ExposedSecrets []string `json:"exposed_secrets,omitempty"`
 	// Workflows are the workflows the agent's triggers generate.
 	Workflows []string `json:"workflows,omitempty"`
 }
@@ -61,7 +67,9 @@ func cmdAgentValidate(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale agent validate [--path DIR] [--plan PLAN] [--json]", "agents")
 		return 1
 	}
-	report, err := validateAgentSource(*dir, api.Plan(*plan))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	report, err := validateAgentSource(ctx, *dir, api.Plan(*plan), "")
 	if err != nil {
 		return printErr("Agents are not valid", err)
 	}
@@ -69,9 +77,16 @@ func cmdAgentValidate(args []string) int {
 		return jsonOut(writeJSON(report))
 	}
 	for _, a := range report.Agents {
-		_, _ = fmt.Fprintf(osStdout, "%s\t%s\t%s (%d bytes)\n", a.Name, terminalSafe(cmp.Or(a.Preset, a.Build)), terminalSafe(a.Prompt), a.PromptBytes)
+		if a.Code != "" {
+			_, _ = fmt.Fprintf(osStdout, "%s\t%s\n", a.Name, terminalSafe(a.Code))
+		} else {
+			_, _ = fmt.Fprintf(osStdout, "%s\t%s\t%s (%d bytes)\n", a.Name, terminalSafe(cmp.Or(a.Preset, a.Build)), terminalSafe(a.Prompt), a.PromptBytes)
+		}
 		for _, workflow := range a.Workflows {
 			_, _ = fmt.Fprintf(osStdout, "  starts from %s\n", workflow)
+		}
+		for _, secret := range a.ExposedSecrets {
+			_, _ = fmt.Fprintf(osStdout, "  its code can read the secret %s\n", terminalSafe(secret))
 		}
 		for _, warning := range a.Warnings {
 			PrintWarn(osStdout, "%s: %s", a.Name, warning)
@@ -106,7 +121,9 @@ func resolveLocalAgents(dir string, manifest *gregalemanifest.Manifest) error {
 	})
 }
 
-func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
+// validateAgentSource checks the agents section. Code agents are built for
+// their settings; with only set, no agent but that one is.
+func validateAgentSource(ctx context.Context, dir string, plan api.Plan, only string) (agentValidation, error) {
 	if _, ok := api.LimitsFor(plan); !ok {
 		return agentValidation{}, errors.New("--plan must be free, hobby, pro or scale")
 	}
@@ -131,13 +148,27 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 	report := agentValidation{Plan: plan, Agents: make([]validatedAgent, 0, len(manifest.Agents))}
 	for i := range manifest.Agents {
 		a := &manifest.Agents[i]
+		code := a.Code
+		if code != "" && only != "" && a.Name != only {
+			continue
+		}
+		if code != "" {
+			resolved, _, err := localAgentCode(ctx, dir, *a, plan)
+			if err != nil {
+				return agentValidation{}, err
+			}
+			a = &resolved
+		}
 		triggers, err := a.AgentTriggers()
 		if err != nil {
 			return agentValidation{}, fmt.Errorf("agents.%s: %w", a.Name, err)
 		}
-		validated := validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Build: a.Harness.Build, Prompt: a.Prompt, PromptBytes: len(a.PromptText), Tests: len(a.Tests)}
+		validated := validatedAgent{Name: a.Name, Code: code, Preset: a.Harness.Preset, Build: a.Harness.Build, Prompt: a.Prompt, PromptBytes: len(a.PromptText), Tests: len(a.Tests)}
 		for _, t := range triggers {
 			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
+		}
+		for _, s := range a.Egress.Exposed() {
+			validated.ExposedSecrets = append(validated.ExposedSecrets, s.String())
 		}
 		checks, err := a.AgentOutcomeChecks()
 		if err != nil {

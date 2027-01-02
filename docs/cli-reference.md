@@ -5431,7 +5431,7 @@ Show an app&#39;s settings and status
 
 Change an app&#39;s settings
 
-`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--tenant-sandbox-callers <ENV,ENV|none>] [--sandbox-targets <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
+`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--agent-callers <ENV,ENV|none>] [--tenant-sandbox-callers <ENV,ENV|none>] [--sandbox-targets <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5491,6 +5491,7 @@ Change an app&#39;s settings
 | `--pre-auth-burst <N>` | pre-auth burst per source |  |
 | `--release-policy <safe|fast|immediate>` | default rollout for production releases | one of `safe` · `fast` · `immediate` |
 | `--sandbox-callers <ENV,ENV|none>` | environments whose deployments accept private calls from sandbox sessions, or none |  |
+| `--agent-callers <ENV,ENV|none>` | environments whose deployments accept private calls from hosted agents that name the app, or none |  |
 | `--tenant-sandbox-callers <ENV,ENV|none>` | environments whose deployments accept private calls from platform tenants&#39; sandbox sessions, or none |  |
 | `--sandbox-targets <ENV,ENV|none>` | environments whose code may connect to sandbox sessions that name the app with --private-caller, or none |  |
 | `--release-probe-paths <PATH,PATH>` | GET paths (at most 3) the default rollout probe checks instead of /; empty restores / |  |
@@ -5768,6 +5769,18 @@ List blocked outbound connections, with why and how to allow each
 |---|---|---|
 | `--since <DURATION>` | how far back to look (1h, 24h, 7d; at most 7d) |  |
 | `--limit <N>` | most destinations to list (1..200) |  |
+
+#### app network sandbox-calls
+
+List private calls between the app and sandboxes, or each one that was refused
+
+`gregale app network sandbox-calls [--refusals] [--limit <N>] [--cursor <CURSOR>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused call with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
 
 ### app traffic-status
 
@@ -6052,6 +6065,48 @@ gregale sandbox session traffic list $SANDBOX_ID --refusals
 ```
 
 Newest first. The log shows hostnames, never paths or query strings, and is kept for your plan&#39;s days.
+
+#### sandbox session calls
+
+List a session&#39;s private calls by minute, or each one that was refused
+
+`gregale sandbox session calls [list] [--refusals] [--limit <N>] [--cursor <CURSOR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused call with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
+Examples:
+
+```sh
+gregale sandbox session calls list $SANDBOX_ID
+gregale sandbox session calls list $SANDBOX_ID --refusals
+```
+
+Newest first: calls to and from apps and other sessions, and to connectors. Calls to apps are requests, the others are connections. Paths are never kept.
+
+##### sandbox session calls list
+
+List a session&#39;s private calls by minute, or each one that was refused
+
+`gregale sandbox session calls list [--refusals] [--limit <N>] [--cursor <CURSOR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--refusals` | list each refused call with its reason |  |
+| `--limit <N>` | the most entries in the page |  |
+| `--cursor <CURSOR>` | the page after this cursor |  |
+
+Examples:
+
+```sh
+gregale sandbox session calls list $SANDBOX_ID
+gregale sandbox session calls list $SANDBOX_ID --refusals
+```
+
+Newest first: calls to and from apps and other sessions, and to connectors. Calls to apps are requests, the others are connections. Paths are never kept.
 
 #### sandbox session stack
 

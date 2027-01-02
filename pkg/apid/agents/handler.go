@@ -79,6 +79,9 @@ type Handler struct {
 	// CallerToolsEnabled accepts capability_policy.caller_tools
 	// (FAAS_OUTBOUND_AGENT_CALLER_TOOLS).
 	CallerToolsEnabled bool
+	// PrivateEnabled accepts capability_policy.private
+	// (ADR-20261230130000).
+	PrivateEnabled bool
 	// ToolRulesEnabled accepts capability_policy.rules and limits
 	// (FAAS_AGENT_TOOL_RULES).
 	ToolRulesEnabled bool
@@ -122,6 +125,10 @@ type Handler struct {
 	fixSlots       issueFixSlots
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// CodeAllowed reports whether an account may run agents in code; nil
+	// refuses them. App reads the app such an agent belongs to (code.go).
+	CodeAllowed func(acct state.Account) bool
+	App         func(ctx context.Context, id string) (state.App, error)
 	// InProductionRelease reports whether that app's buckets are in the
 	// production scope (ADR-20261223170000).
 	InProductionRelease func(ctx context.Context, app state.App) (bool, error)

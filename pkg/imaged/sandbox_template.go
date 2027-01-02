@@ -27,6 +27,10 @@ func (h *Handler) publishSandboxTemplateRootfs(ctx context.Context, app state.Ap
 	if sbomKey == "" {
 		sbomRun = nil
 	}
+	var inspect func(string) error
+	if app.ManagedKind == state.AppManagedKindAgentImage {
+		inspect = func(dir string) error { return h.readAgentDefinition(ctx, app.ID, dir) }
+	}
 	result, err := h.builder.BuildFullRootfs(ctx, rootfs.BuildFullRootfsInput{
 		Layers:         layers,
 		Manifest:       manifest,
@@ -36,6 +40,7 @@ func (h *Handler) publishSandboxTemplateRootfs(ctx context.Context, app state.Ap
 		StorageKey:     key,
 		SBOMRun:        sbomRun,
 		SBOMStorageKey: sbomKey,
+		Inspect:        inspect,
 	})
 	if err != nil {
 		return fmt.Errorf("imaged: build sandbox template rootfs: %w", err)

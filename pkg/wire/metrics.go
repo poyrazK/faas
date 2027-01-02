@@ -3903,7 +3903,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 	}, []string{"category"})
 	abuseScanFindings := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: prefix + "_abuse_scan_findings_total",
-		Help: "Build-time abuse signature scan findings (ADR-368), by category (miner, scanner, flood, proxy) and action (block fails the deploy, flag is for operator review). Emitted by imaged after each image build.",
+		Help: "Build-time abuse signature scan findings (ADR-368), by category (miner, scanner, flood, proxy, phishing) and action (block fails the deploy, flag is for operator review). Emitted by imaged after each image build.",
 	}, []string{"category", "action"})
 	egressFlowLogRows := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: prefix + "_egress_flow_log_rows_total",
@@ -5564,7 +5564,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		}
 	}
 	dnsBlocked.WithLabelValues("miner")
-	for _, category := range []string{"miner", "scanner", "flood", "proxy"} {
+	for _, category := range []string{"miner", "scanner", "flood", "proxy", "phishing"} {
 		for _, action := range []string{"block", "flag"} {
 			abuseScanFindings.WithLabelValues(category, action)
 		}

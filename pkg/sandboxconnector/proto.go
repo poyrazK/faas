@@ -42,6 +42,8 @@ const (
 	// is dialled and by which session.
 	serviceHeader = "X-Gregale-Connector-Service"
 	sandboxHeader = "X-Gregale-Connector-Sandbox"
+	// agentRunHeader is there instead for a hosted agent run.
+	agentRunHeader = "X-Gregale-Connector-Agent-Run"
 
 	tunnelProtocol = "gregale-sandbox-connector-v1"
 	dialProtocol   = "gregale-sandbox-connector-dial-v1"
@@ -56,6 +58,8 @@ var (
 	ErrUnauthorized = errors.New("sandbox connector: not authorized")
 	// ErrNotConnected: no connector serving the service is connected.
 	ErrNotConnected = errors.New("sandbox connector: no connected connector serves it")
+	// ErrUnreachable: the connector is connected and did not reach the service.
+	ErrUnreachable = errors.New("sandbox connector: the connector did not reach the service")
 	// ErrBusy: a connection or tunnel limit is reached.
 	ErrBusy = errors.New("sandbox connector: too many connections")
 	// ErrDisconnected: the tunnel ended.

@@ -25,11 +25,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
-const agentDevUsage = "usage: gregale agent dev <name> [--path DIR] [--app SLUG] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT | --no-files] [--github OWNER/REPO#NUMBER] [--deliver] [--local] [--json]"
+const agentDevUsage = "usage: gregale agent dev <name> [--path DIR] [--app SLUG] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT | --no-files] [--github OWNER/REPO#NUMBER] [--allow-tool TOOL ...] [--deliver] [--local] [--json]"
 
 type agentDevOptions struct {
 	name, dir, app, input, checkout, github string
 	noFiles, deliver, local                 bool
+	allowTools                              repeatedFlag
 }
 
 // cmdAgentDev runs one agent of the local gregale.yaml on Gregale without
@@ -40,10 +41,18 @@ func cmdAgentDev(args []string) int {
 		PrintUsage(os.Stderr, agentDevUsage, "agents")
 		return 1
 	}
+	if a, ok := localCodeAgent(o); ok {
+		if o.local {
+			return cmdAgentDevCode(o, a)
+		}
+		o.noFiles = true // its files are in its image, as in a release
+	}
 	if o.local {
 		return cmdAgentDevLocal(o)
 	}
-	req, err := agentDevRequest(o)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	req, err := agentDevRequest(ctx, o)
 	if err != nil {
 		return printErr("Could not read the agent", err)
 	}
@@ -51,8 +60,6 @@ func cmdAgentDev(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	runner, err := newAgentDevRunner(client, o.dir, o.name)
 	if err != nil {
 		return printErr("Could not read the agent's build folder", err)
@@ -74,6 +81,21 @@ func cmdAgentDev(args []string) int {
 	return printAgentDevResult(client, run.ID)
 }
 
+// localCodeAgent finds the agent when it is written in code. Any error of the
+// manifest is left to the path of the other agents.
+func localCodeAgent(o agentDevOptions) (gregalemanifest.AgentConfig, bool) {
+	m, ok, err := gregalemanifest.Load(o.dir)
+	if err != nil || !ok || m.ValidateForPlan(api.PlanScale) != nil {
+		return gregalemanifest.AgentConfig{}, false
+	}
+	for _, a := range m.Agents {
+		if a.Name == o.name && a.Code != "" {
+			return a, true
+		}
+	}
+	return gregalemanifest.AgentConfig{}, false
+}
+
 func parseAgentDev(args []string) (agentDevOptions, bool) {
 	var o agentDevOptions
 	fs := newFlagSet("agents dev", flag.ContinueOnError)
@@ -84,21 +106,25 @@ func parseAgentDev(args []string) (agentDevOptions, bool) {
 	fs.StringVar(&o.github, "github", "", "issue or pull request for GitHub deliveries, as OWNER/REPO#NUMBER")
 	fs.BoolVar(&o.noFiles, "no-files", false, "start without working files")
 	fs.BoolVar(&o.deliver, "deliver", false, "make the agent's deliveries")
-	fs.BoolVar(&o.local, "local", false, "run in a container on this machine, with your own model key")
+	fs.Var(&o.allowTools, "allow-tool", "let the run use this tool in the agent's code, which acts (repeatable)")
+	fs.BoolVar(&o.local, "local", false, "run on this machine with your own model key, in a container unless the agent is written in TypeScript")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || fs.Arg(0) == "" || o.noFiles && o.checkout != "" {
 		return o, false
 	}
 	o.name = fs.Arg(0)
 	// These need Gregale.
-	return o, !o.local || !o.deliver && o.app == "" && o.checkout == "" && o.github == ""
+	return o, !o.local || !o.deliver && len(o.allowTools) == 0 && o.app == "" && o.checkout == "" && o.github == ""
 }
 
 // agentDevRequest reads the manifest, the agent's prompt and the run's
 // inputs, with the offline checks of `gregale agent validate`.
-func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
-	req := api.CreateAgentDevRunRequest{App: o.app, Deliver: o.deliver}
-	if _, err := validateAgentSource(o.dir, api.PlanScale); err != nil {
-		return req, err
+func agentDevRequest(ctx context.Context, o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
+	req := api.CreateAgentDevRunRequest{App: o.app, Deliver: o.deliver, AllowTools: o.allowTools}
+	_, inCode := localCodeAgent(o)
+	if !inCode {
+		if _, err := validateAgentSource(ctx, o.dir, api.PlanScale, o.name); err != nil {
+			return req, err
+		}
 	}
 	m, ok, err := gregalemanifest.Load(o.dir)
 	if err != nil || !ok {
@@ -108,9 +134,16 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 	if i < 0 {
 		return req, fmt.Errorf("gregale.yaml declares no agent named %q", o.name)
 	}
-	prompt, err := os.ReadFile(filepath.Join(o.dir, filepath.FromSlash(m.Agents[i].Prompt)))
-	if err != nil {
-		return req, err
+	if inCode {
+		if _, req.Definition, err = localAgentCode(ctx, o.dir, m.Agents[i], api.PlanScale); err != nil {
+			return req, err
+		}
+	} else {
+		prompt, err := os.ReadFile(filepath.Join(o.dir, filepath.FromSlash(m.Agents[i].Prompt)))
+		if err != nil {
+			return req, err
+		}
+		req.Prompt = string(prompt)
 	}
 	// Only this agent leaves the machine, not the rest of the manifest.
 	// Flow style, because yaml.v3 writes a block string that starts with a
@@ -121,7 +154,7 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 	if err != nil {
 		return req, err
 	}
-	req.Manifest, req.Prompt = string(section), string(prompt)
+	req.Manifest = string(section)
 	if req.Inputs, err = agentDevInputs(o.input); err != nil {
 		return req, err
 	}
@@ -199,7 +232,7 @@ func startAgentDevRun(ctx context.Context, runner *agentDevRunner, o agentDevOpt
 	if !jsonOutput {
 		PrintProgress(osStdout, "Uploading %d files (%d KiB)", files, (size+1023)/1024)
 	}
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return api.AgentRun{}, err
 	}
@@ -258,7 +291,7 @@ func gitIgnoredPaths(dir string) ([]string, error) {
 }
 
 func archiveDigest(name string) (digest string, size int64, err error) {
-	f, err := os.Open(name) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(name)
 	if err != nil {
 		return "", 0, err
 	}
