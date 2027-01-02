@@ -219,6 +219,8 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261228185458: what a session connected to, and rules from it.
 	{"sandbox session network suggest", "sandbox-sessions network-suggestion"},
 	{"sandbox session traffic list", "sandbox-sessions traffic"},
+	// ADR-20270101075000: a session's private calls.
+	{"sandbox session calls list", "sandbox-sessions calls"},
 	// #8981's session stacks and workspace baselines: tree names for verbs
 	// outside the rules. The old spellings keep working.
 	{"sandbox session stack start", "sandbox-sessions stack up"},
