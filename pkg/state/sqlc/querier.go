@@ -10912,6 +10912,8 @@ type Querier interface {
 	RuntimeUpgradeNativePublicStartupEligible(ctx context.Context, db DBTX, arg RuntimeUpgradeNativePublicStartupEligibleParams) (bool, error)
 	RuntimeUpgradePublicEdgeSessionWithdrawn(ctx context.Context, db DBTX, publicSessionID pgtype.UUID) (bool, error)
 	SafeReleaseWorkerLeaseReady(ctx context.Context, db DBTX) (bool, error)
+	// A tag names this sandbox template build (ADR-20270102090000).
+	SandboxTemplateBuildTagged(ctx context.Context, db DBTX, deploymentID string) (bool, error)
 	SaveAPISandboxOperation(ctx context.Context, db DBTX, arg SaveAPISandboxOperationParams) (int64, error)
 	SaveAgentInboxPayload(ctx context.Context, db DBTX, arg SaveAgentInboxPayloadParams) (pgtype.UUID, error)
 	SaveAgentQueueResult(ctx context.Context, db DBTX, arg SaveAgentQueueResultParams) error

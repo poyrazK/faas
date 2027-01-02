@@ -118936,6 +118936,18 @@ func (q *Queries) SafeReleaseWorkerLeaseReady(ctx context.Context, db DBTX) (boo
 	return ready, err
 }
 
+const sandboxTemplateBuildTagged = `-- name: SandboxTemplateBuildTagged :one
+SELECT EXISTS (SELECT 1 FROM sandbox_template_tags WHERE build_id = $1::text::uuid) AS tagged
+`
+
+// A tag names this sandbox template build (ADR-20270102090000).
+func (q *Queries) SandboxTemplateBuildTagged(ctx context.Context, db DBTX, deploymentID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxTemplateBuildTagged, deploymentID)
+	var tagged bool
+	err := row.Scan(&tagged)
+	return tagged, err
+}
+
 const saveAlertRollback = `-- name: SaveAlertRollback :exec
 UPDATE alert_rollback_actions SET status=$1,receipt=$2,updated_at=clock_timestamp() WHERE fire_id=$3
 `

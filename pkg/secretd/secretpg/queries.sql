@@ -215,9 +215,10 @@ SELECT EXISTS (
 ) AS runs;
 
 -- name: SandboxTemplateBootOwner :one
--- The pin grants only the exact rootfs, including after app and template purge.
+-- The pin, of an app-linked session or one of a template version, grants only
+-- the exact rootfs, including after app and template purge.
 SELECT s.account_id::text AS account_id FROM sandbox_sessions s
- WHERE s.pinned_template_rootfs_key = sqlc.arg(storage_key)::text AND s.requires_app_read
+ WHERE s.pinned_template_rootfs_key = sqlc.arg(storage_key)::text
    AND s.state NOT IN ('closed', 'failed', 'expired')
    AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
    AND (s.node_id = sqlc.arg(node_id)::text OR s.placed_node_id = sqlc.arg(node_id)::text)

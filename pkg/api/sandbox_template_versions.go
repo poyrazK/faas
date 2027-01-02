@@ -89,3 +89,11 @@ func ErrSandboxTemplateVersionNotFound(name, version string) *Problem {
 	return NewProblem(http.StatusNotFound, CodeSandboxTemplateVersionNotFound, "Sandbox template version not found",
 		fmt.Sprintf("sandbox template %q has no tag or build %q; list them with GET /v1/sandbox-templates/%s/builds", name, version, name))
 }
+
+// ErrSandboxTemplateBuildTagged is hiding a build that a tag names.
+func ErrSandboxTemplateBuildTagged(id string) *Problem {
+	return NewProblem(http.StatusConflict, CodeConflict, "A tag names this sandbox template build",
+		fmt.Sprintf("sessions start from build %s by its tag, so it cannot be hidden.", id)).
+		WithHint("Move or delete the template's tags that name the build first.").
+		WithFix("Run: gregale sandbox template tag delete <name> <tag>")
+}

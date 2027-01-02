@@ -963,7 +963,7 @@ func (q *Queries) RegistryCredentialSealed(ctx context.Context, db DBTX, arg Reg
 
 const sandboxTemplateBootOwner = `-- name: SandboxTemplateBootOwner :one
 SELECT s.account_id::text AS account_id FROM sandbox_sessions s
- WHERE s.pinned_template_rootfs_key = $1::text AND s.requires_app_read
+ WHERE s.pinned_template_rootfs_key = $1::text
    AND s.state NOT IN ('closed', 'failed', 'expired')
    AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
    AND (s.node_id = $2::text OR s.placed_node_id = $2::text)
@@ -976,7 +976,8 @@ type SandboxTemplateBootOwnerParams struct {
 	NodeID     string
 }
 
-// The pin grants only the exact rootfs, including after app and template purge.
+// The pin, of an app-linked session or one of a template version, grants only
+// the exact rootfs, including after app and template purge.
 func (q *Queries) SandboxTemplateBootOwner(ctx context.Context, db DBTX, arg SandboxTemplateBootOwnerParams) (string, error) {
 	row := db.QueryRow(ctx, sandboxTemplateBootOwner, arg.StorageKey, arg.NodeID)
 	var account_id string

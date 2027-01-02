@@ -47,6 +47,29 @@ func keepSandboxTemplateDefault(ctx context.Context, client *Client, name string
 	return err
 }
 
+// refuseUnwaitedSandboxTemplateDefault refuses a build nobody waits for while
+// the tag default pins the plain name: only the wait moves it to the new build.
+func refuseUnwaitedSandboxTemplateDefault(ctx context.Context, client *Client, name string) error {
+	t, err := client.GetSandboxTemplate(ctx, name)
+	var refused *api.APIError
+	if errors.As(err, &refused) && refused.Problem.Code == api.CodeSandboxTemplateNotFound {
+		return nil
+	}
+	if err != nil || !sandboxTemplateTagged(t, api.SandboxTemplateDefaultTag) {
+		return err
+	}
+	return fmt.Errorf("the tag default keeps %s on an older build, and --no-wait would leave it there: drop --no-wait, or run `gregale sandbox template tag delete %s default` first", name, name)
+}
+
+// unfinishedSandboxTemplateTags says how to do what publish does with a
+// build once it is live.
+func unfinishedSandboxTemplateTags(name, buildID string, tags []string) string {
+	if len(tags) == 0 {
+		return fmt.Sprintf(". If %s has the tag default, run `gregale sandbox template tag delete %s default` once the build is live, or %s keeps starting the older build", name, name, name)
+	}
+	return fmt.Sprintf(". Once the build is live, tag it with `gregale sandbox template tag set %s:%s %s`", name, buildID, tags[0])
+}
+
 // tagSandboxTemplateBuild tags the build that just went live. Without tags
 // the plain name starts it, so a default tag goes.
 func tagSandboxTemplateBuild(ctx context.Context, client *Client, t api.SandboxTemplate, tags []string) (api.SandboxTemplate, error) {

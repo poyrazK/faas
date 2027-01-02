@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 )
@@ -108,6 +109,10 @@ func TestSandboxTemplateVersions(t *testing.T) {
 	}
 	if !clearOld() || deletable(firstKey) {
 		t.Fatal("a tagged build was cleared")
+	}
+
+	if err := s.ClearDeployment(ctx, first, acct.ID); !errors.Is(err, state.ErrClearTaggedBuild) {
+		t.Fatalf("hiding a tagged build = %v", err)
 	}
 
 	// A session of the version boots it, without the template's present

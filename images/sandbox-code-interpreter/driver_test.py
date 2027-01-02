@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -125,6 +126,31 @@ plt.xticks([0, 1], ["G1", "G2"])
         for options in ("", ", showmeans=True", ", showmeans=True, meanline=True", ", patch_artist=True", ", orientation='horizontal'"):
             chart = self.chart(f"plt.boxplot([[1, 2, 3, 4, 20]], tick_labels=['a']{options})")
             self.assertEqual((chart["type"], chart["elements"]), ("box_and_whisker", want), options)
+        # A mean is no outlier, also where outliers are not drawn, and a
+        # single outlier is one in any style.
+        for options, outliers in ((", showmeans=True, showfliers=False", []), (", showfliers=False", []),
+                                  (", showmeans=True, showfliers=False, meanprops={'marker': 'D'}, whis=10", []), (", sym='+'", [20.0])):
+            chart = self.chart(f"plt.boxplot([[1, 2, 3, 4, 20]]{options})")
+            self.assertEqual(chart["elements"][0]["outliers"], outliers, options)
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_a_pandas_time_series_has_dates(self) -> None:
+        series = "import pandas as pd; s = pd.Series([1., 2.], index=pd.date_range('2026-01-01', periods=2, freq='%s')); s.plot%s()"
+        for freq, second in (("D", "2026-01-02T00:00:00+00:00"), ("h", "2026-01-01T01:00:00+00:00"), ("MS", "2026-02-01T00:00:00+00:00")):
+            chart = self.chart(series % (freq, ""))
+            self.assertEqual((chart["type"], chart["x_scale"]), ("line", "datetime"), freq)
+            self.assertEqual(chart["elements"][0]["points"], [["2026-01-01T00:00:00+00:00", 1.0], [second, 2.0]], freq)
+        chart = self.chart(series % ("D", ".bar"))
+        self.assertTrue(all(e["label"].startswith("2026-01-0") for e in chart["elements"]), chart)
+
+    def test_large_lines_are_not_read(self) -> None:
+        started = time.monotonic()
+        self.assertIsNone(self.chart("""
+import numpy as np
+f, a = plt.subplots(figsize=(1, 1))
+for _ in range(20): a.plot(np.arange(200_000.), np.zeros(200_000))
+"""))
+        self.assertLess(time.monotonic() - started, 60)
 
     def test_several_plots_are_a_superchart(self) -> None:
         chart = self.chart("f, a = plt.subplots(1, 2); a[0].plot([1, 2]); a[1].bar([1], [2])")

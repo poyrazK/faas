@@ -317,6 +317,35 @@ func TestSandboxTemplatePublishTags(t *testing.T) {
 	}
 }
 
+// Only a build that is waited for moves a pinned plain name, so --no-wait says
+// so before it builds; a wait that gives up says what is left to do.
+func TestSandboxTemplatePublishUnwaited(t *testing.T) {
+	dir := templateDir(t, map[string]string{"Dockerfile": "FROM alpine\n"})
+	var errOut strings.Builder
+	old := *main.OsStderr
+	*main.OsStderr = &errOut
+	t.Cleanup(func() { *main.OsStderr = old })
+	pinned := &fakeTemplateAPI{liveBuild: fakeTemplateOldBuild, tags: map[string]string{"default": fakeTemplateOldBuild}}
+	if code, out := runTemplateCLI(t, pinned.serve(t), "sandbox", "template", "publish", dir, "--name", "web-dev", "--no-wait"); code != 1 || pinned.fields != nil || pinned.putPath != "" {
+		t.Fatalf("exit %d, deployed %v:\n%s", code, pinned.fields, out)
+	}
+	if got := errOut.String(); !strings.Contains(got, "gregale sandbox template tag delete web-dev default") {
+		t.Fatalf("stderr: %s", got)
+	}
+	plain := &fakeTemplateAPI{liveBuild: fakeTemplateOldBuild}
+	if code, out := runTemplateCLI(t, plain.serve(t), "sandbox", "template", "publish", dir, "--name", "web-dev", "--no-wait"); code != 0 || plain.fields == nil {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	errOut.Reset()
+	slow := &fakeTemplateAPI{polls: -1 << 30}
+	if code, out := runTemplateCLI(t, slow.serve(t), "sandbox", "template", "publish", dir, "--name", "web-dev", "--tag", "v2", "--wait-timeout", "1s"); code != 1 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if got := errOut.String(); !strings.Contains(got, "gregale sandbox template tag set web-dev:dep-1 v2") {
+		t.Fatalf("stderr: %s", got)
+	}
+}
+
 // A failed build changes no tag but the pin that protects the plain name.
 func TestSandboxTemplatePublishFailureTagsNothing(t *testing.T) {
 	dir := templateDir(t, map[string]string{"Dockerfile": "FROM alpine\n"})

@@ -12700,6 +12700,13 @@ func (s *PgStore) ClearDeployment(ctx context.Context, id, principal string) err
 	if protected {
 		return ErrConflict
 	}
+	tagged, err := sqlc.New().SandboxTemplateBuildTagged(ctx, tx, id)
+	if err != nil {
+		return fmt.Errorf("ClearDeployment: template tags: %w", err)
+	}
+	if tagged {
+		return ErrClearTaggedBuild
+	}
 	now := time.Now().UTC()
 	if _, err := tx.Exec(ctx, `
 		UPDATE deployments

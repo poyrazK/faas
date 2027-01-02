@@ -261,6 +261,11 @@ func cmdSandboxTemplateBuild(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
+	if !opts.wait {
+		if err := refuseUnwaitedSandboxTemplateDefault(ctx, client, opts.name); err != nil {
+			return printErr("Could not start the template build", err)
+		}
+	}
 	if err := keepSandboxTemplateDefault(ctx, client, opts.name, opts.tags); err != nil {
 		return printErr("Could not keep what the template's plain name starts", err)
 	}
@@ -319,7 +324,7 @@ func waitSandboxTemplateBuild(ctx context.Context, client *Client, name, buildID
 		}
 		select {
 		case <-ctx.Done():
-			return printErr("Template build still running", fmt.Errorf("gave up after %s; check it with `gregale sandbox template get %s`", timeout, name))
+			return printErr("Template build still running", fmt.Errorf("gave up after %s; check it with `gregale sandbox template get %s`%s", timeout, name, unfinishedSandboxTemplateTags(name, buildID, tags)))
 		case <-time.After(sandboxTemplatePoll):
 		}
 	}

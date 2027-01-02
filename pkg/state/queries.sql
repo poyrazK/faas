@@ -442,6 +442,10 @@ SELECT key FROM (
     UNION SELECT l.storage_key::text FROM deployment_sidecar_layers l WHERE l.deployment_id = sqlc.arg(deployment_id)::uuid
 ) keys WHERE coalesce(key, '') <> '' ORDER BY key;
 
+-- name: SandboxTemplateBuildTagged :one
+-- A tag names this sandbox template build (ADR-20270102090000).
+SELECT EXISTS (SELECT 1 FROM sandbox_template_tags WHERE build_id = sqlc.arg(deployment_id)::text::uuid) AS tagged;
+
 -- name: LayerArtifactHasReferences :one
 -- A superseded deployment among the newest rollback_generations live or
 -- superseded deployments of its app and scope is a rollback target, whose

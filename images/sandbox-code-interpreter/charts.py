@@ -55,7 +55,15 @@ class _Axis:
         get = getattr(axis, "get_converter", None)
         converter = get() if get else getattr(axis, "converter", None)
         # matplotlib's and pandas' date converters have no class in common.
-        self.dates = "Date" in type(converter).__name__
+        kind = type(converter).__name__
+        # pandas draws a regular time series as periods: counts of its
+        # frequency, which it keeps on the axis or the plot.
+        self.freq = None
+        if kind == "PeriodConverter":
+            self.freq = getattr(axis, "freq", None) or getattr(axis.axes, "freq", None)
+            if self.freq is None:
+                raise ValueError("periods without a frequency")
+        self.dates = "Date" in kind or self.freq is not None
         self.scale = "datetime" if self.dates else "categorical" if isinstance(converter, StrCategoryConverter) else axis.get_scale()
         low, high = sorted(axis.get_view_interval())
         self.ticks = [float(f"{t:.12g}") for t in axis.get_majorticklocs() if low <= t <= high]
@@ -69,6 +77,10 @@ class _Axis:
             return None
         if self.scale == "categorical":
             return self._named(number, 1e-6) or number
+        if self.freq is not None:
+            from pandas import Period
+
+            return Period(ordinal=round(number), freq=self.freq).start_time.tz_localize("UTC").isoformat()
         return self._num2date(number).isoformat() if self.dates else number
 
     def _named(self, position: float, reach: float) -> Optional[str]:
@@ -149,13 +161,18 @@ class _Plot:
             if i < len(lines) and _is_mean_line(lines[i], lines[i - 1], vertical):
                 self.used.add(lines[i])
                 i += 1
-            markers = []
+            markers: List[Any] = []
             while i < len(lines) and len(markers) < 2 and lines[i].get_linestyle() in ("None", "none", "", " "):
-                markers.append(_numbers(lines[i].get_ydata() if vertical else lines[i].get_xdata()))
+                self._check(len(lines[i].get_xdata()))
+                markers.append(lines[i])
                 self.used.add(lines[i])
                 i += 1
             # Outliers come last, after the mean if it is a marker too.
-            outliers: List[Any] = markers[-1] if markers else []
+            outliers: List[Any] = []
+            if markers:
+                outliers = _numbers(markers[-1].get_ydata() if vertical else markers[-1].get_xdata())
+                if len(markers) == 1 and _is_mean_marker(markers[0], outliers, stats):
+                    outliers = []
             self._count(5 + len(outliers))
             names = self.x if vertical else self.y
             elements.append({"label": names.name_at(position), **stats, "outliers": outliers})
@@ -241,6 +258,8 @@ def _numbers(values: Any) -> List[Any]:
 def _box(lines: List[Any]) -> Optional[Tuple[bool, Dict[str, Any], float]]:
     """Whether these five lines are a box's whiskers, caps and median: as
     (vertical, its statistics, its position)."""
+    if any(len(line.get_xdata()) != 2 for line in lines):
+        return None  # Before its values are read: a line may have millions.
     xs = [_numbers(line.get_xdata()) for line in lines]
     ys = [_numbers(line.get_ydata()) for line in lines]
     if any(len(v) != 2 or None in v for v in xs + ys):
@@ -268,6 +287,17 @@ def _is_mean_line(line: Any, median: Any, vertical: bool) -> bool:
         return _numbers(one.get_xdata() if vertical else one.get_ydata())
 
     return len(line.get_xdata()) == 2 and across(line) == across(median)
+
+
+def _is_mean_marker(line: Any, values: List[Any], stats: Dict[str, Any]) -> bool:
+    """Whether a box's only markers are its mean, drawn without outliers: one
+    point, which has the mean's marker or lies where no outlier does."""
+    from matplotlib import rcParams
+
+    if len(values) != 1 or values[0] is None:
+        return False
+    mean, outlier = rcParams["boxplot.meanprops.marker"], rcParams["boxplot.flierprops.marker"]
+    return stats["min"] <= values[0] <= stats["max"] or line.get_marker() == mean != outlier
 
 
 def chart_of(figure: Any) -> Optional[Dict[str, Any]]:

@@ -176,6 +176,16 @@ func TestStorageGrantStoreOnPostgres(t *testing.T) {
 	if got, err := store.SandboxTemplateBootOwner(ctx, templateRootfs, node.ID); err != nil || got != account.ID {
 		t.Errorf("resuming pinned template with no template or deployment row = %q, %v", got, err)
 	}
+	// A session of a template version is pinned without an app to read for.
+	if _, err := pool.Exec(ctx, `update sandbox_sessions set requires_app_read = false where id = $1`, session); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.SandboxTemplateBootOwner(ctx, templateRootfs, node.ID); err != nil || got != account.ID {
+		t.Errorf("pinned template version with no template row = %q, %v", got, err)
+	}
+	if _, err := pool.Exec(ctx, `update sandbox_sessions set requires_app_read = true where id = $1`, session); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := store.SandboxTemplateBootOwner(ctx, templateRootfs, other.ID); err != nil || got != "" {
 		t.Errorf("another node got pinned template placement = %q, %v", got, err)
 	}

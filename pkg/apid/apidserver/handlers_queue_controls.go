@@ -235,6 +235,9 @@ func (s *server) handleClearDeployment(w http.ResponseWriter, r *http.Request, a
 		case errors.Is(err, state.ErrClearInFlightForbidden):
 			s.ops.ObserveDeploymentCleared("in_flight")
 			api.WriteProblem(w, api.ErrDeploymentHideInFlight(id, string(d.Status)))
+		case errors.Is(err, state.ErrClearTaggedBuild):
+			s.ops.ObserveDeploymentCleared("tagged")
+			api.WriteProblem(w, api.ErrSandboxTemplateBuildTagged(id))
 		default:
 			s.ops.ObserveDeploymentCleared("error")
 			writeCustomerInternalProblem(w, r, s.log, "clear deployment",
