@@ -79,11 +79,12 @@ jobs:
   deploy: {needs: build, if: "github.ref == 'refs/heads/main'", steps: [{run: echo deploy}]}
   smoke: {needs: deploy, steps: [{run: echo smoke}]}
   report: {needs: smoke, if: always(), steps: [{run: echo report}]}
+  publish: {needs: report, steps: [{run: echo publish}]}
 `)
 	for _, tc := range []struct{ event, ref, want string }{
 		{"pull_request", "refs/pull/1/head", "report"},
 		{"push", "refs/heads/dev", "build report"},
-		{"push", "refs/heads/main", "build deploy smoke report"},
+		{"push", "refs/heads/main", "build deploy smoke report publish"},
 	} {
 		var ran []string
 		for _, job := range w.Jobs {
@@ -125,6 +126,53 @@ jobs:
 	// Nothing waits for it here, so its note is enough.
 	if out, err := runSteps(t, convertAll(t, workflow).Jobs[0].Result); err != nil || out != "start\n" {
 		t.Errorf("alone: %v:\n%s", err, out)
+	}
+}
+
+// The last job of a pipeline is often the deploy. It must not go on without
+// its own check.
+func TestConvertAllStopsADeployWithoutItsCheck(t *testing.T) {
+	w := convertAll(t, `
+on: push
+jobs:
+  test: {steps: [{run: echo test}]}
+  deploy: {needs: test, steps: [{run: "./check ${{ needs.test.outputs.v }}"}, {run: echo deploy}]}
+`)
+	if out, err := runSteps(t, w.Jobs[1].Result); err == nil || strings.Contains(out, "deploy\n") {
+		t.Errorf("%v:\n%s", err, out)
+	}
+}
+
+// Only the job that has nothing to run is left out, and not the workflow.
+func TestConvertAllLeavesOutAJobWithOnlyAFailureStep(t *testing.T) {
+	w := convertAll(t, `
+on: push
+jobs:
+  test: {steps: [{run: "echo ${{ toJSON(github) }}"}, {if: failure(), run: echo notify}]}
+  windows: {needs: test, runs-on: windows-latest, steps: [{run: echo windows}]}
+  lint: {steps: [{run: echo lint}]}
+`)
+	if len(w.Jobs) != 1 || w.Jobs[0].Job != "lint" {
+		t.Errorf("jobs %+v", w.Jobs)
+	}
+}
+
+// A tool that is not installed has no note about where it comes from.
+func TestConvertAllNotesALostToolOnce(t *testing.T) {
+	w := convertAll(t, `
+on: push
+jobs:
+  test:
+    strategy: {matrix: {include: [{v: 24}]}}
+    steps:
+      - {uses: actions/setup-node@v4, with: {node-version: "${{ matrix.v }}"}}
+      - {uses: actions/setup-python@v5, with: {python-version: "${{ matrix.v }}"}}
+      - run: echo test
+  deploy: {needs: test, steps: [{run: echo deploy}]}
+`)
+	notes := strings.Join(w.Jobs[0].Notes, "\n")
+	if strings.Count(notes, "A step that fails stands in its place") != 2 || strings.Contains(notes, "nodejs-wheel") {
+		t.Errorf("notes %q", w.Jobs[0].Notes)
 	}
 }
 

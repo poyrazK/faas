@@ -50,10 +50,10 @@ type Pipeline struct {
 
 // stage is what a job of a whole workflow depends on.
 type stage struct {
-	// needs joins the conditions of the jobs that the job needs, and needed
-	// says that other jobs wait for it.
-	needs  test
-	needed bool
+	// needs joins the conditions of all jobs before this one in the chain, and
+	// piped says that the job is a stage of a pipeline.
+	needs test
+	piped bool
 	// matrix fixes the values of one combination. A pipeline has no matrix, so
 	// each combination is a stage of its own.
 	matrix map[string]string
@@ -195,30 +195,45 @@ func (a *assembler) convert(m member) (*converter, api.SandboxJobMatrix, error) 
 // job that needs one which is left out is left out too.
 func (a *assembler) keep(members []member) []member {
 	var kept []member
-	conditions := map[string]test{}
+	chains := map[string][]test{} // The conditions of a job and of all before it.
 	for _, m := range members {
-		m.stage.needs = fixed(true)
-		m.stage.needed = slices.ContainsFunc(members, func(other member) bool { return slices.Contains(other.needs, m.id) })
-		missing := slices.IndexFunc(m.needs, func(need string) bool { _, ok := conditions[need]; return !ok })
+		m.stage.piped = connected(m, members)
+		missing := slices.IndexFunc(m.needs, func(need string) bool { _, ok := chains[need]; return !ok })
 		if missing >= 0 {
 			a.note("Job %s is left out: it needs the job %s, which is left out too", m.id, m.needs[missing])
 			continue
 		}
+		// GitHub skips everything after a skipped job, also behind a job with
+		// always() that ran.
+		var chain []test
 		for _, need := range m.needs {
-			m.stage.needs = and(m.stage.needs, conditions[need])
+			for _, t := range chains[need] {
+				if !slices.Contains(chain, t) {
+					chain = append(chain, t)
+				}
+			}
 		}
+		m.stage.needs = and(chain...)
 		c, _, err := a.convert(m)
 		if err != nil {
 			a.note("Job %s is left out: %s", m.id, strings.ReplaceAll(err.Error(), "\n- ", "; "))
 			continue
 		}
-		conditions[m.id] = c.jobCondition
+		if chain = slices.Clip(chain); !slices.Contains(chain, c.ownCondition) {
+			chain = append(chain, c.ownCondition)
+		}
+		chains[m.id] = chain
 		kept = append(kept, m)
 	}
 	for i, m := range kept {
-		kept[i].stage.needed = slices.ContainsFunc(kept, func(other member) bool { return slices.Contains(other.needs, m.id) })
+		kept[i].stage.piped = connected(m, kept)
 	}
 	return kept
+}
+
+// connected says whether the job needs another, or another needs it.
+func connected(m member, members []member) bool {
+	return len(m.needs) > 0 || slices.ContainsFunc(members, func(other member) bool { return slices.Contains(other.needs, m.id) })
 }
 
 func (a *assembler) addJob(group []member) error {

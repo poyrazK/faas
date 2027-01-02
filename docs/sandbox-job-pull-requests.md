@@ -117,9 +117,11 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
   every job that needs one of these. The command says why.
 - **Skipped jobs:** a job whose condition is false passes, and so do the jobs that need it,
   without running their steps. GitHub skips them too.
-- **Lost steps:** if a `run` step of a job that others need cannot be converted, a step that
-  fails takes its place. Replace it or remove it, so that a deploy never follows half a test.
-  An action that is left out, such as a linter, gives a note only.
+- **Lost steps:** if a `run` step in a pipeline cannot be converted, a step that fails takes
+  its place. Replace it or remove it, so that a deploy never follows half a test. The same
+  goes for `setup-node` and `setup-python` with an unsupported expression. Any other action
+  that is left out, such as a linter, gives a note only, and so does a version that is not
+  available.
 - **Pull requests:** a pipeline tests the newest commit of the pull request, not the
   [merge result](#test-the-merge-result).
 - **Secrets:** if one stage uses a secret, pull requests do not start the pipeline. To test

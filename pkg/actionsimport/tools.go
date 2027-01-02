@@ -174,13 +174,13 @@ func (c *converter) noToolCache(label string, s step) {
 }
 
 // setup converts an action into a step that runs script, with the action's
-// own condition. It says whether the job has the step.
+// own condition. It says whether the job has the step, and not a stand-in.
 func (c *converter) setup(i int, label string, s step, name, version, script string) bool {
-	before := len(c.Spec.Steps)
+	before := len(c.Spec.Steps) - c.standIns
 	if s.Name != "" {
 		name = s.Name
 	}
 	c.convertRun(i, label, step{ID: s.ID, Name: name, If: s.If, Run: script, Shell: "bash", WorkingDirectory: ".",
 		Env: map[string]scalar{"SETUP_VERSION": scalar(version)}, ContinueOnError: s.ContinueOnError, TimeoutMinutes: s.TimeoutMinutes})
-	return len(c.Spec.Steps) > before
+	return len(c.Spec.Steps)-c.standIns > before
 }

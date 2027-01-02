@@ -30,7 +30,7 @@ func (c *converter) convertStep(i int, s step) {
 
 func (c *converter) convertRun(i int, label string, s step) {
 	run, err := c.runStep(i, s)
-	if err != nil && s.Uses == "" && c.stage != nil && c.stage.needed && !errors.Is(err, errNeverRuns) {
+	if err != nil && s.Uses == "" && c.stage != nil && c.stage.piped && !errors.Is(err, errNeverRuns) {
 		c.standIn(i, label, s, err)
 		return
 	}
@@ -58,9 +58,9 @@ func (c *converter) convertRun(i int, label string, s step) {
 var errNeverRuns = errors.New("its condition is never true in a sandbox")
 
 // standIn puts a step that fails in the place of one that is not converted.
-// Other jobs wait for this job, and a deploy must not follow half of a test.
+// A deploy must not follow half of a test, in the same job or in a later one.
 func (c *converter) standIn(i int, label string, s step, err error) {
-	c.note("%s is not converted: %v. A step that fails stands in its place, because other jobs need this one. Replace it or remove it", label, err)
+	c.note("%s is not converted: %v. A step that fails stands in its place, so that the pipeline does not go on without it. Replace it or remove it", label, err)
 	c.unpublished(label, s)
 	message := fmt.Sprintf("%s was not converted: %v. Replace this step or remove it", label, err)
 	c.Spec.Steps = append(c.Spec.Steps, api.SandboxJobStep{Name: c.stepName(i, s),

@@ -166,8 +166,13 @@ func convertJob(raw []byte, w *workflow, name string, node *yaml.Node, secrets s
 	for i, s := range j.Steps {
 		c.convertStep(i, s)
 	}
-	runs := func(s api.SandboxJobStep) bool { return s.If != api.SandboxJobIfFailure }
-	if c.standIns == len(c.Spec.Steps) || !slices.ContainsFunc(c.Spec.Steps, runs) {
+	running := 0 // Steps that do something without a failure before them.
+	for _, s := range c.Spec.Steps {
+		if s.If != api.SandboxJobIfFailure {
+			running++
+		}
+	}
+	if running == c.standIns {
 		return nil, nil, fmt.Errorf("job %s has no step that a sandbox can run:\n- %s", name, strings.Join(c.Notes, "\n- "))
 	}
 	if n := len(c.Spec.Steps); n > api.SandboxJobStepsMax {
@@ -217,7 +222,8 @@ type converter struct {
 	// pullRequests names what has a condition on that event.
 	pullRequests []string
 
-	jobCondition test
+	// jobCondition joins ownCondition, the job's, with those of the jobs before.
+	jobCondition, ownCondition test
 	// matrixTypes has the YAML types of each matrix key's values.
 	matrixTypes map[string]map[string]bool
 	// matrixValues has the values themselves.
@@ -290,6 +296,7 @@ func (c *converter) convertJobCondition(text string) error {
 	if status == api.SandboxJobIfFailure {
 		c.note("The job runs only after a failure in GitHub Actions. The saved job always runs")
 	}
+	c.ownCondition = condition
 	if c.stage != nil && status != api.SandboxJobIfAlways {
 		// GitHub skips a job when it skipped one that the job needs.
 		condition = and(c.stage.needs, condition)
