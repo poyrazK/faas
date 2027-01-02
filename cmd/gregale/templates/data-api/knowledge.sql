@@ -71,6 +71,20 @@ DROP TRIGGER IF EXISTS gregale_kb_embedded ON {{schema}}.gregale_kb_{{kb}}_chunk
 CREATE CONSTRAINT TRIGGER gregale_kb_embedded AFTER UPDATE OF embedding ON {{schema}}.gregale_kb_{{kb}}_chunks
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.embedding IS NOT NULL) EXECUTE FUNCTION gregale_knowledge.{{kb}}_embedded();
 
+-- Passages go with their document. Those an embedder holds are its to drop.
+CREATE OR REPLACE FUNCTION gregale_knowledge.{{kb}}_deleted() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks WHERE id IN (
+    SELECT c.id FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = OLD.id FOR UPDATE SKIP LOCKED);
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION gregale_knowledge.{{kb}}_deleted() FROM PUBLIC;
+DROP TRIGGER IF EXISTS gregale_kb_deleted ON {{schema}}.gregale_kb_{{kb}}_documents;
+CREATE TRIGGER gregale_kb_deleted AFTER DELETE ON {{schema}}.gregale_kb_{{kb}}_documents
+  FOR EACH ROW EXECUTE FUNCTION gregale_knowledge.{{kb}}_deleted();
+
 CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_readers(readers text[], shared boolean) RETURNS text[]
 LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -164,13 +178,15 @@ BEGIN
   IF NOT coalesce(d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint, false) THEN
     UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET last_generation = last_generation + 1 WHERE id = d.id RETURNING * INTO d;
     -- A passage the document has keeps its row and its vector.
+    -- The document's lock keeps others from adding one. ON CONFLICT would wait
+    -- for an embedder that is storing its vector and waits for the document.
     INSERT INTO {{schema}}.gregale_kb_{{kb}}_chunks (document_id, heading, content, digest)
     SELECT d.id, i.heading, i.content, i.digest FROM (
       SELECT DISTINCT ON (x.digest) x.* FROM (
         SELECT n, coalesce(c ->> 'heading', '') AS heading, c ->> 'content' AS content, {{schema}}.gregale_kb_digest(c) AS digest
           FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)) x ORDER BY x.digest, x.n) i
-     ORDER BY i.n
-    ON CONFLICT (document_id, digest) DO NOTHING;
+     WHERE NOT EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks k WHERE k.document_id = d.id AND k.digest = i.digest)
+     ORDER BY i.n;
     INSERT INTO {{schema}}.gregale_kb_{{kb}}_placements (document_id, generation, position, chunk_id, locator)
     SELECT d.id, d.last_generation, e.n - 1, k.id, coalesce(e.c -> 'locator', '{}')
       FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)
@@ -223,8 +239,6 @@ DECLARE
   removed integer;
 BEGIN
   PERFORM {{schema}}.gregale_kb_require_manager();
-  -- Chunks first, as an embedder locks them, so neither waits for the other.
-  PERFORM 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = {{kb}}_delete_document.document_id ORDER BY c.id FOR UPDATE;
   DELETE FROM {{schema}}.gregale_kb_{{kb}}_documents t WHERE t.id = {{kb}}_delete_document.document_id;
   GET DIAGNOSTICS removed = ROW_COUNT;
   RETURN jsonb_build_object('deleted', removed = 1);

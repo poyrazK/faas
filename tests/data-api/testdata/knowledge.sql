@@ -118,10 +118,12 @@ $$;
 GRANT EXECUTE ON FUNCTION api.gregale_kb_blank(text) TO PUBLIC;
 
 -- A document's distinct passages. One row serves every version that has the
--- passage, so an edit writes no vector that is already stored.
+-- passage, so an edit writes no vector that is already stored. document_id has
+-- no foreign key: its cascade would wait for an embedder that waits for the
+-- document. A trigger of part 2 deletes the passages with their document.
 CREATE TABLE IF NOT EXISTS api.gregale_kb_knowledge_chunks (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  document_id uuid NOT NULL REFERENCES api.gregale_kb_knowledge_documents (id) ON DELETE CASCADE,
+  document_id uuid NOT NULL,
   heading text NOT NULL DEFAULT '',
   content text NOT NULL CHECK (NOT api.gregale_kb_blank(content)),
   digest text NOT NULL,
@@ -632,6 +634,20 @@ DROP TRIGGER IF EXISTS gregale_kb_embedded ON api.gregale_kb_knowledge_chunks;
 CREATE CONSTRAINT TRIGGER gregale_kb_embedded AFTER UPDATE OF embedding ON api.gregale_kb_knowledge_chunks
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.embedding IS NOT NULL) EXECUTE FUNCTION gregale_knowledge.knowledge_embedded();
 
+-- Passages go with their document. Those an embedder holds are its to drop.
+CREATE OR REPLACE FUNCTION gregale_knowledge.knowledge_deleted() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  DELETE FROM api.gregale_kb_knowledge_chunks WHERE id IN (
+    SELECT c.id FROM api.gregale_kb_knowledge_chunks c WHERE c.document_id = OLD.id FOR UPDATE SKIP LOCKED);
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION gregale_knowledge.knowledge_deleted() FROM PUBLIC;
+DROP TRIGGER IF EXISTS gregale_kb_deleted ON api.gregale_kb_knowledge_documents;
+CREATE TRIGGER gregale_kb_deleted AFTER DELETE ON api.gregale_kb_knowledge_documents
+  FOR EACH ROW EXECUTE FUNCTION gregale_knowledge.knowledge_deleted();
+
 CREATE OR REPLACE FUNCTION api.gregale_kb_readers(readers text[], shared boolean) RETURNS text[]
 LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -725,13 +741,15 @@ BEGIN
   IF NOT coalesce(d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint, false) THEN
     UPDATE api.gregale_kb_knowledge_documents SET last_generation = last_generation + 1 WHERE id = d.id RETURNING * INTO d;
     -- A passage the document has keeps its row and its vector.
+    -- The document's lock keeps others from adding one. ON CONFLICT would wait
+    -- for an embedder that is storing its vector and waits for the document.
     INSERT INTO api.gregale_kb_knowledge_chunks (document_id, heading, content, digest)
     SELECT d.id, i.heading, i.content, i.digest FROM (
       SELECT DISTINCT ON (x.digest) x.* FROM (
         SELECT n, coalesce(c ->> 'heading', '') AS heading, c ->> 'content' AS content, api.gregale_kb_digest(c) AS digest
           FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)) x ORDER BY x.digest, x.n) i
-     ORDER BY i.n
-    ON CONFLICT (document_id, digest) DO NOTHING;
+     WHERE NOT EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_chunks k WHERE k.document_id = d.id AND k.digest = i.digest)
+     ORDER BY i.n;
     INSERT INTO api.gregale_kb_knowledge_placements (document_id, generation, position, chunk_id, locator)
     SELECT d.id, d.last_generation, e.n - 1, k.id, coalesce(e.c -> 'locator', '{}')
       FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)
@@ -784,8 +802,6 @@ DECLARE
   removed integer;
 BEGIN
   PERFORM api.gregale_kb_require_manager();
-  -- Chunks first, as an embedder locks them, so neither waits for the other.
-  PERFORM 1 FROM api.gregale_kb_knowledge_chunks c WHERE c.document_id = knowledge_delete_document.document_id ORDER BY c.id FOR UPDATE;
   DELETE FROM api.gregale_kb_knowledge_documents t WHERE t.id = knowledge_delete_document.document_id;
   GET DIAGNOSTICS removed = ROW_COUNT;
   RETURN jsonb_build_object('deleted', removed = 1);

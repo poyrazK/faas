@@ -118,10 +118,12 @@ $$;
 GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_blank(text) TO PUBLIC;
 
 -- A document's distinct passages. One row serves every version that has the
--- passage, so an edit writes no vector that is already stored.
+-- passage, so an edit writes no vector that is already stored. document_id has
+-- no foreign key: its cascade would wait for an embedder that waits for the
+-- document. A trigger of part 2 deletes the passages with their document.
 CREATE TABLE IF NOT EXISTS {{schema}}.gregale_kb_{{kb}}_chunks (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  document_id uuid NOT NULL REFERENCES {{schema}}.gregale_kb_{{kb}}_documents (id) ON DELETE CASCADE,
+  document_id uuid NOT NULL,
   heading text NOT NULL DEFAULT '',
   content text NOT NULL CHECK (NOT {{schema}}.gregale_kb_blank(content)),
   digest text NOT NULL,
