@@ -28,6 +28,9 @@ type FailureLink struct {
 	Untrusted, HadContent bool
 	// PerDay bounds the account's explanations per UTC day.
 	PerDay int
+	// PromptFixID: the explanation reads the tests of that fix's first
+	// prompt, for its second try.
+	PromptFixID string
 }
 
 // FailureEvidence is what an explanation of a group reads.
@@ -87,17 +90,26 @@ func (s *Store) FailureEvidence(ctx context.Context, accountID, agent string, gr
 		return FailureEvidence{}, err
 	}
 	out := FailureEvidence{AgentID: a.ID, Version: version.Version, PromptTemplate: version.PromptTemplate}
-	rows, err := s.q.ListFailureSamples(ctx, s.pool, sqlc.ListFailureSamplesParams{AccountID: accountID, RunIds: group.RunIDs})
-	if err != nil {
-		return FailureEvidence{}, fmt.Errorf("read failed runs: %w", err)
+	if out.Samples, err = s.FailureSamples(ctx, accountID, group.RunIDs); err != nil {
+		return FailureEvidence{}, err
 	}
+	return out, nil
+}
+
+// FailureSamples reads runs with their last events, newest run first.
+func (s *Store) FailureSamples(ctx context.Context, accountID string, runIDs []string) ([]FailureSample, error) {
+	rows, err := s.q.ListFailureSamples(ctx, s.pool, sqlc.ListFailureSamplesParams{AccountID: accountID, RunIds: runIDs})
+	if err != nil {
+		return nil, fmt.Errorf("read failed runs: %w", err)
+	}
+	out := make([]FailureSample, 0, len(rows))
 	for _, r := range rows {
 		sample := FailureSample{RunID: r.ID, Version: int(r.AgentVersion), Trigger: r.Trigger, State: r.State, OutcomeCode: r.OutcomeCode,
 			OutcomeMessage: r.OutcomeMessage, FinishedAt: r.FinishedAt.Time, Untrusted: r.Tainted}
 		if sample.Events, err = s.failureSampleEvents(ctx, r.ID); err != nil {
-			return FailureEvidence{}, err
+			return nil, err
 		}
-		out.Samples = append(out.Samples, sample)
+		out = append(out, sample)
 	}
 	return out, nil
 }
@@ -155,6 +167,16 @@ func (s *Store) linkFailure(ctx context.Context, tx pgx.Tx, a Admission, runID s
 	if err := s.q.InsertFailureExplanation(ctx, tx, sqlc.InsertFailureExplanationParams{RunID: runID, AccountID: a.AccountID, AgentID: l.AgentID,
 		GroupID: l.GroupID, Version: int32(l.Version), Untrusted: l.Untrusted, HadContent: l.HadContent}); err != nil {
 		return fmt.Errorf("link failure explanation: %w", err)
+	}
+	if l.PromptFixID == "" {
+		return nil
+	}
+	n, err := s.q.LinkPromptFixRetry(ctx, tx, sqlc.LinkPromptFixRetryParams{RunID: runID, ID: l.PromptFixID, AccountID: a.AccountID})
+	if err != nil {
+		return fmt.Errorf("link prompt fix retry: %w", err)
+	}
+	if n == 0 {
+		return ErrFixNotReady // another worker started it, or the fix ended
 	}
 	return nil
 }

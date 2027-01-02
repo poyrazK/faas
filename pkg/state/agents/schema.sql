@@ -3347,6 +3347,8 @@ CREATE TABLE agent_prompt_fixes (
     opening_at           timestamptz,
     created_at           timestamptz NOT NULL DEFAULT now(),
     finished_at          timestamptz,
+    retry_run_id         uuid,
+    first_prompt         text,
     CHECK ((finished_at IS NULL) = (state IN ('testing', 'opening')))
 );
 
@@ -3361,6 +3363,7 @@ CREATE TABLE agent_prompt_fix_replays (
         CHECK (verdict IN ('', 'fixed', 'still_fails', 'same', 'changed', 'worse', 'not_judged')),
     changes        integer NOT NULL DEFAULT 0 CHECK (changes >= 0),
     detail         text NOT NULL DEFAULT '' CHECK (octet_length(detail) <= 2048),
+    attempt        integer NOT NULL DEFAULT 1,
     PRIMARY KEY (fix_id, position)
 );
 

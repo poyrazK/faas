@@ -1101,6 +1101,8 @@ type AgentPromptFix struct {
 	OpeningAt         pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	FinishedAt        pgtype.Timestamptz
+	RetryRunID        pgtype.UUID
+	FirstPrompt       pgtype.Text
 }
 
 type AgentPromptFixReplay struct {
@@ -1112,6 +1114,7 @@ type AgentPromptFixReplay struct {
 	Verdict     string
 	Changes     int32
 	Detail      string
+	Attempt     int32
 }
 
 type AgentPublicPage struct {

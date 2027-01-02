@@ -23,6 +23,9 @@ func TestAgentPromptFix(t *testing.T) {
 	pull.PullRequest = &api.AgentPromptFixPullRequest{Number: 12, URL: "https://github.com/acme/shop/pull/12"}
 	rejected := draft
 	rejected.State, rejected.Detail = api.AgentPromptFixRejected, "none of the failed runs succeeded with the suggested prompt"
+	second := draft
+	second.Attempt, second.FirstPrompt = 2, "Fetch {{url}}."
+	second.Replays = []api.AgentPromptFixReplay{{RunID: "r1", Attempt: 1, Verdict: api.AgentPromptFixStillFails}, {RunID: "r1", Attempt: 2, Verdict: api.AgentPromptFixFixed}}
 	applied := draft
 	applied.State, applied.AppliedVersion = api.AgentPromptFixApplied, 3
 	for _, tc := range []struct {
@@ -38,6 +41,7 @@ func TestAgentPromptFix(t *testing.T) {
 			`"budget_millicents":300000`, []string{"1 fixed, 0 still fail", "1 same result", "Not tested:       1", "Fetch {{url}} once.", "not applied", "failure fix apply triage f1", "read outside content"}},
 		{"a pull request", []string{"agent", "failure", "fix", "create", "triage", "g1"}, pull, 0, "POST /v1/agents/triage/failures/g1/fixes", "", []string{"pull/12"}},
 		{"rejected", []string{"agent", "failure", "fix", "create", "triage", "g1"}, rejected, 1, "POST /v1/agents/triage/failures/g1/fixes", "", []string{"none of the failed runs"}},
+		{"a second try", []string{"agent", "failure", "fix", "create", "triage", "g1"}, second, 0, "POST /v1/agents/triage/failures/g1/fixes", "", []string{"Try:              2", "1 fixed, 0 still fail"}},
 		{"list", []string{"agent", "failure", "fix", "list", "triage"}, api.AgentPromptFixList{Items: []api.AgentPromptFix{pull, draft}}, 0, "GET /v1/agents/triage/fixes", "", []string{"pull/12", "failure fix apply triage f1"}},
 		{"none", []string{"agent", "failure", "fix", "list", "triage"}, api.AgentPromptFixList{}, 0, "GET /v1/agents/triage/fixes", "", []string{"No prompt fixes yet"}},
 		{"apply", []string{"agent", "failure", "fix", "apply", "triage", "f1"}, applied, 0, "POST /v1/agents/triage/fixes/f1/apply", "", []string{"Version 3 of triage has the new prompt"}},

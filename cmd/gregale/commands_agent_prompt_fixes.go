@@ -26,7 +26,7 @@ const (
 func cmdAgentPromptFix(args []string) int {
 	fs := newFlagSet("agents failures-fix", flag.ContinueOnError)
 	explanation := fs.String("explanation", "", "explanation whose prompt to test; default: the newest with one")
-	budget := fs.String("budget", "", "most model spend of all replays together, in USD (default 2)")
+	budget := fs.String("budget", "", "most model spend of all replays and a second try together, in USD (default 2)")
 	wait := fs.Bool("wait", false, "wait until the tests end")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
@@ -157,9 +157,16 @@ func cmdAgentPromptFixApply(args []string) int {
 func renderAgentPromptFix(w io.Writer, f api.AgentPromptFix) {
 	count := map[string]int{}
 	for _, r := range f.Replays {
-		count[r.Verdict]++
+		if r.Attempt == f.Attempt {
+			count[r.Verdict]++
+		}
 	}
 	_, _ = fmt.Fprintf(w, "Fix %s (%s) of failure %s, changes version %d\n", terminalSafe(f.ID), terminalSafe(f.State), terminalSafe(f.GroupID), f.BaseVersion)
+	if f.Attempt > 1 {
+		_, _ = fmt.Fprintln(w, "  Try:              2, after the tests spoke against the first prompt")
+	} else if f.RetryExplanationID != "" && f.FinishedAt == nil {
+		_, _ = fmt.Fprintln(w, "  Try:              1 did not help; a model is reading why")
+	}
 	_, _ = fmt.Fprintf(w, "  Failed runs:      %d fixed, %d still fail\n", count[api.AgentPromptFixFixed], count[api.AgentPromptFixStillFails])
 	_, _ = fmt.Fprintf(w, "  Successful runs:  %d same result, %d other result, %d now fail\n", count[api.AgentPromptFixSame],
 		count[api.AgentPromptFixChanged], count[api.AgentPromptFixWorse])

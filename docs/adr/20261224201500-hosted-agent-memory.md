@@ -2,6 +2,7 @@
 
 - **Status:** proposed (owner decisions 2026-12-24 in §2, §3 and §4)
 - **Date:** 2026-12-24
+- **Amended:** 2027-01-02 (amendment 1: searches also list facts without the words)
 - **Extends:** ADR-20261222121500 amendment 1 (recorded content), ADR-20261027090016 amendment 5 (taint)
 
 ## Context
@@ -115,3 +116,26 @@ Turning the switch off stops extraction and recall. It deletes nothing.
   hosted agent does not have.
 - **Proposing changes to a context package.** Those are instructions for every
   tenant, reviewed by a person. Failure insights (ADR-20261224201600) use them.
+
+## Amendment 1 (2027-01-02): the agent matches by meaning, not an index
+
+Decision 4 left embeddings until keywords were shown to miss. They do. Of 40 facts
+among 400, searched in words that the fact does not use ("Acme billing currency" for
+"wants invoices in euros"), the search found 7. English stemming made it 10.
+(The facts and searches were written for the test, so they show the gap and not
+how often an agent falls into it.)
+
+1. `gregale_search_memory` lists the keyword matches as before, at most
+   `AgentMemoryMatchesMax`, and then the scope's other facts, newest first, until the
+   answer has `AgentMemoryAnswerMaxBytes` (8 KiB, near 2,000 tokens). The model that
+   asked reads them, and it is a better judge of meaning than an index.
+2. 8 KiB is about 120 facts of one sentence. Up to there nothing is missed. A larger
+   memory says how many facts it did not show, and the tool asks for other words
+   for the same thing.
+3. The scope, the review rule and the limits of this ADR do not change: a pending
+   fact and another tenant's fact are never listed.
+
+**Embeddings stay out.** They need an extension or an index in the control-plane
+database, one model call per fact and per search, and a provider that offers them,
+which Anthropic does not. They pay off for memories much larger than
+`AgentMemoryFactsMax` allows.

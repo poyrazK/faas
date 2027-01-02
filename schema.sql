@@ -44100,6 +44100,7 @@ CREATE TABLE public.agent_prompt_fix_replays (
     verdict text DEFAULT ''::text NOT NULL,
     changes integer DEFAULT 0 NOT NULL,
     detail text DEFAULT ''::text NOT NULL,
+    attempt integer DEFAULT 1 NOT NULL,
     CONSTRAINT agent_prompt_fix_replays_changes_check CHECK ((changes >= 0)),
     CONSTRAINT agent_prompt_fix_replays_detail_check CHECK ((octet_length(detail) <= 2048)),
     CONSTRAINT agent_prompt_fix_replays_position_check CHECK (("position" > 0)),
@@ -44130,6 +44131,8 @@ CREATE TABLE public.agent_prompt_fixes (
     opening_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
+    retry_run_id uuid,
+    first_prompt text,
     CONSTRAINT agent_prompt_fixes_base_version_check CHECK ((base_version > 0)),
     CONSTRAINT agent_prompt_fixes_budget_millicents_check CHECK ((budget_millicents > 0)),
     CONSTRAINT agent_prompt_fixes_check CHECK (((finished_at IS NULL) = (state = ANY (ARRAY['testing'::text, 'opening'::text])))),
@@ -44145,6 +44148,20 @@ CREATE TABLE public.agent_prompt_fixes (
 --
 
 COMMENT ON TABLE public.agent_prompt_fixes IS 'ADR-20261227160000 §3: prompts a model suggested for an agent, with how their tests ended. prompt is model text.';
+
+
+--
+-- Name: COLUMN agent_prompt_fixes.retry_run_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_prompt_fixes.retry_run_id IS 'ADR-20261227160000 amendment 1: the explanation run that read how the first prompt''s replays went.';
+
+
+--
+-- Name: COLUMN agent_prompt_fixes.first_prompt; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_prompt_fixes.first_prompt IS 'The prompt that did not help, once prompt is the second one. Model text.';
 
 
 --

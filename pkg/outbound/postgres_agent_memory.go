@@ -197,22 +197,36 @@ func insertMemory(ctx context.Context, tx pgx.Tx, job AgentMemoryJob, fact NewMe
 }
 
 // SearchAgentMemory matches any keyword against the active facts of the
-// run's own agent and tenant, best match first. The scope comes from the
-// run, never from the caller.
-func (a *PostgresAgentRuns) SearchAgentMemory(ctx context.Context, run AgentRunIdentity, query string) ([]string, error) {
+// run's own agent and tenant, and adds the newest others. The scope comes from
+// the run, never from the caller.
+func (a *PostgresAgentRuns) SearchAgentMemory(ctx context.Context, run AgentRunIdentity, query string) (AgentMemoryFound, error) {
+	var out AgentMemoryFound
+	// A fact has at least one byte, so more rows than bytes never fit.
 	rows, err := a.pool.Query(ctx, `
 		WITH q AS (SELECT replace(plainto_tsquery('simple', $3)::text, '&', '|')::tsquery AS query)
-		SELECT m.body FROM q, agent_runs r JOIN agent_run_memories m
+		SELECT m.body, m.search @@ q.query AS matches, count(*) OVER ()::integer AS total FROM q, agent_runs r JOIN agent_run_memories m
 		    ON m.agent_id = r.agent_id AND m.account_id = r.account_id AND m.tenant_id IS NOT DISTINCT FROM r.tenant_id
-		 WHERE r.id = $1::uuid AND r.account_id = $2::uuid AND m.state = 'active' AND m.expires_at > now() AND m.search @@ q.query
-		 ORDER BY ts_rank(m.search, q.query) DESC, m.confirmed_at DESC LIMIT $4`,
-		run.RunID, run.AccountID, query, api.AgentMemoryMatchesMax)
+		 WHERE r.id = $1::uuid AND r.account_id = $2::uuid AND m.state = 'active' AND m.expires_at > now()
+		 ORDER BY matches DESC, ts_rank(m.search, q.query) DESC, m.confirmed_at DESC LIMIT $4`,
+		run.RunID, run.AccountID, query, api.AgentMemoryAnswerMaxBytes)
 	if err != nil {
-		return nil, fmt.Errorf("search agent memory: %w", err)
+		return out, fmt.Errorf("search agent memory: %w", err)
 	}
-	facts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	size := 0
+	var body string
+	var matches bool
+	_, err = pgx.ForEachRow(rows, []any{&body, &matches, &out.Total}, func() error {
+		size += len(body)
+		switch {
+		case matches && len(out.Matches) < api.AgentMemoryMatchesMax:
+			out.Matches = append(out.Matches, body)
+		case size <= api.AgentMemoryAnswerMaxBytes:
+			out.Others = append(out.Others, body)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("search agent memory: %w", err)
+		return out, fmt.Errorf("search agent memory: %w", err)
 	}
-	return facts, nil
+	return out, nil
 }

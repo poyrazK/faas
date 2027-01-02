@@ -39,7 +39,8 @@ type CreateAgentPromptFixRequest struct {
 	// ExplanationID names the explanation; empty is the newest one of the
 	// group that suggested a prompt.
 	ExplanationID string `json:"explanation_id,omitempty"`
-	// BudgetMillicents caps the model spend of all replays together; 0 is
+	// BudgetMillicents caps the model spend of all replays and of a second
+	// try together; 0 is
 	// AgentPromptFixBudgetDefaultMillicents.
 	BudgetMillicents int64 `json:"budget_millicents,omitempty"`
 }
@@ -55,6 +56,13 @@ type AgentPromptFix struct {
 	Detail        string `json:"detail,omitempty"`
 	// Prompt is the whole new prompt template. A model wrote it.
 	Prompt string `json:"prompt"`
+	// Attempt is the try that Prompt belongs to. When the tests speak against
+	// the first prompt, a model reads how they went and may suggest a second.
+	Attempt int `json:"attempt,omitempty"`
+	// FirstPrompt is the one that did not help, once there is a second, and
+	// RetryExplanationID the explanation that read its tests.
+	FirstPrompt        string `json:"first_prompt,omitempty"`
+	RetryExplanationID string `json:"retry_explanation_id,omitempty"`
 	// UntrustedSamples: a run it was made from read content an outsider may
 	// have written, which can have shaped it.
 	UntrustedSamples     bool                       `json:"untrusted_samples"`
@@ -72,6 +80,8 @@ type AgentPromptFixReplay struct {
 	RunID       string `json:"run_id"`
 	State       string `json:"state"`
 	ReplayRunID string `json:"replay_run_id,omitempty"`
+	// Attempt is the try whose prompt the replay ran.
+	Attempt int `json:"attempt,omitempty"`
 	// Verdict is empty until the replay ended.
 	Verdict string `json:"verdict,omitempty"`
 	// Changes counts what differs between the two results.

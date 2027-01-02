@@ -52,7 +52,11 @@ type PromptFix struct {
 	// OpeningAt is when the tests ended and the pull request was due.
 	OpeningAt  *time.Time
 	FinishedAt *time.Time
-	Replays    []PromptFixReplay
+	// RetryRunID is the explanation that read the first prompt's tests, and
+	// FirstPrompt that prompt once Prompt is the second one.
+	RetryRunID, FirstPrompt string
+	RetrySpendMillicents    int64
+	Replays                 []PromptFixReplay
 }
 
 // PromptFixReplay is one past run and its replay.
@@ -64,21 +68,42 @@ type PromptFixReplay struct {
 	Verdict, Detail      string
 	Changes              int
 	SpendMillicents      int64
+	Attempt              int
 }
 
-// SpendMillicents is the model spend of the fix's replays.
+// Attempt is the try that Prompt belongs to, 1 or 2.
+func (f PromptFix) Attempt() int {
+	if f.FirstPrompt != "" {
+		return 2
+	}
+	return 1
+}
+
+// Current are the replays of the current try.
+func (f PromptFix) Current() []PromptFixReplay {
+	var out []PromptFixReplay
+	for _, r := range f.Replays {
+		if r.Attempt == f.Attempt() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// SpendMillicents is the model spend of both tries: the replays, and the
+// explanation between them.
 func (f PromptFix) SpendMillicents() int64 {
-	var sum int64
+	sum := f.RetrySpendMillicents
 	for _, r := range f.Replays {
 		sum += r.SpendMillicents
 	}
 	return sum
 }
 
-// Count is how many replays have the verdict.
+// Count is how many replays of the current try have the verdict.
 func (f PromptFix) Count(verdict string) int {
 	n := 0
-	for _, r := range f.Replays {
+	for _, r := range f.Current() {
 		if r.Verdict == verdict {
 			n++
 		}
@@ -179,14 +204,15 @@ func (s *Store) PromptFix(ctx context.Context, accountID, agentID, id string) (P
 	fix := PromptFix{ID: r.ID, AccountID: r.AccountID, AgentID: r.AgentID, Agent: r.Agent, AppID: r.AppID, ExplanationRunID: r.ExplanationRunID,
 		GroupID: r.GroupID, BaseVersion: int(r.BaseVersion), Prompt: r.Prompt, State: r.State, Detail: r.Detail, Untrusted: r.Untrusted,
 		BudgetMillicents: r.BudgetMillicents, PullRequestNumber: r.PullRequestNumber, PullRequestURL: r.PullRequestUrl,
-		AppliedVersion: int(r.AppliedVersion), CreatedAt: r.CreatedAt.Time, OpeningAt: optTime(r.OpeningAt), FinishedAt: optTime(r.FinishedAt)}
+		AppliedVersion: int(r.AppliedVersion), CreatedAt: r.CreatedAt.Time, OpeningAt: optTime(r.OpeningAt), FinishedAt: optTime(r.FinishedAt),
+		RetryRunID: r.RetryRunID, FirstPrompt: r.FirstPrompt, RetrySpendMillicents: r.RetrySpendMillicents}
 	rows, err := s.q.ListPromptFixReplays(ctx, s.pool, id)
 	if err != nil {
 		return PromptFix{}, fmt.Errorf("list prompt fix replays: %w", err)
 	}
 	for _, p := range rows {
 		fix.Replays = append(fix.Replays, PromptFixReplay{Position: int(p.Position), PastRunID: p.PastRunID, PastState: p.PastState,
-			ReplayRunID: p.ReplayRunID, Capped: p.Capped, Verdict: p.Verdict, Detail: p.Detail, Changes: int(p.Changes), SpendMillicents: p.SpendMillicents})
+			ReplayRunID: p.ReplayRunID, Capped: p.Capped, Verdict: p.Verdict, Detail: p.Detail, Changes: int(p.Changes), Attempt: int(p.Attempt), SpendMillicents: p.SpendMillicents})
 	}
 	return fix, nil
 }
@@ -280,6 +306,24 @@ func (s *Store) JudgePromptFixReplay(ctx context.Context, fixID string, position
 		return fmt.Errorf("judge prompt fix replay: %w", err)
 	}
 	return nil
+}
+
+// RetryPromptFix replaces a prompt that did not help with a second one, to be
+// tested on the same runs. It happens once.
+func (s *Store) RetryPromptFix(ctx context.Context, id, prompt string, untrusted bool) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		n, err := s.q.RetryPromptFix(ctx, tx, sqlc.RetryPromptFixParams{Prompt: prompt, Untrusted: untrusted, ID: id})
+		if err != nil {
+			return fmt.Errorf("retry prompt fix: %w", err)
+		}
+		if n == 0 {
+			return nil // another worker did it, or the fix ended
+		}
+		if err := s.q.InsertPromptFixRetryReplays(ctx, tx, id); err != nil {
+			return fmt.Errorf("write prompt fix replays: %w", err)
+		}
+		return nil
+	})
 }
 
 // WaitPromptFix looks at the fix again after delay.

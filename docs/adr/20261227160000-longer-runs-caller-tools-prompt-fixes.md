@@ -3,6 +3,7 @@
 - **Status:** proposed (owner decisions 2026-12-27: the run lengths of §1, webhook and polling in §2, test first under a small cap in §3)
 - **Date:** 2026-12-27
 - **Extends:** ADR-20261027090010 (agent runs), ADR-20261027090016 (capability gateway), ADR-20261224201600 §4 (failure insights)
+- **Amended:** 2027-01-02 (amendment 1: one second try)
 
 ## Context
 
@@ -114,3 +115,28 @@ The routes are behind the internal capability `agent-insights`.
   answers that nobody checked.
 - **Applying a prompt by itself after good replays.** Ten runs are too few, and
   outside content can have shaped the prompt.
+
+## Amendment 1 (2027-01-02): one second try
+
+The first trials with a real model ended with a good diagnosis and a rejected
+prompt: it told the agent to write "exactly these fields" and so dropped one that
+successful runs had. The replays showed that, and nobody read them.
+
+1. When the tests speak against the first prompt (none of the failed runs was
+   fixed, or as many successful ones broke), one more explanation reads the
+   agent's prompt, the one that was tried, every verdict, the results that
+   differ and the last events of up to `AgentInsightSamplesMax` failed replays. It
+   may suggest a second prompt, which is tested on the same runs by the same rules.
+2. Everything stays under the fix's one cap. The second try needs
+   `AgentPromptFixRetryMinMillicents` ($0.20) left. Its explanation may spend at
+   most half of what is left, and never more than any explanation.
+3. There is no third try. Each more prompt fitted to the same ten runs says less
+   about the next run.
+4. It is a normal explanation: without tools, with the integration of the first,
+   listed with the others, counted by `AgentInsightExplanationsPerDay`, and its
+   input is deleted when it ends. At that limit there is no second try.
+5. A fix that ends as `rejected` says whether there was a second try, and if not,
+   why. The fix shows both prompts, and each replay its `attempt`. The pull request
+   says that its prompt is the second one and counts only that one's tests.
+6. A prompt whose failed runs could not be judged is still `failed` without a
+   second try: there is nothing to learn from.

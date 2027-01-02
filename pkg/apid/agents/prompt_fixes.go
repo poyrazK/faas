@@ -42,6 +42,8 @@ type PromptFixStore interface {
 	OpenPromptFix(ctx context.Context, id string) error
 	FinishPromptFix(ctx context.Context, id, state, detail string, number int64, url string) error
 	RunResult(ctx context.Context, accountID, runID string) (json.RawMessage, error)
+	FailureSamples(ctx context.Context, accountID string, runIDs []string) ([]agentstore.FailureSample, error)
+	RetryPromptFix(ctx context.Context, id, prompt string, untrusted bool) error
 }
 
 var _ PromptFixStore = (*agentstore.Store)(nil)
@@ -256,11 +258,11 @@ func (h *Handler) promptFixProblem(acct state.Account, err error) *api.Problem {
 
 func promptFixJSON(f agentstore.PromptFix) api.AgentPromptFix {
 	out := api.AgentPromptFix{ID: f.ID, Agent: f.Agent, GroupID: f.GroupID, ExplanationID: f.ExplanationRunID, BaseVersion: f.BaseVersion, State: f.State,
-		Detail: f.Detail, Prompt: f.Prompt, UntrustedSamples: f.Untrusted, BudgetMillicents: f.BudgetMillicents, ModelSpendMillicents: f.SpendMillicents(),
+		Detail: f.Detail, Prompt: f.Prompt, Attempt: f.Attempt(), FirstPrompt: f.FirstPrompt, RetryExplanationID: f.RetryRunID, UntrustedSamples: f.Untrusted, BudgetMillicents: f.BudgetMillicents, ModelSpendMillicents: f.SpendMillicents(),
 		Replays: make([]api.AgentPromptFixReplay, 0, len(f.Replays)), AppliedVersion: f.AppliedVersion, CreatedAt: f.CreatedAt, FinishedAt: f.FinishedAt}
 	for _, r := range f.Replays {
 		out.Replays = append(out.Replays, api.AgentPromptFixReplay{RunID: r.PastRunID, State: r.PastState, ReplayRunID: r.ReplayRunID,
-			Verdict: r.Verdict, Changes: r.Changes, Detail: r.Detail})
+			Attempt: r.Attempt, Verdict: r.Verdict, Changes: r.Changes, Detail: r.Detail})
 	}
 	if f.PullRequestNumber > 0 {
 		out.PullRequest = &api.AgentPromptFixPullRequest{Number: f.PullRequestNumber, URL: f.PullRequestURL}
@@ -318,9 +320,12 @@ func (h *Handler) advancePromptFix(ctx context.Context, store PromptFixStore, f 
 	if f.State == api.AgentPromptFixOpening {
 		return h.openPromptFix(ctx, store, f, f.OpeningAt != nil && h.now().Sub(*f.OpeningAt) > api.AgentPromptFixOpenMaxSec*time.Second)
 	}
-	expired := h.now().Sub(f.CreatedAt) > api.AgentPromptFixMaxSec*time.Second
+	expired := h.promptFixExpired(f)
+	if f.RetryRunID != "" && f.Attempt() == 1 {
+		return h.followPromptFixRetry(ctx, store, f, expired)
+	}
 	for _, r := range f.Replays {
-		if r.Verdict != "" {
+		if r.Attempt < f.Attempt() || r.Verdict != "" {
 			continue
 		}
 		if r.ReplayRunID != "" {
@@ -346,7 +351,7 @@ func (h *Handler) followReplay(ctx context.Context, store PromptFixStore, f agen
 	}
 	if run.FinishedAt == nil {
 		if expired && run.CancelRequestedAt == nil {
-			if _, err := h.Store.CancelRun(ctx, f.AccountID, run.ID); err != nil && !errors.Is(err, agentstore.ErrFinished) && !errors.Is(err, agentstore.ErrNotFound) {
+			if err := h.cancelTestRun(ctx, f.AccountID, run.ID); err != nil {
 				return err
 			}
 		}
@@ -437,15 +442,14 @@ func (h *Handler) replayRefused(ctx context.Context, store PromptFixStore, f age
 
 // concludePromptFix sends on a prompt that fixed more runs than it broke.
 func (h *Handler) concludePromptFix(ctx context.Context, store PromptFixStore, f agentstore.PromptFix) error {
-	fixed, worse := f.Count(api.AgentPromptFixFixed), f.Count(api.AgentPromptFixWorse)
+	reason := promptFixRejection(f)
 	switch {
-	case fixed == 0 && f.Count(api.AgentPromptFixStillFails) == 0:
+	case f.Count(api.AgentPromptFixFixed)+f.Count(api.AgentPromptFixStillFails) > 0 && reason != "":
+		return h.rejectOrRetry(ctx, store, f, reason)
+	case reason != "" && f.Attempt() > 1:
+		return store.FinishPromptFix(ctx, f.ID, api.AgentPromptFixRejected, "the first prompt did not help; of the second try, "+untested(f), 0, "")
+	case reason != "":
 		return store.FinishPromptFix(ctx, f.ID, api.AgentPromptFixFailed, untested(f), 0, "")
-	case fixed == 0:
-		return store.FinishPromptFix(ctx, f.ID, api.AgentPromptFixRejected, "none of the failed runs succeeded with the suggested prompt", 0, "")
-	case fixed <= worse:
-		return store.FinishPromptFix(ctx, f.ID, api.AgentPromptFixRejected,
-			fmt.Sprintf("the suggested prompt fixed %d failed runs, but %d successful ones failed with it", fixed, worse), 0, "")
 	case f.AppID == "":
 		return store.FinishPromptFix(ctx, f.ID, api.AgentPromptFixReady, "", 0, "")
 	}
@@ -455,7 +459,7 @@ func (h *Handler) concludePromptFix(ctx context.Context, store PromptFixStore, f
 // untested says why no failed run showed anything about the prompt.
 func untested(f agentstore.PromptFix) string {
 	reason := f.Detail
-	for _, r := range f.Replays {
+	for _, r := range f.Current() {
 		if r.PastState != agentstore.StateSucceeded && r.Detail != "" {
 			reason = r.Detail
 		}
@@ -502,8 +506,8 @@ func (h *Handler) openPromptFix(ctx context.Context, store PromptFixStore, f age
 // promptFixPullRequest words the pull request. The explanation is not in it:
 // it can quote what runs read, and more people may read the repository.
 func promptFixPullRequest(f agentstore.PromptFix) (title, body string) {
-	failed, succeeded := 0, 0
-	for _, r := range f.Replays {
+	failed, succeeded, tests := 0, 0, f.Current()
+	for _, r := range tests {
 		if r.PastState == agentstore.StateSucceeded {
 			succeeded++
 		} else {
@@ -512,6 +516,9 @@ func promptFixPullRequest(f agentstore.PromptFix) (title, body string) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "A model suggested this prompt for the agent `%s` after its runs kept failing the same way. Gregale replayed past runs with it. Review the change before you merge: nothing uses it until you do.\n\n", f.Agent)
+	if f.Attempt() > 1 {
+		b.WriteString("This is the second prompt. The first one did not help, and the model saw how its tests went. The results below are those of the second.\n\n")
+	}
 	if f.Untrusted {
 		b.WriteString("**Read the change with care.** Some of the runs it was made from had read content that an outsider may have written, and that can have shaped the new prompt.\n\n")
 	}
@@ -521,11 +528,11 @@ func promptFixPullRequest(f agentstore.PromptFix) (title, body string) {
 	fmt.Fprintf(&b, "| %d succeeded | %d with the same result, %d with another result, %d now fail |\n", succeeded, f.Count(api.AgentPromptFixSame),
 		f.Count(api.AgentPromptFixChanged), f.Count(api.AgentPromptFixWorse))
 	if n := f.Count("") + f.Count(api.AgentPromptFixNotJudged); n > 0 {
-		fmt.Fprintf(&b, "\n%d of the %d runs could not be tested, or were left out by the spending cap.\n", n, len(f.Replays))
+		fmt.Fprintf(&b, "\n%d of the %d runs could not be tested, or were left out by the spending cap.\n", n, len(tests))
 	}
-	fmt.Fprintf(&b, "\nThe replays could not use tools that act, and delivered nothing. Their model spend was $%d.%02d.\n", f.SpendMillicents()/100_000, f.SpendMillicents()%100_000/1000)
+	fmt.Fprintf(&b, "\nThe replays could not use tools that act, and delivered nothing. The model spend of all tests was $%d.%02d.\n", f.SpendMillicents()/100_000, f.SpendMillicents()%100_000/1000)
 	b.WriteString("\n<details><summary>Runs</summary>\n\n| Past run | Replay | Verdict |\n|---|---|---|\n")
-	for _, r := range f.Replays {
+	for _, r := range tests {
 		fmt.Fprintf(&b, "| `%s` | `%s` | %s |\n", r.PastRunID, cmp.Or(r.ReplayRunID, "-"), strings.ReplaceAll(cmp.Or(r.Verdict, "not_tested"), "_", " "))
 	}
 	b.WriteString("\n</details>\n")

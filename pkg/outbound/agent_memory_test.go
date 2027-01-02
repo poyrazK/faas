@@ -166,19 +166,20 @@ func TestAgentMemoryOverPostgres(t *testing.T) {
 		t.Fatalf("recall %+v", claim.Memories)
 	}
 	m.drain()
-	if found, err := m.runs.SearchAgentMemory(ctx, run, "when do mondays happen?"); err != nil || len(found) != 1 {
+	if found, err := m.runs.SearchAgentMemory(ctx, run, "when do mondays happen?"); err != nil || len(found.Matches) != 1 || len(found.Others) != 0 || found.Total != 1 {
 		t.Fatalf("search %v %v", found, err)
 	}
 	for _, other := range []string{b, ""} {
 		claim, run := m.finish(other, false)
 		m.drain()
-		if found, err := m.runs.SearchAgentMemory(ctx, run, "mondays"); err != nil || len(found) != 0 || len(claim.Memories) != 0 {
+		if found, err := m.runs.SearchAgentMemory(ctx, run, "mondays"); err != nil || found.Total != 0 || len(claim.Memories) != 0 {
 			t.Fatalf("tenant %q sees %v %v %v", other, found, claim.Memories, err)
 		}
 	}
-	for _, query := range []string{"", "?!", "a & b | !c:*", "'"} {
-		if _, err := m.runs.SearchAgentMemory(ctx, run, query); err != nil {
-			t.Fatalf("query %q: %v", query, err)
+	for _, query := range []string{"", "?!", "a & b | !c:*", "'", "delivery day"} {
+		// A fact that says it in other words is listed after the matches.
+		if found, err := m.runs.SearchAgentMemory(ctx, run, query); err != nil || len(found.Matches) != 0 || !slices.Equal(found.Others, []string{"Ships on Mondays."}) {
+			t.Fatalf("query %q: %+v %v", query, found, err)
 		}
 	}
 
@@ -442,5 +443,38 @@ func TestAgentMemoryWorker(t *testing.T) {
 	// The job of a failed call stays for another attempt.
 	if _, done := store.finished["r-failing"]; done {
 		t.Fatal("a failed call finished its job")
+	}
+}
+
+// adr: 20261224201500 amendment 1 — the answer is bounded, and says what it
+// left out.
+func TestAgentMemorySearchBounds(t *testing.T) {
+	m := newMemoryRuns(t)
+	ctx := context.Background()
+	_, run := m.finish("", false)
+	if _, err := m.pool.Exec(ctx, `INSERT INTO agent_run_memories (account_id, agent_id, body, state, source_run_id, expires_at)
+		SELECT $1::uuid, $2::uuid, CASE WHEN n <= 30 THEN 'invoice ' ELSE 'other ' END || n || repeat(' x', 100), 'active', $3::uuid, now() + interval '1 day'
+		  FROM generate_series(1, 100) n`, m.account, m.agent, run.RunID); err != nil {
+		t.Fatal(err)
+	}
+	found, err := m.runs.SearchAgentMemory(ctx, run, "invoice")
+	size := 0
+	for _, fact := range append(slices.Clone(found.Matches), found.Others...) {
+		size += len(fact)
+	}
+	if err != nil || len(found.Matches) != api.AgentMemoryMatchesMax || len(found.Others) == 0 || found.Total != 100 || size > api.AgentMemoryAnswerMaxBytes || size < api.AgentMemoryAnswerMaxBytes-300 {
+		t.Fatalf("%d matches, %d others of %d, %d bytes, %v", len(found.Matches), len(found.Others), found.Total, size, err)
+	}
+}
+
+func TestAgentMemoryFoundText(t *testing.T) {
+	for want, found := range map[string]AgentMemoryFound{
+		"Nothing is remembered yet.":                          {},
+		"Facts with these words, best match first:\n- a\n- b": {Matches: []string{"a", "b"}, Total: 2},
+		"No fact has these words.\nOther facts, newest first. One may say the same in other words:\n- c\n4 more facts are not shown.": {Others: []string{"c"}, Total: 5},
+	} {
+		if got := found.text(); !strings.HasPrefix(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }

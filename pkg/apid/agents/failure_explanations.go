@@ -1,7 +1,6 @@
 package agents
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -164,23 +163,15 @@ func (h *Handler) admitFailureExplanation(ctx context.Context, acct state.Accoun
 // it fits. The link then says what the samples that are left were like.
 func failureInputs(group agentstore.RunFailureGroup, evidence agentstore.FailureEvidence, link *agentstore.FailureLink) (json.RawMessage, error) {
 	for samples := evidence.Samples; ; samples = samples[:len(samples)-1] {
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(failureInput{Group: failureGroupJSON(group), Version: evidence.Version, PromptTemplate: evidence.PromptTemplate, Samples: samples}); err != nil {
-			return nil, fmt.Errorf("encode failed runs: %w", err)
+		out, err := encodeInput(failureInput{Group: failureGroupJSON(group), Version: evidence.Version, PromptTemplate: evidence.PromptTemplate, Samples: samples})
+		if err != nil {
+			return nil, err
 		}
-		if b.Len() > api.AgentRunInputsMaxBytes && len(samples) > 0 {
+		if len(out) > api.AgentRunInputsMaxBytes && len(samples) > 0 {
 			continue
 		}
-		link.Untrusted, link.HadContent = false, false
-		for _, s := range samples {
-			link.Untrusted = link.Untrusted || s.Untrusted
-			for _, e := range s.Events {
-				link.HadContent = link.HadContent || e.Input != "" || e.Output != ""
-			}
-		}
-		return b.Bytes(), nil
+		link.Untrusted, link.HadContent = samplesContent(samples)
+		return out, nil
 	}
 }
 

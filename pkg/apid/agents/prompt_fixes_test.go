@@ -38,6 +38,12 @@ type promptFixStore struct {
 	// agent and latest are the agent as it is now.
 	agent  agentstore.Agent
 	latest agentstore.Version
+	// The second try: what its explanation used and spends, and how its
+	// admission ends. output is what a sample's event wrote.
+	usedIntegrations map[string]string
+	retrySpend       int64
+	admitErr         error
+	output           string
 }
 
 func (f *promptFixStore) RunInputUntrusted(context.Context, string, string) (bool, error) {
@@ -64,7 +70,7 @@ func (f *promptFixStore) SweepDevSources(context.Context, string, time.Time, int
 }
 
 func (f *promptFixStore) Version(context.Context, string, string, int) (agentstore.Version, error) {
-	return agentstore.Version{Version: 2, VersionSpec: agentstore.VersionSpec{PromptTemplate: "Old {{x}}\n"}}, f.versionErr
+	return agentstore.Version{Version: 2, VersionSpec: agentstore.VersionSpec{PromptTemplate: "Old {{x}}\n", Integrations: f.usedIntegrations}}, f.versionErr
 }
 
 func (f *promptFixStore) CreatePromptFix(_ context.Context, in agentstore.NewPromptFix) (agentstore.PromptFix, bool, error) {
@@ -171,8 +177,8 @@ func newFixStore() *promptFixStore {
 		results: map[string]string{"s1": `{"a":1}`, "replay-s1": `{"a":1}`, "s2": `{"a":1}`, "replay-s2": `{"a":2}`},
 		fix: agentstore.PromptFix{ID: "f1", AccountID: "acct", Agent: "triage", AppID: "app-1", GroupID: "g1", BaseVersion: 2, Prompt: "New {{x}}\n",
 			State: api.AgentPromptFixTesting, Untrusted: true, BudgetMillicents: 200_000, CreatedAt: time.Now(), Replays: []agentstore.PromptFixReplay{
-				{Position: 1, PastRunID: "f1", PastState: agentstore.StateFailed}, {Position: 2, PastRunID: "s1", PastState: agentstore.StateSucceeded},
-				{Position: 3, PastRunID: "f2", PastState: agentstore.StateFailed}, {Position: 4, PastRunID: "s2", PastState: agentstore.StateSucceeded}}}}
+				{Position: 1, Attempt: 1, PastRunID: "f1", PastState: agentstore.StateFailed}, {Position: 2, Attempt: 1, PastRunID: "s1", PastState: agentstore.StateSucceeded},
+				{Position: 3, Attempt: 1, PastRunID: "f2", PastState: agentstore.StateFailed}, {Position: 4, Attempt: 1, PastRunID: "s2", PastState: agentstore.StateSucceeded}}}}
 }
 
 // runFix works on the fix until it ended or n steps passed.

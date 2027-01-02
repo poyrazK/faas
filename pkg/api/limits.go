@@ -15389,8 +15389,11 @@ const (
 	AgentPromptFixBudgetMaxMillicents     int64 = 2_000_000
 	AgentPromptFixMaxSec                        = 86_400
 	AgentPromptFixOpenMaxSec                    = 21_600
-	AgentPromptFixBatch                         = 10
-	AgentPromptFixesListMax                     = 20
+	// AgentPromptFixRetryMinMillicents has to be left of the budget for a
+	// second try (amendment 1). Half of it is for its tests.
+	AgentPromptFixRetryMinMillicents int64 = 20_000
+	AgentPromptFixBatch                    = 10
+	AgentPromptFixesListMax                = 20
 	// AgentPromptFixArchiveMaxBytes bounds the repository searched for the
 	// prompt file, and AgentPromptFixManifestsMax its gregale.yaml files.
 	AgentPromptFixArchiveMaxBytes int64 = 250 << 20
@@ -15421,6 +15424,10 @@ const (
 	AgentMemoryCallTimeoutSeconds = 90
 	AgentMemoryQueryMaxBytes      = 256
 	AgentMemoryMatchesMax         = 20
+	// After its keyword matches, a search lists other facts until the answer
+	// has AgentMemoryAnswerMaxBytes, so the agent's own model can find one that
+	// says the same in other words (ADR-20261224201500 amendment 1).
+	AgentMemoryAnswerMaxBytes = 8 << 10
 	// AgentRunCheckpointsMax caps a run's checkpoints, one per model call,
 	// and AgentRunCheckpointFreezeMaxMillis how long one may stop the
 	// harness; past it the run takes no more (ADR-20261224211500).

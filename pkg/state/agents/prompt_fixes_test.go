@@ -177,3 +177,77 @@ func TestPromptFixes(t *testing.T) {
 		t.Fatalf("%+v %v", list, err)
 	}
 }
+
+// adr: 20261227160000 amendment 1 — the second try is linked with its run, is
+// tested on the same runs, and happens once.
+func TestPromptFixSecondTry(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	id := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, plan) VALUES ($1, 'pro')`, id); err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := s.CreateAgent(ctx, id, "triage", "", spec(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateAgent(ctx, id, "explainer", "", spec(), 10); err != nil {
+		t.Fatal(err)
+	}
+	var past []string
+	for _, state := range []string{"failed", "succeeded"} {
+		run := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_runs (id, account_id, agent_id, agent_version, trigger, state, exit_code, timeout_sec, queued_at, finished_at)
+			VALUES ($1, $2, $3, 1, 'api', $4, CASE WHEN $4='failed' THEN 1 ELSE 0 END, 60, now(), now())`, run, id, agent.ID, state); err != nil {
+			t.Fatal(err)
+		}
+		past = append(past, run)
+	}
+	fix, _, err := s.CreatePromptFix(ctx, agents.NewPromptFix{AccountID: id, AgentID: agent.ID, ExplanationRunID: uuid.NewString(), GroupID: "g1", BaseVersion: 1,
+		Prompt: "First {{x}}", BudgetMillicents: 1000, FailedRuns: past[:1], PerDay: 2})
+	if err != nil || fix.Attempt() != 1 || len(fix.Current()) != 2 {
+		t.Fatalf("%+v %v", fix, err)
+	}
+	if err := s.JudgePromptFixReplay(ctx, fix.ID, 1, api.AgentPromptFixStillFails, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	link := agents.FailureLink{AgentID: agent.ID, GroupID: "g1", Version: 1, PerDay: 5, PromptFixID: fix.ID}
+	a := agents.Admission{AccountID: id, Agent: "explainer", Trigger: "api", Inputs: json.RawMessage(`{}`), Limits: roomy, Failure: &link}
+	run, existing, err := s.AdmitRun(ctx, a)
+	if err != nil || existing {
+		t.Fatalf("%v %v", existing, err)
+	}
+	if again, existing, err := s.AdmitRun(ctx, a); err != nil || !existing || again.ID != run.ID {
+		t.Fatalf("a second explanation started: %v %v", existing, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state='succeeded', finished_at=now() WHERE id=$1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The fix has its second try, so another one is refused with its run.
+	if _, _, err := s.AdmitRun(ctx, a); !errors.Is(err, agents.ErrFixNotReady) {
+		t.Fatalf("a third try was admitted: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_run_ai_spend (run_id, account_id, spent_millicents) VALUES ($1, $2, 40)`, run.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{"Second {{x}}", "Third {{x}}"} {
+		if err := s.RetryPromptFix(ctx, fix.ID, prompt, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fix, err = s.PromptFix(ctx, id, agent.ID, fix.ID)
+	if err != nil || fix.Prompt != "Second {{x}}" || fix.FirstPrompt != "First {{x}}" || fix.RetryRunID != run.ID || !fix.Untrusted || fix.SpendMillicents() != 40 {
+		t.Fatalf("%+v %v", fix, err)
+	}
+	now := fix.Current()
+	if len(fix.Replays) != 4 || len(now) != 2 || now[0].Position != 3 || now[0].PastRunID != past[0] || now[0].Verdict != "" || now[1].PastRunID != past[1] || fix.Count(api.AgentPromptFixStillFails) != 0 {
+		t.Fatalf("replays %+v", fix.Replays)
+	}
+	if samples, err := s.FailureSamples(ctx, id, past); err != nil || len(samples) != 2 {
+		t.Fatalf("%+v %v", samples, err)
+	}
+	if samples, err := s.FailureSamples(ctx, uuid.NewString(), past); err != nil || len(samples) != 0 {
+		t.Fatalf("another account read them: %+v %v", samples, err)
+	}
+}

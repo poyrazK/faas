@@ -20435,7 +20435,9 @@ SELECT f.id::text AS id, f.account_id::text AS account_id, f.agent_id::text AS a
   coalesce((SELECT p.id::text FROM apps p WHERE p.id=a.app_id AND p.account_id=a.account_id AND p.status<>'deleted'), '')::text AS app_id,
   f.explanation_run_id::text AS explanation_run_id, f.group_id, f.base_version, f.prompt, f.state, f.detail, f.untrusted, f.budget_millicents,
   coalesce(f.pull_request_number, 0)::bigint AS pull_request_number, coalesce(f.pull_request_url, '')::text AS pull_request_url,
-  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.opening_at, f.finished_at
+  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.opening_at, f.finished_at,
+  coalesce(f.retry_run_id::text, '')::text AS retry_run_id, coalesce(f.first_prompt, '')::text AS first_prompt,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=f.retry_run_id),0)::bigint AS retry_spend_millicents
  FROM agent_prompt_fixes f JOIN agents a ON a.id=f.agent_id AND a.account_id=f.account_id
  WHERE f.id=$1::text::uuid AND f.account_id=$2::text::uuid AND f.agent_id=$3::text::uuid
 `
@@ -20447,25 +20449,28 @@ type GetPromptFixParams struct {
 }
 
 type GetPromptFixRow struct {
-	ID                string
-	AccountID         string
-	AgentID           string
-	Agent             string
-	AppID             string
-	ExplanationRunID  string
-	GroupID           string
-	BaseVersion       int32
-	Prompt            string
-	State             string
-	Detail            string
-	Untrusted         bool
-	BudgetMillicents  int64
-	PullRequestNumber int64
-	PullRequestUrl    string
-	AppliedVersion    int32
-	CreatedAt         pgtype.Timestamptz
-	OpeningAt         pgtype.Timestamptz
-	FinishedAt        pgtype.Timestamptz
+	ID                   string
+	AccountID            string
+	AgentID              string
+	Agent                string
+	AppID                string
+	ExplanationRunID     string
+	GroupID              string
+	BaseVersion          int32
+	Prompt               string
+	State                string
+	Detail               string
+	Untrusted            bool
+	BudgetMillicents     int64
+	PullRequestNumber    int64
+	PullRequestUrl       string
+	AppliedVersion       int32
+	CreatedAt            pgtype.Timestamptz
+	OpeningAt            pgtype.Timestamptz
+	FinishedAt           pgtype.Timestamptz
+	RetryRunID           string
+	FirstPrompt          string
+	RetrySpendMillicents int64
 }
 
 func (q *Queries) GetPromptFix(ctx context.Context, db DBTX, arg GetPromptFixParams) (GetPromptFixRow, error) {
@@ -20491,6 +20496,9 @@ func (q *Queries) GetPromptFix(ctx context.Context, db DBTX, arg GetPromptFixPar
 		&i.CreatedAt,
 		&i.OpeningAt,
 		&i.FinishedAt,
+		&i.RetryRunID,
+		&i.FirstPrompt,
+		&i.RetrySpendMillicents,
 	)
 	return i, err
 }
@@ -26015,6 +26023,17 @@ func (q *Queries) InsertPromptFixReplays(ctx context.Context, db DBTX, arg Inser
 	return err
 }
 
+const insertPromptFixRetryReplays = `-- name: InsertPromptFixRetryReplays :exec
+INSERT INTO agent_prompt_fix_replays (fix_id, position, past_run_id, attempt)
+SELECT p.fix_id, p.position + (SELECT max(m.position) FROM agent_prompt_fix_replays m WHERE m.fix_id=p.fix_id), p.past_run_id, 2
+ FROM agent_prompt_fix_replays p WHERE p.fix_id=$1::text::uuid AND p.attempt=1
+`
+
+func (q *Queries) InsertPromptFixRetryReplays(ctx context.Context, db DBTX, fixID string) error {
+	_, err := db.Exec(ctx, insertPromptFixRetryReplays, fixID)
+	return err
+}
+
 const insertRootlessAgentMission = `-- name: InsertRootlessAgentMission :one
 
 INSERT INTO agent_missions (account_id, org_id, root_app, root_thread, root_call, title, max_depth, max_threads, max_handoffs,
@@ -28135,6 +28154,25 @@ func (q *Queries) LinkAgentMissionTaskRun(ctx context.Context, db DBTX, arg Link
 		arg.Number,
 		arg.ClaimNumber,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const linkPromptFixRetry = `-- name: LinkPromptFixRetry :execrows
+UPDATE agent_prompt_fixes SET retry_run_id=$1::text::uuid
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid AND state='testing' AND retry_run_id IS NULL
+`
+
+type LinkPromptFixRetryParams struct {
+	RunID     string
+	ID        string
+	AccountID string
+}
+
+func (q *Queries) LinkPromptFixRetry(ctx context.Context, db DBTX, arg LinkPromptFixRetryParams) (int64, error) {
+	result, err := db.Exec(ctx, linkPromptFixRetry, arg.RunID, arg.ID, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}
@@ -32201,7 +32239,7 @@ func (q *Queries) ListOpenAgentRunFanouts(ctx context.Context, db DBTX, arg List
 
 const listPromptFixReplays = `-- name: ListPromptFixReplays :many
 SELECT p.position, p.past_run_id::text AS past_run_id, r.state AS past_state, coalesce(p.replay_run_id::text, '')::text AS replay_run_id,
-  p.capped, p.verdict, p.detail, p.changes,
+  p.capped, p.verdict, p.detail, p.changes, p.attempt,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=p.replay_run_id),0)::bigint AS spend_millicents
  FROM agent_prompt_fix_replays p JOIN agent_runs r ON r.id=p.past_run_id
  WHERE p.fix_id=$1::text::uuid ORDER BY p.position
@@ -32216,6 +32254,7 @@ type ListPromptFixReplaysRow struct {
 	Verdict         string
 	Detail          string
 	Changes         int32
+	Attempt         int32
 	SpendMillicents int64
 }
 
@@ -32237,6 +32276,7 @@ func (q *Queries) ListPromptFixReplays(ctx context.Context, db DBTX, fixID strin
 			&i.Verdict,
 			&i.Detail,
 			&i.Changes,
+			&i.Attempt,
 			&i.SpendMillicents,
 		); err != nil {
 			return nil, err
@@ -45318,6 +45358,25 @@ type RetryAgentTestParams struct {
 func (q *Queries) RetryAgentTest(ctx context.Context, db DBTX, arg RetryAgentTestParams) error {
 	_, err := db.Exec(ctx, retryAgentTest, arg.Detail, arg.DelaySeconds, arg.ID)
 	return err
+}
+
+const retryPromptFix = `-- name: RetryPromptFix :execrows
+UPDATE agent_prompt_fixes SET first_prompt=prompt, prompt=$1::text, untrusted=untrusted OR $2::boolean, detail='', due_at=now()
+ WHERE id=$3::text::uuid AND state='testing' AND first_prompt IS NULL
+`
+
+type RetryPromptFixParams struct {
+	Prompt    string
+	Untrusted bool
+	ID        string
+}
+
+func (q *Queries) RetryPromptFix(ctx context.Context, db DBTX, arg RetryPromptFixParams) (int64, error) {
+	result, err := db.Exec(ctx, retryPromptFix, arg.Prompt, arg.Untrusted, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const retrySandboxBrowserChallenge = `-- name: RetrySandboxBrowserChallenge :execrows

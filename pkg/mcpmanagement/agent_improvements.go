@@ -168,7 +168,7 @@ func (a planAgentImprovementArgs) check() (effect string, err error) {
 		effect = "Starts an agent run without tools that reads some of the failed runs. It spends at most USD 0.50 on your model provider and changes nothing."
 	case agentImprovementTest:
 		required["group"] = a.Group
-		effect = "Replays up to 5 failed and 5 successful runs with the suggested prompt, without tools that act, on your model provider within the budget. A prompt that fixes more than it breaks becomes a draft pull request or a draft. It does not change the agent."
+		effect = "Replays up to 5 failed and 5 successful runs with the suggested prompt, without tools that act, on your model provider within the budget. If the tests speak against the prompt, a model reads them once and may suggest a second prompt, tested with what is left of the budget. A prompt that fixes more than it breaks becomes a draft pull request or a draft. It does not change the agent."
 	case agentImprovementApply:
 		required["fix"] = a.Fix
 		effect = "The tested prompt becomes the agent's next version, and new runs use it."

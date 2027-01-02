@@ -28399,6 +28399,7 @@
   {
     "table": "agent_prompt_fix_replays",
     "columns": [
+      "attempt",
       "capped",
       "changes",
       "detail",
@@ -28423,12 +28424,14 @@
       "due_at",
       "explanation_run_id",
       "finished_at",
+      "first_prompt",
       "group_id",
       "id",
       "opening_at",
       "prompt",
       "pull_request_number",
       "pull_request_url",
+      "retry_run_id",
       "state",
       "untrusted"
     ],

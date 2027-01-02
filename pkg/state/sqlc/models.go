@@ -2056,6 +2056,10 @@ type AgentPromptFix struct {
 	OpeningAt         pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	FinishedAt        pgtype.Timestamptz
+	// ADR-20261227160000 amendment 1: the explanation run that read how the first prompt's replays went.
+	RetryRunID pgtype.UUID
+	// The prompt that did not help, once prompt is the second one. Model text.
+	FirstPrompt pgtype.Text
 }
 
 type AgentPromptFixReplay struct {
@@ -2067,6 +2071,7 @@ type AgentPromptFixReplay struct {
 	Verdict     string
 	Changes     int32
 	Detail      string
+	Attempt     int32
 }
 
 type AgentPublicPage struct {

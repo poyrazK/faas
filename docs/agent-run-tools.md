@@ -1047,7 +1047,9 @@ integration, so you pay for it and your provider reads that run's content.
 
 A new run is told the most recent facts and can find others with
 `gregale_search_memory`, which needs no entry in the capability policy and does
-not count as a tool call. Facts belong to one agent and one tenant: a run for
+not count as a tool call. It lists the facts that have a word of the search first
+and then other facts, up to 8 KiB, so the agent can also find one that says the
+same in other words. Facts belong to one agent and one tenant: a run for
 one tenant never sees another's.
 
 A run that read content someone else may have written, such as a web page or a

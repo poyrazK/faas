@@ -11376,13 +11376,15 @@ SELECT f.id::text AS id, f.account_id::text AS account_id, f.agent_id::text AS a
   coalesce((SELECT p.id::text FROM apps p WHERE p.id=a.app_id AND p.account_id=a.account_id AND p.status<>'deleted'), '')::text AS app_id,
   f.explanation_run_id::text AS explanation_run_id, f.group_id, f.base_version, f.prompt, f.state, f.detail, f.untrusted, f.budget_millicents,
   coalesce(f.pull_request_number, 0)::bigint AS pull_request_number, coalesce(f.pull_request_url, '')::text AS pull_request_url,
-  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.opening_at, f.finished_at
+  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.opening_at, f.finished_at,
+  coalesce(f.retry_run_id::text, '')::text AS retry_run_id, coalesce(f.first_prompt, '')::text AS first_prompt,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=f.retry_run_id),0)::bigint AS retry_spend_millicents
  FROM agent_prompt_fixes f JOIN agents a ON a.id=f.agent_id AND a.account_id=f.account_id
  WHERE f.id=sqlc.arg(id)::text::uuid AND f.account_id=sqlc.arg(account_id)::text::uuid AND f.agent_id=sqlc.arg(agent_id)::text::uuid;
 
 -- name: ListPromptFixReplays :many
 SELECT p.position, p.past_run_id::text AS past_run_id, r.state AS past_state, coalesce(p.replay_run_id::text, '')::text AS replay_run_id,
-  p.capped, p.verdict, p.detail, p.changes,
+  p.capped, p.verdict, p.detail, p.changes, p.attempt,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=p.replay_run_id),0)::bigint AS spend_millicents
  FROM agent_prompt_fix_replays p JOIN agent_runs r ON r.id=p.past_run_id
  WHERE p.fix_id=sqlc.arg(fix_id)::text::uuid ORDER BY p.position;
@@ -11406,6 +11408,19 @@ SELECT p.position FROM agent_prompt_fix_replays p JOIN agent_prompt_fixes f ON f
 -- name: StartPromptFixReplay :exec
 UPDATE agent_prompt_fix_replays SET replay_run_id=sqlc.arg(run_id)::text::uuid, capped=sqlc.arg(capped)::boolean
  WHERE fix_id=sqlc.arg(fix_id)::text::uuid AND position=sqlc.arg(position)::integer;
+
+-- name: LinkPromptFixRetry :execrows
+UPDATE agent_prompt_fixes SET retry_run_id=sqlc.arg(run_id)::text::uuid
+ WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='testing' AND retry_run_id IS NULL;
+
+-- name: RetryPromptFix :execrows
+UPDATE agent_prompt_fixes SET first_prompt=prompt, prompt=sqlc.arg(prompt)::text, untrusted=untrusted OR sqlc.arg(untrusted)::boolean, detail='', due_at=now()
+ WHERE id=sqlc.arg(id)::text::uuid AND state='testing' AND first_prompt IS NULL;
+
+-- name: InsertPromptFixRetryReplays :exec
+INSERT INTO agent_prompt_fix_replays (fix_id, position, past_run_id, attempt)
+SELECT p.fix_id, p.position + (SELECT max(m.position) FROM agent_prompt_fix_replays m WHERE m.fix_id=p.fix_id), p.past_run_id, 2
+ FROM agent_prompt_fix_replays p WHERE p.fix_id=sqlc.arg(fix_id)::text::uuid AND p.attempt=1;
 
 -- name: JudgePromptFixReplay :exec
 UPDATE agent_prompt_fix_replays SET verdict=sqlc.arg(verdict)::text, changes=sqlc.arg(changes)::integer, detail=sqlc.arg(detail)::text
