@@ -441,6 +441,62 @@ func TestVMMRouter_RefreshOfUnchangedTargetKeepsClient(t *testing.T) {
 	}
 }
 
+// closeCountingVMM counts how often the router closed it.
+type closeCountingVMM struct {
+	fakeRouterVMM
+	closed atomic.Int32
+}
+
+func (c *closeCountingVMM) Close() error { c.closed.Add(1); return nil }
+
+// A node that moves while its old address is being dialed must not leave the
+// old address's client in the cache: no later refresh of the unchanged node
+// would evict it.
+func TestVMMRouter_RefreshDuringDialIsNotLost(t *testing.T) {
+	for name, tc := range map[string]struct{ target, node string }{
+		"new target": {"unix:///run/faas/new.sock", "a.faas"},
+		"new name":   {"unix:///run/faas/a.sock", "b.faas"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var r *VMMRouter
+			var dialed []*closeCountingVMM
+			var targets []string
+			r = NewVMMRouter([]ComputeNodeInfo{{ID: "node-a", Name: "a.faas", TargetURL: "unix:///run/faas/a.sock"}},
+				func(_ context.Context, target string, _ *tls.Config) (VMM, error) {
+					if len(dialed) == 0 {
+						r.RefreshNode("node-a", tc.target, tc.node)
+					}
+					dialed, targets = append(dialed, &closeCountingVMM{}), append(targets, target)
+					return dialed[len(dialed)-1], nil
+				}, nil)
+			if _, err := r.CreateColdBoot(context.Background(), "node-a", "i", AppSpec{}); err != nil {
+				t.Fatal(err)
+			}
+			if len(dialed) != 2 || targets[1] != tc.target {
+				t.Fatalf("dialed %v, want the old address and then %s", targets, tc.target)
+			}
+			if r.Client("node-a") != VMM(dialed[1]) || dialed[0].closed.Load() != 1 || dialed[1].closed.Load() != 0 {
+				t.Errorf("the router kept the wrong client, or did not close the old one once (%d, %d)",
+					dialed[0].closed.Load(), dialed[1].closed.Load())
+			}
+		})
+	}
+}
+
+// A node whose row goes while it is being dialed is out of reach.
+func TestVMMRouter_NodeGoneDuringDial(t *testing.T) {
+	var r *VMMRouter
+	cli := &closeCountingVMM{}
+	r = NewVMMRouter([]ComputeNodeInfo{{ID: "node-a", TargetURL: "unix:///run/faas/a.sock"}},
+		func(context.Context, string, *tls.Config) (VMM, error) {
+			r.Refresh("node-a", "")
+			return cli, nil
+		}, nil)
+	if _, err := r.CreateColdBoot(context.Background(), "node-a", "i", AppSpec{}); err == nil || cli.closed.Load() != 1 {
+		t.Errorf("err = %v, closed %d times; want a capacity error and one close", err, cli.closed.Load())
+	}
+}
+
 // TestVMMRouter_RefreshOfMissingNodeDropsOnly pins the row-gone
 // branch of Refresh: a watcher that observed a row drop on
 // compute_nodes writes targets[nodeID]="" so the next resolveFor

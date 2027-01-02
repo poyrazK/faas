@@ -823,13 +823,18 @@ func DialVMM(socketPath string) (*VMMClient, error) {
 // required for tcp/dns targets (issue #95); nil tlsCfg is fine for the
 // single-box unix default. Issue #120: the dial routes through
 // pkg/overlay so the cross-box dial primitive lives in one place.
-// wire.DialContext is still the underlying transport; overlay.Dial
+// wire.DialNode is the underlying transport; overlay.DialNode
 // is the per-compute-node wrapper that ADR-025 axis 3 promises.
+//
+// The router keeps one connection per node for as long as the node keeps its
+// address, so the connection itself must notice a machine that vanished and
+// find it again soon after it is back: DialNode, not gRPC's defaults, which
+// wait up to two minutes between attempts.
 func DialVMMContext(ctx context.Context, target string, tlsCfg *tls.Config) (*VMMClient, error) {
 	if target == "" {
 		return nil, errors.New("sched: empty vmmd target")
 	}
-	conn, err := overlay.Dial(ctx, overlay.New(target), tlsCfg)
+	conn, err := overlay.DialNode(ctx, overlay.New(target), tlsCfg)
 	if err != nil {
 		return nil, fmt.Errorf("sched: dial vmmd %q: %w", target, err)
 	}
