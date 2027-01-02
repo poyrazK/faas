@@ -109,10 +109,6 @@ files.
 With `--profile`, the browser keeps downloading to the profile's own Downloads
 folder, and the model moves what you asked for into the output folder.
 
-Files, in both directions, are being rolled out. Until then a run with `--file`
-answers `sandbox_desktop_run_unavailable`, and no run lists `files`. Use a
-desktop you already have instead.
-
 ## Run a list
 
 A batch starts one run for each object of `--inputs`. The values fill
@@ -159,8 +155,7 @@ their limits.
 
 From the API, these are `/v1/desktop-run-batches` and
 `/v1/desktop-run-schedules`. In TypeScript, use `client.desktopRuns.batches` and
-`.schedules`. They are being rolled out, and creating
-one answers `desktop_run_batches_unavailable` until then.
+`.schedules`.
 
 ## Run on a desktop you already have
 
