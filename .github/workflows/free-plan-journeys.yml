@@ -107,23 +107,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "22"
-
-      - name: Install the CLI customers get
-        run: |
-          set -euo pipefail
-          prefix="$RUNNER_TEMP/gregale-cli"
-          npm install --global --prefix "$prefix" --no-audit --no-fund gregale@latest
-          echo "GREGALE_CLI=$prefix/bin/gregale" >> "$GITHUB_ENV"
-          "$prefix/bin/gregale" version
-
+      # First, so that a failure in any later step can send its alert.
       - name: Set up control-plane SSH
         run: |
           set -euo pipefail
@@ -150,6 +134,23 @@ jobs:
             exit 1
           }
           echo "CP_SSH=ssh -i $HOME/.ssh/journey_key -o UserKnownHostsFile=$known -o StrictHostKeyChecking=yes root@$CP_HOST" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+
+      - name: Install the CLI customers get
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/gregale-cli"
+          npm install --global --prefix "$prefix" --no-audit --no-fund gregale@latest
+          echo "GREGALE_CLI=$prefix/bin/gregale" >> "$GITHUB_ENV"
+          "$prefix/bin/gregale" version
 
       - name: Mint a fixture key
         id: mint

@@ -11,12 +11,16 @@ run. The alert ends by itself after 25 hours; a failure the next day renews it.
 `journey="hobby-plan-sandbox-sync"` is workspace sync: a customer's sync may be
 failing or, worse, changing the wrong files.
 
+The alert goes through the control plane. A run that cannot check out the
+repository or reach the control plane over SSH sends none and is only red on
+GitHub.
+
 ## Diagnose
 
 1. Open the run and download its report artifact. `report.md` has each failed
    step with the CLI's answer.
-2. "No step failed" means the job stopped earlier or later: the CLI install,
-   the control-plane SSH, the fixture key, the time limit, or a step that must
+2. "No step failed" means the job stopped earlier or later: the CLI install (is
+   the newest `gregale` on npm broken?), the fixture key, the time limit, or a step that must
    pass and was skipped (`not passed: ...`). A skipped step usually means the
    fixture account lost a capability (`docs/runbooks/SandboxBeta.md`). So does
    `no such API route` for a feature that is released per account.
