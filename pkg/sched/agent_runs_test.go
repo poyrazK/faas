@@ -330,3 +330,18 @@ func TestAgentRunnerSnapshotsOffOrFailing(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261226200000 §6 — a run with a network never restores the preset
+// snapshot, which has no network device, and is never paused.
+func TestAgentRunnerColdBootsARunWithANetwork(t *testing.T) {
+	runner, router, _, _ := agentRunnerFixtureConfig(t, func(cfg *sched.AgentRunConfig) { cfg.WaitPause = true })
+	a := agentAdmission()
+	a.PauseDuringModelCalls = true
+	a.Egress = &sched.AgentRunEgress{Allow: []string{"api.example.com"}, CredentialSet: "set-1", CredentialsSealed: []byte("sealed")}
+	if _, err := runner.Run(context.Background(), a, agentRun(), nil, sched.AgentRunHooks{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if router.spec.Egress != a.Egress || router.spec.Snapshot != nil || router.spec.ModelWaitPauseAfter != 0 {
+		t.Fatalf("spec %+v", router.spec)
+	}
+}

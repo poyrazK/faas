@@ -139,6 +139,9 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		}
 		out.Budgets = &api.AgentCapabilityBudgets{ToolCalls: b.ToolCalls}
 	}
+	if len(in.CodeTools) > 0 {
+		return nil, api.ErrValidation("capability_policy.code_tools comes from the agent's code; leave it out")
+	}
 	if in.Unattended {
 		return nil, api.ErrValidation("capability_policy.unattended is set by Gregale for test runs; leave it out")
 	}
