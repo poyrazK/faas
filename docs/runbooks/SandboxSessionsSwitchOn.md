@@ -147,7 +147,8 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 policies on) from `faas_sandbox_egress_address_rules`;
 `FAAS_SANDBOX_EGRESS_UDP_RULES` (UDP to a listed address, needs address rules
 on; only after every vmmd runs a release with ADR-20261226104500 and the
-sessions started before it have ended) from `faas_sandbox_egress_udp_rules`;
+sessions started before it have ended; verify with the `TestSandboxUDP`
+journey) from `faas_sandbox_egress_udp_rules`;
 `FAAS_SANDBOX_TRAFFIC_LOG` (sessions' traffic logs, on agentd and apid; only
 after agentproxyd, vmmd, schedd and agentd run a release with
 ADR-20261228185458) from `faas_sandbox_traffic_log`;

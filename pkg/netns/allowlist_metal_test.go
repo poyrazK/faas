@@ -87,7 +87,7 @@ func TestMetalAllowlistRuleInstalled(t *testing.T) {
 	// Anchor on the unique SMTP drop rule — it's always present. The
 	// v4 allowlist exception now precedes it so submission ports can
 	// be explicitly enabled without weakening the universal port-25 deny.
-	smtpLine := `iifname "tap0" tcp dport { 25, 465, 587 } drop`
+	smtpLine := `iifname "tap0" tcp dport { 25, 465, 587 } goto ` + EgressDropChain
 	smtpIdx := strings.Index(ruleset, smtpLine)
 	if smtpIdx < 0 {
 		t.Fatalf("expected SMTP drop rule in ruleset, none found:\n%s", ruleset)
@@ -154,24 +154,19 @@ func TestMetalAllowlistV6RuleInstalled(t *testing.T) {
 	}
 	ruleset := string(out)
 
-	// Anchor on the unique v6 SMTP drop rule — it's always present and
-	// comes before the deny rule, so we use it as the stable marker.
-	smtpLine := `iifname "tap0" tcp dport { 25, 465, 587 } drop`
-	smtpIdx := strings.Index(ruleset, smtpLine)
-	if smtpIdx < 0 {
-		t.Fatalf("expected SMTP drop rule in v6 ruleset, none found:\n%s", ruleset)
-	}
-	// Allowlist: nft emits `iifname "tap0" ip6 daddr { CIDR, CIDR } accept`
-	// with spaces after commas and sorted CIDR order. Verify the allowlist
-	// CIDRs appear in an accept rule after the SMTP marker.
-	afterSMTP := ruleset[smtpIdx:]
-	for _, cidr := range []string{"2001:db8::/32", "fe80::/10"} {
-		if !strings.Contains(afterSMTP, cidr) {
-			t.Fatalf("allowlist CIDR %q missing from v6 ruleset after SMTP marker:\n%s", cidr, ruleset)
+	// The accept rule names both CIDRs, and follows the lateral-movement
+	// deny, so fe80::/10 stays blocked although it is listed.
+	deny, accept := -1, -1
+	for i, line := range strings.Split(ruleset, "\n") {
+		switch {
+		case strings.Contains(line, `iifname "tap0" ip6 daddr fe80::/10 `) && strings.Contains(line, "goto "+EgressDropChain):
+			deny = i
+		case strings.Contains(line, `iifname "tap0" ip6 daddr { 2001:db8::/32, fe80::/10 }`) && strings.HasSuffix(line, "accept"):
+			accept = i
 		}
 	}
-	if !strings.Contains(afterSMTP, "accept") {
-		t.Fatalf("no accept rule found after SMTP marker in v6:\n%s", ruleset)
+	if deny < 0 || accept < deny {
+		t.Fatalf("v6 deny rule on line %d, allowlist accept on line %d; want both, the deny first:\n%s", deny, accept, ruleset)
 	}
 }
 

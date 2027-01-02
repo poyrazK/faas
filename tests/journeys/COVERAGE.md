@@ -605,6 +605,13 @@ sees the second host refused, and finds that refusal with its reason. It skips
 while the log is off. Not covered: ports other than 443, UDP and expiry (unit
 and kernel tests cover them).
 
+`TestSandboxUDP` (ADR-20261226104500, full tier) lists one public time server
+as `<address>:123/udp` with `gregale sandbox session network update` and gets
+its answer from inside the session while a second server stays closed, swaps
+the two, then removes the rule and reaches neither; TCP to a listed host works
+throughout. It skips where UDP rules are off or the plan has none. Not covered:
+the packet rate limit (a kernel test covers it) and IPv6.
+
 `TestSandboxNames` (ADR-20261224200000 §1, full tier) creates a session by name
 with `gregale sandbox session create --name --get-or-create` twice and gets the
 same one, has a plain create refuse the taken name, extends it with `session
