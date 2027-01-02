@@ -1142,7 +1142,7 @@ func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Ve
 	if reached, ok, err := s.spendCapReachedIn(ctx, tx, a.AccountID); err != nil {
 		return err
 	} else if ok {
-		return &SpendCapError{CapCents: reached.CapCents, ObservedCents: reached.ObservedCents}
+		return reached.err()
 	}
 	if v.TimeoutSec > a.Limits.TimeoutMaxSec {
 		return &LimitError{Limit: "AgentRunTimeoutMaxSec", Max: a.Limits.TimeoutMaxSec, Observed: v.TimeoutSec}

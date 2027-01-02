@@ -43,6 +43,15 @@ func EvaluateFinancialBudget(report api.FinancialCostsResponse, spec financial.B
 		return out, err
 	}
 	out.KnownMillicents = &amount
+	if len(costs) > 1 {
+		for _, cost := range costs {
+			part, err := financial.BudgetAmount(spec, []financial.ContractCosts{cost})
+			if err != nil {
+				return out, err
+			}
+			out.Meters = append(out.Meters, financial.BudgetMeterAmount{Meter: cost.Meter, KnownMillicents: part})
+		}
+	}
 	// A projection from stale evidence, or from a month missing more than a
 	// few sampled minutes, would misstate the run rate; each meter's forecast
 	// already extrapolates over its covered minutes only.

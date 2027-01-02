@@ -1828,6 +1828,8 @@ from .financial_budget_channels_response import FinancialBudgetChannelsResponse
 from .financial_budget_evaluation import FinancialBudgetEvaluation
 from .financial_budget_history_response import FinancialBudgetHistoryResponse
 from .financial_budget_list_response import FinancialBudgetListResponse
+from .financial_budget_meter_amount import FinancialBudgetMeterAmount
+from .financial_budget_meter_amount_meter import FinancialBudgetMeterAmountMeter
 from .financial_budget_preview_request import FinancialBudgetPreviewRequest
 from .financial_budget_preview_response import FinancialBudgetPreviewResponse
 from .financial_budget_response import FinancialBudgetResponse
@@ -7581,6 +7583,8 @@ __all__ = (
     "FinancialBudgetEvaluation",
     "FinancialBudgetHistoryResponse",
     "FinancialBudgetListResponse",
+    "FinancialBudgetMeterAmount",
+    "FinancialBudgetMeterAmountMeter",
     "FinancialBudgetPreviewRequest",
     "FinancialBudgetPreviewResponse",
     "FinancialBudgetResponse",

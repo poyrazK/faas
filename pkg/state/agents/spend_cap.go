@@ -21,21 +21,36 @@ import (
 // because its account reached its spend cap.
 const SandboxOutcomeSpendCapReached = "spend_cap_reached"
 
-// SpendCapError refuses an agent run for an account at its spend cap.
+// SandboxOutcomeBudgetHeld is the outcome_code of a session stopped because a
+// pause_and_ask budget of its account reached its limit.
+const SandboxOutcomeBudgetHeld = "financial_budget_held"
+
+// SpendCapError refuses an agent run for an account at its spend cap, or at
+// the limit of a pause_and_ask budget, which Budget then names.
 type SpendCapError struct {
 	CapCents      int64
 	ObservedCents int64
+	Budget        string
 }
 
 func (e *SpendCapError) Error() string {
+	if e.Budget != "" {
+		return fmt.Sprintf("agents: the budget %q of %d cents is reached, observed %d", e.Budget, e.CapCents, e.ObservedCents)
+	}
 	return fmt.Sprintf("agents: the account's spend cap of %d cents is reached, observed %d", e.CapCents, e.ObservedCents)
 }
 
-// SpendCap is an account's spend cap that its month has reached.
+// SpendCap is an account's spend cap that its month has reached, or the
+// pause_and_ask budget named by Budget that holds its paid work.
 type SpendCap struct {
 	AccountID     string
 	CapCents      int64
 	ObservedCents int64
+	Budget        string
+}
+
+func (c SpendCap) err() *SpendCapError {
+	return &SpendCapError{CapCents: c.CapCents, ObservedCents: c.ObservedCents, Budget: c.Budget}
 }
 
 // spendCapHolds reports whether a hold recorded at holdCapCents still applies
@@ -52,7 +67,8 @@ func spendCapHolds(holdCapCents, storedCapCents int64, plan string) bool {
 }
 
 // AccountSpendCapReached returns accountID's spend cap when its month has
-// reached it, and false when it has not or the account has no cap.
+// reached it, or else the budget that holds its paid work, and false when
+// neither stops it.
 func (s *Store) AccountSpendCapReached(ctx context.Context, accountID string) (SpendCap, bool, error) {
 	return s.spendCapReachedIn(ctx, s.pool, accountID)
 }
@@ -63,13 +79,13 @@ func (s *Store) spendCapReachedIn(ctx context.Context, db sqlc.DBTX, accountID s
 	}
 	row, err := s.q.GetAccountSpendCapHold(ctx, db, accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return SpendCap{}, false, nil
+		return s.budgetHoldIn(ctx, db, accountID)
 	}
 	if err != nil {
 		return SpendCap{}, false, fmt.Errorf("read spend cap hold: %w", err)
 	}
 	if !spendCapHolds(row.CapCents, row.StoredCapCents, row.Plan) {
-		return SpendCap{}, false, nil
+		return s.budgetHoldIn(ctx, db, accountID)
 	}
 	return SpendCap{AccountID: accountID, CapCents: row.CapCents, ObservedCents: row.ObservedCents}, true, nil
 }

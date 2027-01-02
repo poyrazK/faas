@@ -13,7 +13,7 @@ ON CONFLICT (account_id, policy_id, revision, period_start) DO NOTHING;
 SELECT s.*, p.spec FROM financial_budget_stops s
 JOIN financial_budget_policies p ON p.account_id = s.account_id AND p.id = s.policy_id AND p.revision = s.revision
 WHERE s.account_id = sqlc.arg(account_id)::uuid AND p.deleted_at IS NULL
-  AND p.spec->>'enabled' = 'true' AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' = 'stop_previews'
+  AND p.spec->>'enabled' = 'true' AND p.spec->>'mode' = 'monitored' AND p.spec->>'action' = sqlc.arg(action)::text
   AND s.requested_at <= sqlc.arg(now_at)::timestamptz
   AND (s.resume_rule = 'manual' OR s.period_end > sqlc.arg(now_at)::timestamptz)
 ORDER BY s.policy_id, s.period_start LIMIT sqlc.arg(page_size)::integer;

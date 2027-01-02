@@ -117,6 +117,25 @@ func Response(ctx context.Context, store state.Store, p state.FinancialBudget, n
 		out.EnforcementReady = true
 		out.Reasons = []string{"monitored_preview_stopping", "production_can_continue", "overshoot_possible"}
 	}
+	if financial.PausesWork(p.Spec) {
+		holds, ok := store.(state.FinancialBudgetStopStore)
+		if !ok {
+			out.Status, out.NotificationReady = "unavailable", false
+			return out, nil
+		}
+		stops, err := holds.ActiveFinancialBudgetHolds(ctx, p.AccountID, now)
+		if err != nil {
+			return out, err
+		}
+		out.EnforcementReady = true
+		out.Reasons = []string{"monitored_pause_and_ask", "deployed_apps_continue", "overshoot_possible"}
+		for _, stop := range stops {
+			if stop.PolicyID == p.ID && stop.Revision == p.Revision {
+				runtime.Stops = append(runtime.Stops, stop.BudgetStop)
+				out.Reasons = append(out.Reasons, "waiting_for_a_person")
+			}
+		}
+	}
 	if runtime.Evaluation == nil {
 		out.Reasons = append(out.Reasons, "awaiting_first_evaluation")
 	} else if now.Before(runtime.Evaluation.EvaluatedAt) || now.Sub(runtime.Evaluation.EvaluatedAt) > api.FinancialEvidenceFreshness {

@@ -70,6 +70,9 @@ const (
 	ReasonProviderCooldown  = "provider_cooldown"
 	ReasonDailyTokenLimit   = "daily_token_limit"
 	ReasonDailyCostLimit    = "daily_cost_limit"
+	// ReasonBudgetHeld refuses a paid AI call at the limit of a pause_and_ask
+	// budget that covers it (ADR-20270101150000 slice 2).
+	ReasonBudgetHeld = "financial_budget_held"
 	// ReasonSuppliedCredit refuses a call the account's allowance and credit
 	// for Gregale-supplied models cannot pay for; ReasonSupplierPaused one
 	// whose supplier reached its daily cost limit or was turned off.

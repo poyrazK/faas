@@ -1606,6 +1606,7 @@ export type { FinancialBudgetChannelsResponse } from './FinancialBudgetChannelsR
 export type { FinancialBudgetEvaluation } from './FinancialBudgetEvaluation.js';
 export type { FinancialBudgetHistoryResponse } from './FinancialBudgetHistoryResponse.js';
 export type { FinancialBudgetListResponse } from './FinancialBudgetListResponse.js';
+export type { FinancialBudgetMeterAmount } from './FinancialBudgetMeterAmount.js';
 export type { FinancialBudgetPreviewRequest } from './FinancialBudgetPreviewRequest.js';
 export type { FinancialBudgetPreviewResponse } from './FinancialBudgetPreviewResponse.js';
 export type { FinancialBudgetResponse } from './FinancialBudgetResponse.js';

@@ -2006,6 +2006,24 @@ type Execution struct {
 	FinishedAt pgtype.Timestamptz
 }
 
+type FinancialBudgetPolicy struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Revision  int64
+	Spec      []byte
+	DeletedAt pgtype.Timestamptz
+}
+
+type FinancialBudgetStop struct {
+	AccountID   pgtype.UUID
+	PolicyID    pgtype.UUID
+	Revision    int64
+	PeriodStart pgtype.Timestamptz
+	PeriodEnd   pgtype.Timestamptz
+	ResumeRule  string
+	Payload     []byte
+}
+
 type GithubInstallation struct {
 	AccountID      pgtype.UUID
 	InstallationID int64

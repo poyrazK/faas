@@ -20,6 +20,22 @@ CREATE TABLE account_spend_cap_holds (
  observed_cents bigint NOT NULL,
  reached_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE financial_budget_policies (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ revision bigint NOT NULL,
+ spec jsonb NOT NULL,
+ deleted_at timestamptz
+);
+CREATE TABLE financial_budget_stops (
+ account_id uuid NOT NULL,
+ policy_id uuid NOT NULL,
+ revision bigint NOT NULL,
+ period_start timestamptz NOT NULL,
+ period_end timestamptz NOT NULL,
+ resume_rule text NOT NULL,
+ payload jsonb NOT NULL
+);
 CREATE TABLE account_abuse_strikes (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  account_id uuid NOT NULL,

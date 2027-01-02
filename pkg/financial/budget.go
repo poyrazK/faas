@@ -13,6 +13,34 @@ import (
 // (ADR-20261020160000), priced from apid's live estimate.
 const MeterObjectStorage = "object_storage"
 
+// Meters only budgets read (ADR-20270101150000). They are not in the cost
+// report: provider_models is money a customer's own provider bills, and models
+// is paid from prepaid credit.
+const (
+	// MeterManagedPostgres is managed PostgreSQL. A database counts in full
+	// for every app it is bound to.
+	MeterManagedPostgres = "managed_postgres"
+	// MeterModels is AI gateway calls to models Gregale supplies.
+	MeterModels = "models"
+	// MeterProviderModels is AI gateway calls made with the customer's own
+	// provider key, priced from the gateway's price list.
+	MeterProviderModels = "provider_models"
+)
+
+// BudgetMeters are the meters ValidateBudget accepts.
+var BudgetMeters = []string{"compute", "egress", MeterManagedPostgres, MeterModels, MeterObjectStorage, MeterProviderModels}
+
+// CombinedMeter reports a meter the combined-budgets capability gates.
+func CombinedMeter(meter string) bool {
+	return meter == MeterManagedPostgres || meter == MeterModels || meter == MeterProviderModels
+}
+
+// CombinedBudget reports whether p uses a meter or an action that capability
+// gates.
+func CombinedBudget(p BudgetSpec) bool {
+	return p.Action == ActionPauseAndAsk || slices.ContainsFunc(p.Meters, CombinedMeter)
+}
+
 type BudgetScope struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id,omitempty"`
@@ -40,7 +68,7 @@ var (
 	BudgetScopeKinds  = []string{"account", "project", "environment", "app", "job"}
 	BudgetBases       = []string{"net_usage", "gross_usage"}
 	BudgetModes       = []string{"monitored", "strict"}
-	BudgetActions     = []string{"notify", "reject_traffic", "suspend_background", "stop_previews", "suspend_workloads"}
+	BudgetActions     = []string{"notify", "pause_and_ask", "reject_traffic", "suspend_background", "stop_previews", "suspend_workloads"}
 	BudgetResumeRules = []string{"manual", "next_period"}
 )
 
@@ -66,8 +94,15 @@ func ValidateBudget(p BudgetSpec) error {
 		return fmt.Errorf("%w: meters must be sorted and unique", ErrInvalid)
 	}
 	for i, meter := range p.Meters {
-		if (meter != "compute" && meter != "egress" && meter != MeterObjectStorage) || (i > 0 && p.Meters[i-1] == meter) {
-			return fmt.Errorf("%w: unsupported or duplicate meter", ErrInvalid)
+		if !slices.Contains(BudgetMeters, meter) || (i > 0 && p.Meters[i-1] == meter) {
+			return fmt.Errorf("%w: budget meters must be distinct and among %s", ErrInvalid, strings.Join(BudgetMeters, ", "))
+		}
+		if CombinedMeter(meter) && (p.Mode != "monitored" || p.Scope.Kind == "job") {
+			return fmt.Errorf("%w: %s needs a monitored budget that is not on a job", ErrInvalid, meter)
+		}
+		// The AI gateway records which app made a call, not its environment.
+		if (meter == MeterModels || meter == MeterProviderModels) && p.Scope.Kind == "environment" {
+			return fmt.Errorf("%w: %s cannot be counted for one environment", ErrInvalid, meter)
 		}
 		// Buckets carry no app, job, project or environment attribution
 		// (ADR-20261020160000), and no strict reservation covers them.
@@ -89,8 +124,12 @@ func ValidateBudget(p BudgetSpec) error {
 	if p.Scope.Kind == "job" && (p.Action == "reject_traffic" || p.Action == "stop_previews") {
 		return fmt.Errorf("%w: action cannot target jobs", ErrInvalid)
 	}
-	if p.Action == "notify" && p.DrainSeconds != 0 {
-		return fmt.Errorf("%w: notify has no drain", ErrInvalid)
+	if (p.Action == "notify" || p.Action == ActionPauseAndAsk) && p.DrainSeconds != 0 {
+		return fmt.Errorf("%w: %s has no drain", ErrInvalid, p.Action)
+	}
+	// Model calls and hosted work carry no environment or job.
+	if p.Action == ActionPauseAndAsk && (p.Mode != "monitored" || p.Scope.Kind == "environment" || p.Scope.Kind == "job") {
+		return fmt.Errorf("%w: pause_and_ask needs a monitored account, project or app budget", ErrInvalid)
 	}
 	if !slices.Contains(BudgetResumeRules, p.ResumeRule) {
 		return fmt.Errorf("%w: budget resume rule must be one of %s", ErrInvalid, strings.Join(BudgetResumeRules, ", "))
@@ -132,6 +171,30 @@ func (s BudgetScope) Matches(a Attribution) bool {
 	default:
 		return false
 	}
+}
+
+// Covers reports whether the scope counts an allocation: its own workload, or
+// any user of a shared resource. A shared resource counts once and in full.
+func (s BudgetScope) Covers(a Allocation) bool {
+	if !a.Shared {
+		return s.Matches(a.Attribution)
+	}
+	return s.Kind == "account" && s.ID == "" || slices.ContainsFunc(a.Users, s.Matches)
+}
+
+// CoverageKnown reports whether the scope can tell if it counts an allocation.
+// A shared resource nobody uses is known to be outside every resource scope.
+func (s BudgetScope) CoverageKnown(a Allocation) bool {
+	if !a.Shared {
+		return s.AttributionKnown(a.Attribution)
+	}
+	for _, user := range a.Users {
+		// An app outside a project is known to be outside every project.
+		if s.Kind == "environment" && user.ProjectID != "" && user.EnvironmentID == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // AttributionKnown distinguishes usage outside a scope from usage whose
@@ -183,7 +246,7 @@ func BudgetAmount(p BudgetSpec, costs []ContractCosts) (int64, error) {
 				return 0, ErrInvalid
 			}
 			for _, allocation := range contract.Allocations {
-				if !p.Scope.Matches(allocation.Attribution) {
+				if !p.Scope.Covers(allocation) {
 					continue
 				}
 				amount := allocation.NetMillicents

@@ -73,7 +73,11 @@ func (l *Loop) evaluateFinancialBudgetPeriod(ctx context.Context, monitor state.
 	if len(eligible) == 0 {
 		return nil
 	}
-	report, readErr := billing.ReadFinancialCosts(ctx, l.store, subject, start, now)
+	specs := make([]financial.BudgetSpec, 0, len(eligible))
+	for _, p := range eligible {
+		specs = append(specs, p.Spec)
+	}
+	report, readErr := billing.ReadFinancialBudgetCosts(ctx, l.store, subject, specs, start, now)
 	failures := []error{readErr}
 	for _, p := range eligible {
 		e := financial.BudgetEvaluation{PeriodStart: start, PeriodEnd: end, AsOf: start, EvaluatedAt: now, Reasons: []string{"cost_evaluation_unavailable"}}
@@ -182,6 +186,9 @@ func financialBudgetAlertMail(a state.FinancialBudgetAlertDelivery, recipient st
 	effect := "This is a spending notification. Workloads continue running."
 	if financial.PreviewStopping(a.Spec) {
 		effect = "This policy stops matching previews at its recorded compute limit. Production can continue. Metering, drain and teardown delays can exceed the budget. Check budget runtime for actual stopping status; this email is not a teardown acknowledgement."
+	}
+	if financial.PausesWork(a.Spec) {
+		effect = financial.BudgetEffect(a.Spec)
 	}
 	if a.Kind == financial.BudgetAlertProjection && a.Evaluation.ProjectedMillicents != nil {
 		body := fmt.Sprintf("At the current rate, your budget %q is projected to reach %s by the end of %s (UTC), above its %s limit.\n\nKnown recorded usage so far: %s\nScope: %s %s\nBasis: %s\nEvidence through: %s\n\nThe projection extends this month's usage rate to the end of the month; it is an estimate, not an invoice, and it covers the selected usage meters only. %s\n\nAlert ID: %s\nPolicy revision: %d\n", a.Spec.Name, amount(*a.Evaluation.ProjectedMillicents), a.Evaluation.PeriodStart.Format("2006-01"), amount(a.ThresholdMillicents), amount(*a.Evaluation.KnownMillicents), a.Spec.Scope.Kind, a.Spec.Scope.ID, a.Spec.Basis, a.Evaluation.AsOf.Format(time.RFC3339), effect, a.ID, a.PolicyRevision)

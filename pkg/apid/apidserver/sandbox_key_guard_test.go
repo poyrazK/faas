@@ -28,7 +28,10 @@ type fakeSandboxKeys struct {
 	suspended []string
 	blocked   []agentstore.BlockedSandboxAccount
 	capped    []agentstore.SpendCap
-	charges   []agentstore.SandboxBudgetCharge
+	// held are the accounts a pause_and_ask budget holds; cancelled, those
+	// whose runs the guard cancelled.
+	held, cancelled []string
+	charges         []agentstore.SandboxBudgetCharge
 
 	mu      sync.Mutex
 	closed  []closedByKey
@@ -56,6 +59,17 @@ func (f *fakeSandboxKeys) BlockedAccountsWithRunningSandboxes(context.Context, i
 
 func (f *fakeSandboxKeys) SpendCapReachedAccountsWithRunningSandboxes(context.Context, int) ([]agentstore.SpendCap, error) {
 	return f.capped, nil
+}
+
+func (f *fakeSandboxKeys) BudgetHeldAccountsWithRunningWork(context.Context, int) ([]string, error) {
+	return f.held, nil
+}
+
+func (f *fakeSandboxKeys) CancelAccountRuns(_ context.Context, accountID string, _ int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancelled = append(f.cancelled, accountID)
+	return []string{"00000000-0000-4000-8000-0000000000ee"}, nil
 }
 
 func (f *fakeSandboxKeys) AccountSpendCapReached(_ context.Context, accountID string) (agentstore.SpendCap, bool, error) {
@@ -249,6 +263,20 @@ func TestSandboxKeyGuard(t *testing.T) {
 			t.Fatalf("an account under its cap refused: %+v", prob)
 		}
 		e.s.SetSandboxKeyGuardForTest(&fakeSandboxKeys{accountID: e.acct.ID})
+	})
+
+	t.Run("a budget at its limit pauses work and refuses more", func(t *testing.T) {
+		fake := &fakeSandboxKeys{accountID: e.acct.ID, held: []string{e.acct.ID},
+			capped: []agentstore.SpendCap{{AccountID: e.acct.ID, Budget: "everything", CapCents: 500, ObservedCents: 512}}}
+		e.s.SetSandboxKeyGuardForTest(fake)
+		defer e.s.SetSandboxKeyGuardForTest(&fakeSandboxKeys{accountID: e.acct.ID})
+		e.s.GuardSandboxKeysForTest(ctx)
+		if !slices.Contains(fake.closes(), closedByKey{"account:" + e.acct.ID, agentstore.SandboxOutcomeBudgetHeld}) || !slices.Equal(fake.cancelled, fake.held) {
+			t.Fatalf("stopped %+v, cancelled the runs of %v", fake.closes(), fake.cancelled)
+		}
+		if prob := e.s.SandboxSpendCapReachedForTest(ctx, e.acct); prob == nil || prob.Status != http.StatusPaymentRequired || prob.Code != "financial_budget_held" {
+			t.Fatalf("problem = %+v, want 402 financial_budget_held", prob)
+		}
 	})
 
 	t.Run("refuses a new session at the budget", func(t *testing.T) {

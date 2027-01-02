@@ -74,10 +74,7 @@ func FinancialBudgetChannelMessage(a state.FinancialBudgetAlertDelivery, channel
 	if a.Spec.Scope.ID != "" {
 		scope += " " + a.Spec.Scope.ID
 	}
-	effect := "Workloads continue running."
-	if financial.PreviewStopping(a.Spec) {
-		effect = "Matching previews stop at the budget limit; production continues."
-	}
+	effect := financial.BudgetEffect(a.Spec)
 	coverage := ""
 	if !a.Evaluation.CoverageComplete {
 		coverage = " Usage coverage is partial, so more costs may be missing."

@@ -102,7 +102,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	policy, err := readAdmissionPolicy(ctx, tx, integrationID, bindingAppID, spec.AgentRun || spec.GatewayOwn)
+	policy, err := readAdmissionPolicy(ctx, tx, integrationID, bindingAppID, spec.AgentRun || spec.GatewayOwn, paidAICall(spec))
 	if err != nil {
 		return Decision{}, err
 	}
@@ -111,6 +111,9 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	}
 	if policy.notAttached {
 		return Decision{Reason: ReasonAppNotAttached}, nil
+	}
+	if policy.budgetHeld {
+		return Decision{Reason: ReasonBudgetHeld}, nil
 	}
 	var bindingDailyRequestLimit *int64
 	if policy.bindingDailyRequestLimit > 0 {
@@ -330,11 +333,13 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 // state row: the database clock, the account plan, and the stored limits of
 // the integration and of the app's binding.
 type admissionPolicy struct {
-	now                                                     time.Time
-	aiProvider                                              string
-	plan, ownerKind                                         string
-	accountID                                               uuid.UUID
-	notAttached                                             bool
+	now             time.Time
+	aiProvider      string
+	plan, ownerKind string
+	accountID       uuid.UUID
+	notAttached     bool
+	// budgetHeld marks a paid AI call a pause_and_ask budget refuses.
+	budgetHeld                                              bool
 	bindingDailyRequestLimit, bindingAITokenLimit           int64
 	bindingRequestsPerMinute, bindingTokensPerMinute        int64
 	dailyRequestLimit                                       int64
@@ -350,7 +355,7 @@ type admissionPolicy struct {
 // account first, then an explicit binding, then the integration, matching
 // binding-policy writes and preventing a stale resolver snapshot from
 // bypassing a completed update.
-func readAdmissionPolicy(ctx context.Context, tx pgx.Tx, integrationID, bindingAppID uuid.UUID, unbound bool) (admissionPolicy, error) {
+func readAdmissionPolicy(ctx context.Context, tx pgx.Tx, integrationID, bindingAppID uuid.UUID, unbound, paidAI bool) (admissionPolicy, error) {
 	batch := &pgx.Batch{}
 	batch.Queue(`
 		SELECT now(), account.plan, integration.owner_kind, account.id
@@ -378,8 +383,16 @@ func readAdmissionPolicy(ctx context.Context, tx pgx.Tx, integrationID, bindingA
 		  FROM outbound_integrations
 		 WHERE id = $1
 		 FOR SHARE`, integrationID)
+	if paidAI {
+		queueBudgetHeld(batch, integrationID, bindingAppID)
+	}
 	results := tx.SendBatch(ctx, batch)
 	policy, err := scanAdmissionPolicy(results, bindingAppID, unbound)
+	if err == nil && paidAI && !policy.notAttached {
+		if err = results.QueryRow().Scan(&policy.budgetHeld); err != nil {
+			err = fmt.Errorf("read budget holds: %w", err)
+		}
+	}
 	if closeErr := results.Close(); err == nil {
 		err = closeErr
 	}

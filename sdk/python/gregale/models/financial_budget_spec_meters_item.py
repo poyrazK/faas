@@ -1,11 +1,16 @@
 from typing import Literal
 
-FinancialBudgetSpecMetersItem = Literal["compute", "egress", "object_storage"]
+FinancialBudgetSpecMetersItem = Literal[
+    "compute", "egress", "managed_postgres", "models", "object_storage", "provider_models"
+]
 
 FINANCIAL_BUDGET_SPEC_METERS_ITEM_VALUES: set[FinancialBudgetSpecMetersItem] = {
     "compute",
     "egress",
+    "managed_postgres",
+    "models",
     "object_storage",
+    "provider_models",
 }
 
 

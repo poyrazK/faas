@@ -81,6 +81,7 @@ func financialBudgetProjectionAlert(p FinancialBudget, e financial.BudgetEvaluat
 
 func cloneFinancialBudgetEvaluation(e financial.BudgetEvaluation) financial.BudgetEvaluation {
 	e.Reasons = append([]string{}, e.Reasons...)
+	e.Meters = slices.Clone(e.Meters)
 	if e.KnownMillicents != nil {
 		amount := *e.KnownMillicents
 		e.KnownMillicents = &amount

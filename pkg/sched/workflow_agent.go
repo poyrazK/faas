@@ -172,7 +172,7 @@ func agentAdmissionFailure(err error) string {
 	case err == nil:
 		return ""
 	case errors.As(err, &spendCap):
-		return "agent run refused: the account reached its monthly spend cap"
+		return "agent run refused: the account reached its monthly spend cap or a budget"
 	case errors.Is(err, agentstore.ErrNotFound):
 		return "the agent step names an agent or version the account does not have"
 	case errors.Is(err, agentstore.ErrNotReleased):
