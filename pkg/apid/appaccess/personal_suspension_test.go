@@ -82,3 +82,20 @@ func TestPersonalAppRefusalNamesTheQuotaStop(t *testing.T) {
 		t.Fatalf("a quota stop reads %s, want the allowance wording", got)
 	}
 }
+
+// A member reaching a company app whose owner is at the month's allowance is
+// told it is the owner's account, not their own.
+func TestCompanyAppRefusalNamesTheOwnersQuotaStop(t *testing.T) {
+	store, owner, actor, org, companyApp := fixture(t, state.OrgRoleDeveloper)
+	if ok, err := store.SuspendAccountForFreeQuota(t.Context(), owner.ID); err != nil || !ok {
+		t.Fatalf("SuspendAccountForFreeQuota = %v, %v", ok, err)
+	}
+	r := request(actor, &state.APIKey{OrgID: org.ID}, "POST /v1/apps/{slug}/deployments", "/v1/apps/team-api/deployments", companyApp.Slug, "")
+	w := httptest.NewRecorder()
+	Wrap(store, nil, func(http.ResponseWriter, *http.Request, state.Account) {
+		t.Fatal("a member deployed to an app whose owner is stopped")
+	})(w, r, actor)
+	if got := w.Body.String(); w.Code != http.StatusPaymentRequired || !strings.Contains(got, "The account that owns this app") || strings.Contains(got, "This account used up") {
+		t.Fatalf("refusal = %d %s, want the owner wording", w.Code, got)
+	}
+}
