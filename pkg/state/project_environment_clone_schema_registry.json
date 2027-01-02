@@ -26885,6 +26885,7 @@
       "checkpoints",
       "created_at",
       "deliveries",
+      "egress",
       "fanout",
       "harness_image",
       "harness_models",
@@ -27946,10 +27947,32 @@
     "columns": [
       "account_id",
       "app_id",
+      "bundle_digest",
       "created_at",
+      "defined_at",
+      "definition",
       "deployment_id",
       "digest",
       "last_used_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_code_versions",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "app_id",
+      "bundle_digest",
+      "description",
+      "error",
+      "file",
+      "pending_since",
+      "preview",
+      "same_as",
+      "scope",
+      "state",
+      "version"
     ],
     "kind": "operational"
   },

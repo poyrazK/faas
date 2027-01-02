@@ -49,11 +49,13 @@ func cmdAgentTest(args []string) int {
 		return 1
 	}
 	o := agentDevOptions{name: fs.Arg(0), dir: *dir, app: *app, noFiles: true}
-	req, err := agentDevRequest(o)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	req, err := agentDevRequest(ctx, o)
 	if err != nil {
 		return printErr("Could not read the agent", err)
 	}
-	cases, err := localAgentTests(*dir, o.name, *only)
+	cases, err := localAgentTests(ctx, *dir, o.name, *only)
 	if err != nil {
 		return printErr("Could not read the test cases", err)
 	}
@@ -61,8 +63,6 @@ func cmdAgentTest(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	runner, err := newAgentDevRunner(client, *dir, o.name)
 	if err != nil {
 		return printErr("Could not read the agent's build folder", err)
@@ -98,7 +98,7 @@ func cmdAgentTest(args []string) int {
 }
 
 // localAgentTests reads the cases as a deploy would store them.
-func localAgentTests(dir, name, only string) ([]api.AgentTest, error) {
+func localAgentTests(ctx context.Context, dir, name, only string) ([]api.AgentTest, error) {
 	m, ok, err := gregalemanifest.Load(dir)
 	if err != nil || !ok {
 		return nil, errors.Join(errors.New("read the manifest"), err)
@@ -113,7 +113,13 @@ func localAgentTests(dir, name, only string) ([]api.AgentTest, error) {
 	if i < 0 {
 		return nil, fmt.Errorf("gregale.yaml declares no agent named %q", name)
 	}
-	cases, err := m.Agents[i].AgentTests()
+	agent := m.Agents[i]
+	if agent.Code != "" {
+		if agent, _, err = localAgentCode(ctx, dir, agent, api.PlanScale); err != nil {
+			return nil, err
+		}
+	}
+	cases, err := agent.AgentTests()
 	if err != nil {
 		return nil, err
 	}

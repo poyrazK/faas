@@ -50,6 +50,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 			return state.AppInProductionRelease(ctx, s.store, app)
 		}
 		h.ImageBuilds = s.agentImageBuilds()
+		h.App, h.CodeAllowed = s.store.AppByID, s.agentSDKAllowed
 	}
 	if pool != nil {
 		keys := agentpayload.Keys{

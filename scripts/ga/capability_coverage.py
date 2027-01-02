@@ -298,6 +298,7 @@ RULES = [
     (r"realtime", "Realtime channels"),
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
     (r"redis|valkey|^resp$", "Redis-compatible caches (Valkey)"),
+    (r"^/?knowledge(/|$)", "Knowledge bases:"),
     (r"data-api|dataapi|^datamove$|^dataimport$|postgres-pool|pgpool|^pgtunnel$", "Data API"),
     (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),

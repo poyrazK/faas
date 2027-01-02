@@ -194,8 +194,9 @@ func TestSecretOpenerPostgresVerifierLeaf(t *testing.T) {
 	root := t.TempDir()
 	// secretd's server leaf, the PostgreSQL verifier, `gregale env exec`'s
 	// client, the project deploy registry check's client, the sandbox
-	// credentials client and the outside A2A agents' credentials client.
-	if issued, err := EnsureFeatureLeaves(ca, root, FeatureSecretOpener, "control-plane"); err != nil || len(issued) != 6 {
+	// credentials client, the outside A2A agents' credentials client and
+	// agentd's client for the secrets of agent runs.
+	if issued, err := EnsureFeatureLeaves(ca, root, FeatureSecretOpener, "control-plane"); err != nil || len(issued) != 7 {
 		t.Fatalf("control-plane leaves = %v, %v", issued, err)
 	}
 	var verifier *Role

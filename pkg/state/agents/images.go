@@ -109,7 +109,7 @@ func (s *Store) DeploymentImages(ctx context.Context, deploymentID string) ([]De
 // deleted, so a deploy that wants the image waits and builds it again.
 func (s *Store) SweepImages(ctx context.Context, cutoff time.Time, limit int, remove ImageRemover) (int, error) {
 	for n := range limit {
-		found, err := s.sweepImage(ctx, cutoff, remove)
+		found, err := s.sweepImage(ctx, "", cutoff, remove)
 		if err != nil || !found {
 			return n, err
 		}
@@ -117,13 +117,20 @@ func (s *Store) SweepImages(ctx context.Context, cutoff time.Time, limit int, re
 	return limit, nil
 }
 
-func (s *Store) sweepImage(ctx context.Context, cutoff time.Time, remove ImageRemover) (bool, error) {
+// EvictImage makes room for another image of a full account: it removes the
+// one unused the longest that nothing needs and that was not used since
+// cutoff. It reports false when there is none.
+func (s *Store) EvictImage(ctx context.Context, accountID string, cutoff time.Time, remove ImageRemover) (bool, error) {
+	return s.sweepImage(ctx, accountID, cutoff, remove)
+}
+
+func (s *Store) sweepImage(ctx context.Context, accountID string, cutoff time.Time, remove ImageRemover) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin image sweep: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	row, err := s.q.IdleAgentImage(ctx, tx, sqlc.IdleAgentImageParams{UnusedSince: pgtype.Timestamptz{Time: cutoff, Valid: true},
+	row, err := s.q.IdleAgentImage(ctx, tx, sqlc.IdleAgentImageParams{AccountID: optText(accountID), UnusedSince: pgtype.Timestamptz{Time: cutoff, Valid: true},
 		RollbackGenerations: int32(api.SnapshotRollbackRetentionDeployments)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
