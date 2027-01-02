@@ -1,4 +1,4 @@
--- filename: 20270101232328536_agent_trace_insight_idx.sql
+-- filename: 20270102103857848_agent_trace_insight_idx.sql
 -- migration-compat: expand
 -- ADR-20261228150000 amendment 1: the indexes for settling traces and for
 -- their alerts, each built without blocking writes, and the digest that loops

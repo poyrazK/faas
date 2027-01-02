@@ -1,4 +1,4 @@
--- filename: 20270101232328399_alert_agent_trace_metrics.sql
+-- filename: 20270102103857711_alert_agent_trace_metrics.sql
 -- migration-compat: expand
 -- ADR-20261228150000 amendment 1: alerts about agents that run outside Gregale.
 -- Their names are the customer's own, so agent_name takes any text for them.

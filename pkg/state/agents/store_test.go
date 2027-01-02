@@ -286,6 +286,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20270101204933100_agent_private_access.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
+		"20270102073616100_sandbox_private_calls.sql",
 		"20261231205127100_sandbox_network_policies.sql",
 		"20270101071451593_sandbox_mcp.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
@@ -340,7 +341,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 		"20270101090500100_agent_widgets.sql", "20270101090500200_agent_widgets_validate.sql", "20270101090500300_agent_conversation_visitors.sql",
 		// ADR-20261228150000 amendment 1: outside traces.
-		"20270101232328262_agent_trace_insight.sql", "20270101232328536_agent_trace_insight_idx.sql",
+		"20270102103857574_agent_trace_insight.sql", "20270102103857848_agent_trace_insight_idx.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

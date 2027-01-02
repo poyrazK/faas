@@ -975,6 +975,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs debug` | `gregale sandbox job debug open` |
 | `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
+| `gregale sandbox-sessions calls` | `gregale sandbox session calls list` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-sessions network-suggestion` | `gregale sandbox session network suggest` |
 | `gregale sandbox-sessions network` | `gregale sandbox session network update` |
