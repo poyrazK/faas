@@ -1,7 +1,7 @@
 # gregale
 
-The CLI for [Gregale](https://github.com/poyrazK/faas) — scale-to-zero
-Functions-as-a-Service on Firecracker microVMs.
+Use the [Gregale CLI](https://gregale.dev/docs/cli) to deploy and manage
+apps that scale to zero on Firecracker microVMs.
 
 ```sh
 npm install -g gregale@rc
