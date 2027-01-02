@@ -558,7 +558,7 @@ func (s *Service) OpenInbox(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) inboxSessionJSON(ctx context.Context, session agentstore.InboxSession, secret string) api.AgentInboxSession {
 	look := s.look(ctx, session.AccountID)
-	return api.AgentInboxSession{SellerName: look.SellerName, AccentColor: look.AccentColor, Name: session.Person.Name, Email: session.Person.Email,
+	return api.AgentInboxSession{SellerName: look.SellerName, Name: session.Person.Name, Email: session.Person.Email,
 		CSRFToken: inboxCSRF(secret), ExpiresAt: session.ExpiresAt}
 }
 

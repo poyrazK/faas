@@ -345,7 +345,7 @@ gregale agent offer set contract-review --chat --chat-person
 gregale agent offer inbox set --person ana@example.com=Ana --person ben@example.com=Ben
 ```
 
-A customer then sees **Ask for a person** in the chat, and the agent can ask for
+A customer then sees **Talk to a person** in the chat, and the agent can ask for
 one itself. Everybody in the inbox gets an email with a link to the chat. They
 need no Gregale account: the link signs them in to your inbox page,
 `https://api.gregale.dev/v1/agent-inbox`, which shows your customers' chats and

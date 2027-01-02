@@ -36,6 +36,8 @@
   function gate(title, text, opens) {
     clearTimeout(timer);
     shown++;
+    $("seller").textContent = "Inbox";
+    $("person").textContent = "Chats that need a person";
     $("gate-title").textContent = title;
     $("gate-text").textContent = text;
     $("open").hidden = !opens;

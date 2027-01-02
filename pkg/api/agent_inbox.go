@@ -107,12 +107,11 @@ type CustomerAgentPerson struct {
 
 // AgentInboxSession is the body of the inbox page's session routes.
 type AgentInboxSession struct {
-	SellerName  string    `json:"seller_name,omitempty"`
-	AccentColor string    `json:"accent_color,omitempty"`
-	Name        string    `json:"name"`
-	Email       string    `json:"email"`
-	CSRFToken   string    `json:"csrf_token"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	SellerName string    `json:"seller_name,omitempty"`
+	Name       string    `json:"name"`
+	Email      string    `json:"email"`
+	CSRFToken  string    `json:"csrf_token"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
 // OpenAgentInboxRequest uses an emailed link up.
