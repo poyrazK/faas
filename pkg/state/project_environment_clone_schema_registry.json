@@ -17642,6 +17642,7 @@
       "evaluation_errors",
       "evaluation_score_sum",
       "file_searches",
+      "free_requests",
       "good_feedback",
       "images",
       "input_audio_tokens",
@@ -17661,6 +17662,19 @@
       "usage_unknown_requests",
       "video_seconds",
       "web_searches"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_usage_estimates_daily",
+    "columns": [
+      "caller",
+      "cost_millicents",
+      "integration_id",
+      "model",
+      "reason",
+      "requests",
+      "usage_date"
     ],
     "kind": "operational"
   },

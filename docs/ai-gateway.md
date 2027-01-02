@@ -256,6 +256,20 @@ millicent each time those remainders fill one. One call's logged cost is
 therefore its whole millicents or one more, and a day's total is within a
 millicent of the price list per caller and model.
 
+`gregale ai usage <id>` and the dashboard also list the calls whose cost is an
+estimate, because the provider did not report their usage, with the reason and
+the cost per reason. That cost is part of the totals:
+
+| `estimates[].reason` | What happened | What the call counts |
+| --- | --- | --- |
+| `received_text` | the answer was cut off | an estimate of the text received |
+| `run_time` | a Claude answer was cut off while output was hidden, such as thinking | at most 500 output tokens for each second it ran |
+| `no_answer` | the provider never answered | the most it could have used |
+| `reserved_maximum` | the answer does not show what was used | the most it could have used |
+
+Calls a provider does not charge for, such as counting tokens, are listed as
+free calls (`free_requests`) and cost nothing.
+
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
 
