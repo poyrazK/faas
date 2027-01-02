@@ -44293,8 +44293,11 @@ CREATE TABLE public.agent_run_ai_spend (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     refused_at timestamp with time zone,
     mission_refusal text,
+    model_error_outcome text,
+    model_error_message text,
     CONSTRAINT agent_run_ai_spend_calls_check CHECK ((calls >= 0)),
     CONSTRAINT agent_run_ai_spend_mission_refusal_check CHECK (((mission_refusal IS NULL) OR ((refused_at IS NOT NULL) AND (mission_refusal = ANY (ARRAY['mission_budget_reached'::text, 'mission_closed'::text, 'tagged_mission_budget_reached'::text, 'tagged_mission_closed'::text]))))),
+    CONSTRAINT agent_run_ai_spend_model_error_check CHECK ((((model_error_outcome IS NULL) = (model_error_message IS NULL)) AND ((model_error_outcome IS NULL) OR (model_error_outcome = ANY (ARRAY['model_refused'::text, 'model_call_failed'::text]))) AND ((model_error_message IS NULL) OR (octet_length(model_error_message) <= 1024)))),
     CONSTRAINT agent_run_ai_spend_spent_millicents_check CHECK ((spent_millicents >= 0))
 );
 
@@ -44318,6 +44321,20 @@ COMMENT ON COLUMN public.agent_run_ai_spend.refused_at IS 'ADR-20261224190100: t
 --
 
 COMMENT ON COLUMN public.agent_run_ai_spend.mission_refusal IS 'ADR-20261225073835: the mission stop that refused the run''s latest model call; tagged_ when only the call''s tag named the mission. NULL when the run''s own cap refused it.';
+
+
+--
+-- Name: COLUMN agent_run_ai_spend.model_error_outcome; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_ai_spend.model_error_outcome IS 'ADR-20261224190100: the outcome code of a run that fails after this model call, its latest. NULL when that call was answered.';
+
+
+--
+-- Name: COLUMN agent_run_ai_spend.model_error_message; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_ai_spend.model_error_message IS 'ADR-20261224190100: why the call failed, in the gateway''s words; never a provider''s text.';
 
 
 --

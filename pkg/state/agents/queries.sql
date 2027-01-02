@@ -955,6 +955,11 @@ UPDATE agent_runs SET lease_owner=sqlc.arg(lease_owner)::text,
 UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, started_at=NULL, updated_at=now()
  WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting';
 
+-- name: AgentRunModelError :one
+-- ADR-20261224190100 amendment 1: why the run's latest model call failed.
+SELECT model_error_outcome::text AS outcome, model_error_message::text AS message
+  FROM agent_run_ai_spend WHERE run_id=sqlc.arg(run_id)::text::uuid AND model_error_outcome IS NOT NULL;
+
 -- name: AgentRunBudgetStop :one
 -- ADR-20261224190100: what a run spent, when its latest model call was
 -- refused by its cap, or by a mission (ADR-20261225073835 amendment 4). A
@@ -1037,6 +1042,12 @@ UPDATE agent_run_approvals p SET released_at=now()
 -- name: DropAgentRunUsage :exec
 -- The lost attempt's memory is Gregale's loss; the next attempt records its own.
 DELETE FROM agent_run_usage WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: ForgetAgentRunFailedCalls :exec
+-- Why a lost attempt's last model call was refused or failed says nothing of
+-- how the next attempt ends. What it spent stays.
+UPDATE agent_run_ai_spend SET refused_at=NULL, mission_refusal=NULL, model_error_outcome=NULL, model_error_message=NULL
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND (refused_at IS NOT NULL OR model_error_outcome IS NOT NULL);
 
 -- name: CancelSuspendedTenantAgentRuns :many
 -- A suspended tenant's queued runs end here; a running one is refused at its

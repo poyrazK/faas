@@ -241,6 +241,16 @@ func NewHandler(resolver Resolver, backend Backend, client *http.Client) (*Handl
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if call := h.watchAgentRunCall(w, r); call != nil {
+		// A panic ends a cut answer, which says nothing of how it failed.
+		h.serve(call, r)
+		h.recordAgentRunCall(r.Context(), call)
+		return
+	}
+	h.serve(w, r)
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 	if principal, ok := relayPrincipalFromContext(r.Context()); ok && principal.rehearsalRunID != "" {
 		if h.SimulationHandler == nil {
 			writeProblem(w, http.StatusServiceUnavailable, "rehearsal_simulation_unavailable", "Rehearsal simulation unavailable", "")
@@ -400,6 +410,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		principalID = AgentRunPrincipalPrefix + agentRun.RunID
+		agentRunCallOf(w).asks(r, integration, path)
 		if agentRunGrant.CustomerKey {
 			if !h.guardCustomerKeyOrigin(w, integration, metricIntegrationID) {
 				return
@@ -1549,6 +1560,7 @@ func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter str
 	p := api.NewProblem(status, code, title, title)
 	p.Type = "https://gregale.dev/docs/errors/" + code
 	setRetryAfter(w, retryAfter)
+	noteRunProblem(w, status, code, title)
 	api.WriteProblem(w, p)
 }
 

@@ -308,12 +308,15 @@ func explanationState(runState string) string {
 }
 
 // explanationFailure says why an explanation has no answer. modelFailed: no
-// call to the owner's model integration worked, which its harness reports only
-// in the run's log.
+// call to the owner's model integration worked. The message then says why the
+// last one failed, when the gateway could tell (ADR-20261224190100 amendment 1).
 func explanationFailure(runState, code, message string, modelFailed bool) *api.AgentRunOutcome {
-	if code == "" && modelFailed {
-		return &api.AgentRunOutcome{Code: "model_unavailable",
-			Message: "Every call to the model provider failed. Check that the model integration's key is valid and has credit. The run's log has the provider's error."}
+	if modelFailed && (code == "" || code == api.AgentOutcomeModelRefused || code == api.AgentOutcomeModelCallFailed) {
+		said := "Every call to the model provider failed. Check that the model integration's key is valid and has credit. The run's log has the provider's error."
+		if message != "" {
+			said += " In the gateway's words: " + message
+		}
+		return &api.AgentRunOutcome{Code: "model_unavailable", Message: said}
 	}
 	if code == "" {
 		code = runState

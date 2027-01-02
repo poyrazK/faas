@@ -2266,6 +2266,10 @@ type AgentRunAiSpend struct {
 	RefusedAt pgtype.Timestamptz
 	// ADR-20261225073835: the mission stop that refused the run's latest model call; tagged_ when only the call's tag named the mission. NULL when the run's own cap refused it.
 	MissionRefusal pgtype.Text
+	// ADR-20261224190100: the outcome code of a run that fails after this model call, its latest. NULL when that call was answered.
+	ModelErrorOutcome pgtype.Text
+	// ADR-20261224190100: why the call failed, in the gateway's words; never a provider's text.
+	ModelErrorMessage pgtype.Text
 }
 
 // ADR-20261027090016 amendment 2: approval requests of agent runs, written by outboundd. arguments_summary is untrusted agent text.

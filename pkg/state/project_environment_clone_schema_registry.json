@@ -28323,6 +28323,8 @@
       "account_id",
       "calls",
       "mission_refusal",
+      "model_error_message",
+      "model_error_outcome",
       "refused_at",
       "run_id",
       "spent_millicents",

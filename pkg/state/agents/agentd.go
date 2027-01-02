@@ -732,6 +732,9 @@ func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason
 	if err := s.q.DropAgentRunUsage(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("drop the lost attempt's usage: %w", err)
 	}
+	if err := s.q.ForgetAgentRunFailedCalls(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("drop the lost attempt's failed model calls: %w", err)
+	}
 	if err := s.q.DeleteAgentConversationDraft(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("drop the lost attempt's live text: %w", err)
 	}

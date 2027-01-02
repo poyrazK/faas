@@ -1258,13 +1258,15 @@ type AgentRunAiReservation struct {
 }
 
 type AgentRunAiSpend struct {
-	RunID           pgtype.UUID
-	AccountID       pgtype.UUID
-	SpentMillicents int64
-	Calls           int64
-	UpdatedAt       pgtype.Timestamptz
-	RefusedAt       pgtype.Timestamptz
-	MissionRefusal  pgtype.Text
+	RunID             pgtype.UUID
+	AccountID         pgtype.UUID
+	SpentMillicents   int64
+	Calls             int64
+	UpdatedAt         pgtype.Timestamptz
+	RefusedAt         pgtype.Timestamptz
+	MissionRefusal    pgtype.Text
+	ModelErrorOutcome pgtype.Text
+	ModelErrorMessage pgtype.Text
 }
 
 type AgentRunApproval struct {

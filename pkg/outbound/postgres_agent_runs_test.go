@@ -88,7 +88,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222164500 amendment 8: admitting a run reads its offer's free runs.
 		"20261224201203800_agent_page_sessions.sql", "20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 		"20261226074231400_agent_customer_schedules.sql",
-		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql", "20270102102524100_agent_run_model_error.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
 		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026100_agent_team_versions.sql", "20261230115026200_agent_mission_teams.sql",
 		// ADR-20261223090000: reading a run looks up its issue.
@@ -310,6 +310,43 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 	}
 	if refusedLast() {
 		t.Fatal("a call that fits did not clear the refusal")
+	}
+	// Amendment 1: so is why the latest call failed, until one is admitted.
+	failure := func() (got string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT coalesce(model_error_outcome || ' ' || model_error_message, '') FROM agent_run_ai_spend WHERE run_id = $1`, run.ID).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	note := func(run AgentRunIdentity, took time.Duration) {
+		t.Helper()
+		if err := a.NoteAgentRunModelError(ctx, run, took, api.AgentOutcomeModelRefused, "why"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reserve("lease-h", 1000, expires) {
+		t.Fatal("a call passed the cap")
+	}
+	if note(identity, time.Minute); !refusedLast() || failure() != "" {
+		t.Fatalf("a call that began before the refusal: refused %v, %q", refusedLast(), failure())
+	}
+	if note(identity, 0); refusedLast() || failure() != "model_refused why" {
+		t.Fatalf("after a failed call: refused %v, %q", refusedLast(), failure())
+	}
+	if !reserve("lease-i", 0, expires) || failure() == "" {
+		t.Fatal("a free call cleared the failure")
+	}
+	if err := a.ForgetAgentRunModelError(ctx, identity); err != nil || failure() != "" {
+		t.Fatalf("an answered call kept %q %v", failure(), err)
+	}
+	lost := identity
+	lost.LeaseToken = uuid.NewString()
+	if note(lost, 0); failure() != "" {
+		t.Fatalf("a lost attempt's call left %q", failure())
+	}
+	if note(identity, 0); a.ReleaseAgentRunSpend(ctx, "lease-f") != nil || !reserve("lease-f", 700, expires) || failure() != "" {
+		t.Fatalf("an admitted call kept %q", failure())
 	}
 	if err := a.SettleAgentRunSpend(ctx, run.ID, "lease-f", 700); err != nil {
 		t.Fatal(err)

@@ -3015,7 +3015,9 @@ CREATE TABLE agent_run_ai_spend (
  calls bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now(),
  refused_at timestamptz,
- mission_refusal text
+ mission_refusal text,
+ model_error_outcome text,
+ model_error_message text
 );
 CREATE TABLE agent_run_ai_reservations (
  lease_id text PRIMARY KEY,

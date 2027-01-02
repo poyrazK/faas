@@ -232,6 +232,7 @@ func TestPromptFixEnds(t *testing.T) {
 			f.ends[2] = ended(agentstore.StateFailed, api.AgentOutcomeBudgetExhausted)
 		}, &fakePrompts{}, api.AgentPromptFixReady, "", "fixed,not_judged,,"},
 		{"a cancelled replay", func(f *promptFixStore) { f.ends[1] = ended(agentstore.StateCancelled, "cancelled") }, nil, api.AgentPromptFixRejected, "none", "not_judged,same,still_fails,changed"},
+		{"the model refuses a replay", func(f *promptFixStore) { f.ends[2] = ended(agentstore.StateFailed, api.AgentOutcomeModelRefused) }, &fakePrompts{}, api.AgentPromptFixReady, "", "fixed,not_judged,still_fails,changed"},
 		{"no failed run could be judged", func(f *promptFixStore) {
 			f.ends[1], f.ends[3] = ended(agentstore.StateCancelled, "cancelled"), ended(agentstore.StateFailed, "infra")
 		}, nil, api.AgentPromptFixFailed, "was not tested", "not_judged,same,not_judged,changed"},

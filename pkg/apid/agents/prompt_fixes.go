@@ -358,6 +358,7 @@ func (h *Handler) followReplay(ctx context.Context, store PromptFixStore, f agen
 	case run.State == agentstore.StateSucceeded:
 		return h.judgeResults(ctx, store, f, r, run.ID)
 	case run.State == agentstore.StateCancelled,
+		run.OutcomeCode == api.AgentOutcomeModelRefused, // no prompt changes that
 		r.Capped && run.OutcomeCode == api.AgentOutcomeBudgetExhausted,
 		run.State == agentstore.StateFailed && !api.AgentRunJudgesAgent(run.OutcomeCode, run.ExitCode != nil):
 		return h.judged(ctx, store, f, r, api.AgentPromptFixNotJudged, 0, runEnd(run))

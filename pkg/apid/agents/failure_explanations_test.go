@@ -190,6 +190,9 @@ func TestExplanationFailureNamesTheModel(t *testing.T) {
 		want        string
 	}{
 		"every model call failed": {"", true, "model_unavailable"},
+		"the gateway named it":    {api.AgentOutcomeModelRefused, true, "model_unavailable"},
+		"a call may pass":         {api.AgentOutcomeModelCallFailed, true, "model_unavailable"},
+		"an earlier call worked":  {api.AgentOutcomeModelCallFailed, false, api.AgentOutcomeModelCallFailed},
 		"known reason":            {"timed_out", true, "timed_out"},
 		"no reason":               {"", false, agentstore.StateFailed},
 	} {

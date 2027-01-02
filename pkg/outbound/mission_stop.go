@@ -191,7 +191,8 @@ func (p *PostgresMissionStops) NoteRunStopped(ctx context.Context, accountID, ru
 	}
 	if _, err := p.pool.Exec(ctx, `
 		INSERT INTO agent_run_ai_spend (run_id, account_id, refused_at, mission_refusal) VALUES ($1::uuid, $2::uuid, now(), $3)
-		ON CONFLICT (run_id) DO UPDATE SET refused_at = now(), mission_refusal = excluded.mission_refusal`, runID, accountID, code); err != nil {
+		ON CONFLICT (run_id) DO UPDATE SET refused_at = now(), mission_refusal = excluded.mission_refusal,
+		       model_error_outcome = NULL, model_error_message = NULL`, runID, accountID, code); err != nil {
 		return fmt.Errorf("record the run's stopped call: %w", err)
 	}
 	return nil

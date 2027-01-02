@@ -5922,6 +5922,24 @@ func (q *Queries) AgentRunLoopStop(ctx context.Context, db DBTX, runID string) (
 	return i, err
 }
 
+const agentRunModelError = `-- name: AgentRunModelError :one
+SELECT model_error_outcome::text AS outcome, model_error_message::text AS message
+  FROM agent_run_ai_spend WHERE run_id=$1::text::uuid AND model_error_outcome IS NOT NULL
+`
+
+type AgentRunModelErrorRow struct {
+	Outcome string
+	Message string
+}
+
+// ADR-20261224190100 amendment 1: why the run's latest model call failed.
+func (q *Queries) AgentRunModelError(ctx context.Context, db DBTX, runID string) (AgentRunModelErrorRow, error) {
+	row := db.QueryRow(ctx, agentRunModelError, runID)
+	var i AgentRunModelErrorRow
+	err := row.Scan(&i.Outcome, &i.Message)
+	return i, err
+}
+
 const agentRunPrivateAccess = `-- name: AgentRunPrivateAccess :one
 SELECT ag.name AS agent_name, coalesce(v.capability_policy->'private', '{}'::jsonb)::jsonb AS private,
   (CASE WHEN r.input_untrusted THEN $1::text WHEN r.github_repository IS NOT NULL THEN $2::text
@@ -18565,6 +18583,18 @@ func (q *Queries) ForgetAgentMemory(ctx context.Context, db DBTX, arg ForgetAgen
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const forgetAgentRunFailedCalls = `-- name: ForgetAgentRunFailedCalls :exec
+UPDATE agent_run_ai_spend SET refused_at=NULL, mission_refusal=NULL, model_error_outcome=NULL, model_error_message=NULL
+ WHERE run_id=$1::text::uuid AND (refused_at IS NOT NULL OR model_error_outcome IS NOT NULL)
+`
+
+// Why a lost attempt's last model call was refused or failed says nothing of
+// how the next attempt ends. What it spent stays.
+func (q *Queries) ForgetAgentRunFailedCalls(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, forgetAgentRunFailedCalls, runID)
+	return err
 }
 
 const forkSandboxSessionWrittenVolumes = `-- name: ForkSandboxSessionWrittenVolumes :execrows
