@@ -112,3 +112,62 @@ func TestIdleLadderDiscountRules(t *testing.T) {
 		t.Fatalf("discount without measured admission = %d MB, want 0", got)
 	}
 }
+
+// Twenty 1 GiB apps leave room for only three sandbox bookings at the
+// reservation cap. Once two apps reach L2, the fourth sandbox must fit in
+// either order. Their measured memory still counts against thaw headroom.
+func TestIdleLadderAdmissionMixedOrder(t *testing.T) {
+	for _, order := range []string{"apps-first", "sandboxes-first"} {
+		t.Run(order, func(t *testing.T) {
+			m := &fakeMeasurement{mb: map[string]int{"n1": 0}, ok: true}
+			l, clock := newMeasuredLedger(m)
+			ladder := &fakeLadderFrozen{ids: ladderIDs(2), ok: true}
+			samples := &fakeAgentMemory{mb: map[string]float64{}, ok: true}
+			l.EnableIdleLadderAdmission(ladder.read)
+			l.EnableSandboxMeasuredCharge(samples.read)
+			refresh := func() {
+				clock.tick()
+				m.asOf, ladder.asOf, samples.asOf = clock.now(), clock.now(), clock.now()
+				clock.tick()
+			}
+			apps := func() {
+				for i := 0; i < 20; i++ {
+					refresh()
+					if err := l.Admit(measuredScaleReq(i)); err != nil {
+						t.Fatalf("app %d: %v", i, err)
+					}
+					m.mb["n1"] += 100
+				}
+			}
+			sandboxes := func() {
+				for i := 0; i < 4; i++ {
+					refresh()
+					req := sandboxChargeReq(i, 1024)
+					if err := l.Admit(req); err != nil {
+						t.Fatalf("sandbox %d: %v", i, err)
+					}
+					samples.mb[req.Instance] = 256
+				}
+			}
+			if order == "apps-first" {
+				apps()
+				sandboxes()
+			} else {
+				sandboxes()
+				apps()
+			}
+			refresh()
+			// Losing just the L2 sample restores the full reservation cap.
+			ladder.ok = false
+			next := sandboxChargeReq(4, 1024)
+			if err := l.Admit(next); err == nil || !strings.Contains(err.Error(), "overcommit bound") {
+				t.Fatalf("stale L2 sample: want reservation refusal, got %v", err)
+			}
+			ladder.ok = true
+			m.mb["n1"] = measuredCeilingMB * (100 - api.SandboxThawHeadroomPercent) / 100
+			if err := l.Admit(next); err == nil || !strings.Contains(err.Error(), "sandbox session limit") {
+				t.Fatalf("full measured budget: want thaw headroom refusal, got %v", err)
+			}
+		})
+	}
+}
