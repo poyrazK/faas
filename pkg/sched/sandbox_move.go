@@ -204,8 +204,8 @@ func (m *sandboxMove) takeRound(ctx context.Context) (sent int64, err error) {
 	return pulled.GetSentBytes(), nil
 }
 
-// drop deletes a round on both nodes; a vmmd deletes one it is never asked to
-// after its TTL.
+// drop deletes a round on both nodes, or ends the offer of a pause capture; a
+// vmmd does either itself after the TTL.
 func (m *sandboxMove) drop(ctx context.Context, key string) {
 	if key == "" {
 		return
@@ -317,13 +317,21 @@ func (m *sandboxMove) handOver(ctx context.Context, p SandboxPaused) string {
 	if m.release == nil || m.over || p.DiskOnly || m.a.Volume.GB > 0 && p.VolumeBackupID == "" {
 		return ""
 	}
-	wait := time.Duration(api.SandboxMoveFinalSec) * time.Second
-	if m.round == "" {
-		// An idle session: nobody waits on it, and everything is to send.
-		wait = time.Duration(api.SandboxMoveRoundSec) * time.Second / 2
-	}
+	// The whole capture: an idle session, on which nobody waits, or one whose
+	// last round is gone.
+	whole := time.Duration(api.SandboxMoveRoundSec) * time.Second / 2
+	// The next node reads the capture no longer than the move lasts.
+	defer func() { go m.drop(ctx, p.Snapshot.StorageKey) }()
 	started := time.Now()
-	sent, err := m.pullPause(ctx, p, wait)
+	var sent int64
+	var err error
+	if m.round == "" {
+		sent, err = m.pullPause(ctx, p, "", whole)
+	} else if sent, err = m.pullPause(ctx, p, m.round, time.Duration(api.SandboxMoveFinalSec)*time.Second); err != nil && pullWithoutRound(err) {
+		// Both nodes delete a round after its TTL, and a restarted vmmd all.
+		slog.Default().Info("sched: sandbox hand-over without its last round", "sandbox_id", m.a.SandboxID, "err", err)
+		sent, err = m.pullPause(ctx, p, "", whole)
+	}
 	if err != nil {
 		m.r.cfg.SandboxMoveMetrics.ended(SandboxMoveFailed)
 		slog.Default().Warn("sched: sandbox hand-over failed; it resumes once its capture is uploaded",
@@ -337,7 +345,19 @@ func (m *sandboxMove) handOver(ctx context.Context, p SandboxPaused) string {
 	return m.target.ID
 }
 
-func (m *sandboxMove) pullPause(ctx context.Context, p SandboxPaused, wait time.Duration) (int64, error) {
+// pullWithoutRound reports a failed hand-over that may still work without a
+// base: not one too slow already, short of disk, or refused outright.
+func pullWithoutRound(err error) bool {
+	switch status.Code(err) {
+	case codes.DeadlineExceeded, codes.Canceled, codes.ResourceExhausted, codes.FailedPrecondition, codes.Unimplemented:
+		return false
+	}
+	return !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)
+}
+
+// pullPause has the target fetch the pause capture as changes to round base,
+// or whole.
+func (m *sandboxMove) pullPause(ctx context.Context, p SandboxPaused, base string, wait time.Duration) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	source, err := m.router.SandboxMoves(ctx, m.source)
@@ -353,7 +373,7 @@ func (m *sandboxMove) pullPause(ctx context.Context, p SandboxPaused, wait time.
 		return 0, fmt.Errorf("offer: %w", err)
 	}
 	resp, err := target.PullSandboxMove(ctx, &vmmdpb.PullSandboxMoveRequest{AccountId: m.a.AccountID, SandboxId: m.a.SandboxID,
-		StorageKey: p.Snapshot.StorageKey, BaseStorageKey: m.round, SourceNode: m.from.Name, SourceTarget: m.from.TargetURL,
+		StorageKey: p.Snapshot.StorageKey, BaseStorageKey: base, SourceNode: m.from.Name, SourceTarget: m.from.TargetURL,
 		FcVersion: p.Snapshot.FCVersion, Final: true, HasVolume: p.VolumeBackupID != "", VolumeBackupId: p.VolumeBackupID})
 	return resp.GetSentBytes(), err
 }

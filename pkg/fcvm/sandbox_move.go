@@ -15,9 +15,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -295,7 +297,12 @@ type SandboxMoveCaptured struct {
 	VolumeBytes int64
 }
 
+// sandboxMoveResumeTimeout bounds the resume after a round that ran out of time.
+const sandboxMoveResumeTimeout = 30 * time.Second
+
 // CaptureSandboxMove takes one round of sandboxID's VM and leaves it running.
+// A caller that gives the round up does not stop it half way, which could
+// leave the guest paused: the round ends, and its files are deleted.
 func (m *Manager) CaptureSandboxMove(ctx context.Context, r SandboxMoveRound) (out SandboxMoveCaptured, err error) {
 	if m == nil || m.vmm == nil || r.Moves == nil {
 		return out, ErrSandboxMoveUnsupported
@@ -336,7 +343,18 @@ func (m *Manager) CaptureSandboxMove(ctx context.Context, r SandboxMoveRound) (o
 		// A copy instead of a clone would hold the guest paused for it.
 		spec.whilePaused = func() error { return r.Moves.Volumes.reflink(filepath.Join(dir, SandboxMoveVolume), volume) }
 	}
-	info, err := m.WarmSnapshot(ctx, r.Instance, spec)
+	snapCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(api.SandboxMoveRoundSec)*time.Second)
+	defer cancel()
+	info, err := m.WarmSnapshot(snapCtx, r.Instance, spec)
+	if err != nil && snapCtx.Err() != nil {
+		// WarmSnapshot resumes no guest once its context has ended.
+		resumeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxMoveResumeTimeout)
+		defer cancel()
+		err = errors.Join(err, m.resumeWithRehearsalNetwork(resumeCtx, inst))
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return out, fmt.Errorf("fcvm: move sandbox %s: %w", r.Instance, err)
 	}

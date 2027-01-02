@@ -2098,11 +2098,11 @@ WITH session AS (
    WHERE b.id=NULLIF(sqlc.arg(delta_base)::text, '')::uuid
 ), capture AS (
   INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
-    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth, disk_only)
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth, disk_only, moved)
   SELECT sqlc.arg(capture_id)::text::uuid, session.id, session.account_id, sqlc.arg(node_id)::text, sqlc.arg(storage_key)::text,
     sqlc.arg(vmstate_storage_key)::text, sqlc.arg(fc_version)::text, sqlc.arg(mem_bytes)::bigint, sqlc.arg(vmstate_bytes)::bigint,
     sqlc.arg(has_backing)::boolean, NULLIF(sqlc.arg(volume_backup_id)::text, '')::uuid,
-    base.id, coalesce(base.delta_depth + 1, 0)::smallint, sqlc.arg(disk_only)::boolean
+    base.id, coalesce(base.delta_depth + 1, 0)::smallint, sqlc.arg(disk_only)::boolean, sqlc.arg(moved)::boolean
   FROM session LEFT JOIN base ON true
   RETURNING session_id
 ), forks AS (
@@ -2369,7 +2369,7 @@ SELECT id::text AS id FROM ended;
 -- so does a running session's newest capture: the VM was restored from it,
 -- so its next pause may upload as a delta against it (ADR-20261122132055
 -- memory delta amendment).
-SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.disk_only, cap.created_at FROM sandbox_session_captures cap
+SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.disk_only, cap.moved, cap.created_at FROM sandbox_session_captures cap
  WHERE cap.state='consumed' AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f
    WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
  AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
@@ -2429,7 +2429,7 @@ UPDATE sandbox_sessions sb SET durability='remote', updated_at=now()
 
 -- name: MarkSandboxSessionVolumeNode :one
 -- ADR-20261122132055 §4: the session's VM booted on node_id with its volume
--- at size_gb, so that node holds the newest copy; it returns the node that
+-- at size_gb, or a live move put the volume there (ADR-20270101161500), so that node holds the newest copy; it returns the node that
 -- held it before, whose copy is now stale.
 WITH prev AS (
   SELECT node_id FROM sandbox_volumes WHERE session_id=sqlc.arg(session_id)::text::uuid

@@ -109,7 +109,7 @@ type moveNode struct {
 	root   string
 }
 
-func newMoveNode(t *testing.T, mem []byte, source func() string) *moveNode {
+func newMoveNode(t *testing.T, mem []byte, source func() string, volumes ...*fcvm.SandboxVolumes) *moveNode {
 	t.Helper()
 	sock, err := os.MkdirTemp("/tmp", "mv")
 	if err != nil {
@@ -124,6 +124,9 @@ func newMoveNode(t *testing.T, mem []byte, source func() string) *moveNode {
 	moves.SetFree(func(string) (int64, error) { return 1 << 40, nil }) // not the test machine's disk
 	s := vmmdgrpc.New(n.vmm, wire.NewOpsMetrics("vmmd_sandbox_move_test"), "1.0.0", nil).WithAgentRuns(true).
 		WithSandboxMoves(moves, dial)
+	for _, v := range volumes {
+		s.WithSandboxVolumes(v)
+	}
 	n.remote = sandboxRunClientFor(t, s)
 	srv := grpc.NewServer()
 	s.Register(srv)
@@ -142,7 +145,7 @@ func newMoveNode(t *testing.T, mem []byte, source func() string) *moveNode {
 	return n
 }
 
-func bootMovingSandbox(t *testing.T, cli vmmdpb.VmmdClient) vmmdpb.Vmmd_RunSandboxClient {
+func bootMovingSandbox(t *testing.T, cli vmmdpb.VmmdClient, edits ...func(*vmmdpb.RunSandboxStart)) vmmdpb.Vmmd_RunSandboxClient {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -152,6 +155,9 @@ func bootMovingSandbox(t *testing.T, cli vmmdpb.VmmdClient) vmmdpb.Vmmd_RunSandb
 	}
 	start := sandboxRunStart()
 	start.GetStart().SandboxId, start.GetStart().AccountId = moveSandbox, moveAccount
+	for _, edit := range edits {
+		edit(start.GetStart())
+	}
 	if err := stream.Send(start); err != nil {
 		t.Fatal(err)
 	}
@@ -273,5 +279,34 @@ func TestSandboxMoveRefusals(t *testing.T) {
 	off := newSandboxRunClient(t, newMovingVMM(nil), true)
 	if _, err := off.CaptureSandboxMove(ctx, capture); status.Code(err) != codes.Unimplemented {
 		t.Fatalf("a vmmd with the switch off = %v, want Unimplemented", err)
+	}
+}
+
+// A pause capture whose volume could not be backed up with it stays: on the
+// next node the session would find its volume missing, or an older one.
+func TestSandboxMoveNeedsTheVolumeBackup(t *testing.T) {
+	tools := t.TempDir()
+	for _, tool := range []string{"mkfs.ext4", "dumpe2fs", "e2fsck", "resize2fs"} {
+		if err := os.WriteFile(filepath.Join(tools, tool), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: a stub tool.
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// This node has no store to back a volume up to.
+	a := newMoveNode(t, []byte("memory"), func() string { return "" }, fcvm.NewSandboxVolumes(t.TempDir()))
+	stream := bootMovingSandbox(t, a.local, func(s *vmmdpb.RunSandboxStart) { s.VolumeGb = 1 })
+	if err := stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{
+		CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var paused *vmmdpb.RunSandboxPaused
+	recvUntil(t, stream, func(ev *vmmdpb.RunSandboxEvent) bool { paused = ev.GetPaused(); return paused != nil })
+	if paused.GetVolumeBackupId() != "" {
+		t.Fatal("the volume was backed up without a store")
+	}
+	_, err := a.local.OfferSandboxMove(context.Background(), &vmmdpb.OfferSandboxMoveRequest{AccountId: moveAccount, SandboxId: moveSandbox,
+		StorageKey: paused.GetSnapshot().GetStorageKey(), TargetNode: "node-b"})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("offer without the volume's backup = %v, want FailedPrecondition", err)
 	}
 }

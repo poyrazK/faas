@@ -43,7 +43,10 @@ pause itself.
 ### 2. Anything that fails is an ordinary evacuation
 
 No room, a node without the switch, a broken copy or a session that will not
-quiet down: the session pauses and goes through the shared store, as before.
+quiet down: the session pauses and goes through the shared store, as before,
+after its calls end: only a pause with a node ready cuts them. So does a
+session whose volume could not be backed up with its pause capture. A last
+round that expired only means the pause capture is sent whole.
 These never move live: a session with a static egress address, a task, a
 pinned template build or a writable named volume.
 
@@ -60,6 +63,11 @@ A capture is a customer's memory. vmmd serves it only over node mTLS, only to
 the node schedd named for that capture, and only until the move ends. Rounds
 live in `/srv/fc/sandbox-moves`, are deleted with the move, when vmmd starts,
 and after `SandboxMoveRoundTTLSec`.
+
+A moved capture may be uploaded by either node (`moved` on its row), so the
+sweep keeps a used one until neither can still be uploading it. The volume's
+row names the new node as soon as the pause is recorded, and the old node's
+copy is deleted then, so the session may end at any point after.
 
 ### 5. Calls continue
 

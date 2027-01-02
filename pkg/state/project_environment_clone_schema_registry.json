@@ -22298,6 +22298,7 @@
       "has_backing",
       "id",
       "mem_bytes",
+      "moved",
       "node_id",
       "purpose",
       "session_id",

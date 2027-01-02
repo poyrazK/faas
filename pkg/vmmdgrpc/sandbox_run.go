@@ -1458,6 +1458,9 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 	s.publishSandboxCapture(ctx, snap.StorageKey)
 	// The VM is gone, so the volume is as the capture left it.
 	volumeBackup := s.prepareSandboxPauseBackup(ctx, act)
+	if act.volume && volumeBackup == "" {
+		s.moves.refuse(snap.StorageKey)
+	}
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Paused{Paused: &vmmdpb.RunSandboxPaused{
 		Snapshot: &vmmdpb.AgentRunSnapshot{StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey,
 			FcVersion: snap.FCVersion, MemBytes: snap.MemBytes},

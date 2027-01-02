@@ -50,6 +50,8 @@ type fakeSandboxSchedd struct {
 	pauseBases []string
 	// pauseCuts is whether each pause may end the calls in flight.
 	pauseCuts []bool
+	// pauseMoves is whether each may cut the calls that continue elsewhere.
+	pauseMoves []bool
 	lateBy    time.Duration
 	// volumeBackups are the backups the fake vmmd reported, in order (a
 	// running session's one, then each pause's); volumeDeletes the volume
@@ -328,6 +330,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.pauses = append(f.pauses, id)
 			f.pauseBases = append(f.pauseBases, frame.GetPause().GetDeltaBaseKey())
 			f.pauseCuts = append(f.pauseCuts, frame.GetPause().GetCutCalls())
+			f.pauseMoves = append(f.pauseMoves, frame.GetPause().GetCutResumableCalls())
 			// "pause-calls": a call never ends, so only a cutting pause is taken.
 			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused" ||
 				script == "pause-calls" && !frame.GetPause().GetCutCalls()

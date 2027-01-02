@@ -547,6 +547,9 @@ type session struct {
 	// evacuate is why the session must leave its node (ADR-20261122132055
 	// §7), once asked: a persistent session pauses and resumes after.
 	evacuate string
+	// liveMove: another node stands ready to take the session over
+	// (ADR-20270101161500), so its pause may cut calls that continue there.
+	liveMove bool
 	// A fork capture of the running session (ADR-20261122132055 §3):
 	// forking while vmmd takes it, its ID and when it was asked, and the
 	// earliest next try after a refusal.
@@ -1387,7 +1390,7 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	base, cut := deltaBaseKey(ss.restoredFrom), ss.lease.PauseCutsCalls
 	// A fork waiting for this capture asked for the session's memory, so the
 	// pause keeps it (ADR-20261224185300).
-	moving := ss.evacuate != ""
+	moving := ss.liveMove
 	diskOnly := ss.lease.PauseRequested && ss.lease.PauseDiskOnly && !ss.lease.ForkRequested
 	ss.mu.Unlock()
 	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "cut_calls", cut, "capture_id", captureID, "disk_only", diskOnly)
@@ -1413,7 +1416,8 @@ func deltaBaseKey(restored *agentstore.SandboxCapture) string {
 func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.SandboxRunPaused) error {
 	ss.mu.Lock()
 	captureID, node, asked, evacuated := ss.captureID, ss.placedNode, ss.pauseAsked, ss.evacuate != ""
-	if held := p.GetHeldNodeId(); held != "" {
+	held := p.GetHeldNodeId()
+	if held != "" {
 		// A live move: another node holds the capture and the volume backup
 		// it names, and resumes the session (ADR-20270101161500).
 		node = held
@@ -1438,7 +1442,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	retention := time.Duration(api.SandboxPausedRetentionDays[plan.PlanIndex()]) * 24 * time.Hour
 	capture := agentstore.SandboxCapture{ID: captureID, NodeID: node, StorageKey: p.GetStorageKey(), VMStateStorageKey: p.GetVmstateStorageKey(),
 		FCVersion: p.GetFcVersion(), MemBytes: p.GetMemBytes(), VMStateBytes: p.GetVmstateBytes(), HasBacking: p.GetHasBacking(),
-		VolumeBackupID: p.GetVolumeBackupId(), DiskOnly: p.GetDiskOnly()}
+		VolumeBackupID: p.GetVolumeBackupId(), DiskOnly: p.GetDiskOnly(), Moved: held != ""}
 	if b := p.GetDeltaBaseKey(); b != "" {
 		// vmmd uploads the memory as a delta only against the base this
 		// replica named; anything else is a broken vmmd.
@@ -1455,6 +1459,16 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 			return err
 		}
 	}
+	// The hand-over put the volume on the next node too: its row names that
+	// copy from now on, and the one left behind goes once the pause is
+	// recorded.
+	var leftNode string
+	if held != "" && p.GetVolumeBackupId() != "" && ss.claim.VolumeGB > 0 {
+		var err error
+		if leftNode, err = s.store.MarkSandboxVolumeNode(context.WithoutCancel(ctx), ss.claim.ID, ss.claim.LeaseToken, held, ss.claim.VolumeGB); err != nil {
+			return err
+		}
+	}
 	// A written named volume the pause stored no version of stays only on
 	// this node: the resume runs here (ADR-20261209094558 §2.5).
 	ss.mu.Lock()
@@ -1468,11 +1482,14 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	if err := s.store.MarkSandboxPaused(context.WithoutCancel(ctx), ss.claim.ID, ss.claim.LeaseToken, capture, retention, evacuated); err != nil {
 		return err
 	}
+	if leftNode != "" {
+		go s.deleteNodeVolume(context.WithoutCancel(ctx), leftNode, ss.claim.AccountID, ss.claim.ID)
+	}
 	s.actions.remove(ss.claim.ID)
 	ss.mu.Lock()
 	ss.paused, ss.pausing, ss.lateCaptureID = true, false, ""
 	ss.mu.Unlock()
-	if evacuated && p.GetHeldNodeId() != "" {
+	if evacuated && held != "" {
 		// Its room on that node is kept for it: claim it now, not at the poll.
 		s.claimWake()
 	}
@@ -1649,7 +1666,9 @@ func sandboxStartMethod(method string) string {
 // sweepCaptures deletes the objects of consumed pause captures, then their
 // rows (ADR-20261122132055 §2: a capture restores once). A capture whose
 // node may still be uploading it waits: an upload that landed after the
-// delete would leave objects no row names.
+// delete would leave objects no row names. A moved capture has two nodes that
+// may upload it, so finding it stored does not end its wait
+// (ADR-20270101161500).
 func (s *Sandboxes) sweepCaptures(ctx context.Context) error {
 	if s.scfg.Workspaces == nil {
 		return nil
@@ -1669,6 +1688,10 @@ func (s *Sandboxes) sweepCaptures(ctx context.Context) error {
 	for _, c := range captures {
 		snap := state.Snapshot{StorageKey: c.StorageKey}
 		if s.now().Sub(c.CreatedAt) < sandboxCaptureUploadWindow {
+			if c.Moved {
+				waiting = append(waiting, c.ID)
+				continue
+			}
 			held, err := s.storeHoldsAll(ctx, captureObjectKeys(c))
 			if err != nil {
 				errs = append(errs, fmt.Errorf("check capture %s: %w", c.ID, err))

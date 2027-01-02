@@ -4619,7 +4619,7 @@ message ReadSandboxMoveEnd {
 message DropSandboxMoveRequest {
   string account_id = 1;
   string sandbox_id = 2;
-  // storage_keys are the rounds to delete; offers of the session end too.
+  // storage_keys are the rounds to delete and the captures no longer offered.
   repeated string storage_keys = 3;
 }
 

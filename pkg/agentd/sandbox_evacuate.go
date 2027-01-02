@@ -42,6 +42,7 @@ func (s *Sandboxes) evacuate(ss *session, e *scheddpb.SandboxRunEvacuate, send f
 	ss.mu.Lock()
 	first := ss.evacuate == ""
 	ss.evacuate = reason
+	ss.liveMove = ss.liveMove || e.GetLiveMove()
 	// An evacuation is not refused for being early.
 	ss.pauseRetryAt = time.Time{}
 	ss.mu.Unlock()

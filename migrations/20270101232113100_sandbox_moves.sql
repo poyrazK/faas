@@ -6,9 +6,13 @@
 -- resume, so none is ever left paused. The previous release pauses only
 -- persistent sessions, which this check accepts as before. The next
 -- migration validates it and drops the narrower one.
+--
+-- moved marks a capture a live move carried to another node: two nodes may
+-- upload it, so the sweep waits out both before it deletes the objects.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
+ALTER TABLE sandbox_session_captures ADD COLUMN IF NOT EXISTS moved boolean NOT NULL DEFAULT false;
 -- +goose StatementBegin
 DO $migration$
 BEGIN
@@ -23,3 +27,4 @@ $migration$;
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE sandbox_sessions DROP CONSTRAINT IF EXISTS sandbox_sessions_paused_v2_check;
+ALTER TABLE sandbox_session_captures DROP COLUMN IF EXISTS moved;

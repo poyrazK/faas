@@ -56,6 +56,9 @@ type sandboxMoves struct {
 	// rounds are the captures this node keeps files of, with the timer that
 	// deletes them.
 	rounds map[string]*time.Timer
+	// torn are pause captures whose volume could not be backed up with them,
+	// with when each may be forgotten.
+	torn map[string]time.Time
 }
 
 type moveReader struct {
@@ -69,11 +72,35 @@ func (s *Server) WithSandboxMoves(files *fcvm.SandboxMoves, dial NodePeerDialer)
 	if files == nil || dial == nil {
 		return s
 	}
-	s.moves = &sandboxMoves{files: files, dial: dial, readers: map[string]moveReader{}, rounds: map[string]*time.Timer{}}
+	s.moves = &sandboxMoves{files: files, dial: dial, readers: map[string]moveReader{}, rounds: map[string]*time.Timer{}, torn: map[string]time.Time{}}
 	return s
 }
 
 const sandboxMoveRoundTTL = time.Duration(api.SandboxMoveRoundTTLSec) * time.Second
+
+// refuse keeps the pause capture at key from moving: nothing holds its volume
+// as the capture left it.
+func (m *sandboxMoves) refuse(key string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	for k, until := range m.torn {
+		if now.After(until) {
+			delete(m.torn, k)
+		}
+	}
+	m.torn[key] = now.Add(sandboxMoveRoundTTL)
+}
+
+func (m *sandboxMoves) refused(key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, torn := m.torn[key]
+	return torn
+}
 
 // admit lets node read the capture at key until its round's TTL.
 func (m *sandboxMoves) admit(accountID, sandboxID, key, node string) {
@@ -226,6 +253,9 @@ func (s *Server) OfferSandboxMove(_ context.Context, req *vmmdpb.OfferSandboxMov
 	if !validNodeName(req.GetTargetNode()) {
 		return nil, status.Error(codes.InvalidArgument, "target_node must name a node")
 	}
+	if s.moves.refused(req.GetStorageKey()) {
+		return nil, status.Error(codes.FailedPrecondition, "the session's volume was not backed up with this capture")
+	}
 	if _, err := mover.SandboxMoveObject(s.moves.files, req.GetAccountId(), req.GetSandboxId(), req.GetStorageKey(), fcvm.SandboxMoveDrive); err != nil {
 		return nil, status.Error(codes.NotFound, "this node holds no such capture")
 	}
@@ -233,7 +263,7 @@ func (s *Server) OfferSandboxMove(_ context.Context, req *vmmdpb.OfferSandboxMov
 	return &vmmdpb.OfferSandboxMoveResponse{}, nil
 }
 
-// DropSandboxMove deletes a move's rounds.
+// DropSandboxMove deletes a move's rounds and ends the offers of its captures.
 func (s *Server) DropSandboxMove(_ context.Context, req *vmmdpb.DropSandboxMoveRequest) (*vmmdpb.DropSandboxMoveResponse, error) {
 	if _, err := s.mover(req.GetAccountId(), req.GetSandboxId(), req.GetStorageKeys()...); err != nil {
 		return nil, err
@@ -464,6 +494,13 @@ func (s *Server) installMove(ctx context.Context, mover sandboxMover, req *vmmdp
 		}
 	}
 	if err := mover.InstallSandboxMove(ctx, s.moves.files, account, sandbox, key); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		// Nobody hears that it is here: the session resumes elsewhere.
+		if pub, ok := s.vmm.(sandboxCapturePublisher); ok {
+			err = errors.Join(err, pub.UnpinSandboxCapture(key))
+		}
 		return err
 	}
 	if err := s.moves.drop(account, sandbox, key); err != nil {

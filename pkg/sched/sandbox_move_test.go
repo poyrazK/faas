@@ -29,6 +29,8 @@ type moveVMMDs struct {
 	// round's capture and the hand-over's pull.
 	sent                 []int64
 	captureErr, finalErr error
+	// baseErr fails the hand-over's pull only when it names a base.
+	baseErr              error
 	volumeBytes          int64
 	finals               []*vmmdpb.PullSandboxMoveRequest
 	captures             int
@@ -68,6 +70,9 @@ func (v moveVMMD) PullSandboxMove(_ context.Context, req *vmmdpb.PullSandboxMove
 	v.log("%s pull %s<-%s from %s", v.node, req.GetStorageKey(), req.GetBaseStorageKey(), req.GetSourceNode())
 	if req.GetFinal() {
 		v.finals = append(v.finals, req)
+		if v.baseErr != nil && req.GetBaseStorageKey() != "" {
+			return nil, v.baseErr
+		}
 		return &vmmdpb.PullSandboxMoveResponse{SentBytes: 1}, v.finalErr
 	}
 	sent := v.sent[min(v.captures, len(v.sent))-1]
@@ -213,6 +218,10 @@ func TestSandboxMoveFallsBack(t *testing.T) {
 			vmmds: &moveVMMDs{sent: []int64{1}, volumeBytes: api.SandboxMoveVolumeBytesMax + 1}, rounds: 1},
 		{name: "the hand-over fails", a: sandboxAdmission(),
 			vmmds: &moveVMMDs{sent: []int64{1}, finalErr: status.Error(codes.Unavailable, "gone")}, live: true, rounds: 1},
+		{name: "the last round expired", a: sandboxAdmission(),
+			vmmds: &moveVMMDs{sent: []int64{1}, baseErr: status.Error(codes.Unavailable, "no such round")}, live: true, rounds: 1, wantHeld: true},
+		{name: "the next node lacks the disk", a: sandboxAdmission(),
+			vmmds: &moveVMMDs{sent: []int64{1}, baseErr: status.Error(codes.ResourceExhausted, "disk")}, live: true, rounds: 1},
 		{name: "rounds stop when they no longer shrink", a: sandboxAdmission(),
 			vmmds: &moveVMMDs{sent: []int64{10 * moveRounds, 9 * moveRounds, 1}}, live: true, rounds: 2, wantHeld: true},
 	}
@@ -264,13 +273,16 @@ func TestSandboxMoveCarriesTheVolume(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		vmmds.mu.Lock()
-		dropped := slices.Contains(vmmds.calls, "agents-1 drop round-1") && slices.Contains(vmmds.calls, "agents-2 drop round-1")
+		dropped := true
+		for _, want := range []string{"agents-1 drop round-1", "agents-2 drop round-1", "agents-1 drop pause"} {
+			dropped = dropped && slices.Contains(vmmds.calls, want)
+		}
 		vmmds.mu.Unlock()
 		if dropped {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the last round was not deleted on both nodes: %v", vmmds.calls)
+			t.Fatalf("the last round was not deleted on both nodes, or the pause capture is still offered: %v", vmmds.calls)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

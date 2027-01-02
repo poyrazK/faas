@@ -5,6 +5,8 @@ package agentd_test
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,5 +90,83 @@ func TestMovingEphemeralSandboxCloses(t *testing.T) {
 	}
 	if found, err := sbx.ClaimOnce(context.Background()); err != nil || found {
 		t.Fatalf("a closing session was claimed: %v %v", found, err)
+	}
+}
+
+// Only a pause with a node ready cuts long calls: one through the shared
+// store may take longer than they wait.
+func TestOnlyALiveMoveCutsResumableCalls(t *testing.T) {
+	for script, want := range map[string]bool{"move": true, "evacuate": false} {
+		t.Run(script, func(t *testing.T) {
+			_, store := openStore(t)
+			id := queuePersistent(t, store, time.Hour)
+			fake := &fakeSandboxSchedd{scripts: map[string]string{id: script}}
+			sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+			if !<-holdSandbox(t, sbx) {
+				t.Fatal("nothing was claimed")
+			}
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			if !slices.Equal(fake.pauseMoves, []bool{want}) {
+				t.Fatalf("pauses cut resumable calls %v, want %v", fake.pauseMoves, want)
+			}
+		})
+	}
+}
+
+// A session that ends after its hand-over leaves nothing: its volume is
+// deleted on the node it left and the node it went to, and its capture once
+// neither node can still be uploading it.
+func TestMovedSandboxThatEndsLeavesNothing(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	id := queuePersistent(t, store, time.Hour)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{id: "move"}}
+	blobs := &memStore{blob: map[string][]byte{}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: blobs})
+	if !<-holdSandbox(t, sbx) {
+		t.Fatal("nothing was claimed")
+	}
+	deleted := func(node string) bool {
+		_, deletes := fake.volumeState()
+		return slices.Contains(deletes, node+"/"+id)
+	}
+	waitFor(t, "the volume left behind is deleted", func() bool { return deleted("agents-1") })
+	if deleted("agents-2") {
+		t.Fatal("the moved volume was deleted")
+	}
+	fake.mu.Lock()
+	capture := fake.pauses[0]
+	fake.mu.Unlock()
+	dir := "snap/sandbox-session-" + account + "/captures/" + capture + "/v2/"
+	upload := func() {
+		for _, object := range []string{"mem", "vmstate", "drive", "backing"} {
+			blobs.blob[dir+object] = []byte("x")
+		}
+	}
+	upload()
+	if _, err := store.CloseSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func() {
+		t.Helper()
+		if err := sbx.SweepOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	if !deleted("agents-2") {
+		t.Fatal("the ended session's volume stays on the node it moved to")
+	}
+	if _, ok := blobs.blob[dir+"mem"]; !ok {
+		t.Fatal("the capture was deleted while the other node may still upload it")
+	}
+	upload() // the other node's
+	sbx.SetNow(func() time.Time { return time.Now().Add(26 * time.Hour) })
+	sweep()
+	for key := range blobs.blob {
+		if strings.Contains(key, capture) {
+			t.Fatalf("the ended session's %s was kept", key)
+		}
 	}
 }

@@ -5,6 +5,7 @@
 package fcvm
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -80,5 +81,33 @@ func TestSandboxMovesKeepDiskFree(t *testing.T) {
 	}
 	if err := moves.Room(61, 40); !errors.Is(err, ErrSandboxMoveDisk) {
 		t.Fatalf("a round past the floor = %v", err)
+	}
+}
+
+// schedd gives a round up when it restarts or the session pauses. The guest
+// is stopped for the snapshot then, and must run again.
+func TestSandboxMoveRoundOutlivesItsCaller(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	v := &cancelledSnapshotVMM{fakeVMM: &fakeVMM{}, cancelRPC: cancel}
+	m := newTestManager(&fakeRunner{}, v)
+	req := admissionWake("moving")
+	if _, err := m.Wake(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.live[req.Instance].SandboxID, m.live[req.Instance].ExecutionOnly = moveTestSandbox, true
+	m.mu.Unlock()
+	moves := NewSandboxMoves(t.TempDir(), nil)
+	_, err := m.CaptureSandboxMove(ctx, SandboxMoveRound{Instance: req.Instance, SandboxID: moveTestSandbox, AccountID: moveTestAccount,
+		CaptureID: moveTestCapture, Moves: moves})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("round given up = %v", err)
+	}
+	if len(v.resumed) != 1 {
+		t.Fatalf("the guest was resumed %d times, want once", len(v.resumed))
+	}
+	if left, _ := os.ReadDir(moves.Root); len(left) != 0 {
+		t.Fatalf("a round nobody waits for left %v", left)
 	}
 }
