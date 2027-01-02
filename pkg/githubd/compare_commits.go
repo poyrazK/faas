@@ -22,6 +22,9 @@ type ComparedCommit struct {
 	SHA     string
 	Message string
 	Author  string
+	// Parents are the commits it was made on; the first is the branch it was
+	// merged into.
+	Parents []string
 }
 
 // CommitComparison is what head has that base does not.
@@ -59,8 +62,9 @@ func CompareCommits(ctx context.Context, client HTTPClient, token, repository, b
 		Total   int `json:"total_commits"`
 		Behind  int `json:"behind_by"`
 		Commits []struct {
-			SHA    string `json:"sha"`
-			Commit struct {
+			SHA     string         `json:"sha"`
+			Parents []gitHubObject `json:"parents"`
+			Commit  struct {
 				Message string `json:"message"`
 				Author  struct {
 					Name string `json:"name"`
@@ -82,6 +86,9 @@ func CompareCommits(ctx context.Context, client HTTPClient, token, repository, b
 		commit := ComparedCommit{SHA: c.SHA, Message: c.Commit.Message, Author: c.Commit.Author.Name}
 		if c.Author != nil && c.Author.Login != "" {
 			commit.Author = c.Author.Login
+		}
+		for _, parent := range c.Parents {
+			commit.Parents = append(commit.Parents, parent.SHA)
 		}
 		out.Commits = append(out.Commits, commit)
 	}

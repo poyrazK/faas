@@ -2786,6 +2786,7 @@ export type { OpenAPIContractAddition } from './models/OpenAPIContractAddition.j
 export type { OpenAPIContractBreak } from './models/OpenAPIContractBreak.js';
 export type { OpenAPIContractDiffResponse } from './models/OpenAPIContractDiffResponse.js';
 export type { OpenAPIContractUnknown } from './models/OpenAPIContractUnknown.js';
+export type { OpenReleaseRevertRequest } from './models/OpenReleaseRevertRequest.js';
 export type { OperationAcceptedResponse } from './models/OperationAcceptedResponse.js';
 export type { OperationAfter } from './models/OperationAfter.js';
 export type { OperationApprovalRequest } from './models/OperationApprovalRequest.js';
@@ -4137,6 +4138,10 @@ export type { ReleaseApprovalDecision } from './models/ReleaseApprovalDecision.j
 export type { ReleaseApprovalPolicy } from './models/ReleaseApprovalPolicy.js';
 export type { ReleaseApprovalStatus } from './models/ReleaseApprovalStatus.js';
 export type { ReleaseAutomation } from './models/ReleaseAutomation.js';
+export type { ReleaseCause } from './models/ReleaseCause.js';
+export type { ReleaseCauseEvidence } from './models/ReleaseCauseEvidence.js';
+export type { ReleaseCauseFailure } from './models/ReleaseCauseFailure.js';
+export type { ReleaseCauseSuspect } from './models/ReleaseCauseSuspect.js';
 export type { ReleaseComparisonEvidence } from './models/ReleaseComparisonEvidence.js';
 export type { ReleaseDatabaseRef } from './models/ReleaseDatabaseRef.js';
 export type { ReleaseDiff } from './models/ReleaseDiff.js';
@@ -4299,6 +4304,7 @@ export type { ReleaseRestorePoint } from './models/ReleaseRestorePoint.js';
 export type { ReleaseRetentionAssessment } from './models/ReleaseRetentionAssessment.js';
 export type { ReleaseRetentionCapture } from './models/ReleaseRetentionCapture.js';
 export type { ReleaseRetentionTarget } from './models/ReleaseRetentionTarget.js';
+export type { ReleaseRevert } from './models/ReleaseRevert.js';
 export type { ReleaseSandboxID } from './models/ReleaseSandboxID.js';
 export type { ReleaseStagingEvidence } from './models/ReleaseStagingEvidence.js';
 export type { ReleaseTimeline } from './models/ReleaseTimeline.js';

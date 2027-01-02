@@ -46,6 +46,7 @@ func TestReleaseTimelineRecoversByExactDeploymentID(t *testing.T) {
 		t.Fatalf("timeline exit = %d", code)
 	}
 	for _, want := range []string{
+		"gregale release cause " + candidate + " --app shop",
 		"GitHub production verification · failed · Production returned HTTP 503.",
 		productionCheck,
 		"GitHub Actions event · suppressed · " + api.GitHubTaskProductionVerified + ":" + candidate,

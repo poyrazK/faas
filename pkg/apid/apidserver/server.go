@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
+	"github.com/onebox-faas/faas/pkg/apid/releasecause"
 	"github.com/onebox-faas/faas/pkg/apid/releasenotes"
 
 	"github.com/onebox-faas/faas/pkg/agentsessions"
@@ -313,6 +314,7 @@ type server struct {
 	scheduledReleaseCursor state.ReleaseScanCursor
 	gregaleModels          gregalemodels.Service    // Host wired in newServer
 	compareCommits         releasenotes.CompareFunc // nil asks GitHub; tests set it
+	releaseCauseGitHub     *releasecause.GitHub     // nil asks GitHub; tests set it
 	outboundAI             outboundai.Service       // ADR-977; Host wired in newServer
 	profileCaptures        profilecapture.Service   // ADR-1155; Host wired in newServer
 	// releaseGateEvidence overrides the store's release gate evidence
@@ -6999,6 +7001,7 @@ func (s *server) handler() http.Handler {
 	// Release diff (ADR-20261021101117).
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
 	s.registerReleaseNotesRoutes(mux)
+	s.registerReleaseCauseRoutes(mux)
 	s.registerVisualCheckRoutes(mux)
 	s.registerReleaseNotesDeliveryRoutes(mux)
 	s.registerMigrationCheckRoutes(mux)

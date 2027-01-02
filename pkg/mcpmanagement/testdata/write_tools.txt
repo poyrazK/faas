@@ -88,6 +88,7 @@ gregale_inspect_preview
 gregale_invoke_tool
 gregale_kill_flag
 gregale_kill_sandbox_command
+gregale_open_release_revert
 gregale_open_sandbox_job_debug_session
 gregale_pause_sandbox
 gregale_plan_project_postgres_backup_schedule_change

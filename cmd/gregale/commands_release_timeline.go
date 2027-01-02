@@ -266,6 +266,9 @@ func releaseTimelineLines(t api.ReleaseTimeline) []string {
 	if len(facts) > 0 {
 		lines = append(lines, strings.Join(facts, " · "))
 	}
+	if t.Phase == api.ReleasePhaseRolledBack {
+		lines = append(lines, fmt.Sprintf("Which change broke it: gregale release cause %s --app %s", name(t.Revision, t.DeploymentID), t.App))
+	}
 	if a := t.Approval; a != nil {
 		lines = append(lines, fmt.Sprintf("Approvals: %s, %d of %d", strings.ReplaceAll(a.State, "_", " "), a.Approvals, a.RequiredApprovals))
 	}

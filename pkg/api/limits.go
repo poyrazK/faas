@@ -16170,6 +16170,20 @@ const (
 	ReleaseNotesCompareMaxBytes      = 16 << 20
 	ReleaseNotesCompareTimeoutSecs   = 10
 	ReleaseNotesSummaryInputMaxBytes = 24 << 10
+	// Which change broke a release (ADR-20270101150000): the newest changes
+	// whose files are read, the files read of each, the reads at once, how long
+	// apid waits for GitHub, the traffic compared, and what an answer lists.
+	ReleaseCauseCommitsMax   = 30
+	ReleaseCauseFilesMax     = 300
+	ReleaseCauseReads        = 6
+	ReleaseCauseTimeoutSecs  = 15
+	ReleaseCauseWindowHours  = 24
+	ReleaseCauseIssuesMax    = 10
+	ReleaseCauseRoutesMax    = 5
+	ReleaseCauseSuspectsMax  = 5
+	ReleaseCauseEvidenceMax  = 5
+	ReleaseCauseFramesMax    = 8
+	ReleaseRevertTimeoutSecs = 30
 	// The AI summary: its size, the model's output cap, the call's timeout,
 	// the workers and their lease, how long after its request a summary may be
 	// tried again, and how long one may wait for its first try.

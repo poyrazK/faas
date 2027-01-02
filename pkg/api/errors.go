@@ -1222,6 +1222,14 @@ const (
 	// CodeReleaseNotesCommitsUnavailable means a summary was asked for a release
 	// with no earlier release, or whose commits could not be read.
 	CodeReleaseNotesCommitsUnavailable = "release_notes_commits_unavailable"
+	// CodeReleaseRevertChange means the commit to revert is not a change the
+	// release brought (ADR-20270101150000).
+	CodeReleaseRevertChange = "release_revert_change_not_found"
+	// CodeReleaseRevertRefused means the change cannot be taken back by
+	// itself: later commits changed the same files, or GitHub refused.
+	CodeReleaseRevertRefused = "release_revert_refused"
+	// CodeReleaseRevertGitHub means GitHub could not be reached.
+	CodeReleaseRevertGitHub = "release_revert_github_unavailable"
 	// CodeReleaseNotesModel means no usable AI model was named for a summary.
 	CodeReleaseNotesModel = "release_notes_model_required"
 	// CodeReleaseNotesSummaryLimit means the account's daily summaries are used.

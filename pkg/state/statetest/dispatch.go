@@ -220,6 +220,8 @@ var memDispatched = map[string]bool{
 	"RequestTelemetryAnalyticsByDimension":                    true,
 	"RequestTelemetryAnalyticsByRoute":                        true,
 	"GetRequestTelemetryByAppAndIdentifier":                   true,
+	"RequestTelemetryBaselineP95ByRoute":                      true,
+	"RequestTelemetryErrorsByRoute":                           true,
 	"RequestTelemetryRouteCustomers":                          true,
 	"ResolveEnvironmentQualificationService":                  true,
 	"ResolveInstanceMigrationCommit":                          true,
@@ -1761,6 +1763,24 @@ func (s *Mem) RequestTelemetryAnalyticsByRoute(p0 context.Context, p1 sqlc.Reque
 		return o.RequestTelemetryAnalyticsByRoute(p0, p1)
 	}
 	return s.MemStore.RequestTelemetryAnalyticsByRoute(p0, p1)
+}
+
+func (s *Mem) RequestTelemetryBaselineP95ByRoute(p0 context.Context, p1 sqlc.RequestTelemetryBaselineP95ByRouteParams) ([]sqlc.RequestTelemetryBaselineP95ByRouteRow, error) {
+	if o, ok := s.over.(interface {
+		RequestTelemetryBaselineP95ByRoute(context.Context, sqlc.RequestTelemetryBaselineP95ByRouteParams) ([]sqlc.RequestTelemetryBaselineP95ByRouteRow, error)
+	}); ok {
+		return o.RequestTelemetryBaselineP95ByRoute(p0, p1)
+	}
+	return s.MemStore.RequestTelemetryBaselineP95ByRoute(p0, p1)
+}
+
+func (s *Mem) RequestTelemetryErrorsByRoute(p0 context.Context, p1 sqlc.RequestTelemetryErrorsByRouteParams) ([]sqlc.RequestTelemetryErrorsByRouteRow, error) {
+	if o, ok := s.over.(interface {
+		RequestTelemetryErrorsByRoute(context.Context, sqlc.RequestTelemetryErrorsByRouteParams) ([]sqlc.RequestTelemetryErrorsByRouteRow, error)
+	}); ok {
+		return o.RequestTelemetryErrorsByRoute(p0, p1)
+	}
+	return s.MemStore.RequestTelemetryErrorsByRoute(p0, p1)
 }
 
 func (s *Mem) RequestTelemetryRouteCustomers(p0 context.Context, p1 sqlc.RequestTelemetryRouteCustomersParams) ([]sqlc.RequestTelemetryRouteCustomersRow, error) {
