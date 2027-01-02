@@ -13535,6 +13535,37 @@ SELECT r.id::text AS run_id, r.agent_version, t.id::text AS tenant_id, t.name AS
  WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.source='customer' AND a.name=sqlc.arg(agent)::text
  ORDER BY s.updated_at DESC, r.id DESC LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: SumAgentEarnings :many
+-- ADR-20270102120000: what the runs customers bought earned and cost, by
+-- agent, or by agent and customer. A run counts when it finishes, as in
+-- Customer360TenantAgentRuns: its own model spend, which is nothing on the
+-- customer's key, and its measured memory. A sold run never fans out. Every
+-- sold run gets a charge, of 0 when it is free; one without is still to be
+-- charged.
+SELECT a.id::text AS agent_id, a.name AS agent_name, (a.state<>'active')::boolean AS deleted,
+  coalesce(t.id::text, '')::text AS tenant_id, coalesce(t.name, '')::text AS tenant_name,
+  count(*)::bigint AS runs, count(DISTINCT r.tenant_id)::bigint AS customers,
+  (count(*) FILTER (WHERE r.state='succeeded'))::bigint AS succeeded,
+  (count(*) FILTER (WHERE c.amount_millicents>0 AND w.run_id IS NULL))::bigint AS charged,
+  (count(*) FILTER (WHERE c.reason='trial'))::bigint AS trial,
+  (count(*) FILTER (WHERE c.reason='included'))::bigint AS included,
+  (count(*) FILTER (WHERE c.run_id IS NULL))::bigint AS pending,
+  coalesce(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NULL), 0)::bigint AS revenue_millicents,
+  coalesce(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NOT NULL), 0)::bigint AS waived_millicents,
+  coalesce(sum(s.spent_millicents) FILTER (WHERE o.model_key<>'customer'), 0)::bigint AS ai_cost_millicents,
+  coalesce(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms
+ FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+  JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision
+  LEFT JOIN platform_tenants t ON sqlc.arg(by_customer)::boolean AND t.id=r.tenant_id
+  LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+  LEFT JOIN agent_run_usage u ON u.run_id=r.id
+  LEFT JOIN agent_run_charges c ON c.run_id=r.id
+  LEFT JOIN agent_run_charge_waivers w ON w.run_id=r.id
+ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.tenant_id IS NOT NULL
+  AND r.finished_at>=sqlc.arg(since)::timestamptz AND r.finished_at<sqlc.arg(until)::timestamptz
+  AND (sqlc.narg(agent)::text IS NULL OR (a.name=sqlc.narg(agent)::text AND a.state='active'))
+ GROUP BY a.id, a.name, a.state, t.id, t.name;
+
 -- name: PutSandboxNetworkPolicy :one
 -- ADR-20261230143000 §1: creates or replaces a named network policy. The
 -- revision rises only when the rules change, so saving the same policy again

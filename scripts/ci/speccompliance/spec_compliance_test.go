@@ -570,6 +570,8 @@ var routeExclude = map[string]bool{
 	"POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}": true,
 	// ADR-20261228160000: customer ratings, part of agent-offers.
 	"GET /v1/agent-offers/{agent}/ratings":                                   true,
+	"GET /v1/agent-offers/{agent}/earnings":                                  true,
+	"GET /v1/agent-earnings":                                                 true,
 	"PUT /v1/platform-tenant-self/agent-runs/{id}/rating":                    true,
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
 	"POST /v1/platform-tenant-self/agent-runs/{id}/dispute":                  true,

@@ -49690,6 +49690,108 @@ func (q *Queries) StoredSandboxNamedVolumeVersion(ctx context.Context, db DBTX, 
 	return column_1, err
 }
 
+const sumAgentEarnings = `-- name: SumAgentEarnings :many
+SELECT a.id::text AS agent_id, a.name AS agent_name, (a.state<>'active')::boolean AS deleted,
+  coalesce(t.id::text, '')::text AS tenant_id, coalesce(t.name, '')::text AS tenant_name,
+  count(*)::bigint AS runs, count(DISTINCT r.tenant_id)::bigint AS customers,
+  (count(*) FILTER (WHERE r.state='succeeded'))::bigint AS succeeded,
+  (count(*) FILTER (WHERE c.amount_millicents>0 AND w.run_id IS NULL))::bigint AS charged,
+  (count(*) FILTER (WHERE c.reason='trial'))::bigint AS trial,
+  (count(*) FILTER (WHERE c.reason='included'))::bigint AS included,
+  (count(*) FILTER (WHERE c.run_id IS NULL))::bigint AS pending,
+  coalesce(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NULL), 0)::bigint AS revenue_millicents,
+  coalesce(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NOT NULL), 0)::bigint AS waived_millicents,
+  coalesce(sum(s.spent_millicents) FILTER (WHERE o.model_key<>'customer'), 0)::bigint AS ai_cost_millicents,
+  coalesce(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms
+ FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+  JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision
+  LEFT JOIN platform_tenants t ON $1::boolean AND t.id=r.tenant_id
+  LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+  LEFT JOIN agent_run_usage u ON u.run_id=r.id
+  LEFT JOIN agent_run_charges c ON c.run_id=r.id
+  LEFT JOIN agent_run_charge_waivers w ON w.run_id=r.id
+ WHERE r.account_id=$2::text::uuid AND r.tenant_id IS NOT NULL
+  AND r.finished_at>=$3::timestamptz AND r.finished_at<$4::timestamptz
+  AND ($5::text IS NULL OR (a.name=$5::text AND a.state='active'))
+ GROUP BY a.id, a.name, a.state, t.id, t.name
+`
+
+type SumAgentEarningsParams struct {
+	ByCustomer bool
+	AccountID  string
+	Since      pgtype.Timestamptz
+	Until      pgtype.Timestamptz
+	Agent      pgtype.Text
+}
+
+type SumAgentEarningsRow struct {
+	AgentID           string
+	AgentName         string
+	Deleted           bool
+	TenantID          string
+	TenantName        string
+	Runs              int64
+	Customers         int64
+	Succeeded         int64
+	Charged           int64
+	Trial             int64
+	Included          int64
+	Pending           int64
+	RevenueMillicents int64
+	WaivedMillicents  int64
+	AiCostMillicents  int64
+	BillableMbMs      int64
+}
+
+// ADR-20270102120000: what the runs customers bought earned and cost, by
+// agent, or by agent and customer. A run counts when it finishes, as in
+// Customer360TenantAgentRuns: its own model spend, which is nothing on the
+// customer's key, and its measured memory. A sold run never fans out. Every
+// sold run gets a charge, of 0 when it is free; one without is still to be
+// charged.
+func (q *Queries) SumAgentEarnings(ctx context.Context, db DBTX, arg SumAgentEarningsParams) ([]SumAgentEarningsRow, error) {
+	rows, err := db.Query(ctx, sumAgentEarnings,
+		arg.ByCustomer,
+		arg.AccountID,
+		arg.Since,
+		arg.Until,
+		arg.Agent,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SumAgentEarningsRow{}
+	for rows.Next() {
+		var i SumAgentEarningsRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.AgentName,
+			&i.Deleted,
+			&i.TenantID,
+			&i.TenantName,
+			&i.Runs,
+			&i.Customers,
+			&i.Succeeded,
+			&i.Charged,
+			&i.Trial,
+			&i.Included,
+			&i.Pending,
+			&i.RevenueMillicents,
+			&i.WaivedMillicents,
+			&i.AiCostMillicents,
+			&i.BillableMbMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const summarizeAgentRunDeliveries = `-- name: SummarizeAgentRunDeliveries :one
 SELECT count(*) FILTER (WHERE state IN ('pending','sending','reconciling'))::integer AS open,
   count(*) FILTER (WHERE state='failed')::integer AS failed,

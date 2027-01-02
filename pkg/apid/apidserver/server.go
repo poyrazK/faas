@@ -3180,6 +3180,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-offers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListOffers))))
 	mux.HandleFunc("GET /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetOffer))))
 	mux.HandleFunc("GET /v1/agent-offers/{agent}/ratings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListRatings))))
+	// ADR-20270102120000.
+	mux.HandleFunc("GET /v1/agent-offers/{agent}/earnings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetEarnings))))
+	mux.HandleFunc("GET /v1/agent-earnings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListEarnings))))
 	mux.HandleFunc("PUT /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutOffer))))
 	mux.HandleFunc("DELETE /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.WithdrawOffer))))
 	mux.HandleFunc("GET /v1/account/platform-tenant-plans/{plan_id}/agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListPlanAgents))))

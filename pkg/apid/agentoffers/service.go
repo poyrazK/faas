@@ -59,6 +59,7 @@ type Store interface {
 	PublicStore
 	WidgetStore
 	RatingStore
+	EarningStore
 	ScheduleStore
 	FileStore
 	ChatStore
@@ -540,15 +541,23 @@ func (s *Service) ListCharges(w http.ResponseWriter, r *http.Request, acct state
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
+// utcMonth is the start of a month query value, by default of this month.
+func utcMonth(raw string, now time.Time) (time.Time, *api.Problem) {
+	if raw == "" {
+		return time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC), nil
+	}
+	month, err := time.Parse("2006-01", raw)
+	if err != nil {
+		return time.Time{}, api.ErrValidation("month must be a UTC month such as 2026-12")
+	}
+	return month, nil
+}
+
 func chargeFilter(r *http.Request, now time.Time) (state.AgentRunChargeFilter, *api.Problem) {
 	query := r.URL.Query()
-	month := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
-	if raw := query.Get("month"); raw != "" {
-		parsed, err := time.Parse("2006-01", raw)
-		if err != nil {
-			return state.AgentRunChargeFilter{}, api.ErrValidation("month must be a UTC month such as 2026-12")
-		}
-		month = parsed
+	month, prob := utcMonth(query.Get("month"), now)
+	if prob != nil {
+		return state.AgentRunChargeFilter{}, prob
 	}
 	f := state.AgentRunChargeFilter{Since: month, Until: month.AddDate(0, 1, 0), BeforeRun: query.Get("before"), Limit: chargePageDefault}
 	if f.BeforeRun != "" && uuid.Validate(f.BeforeRun) != nil {

@@ -122,7 +122,7 @@ the runs with their own tokens; the runs are scripts, so no model is used:
 charges), `bad_inputs_are_refused`, `limits_refuse_starts` (paused, monthly
 spend), `statement_bills_the_runs`, `customer_disputes_a_charge`
 (ADR-20261230092924: the seller rejects it with a reply), `waived_run_leaves_the_bill`,
-`margin_counts_memory`, `page_opens_once`, `widget_opens_on_its_site`
+`margin_counts_memory` (also in the agent's own earnings), `page_opens_once`, `widget_opens_on_its_site`
 (ADR-20261231165000: a customer the seller vouches for, on a listed site only), `trial_run_is_free`,
 `schedule_starts_a_run`, `page_carries_the_seller`, `run_reads_a_file` (and no
 other customer's run can), `customer_webhook_gets_its_run`,

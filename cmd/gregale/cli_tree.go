@@ -674,7 +674,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer widget get", "agents offers widget"}, // ADR-20261231165000
 	{"agent offer widget set", "agents offers widget-set"},
 	{"agent offer widget delete", "agents offers widget-delete"},
-	{"agent offer rating list", "agents offers ratings"}, // ADR-20261228160000
+	{"agent offer rating list", "agents offers ratings"},   // ADR-20261228160000
+	{"agent offer earning list", "agents offers earnings"}, // ADR-20270102120000
+	{"agent offer earning get", "agents offers earnings-get"},
 	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
 	{"agent offer signup approve", "agents offers signup-approve"},
 	{"agent offer signup hold", "agents offers signup-hold"},
