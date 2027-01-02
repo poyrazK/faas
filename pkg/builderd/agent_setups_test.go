@@ -156,7 +156,7 @@ func TestAgentSetupBuild(t *testing.T) {
 			if store.built == nil {
 				return
 			}
-			if want := agentrunproto.SetupImageKey(acct, strings.Repeat("b", 64)); store.built.StorageKey != want || store.built.Bytes == 0 || !slices.Equal(store.built.ChangedFiles, []string{"package-lock.json"}) {
+			if want := agentsetups.ImageKey(acct, "22222222-2222-2222-2222-222222222222"); store.built.StorageKey != want || store.built.Bytes == 0 || !slices.Equal(store.built.ChangedFiles, []string{"package-lock.json"}) {
 				t.Errorf("built %+v", store.built)
 			}
 			if got := mkfs.staged["agentsetup"]; !slices.Equal(got, []string{"home/.cache/x", "repo/node_modules/pad.js"}) || mkfs.owned != 1 {

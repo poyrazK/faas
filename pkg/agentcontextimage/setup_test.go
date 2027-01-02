@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -131,6 +132,10 @@ func TestSetupBuildSource(t *testing.T) {
 	if got["package.json"] != "{}" || got[".gregale-context/command.sh"] != "npm ci\n" {
 		t.Fatalf("build context %v", got)
 	}
+	// BuildKit takes the recipe's own ignore file instead of the repository's.
+	if got[".gregale-context/Dockerfile.dockerignore"] == "" {
+		t.Error("the repository's .dockerignore would decide what the build gets")
+	}
 	for _, want := range []string{"FROM base@sha256:aa AS setup\n", "COPY --chown=1000:1000 . /input/repo\n", "USER 1000:1000\n",
 		"COPY --from=setup /input/repo/ /repo/\n"} {
 		if !strings.Contains(got[".gregale-context/Dockerfile"], want) {
@@ -156,5 +161,46 @@ func TestSetupLog(t *testing.T) {
 	}
 	if got := agentcontextimage.SetupLog("plain\n"); got != "plain\n" {
 		t.Errorf("log = %q", got)
+	}
+}
+
+// Links to files that were just read stay, however far the disk is behind.
+func TestStageSetupKeepsLinksToEmptyFiles(t *testing.T) {
+	repo, source := stagedRepo(t, map[string]string{"go.mod": "module x"})
+	entries := []tar.Header{dir("repo"), dir("repo/lib")}
+	var want []string
+	for i := range 300 {
+		name := fmt.Sprintf("repo/lib/%03d", i)
+		entries = append(entries, reg(name, ""), link(name+"b", name), link(name+"c", name+"b"))
+		want = append(want, name, name+"b", name+"c")
+	}
+	export := filepath.Join(t.TempDir(), "image.tar")
+	if err := os.WriteFile(export, dockerSave(t, setupLayer(t, entries...)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := agentcontextimage.StageSetup(export, t.TempDir(), repo, source, out, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range want {
+		if _, err := os.Lstat(filepath.Join(out, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Packages hold test keys; what the command wrote itself is the customer's.
+func TestScanSetup(t *testing.T) {
+	key := "-----BEGIN RSA " + "PRIVATE KEY-----\n" + strings.Repeat("MIIEowIBAAKCAQEA7bq1", 4) + "\n-----END RSA " + "PRIVATE KEY-----\n"
+	for name, blocked := range map[string]bool{
+		"home/go/pkg/mod/golang.org/x/crypto@v0.1.0/ssh/testdata/keys.go": false, "home/.cargo/registry/src/a/k.pem": false,
+		"home/.local/lib/python3.12/site-packages/a/k.pem": false, "repo/node_modules/a/k.pem": false,
+		"home/.ssh/id_rsa": true, "home/go/k.pem": true, "repo/certs/k.pem": true,
+	} {
+		dir, _ := stagedRepo(t, map[string]string{name: key})
+		got, err := agentcontextimage.ScanSetup(dir)
+		if err != nil || (len(got) > 0) != blocked {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
 	}
 }

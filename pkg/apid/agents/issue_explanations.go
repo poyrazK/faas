@@ -239,7 +239,7 @@ func sameExplainer(have, want agentstore.VersionSpec) bool {
 		have.PromptTemplate == want.PromptTemplate && have.RAMMB == want.RAMMB && have.TimeoutSec == want.TimeoutSec &&
 		reflect.DeepEqual(have.Integrations, want.Integrations) && have.AIBudgetMillicents == want.AIBudgetMillicents &&
 		have.NoModelWaitPause == want.NoModelWaitPause &&
-		reflect.DeepEqual(have.Fanout, want.Fanout) &&
+		reflect.DeepEqual(have.Fanout, want.Fanout) && have.Setup == nil &&
 		// Any of these would keep what an explanation read after its run.
 		!have.RecordContent && !have.KeepWorkspace && have.Memory == nil && have.Scoring == nil && len(have.ResultSchema) == 0
 }

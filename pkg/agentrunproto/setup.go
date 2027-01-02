@@ -25,9 +25,9 @@ const (
 )
 
 // SetupImageKey is the storage key of an account's setup image under its
-// content key, a hex SHA-256.
-func SetupImageKey(accountID, key string) string {
-	return "agent-setups/" + accountID + "/" + key + ".ext4"
+// name, a hex SHA-256.
+func SetupImageKey(accountID, name string) string {
+	return "agent-setups/" + accountID + "/" + name + ".ext4"
 }
 
 // ValidSetupImageKey reports whether key names one of the account's setup

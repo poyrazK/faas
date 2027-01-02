@@ -117,7 +117,7 @@ func SetupLog(log string) string {
 // repository's files that the command changed or deleted, which a run has as
 // the commit has them.
 func StageSetup(exportTar, tmpDir, repoDir string, source Tree, dst string, maxBytes int64) (changed []string, err error) {
-	s := &setupStager{repoDir: repoDir, source: source, dst: dst, seen: Tree{}, changed: map[string]bool{}, budget: &budget{left: maxBytes}}
+	s := &setupStager{repoDir: repoDir, source: source, dst: dst, seen: Tree{}, staged: map[string]bool{}, changed: map[string]bool{}, budget: &budget{left: maxBytes}}
 	for _, dir := range []string{agentrunproto.SetupRepo, agentrunproto.SetupHome} {
 		if err := os.MkdirAll(filepath.Join(dst, dir), 0o755); err != nil {
 			return nil, err
@@ -144,8 +144,11 @@ type setupStager struct {
 	repoDir, dst string
 	source       Tree
 	seen         Tree
-	changed      map[string]bool
-	budget       *budget
+	// staged are the regular files that entry returned. The disk does not
+	// tell: another goroutine writes them.
+	staged  map[string]bool
+	changed map[string]bool
+	budget  *budget
 }
 
 func (s *setupStager) layer(tr *tar.Reader) error {
@@ -205,6 +208,7 @@ func (s *setupStager) entry(hdr *tar.Header, body io.Reader) (*tar.Header, io.Re
 	if err := s.budget.take(out.Size + 512); err != nil {
 		return nil, nil, err
 	}
+	s.staged[full] = out.Typeflag == tar.TypeReg || out.Typeflag == tar.TypeLink
 	out.Name = full
 	// The image's owner is set when it is assembled. The builder must be able
 	// to write into a folder and read a file that the command left read-only,
@@ -237,7 +241,7 @@ func (s *setupStager) link(hdr *tar.Header) (tar.Header, io.Reader, error) {
 	}
 	out := *hdr
 	out.Linkname, out.Size = target, 0
-	if info, err := os.Lstat(filepath.Join(s.dst, filepath.FromSlash(target))); err == nil && info.Mode().IsRegular() {
+	if s.staged[target] {
 		return out, bytes.NewReader(nil), nil
 	}
 	rel, inRepo := strings.CutPrefix(target, agentrunproto.SetupRepo+"/")

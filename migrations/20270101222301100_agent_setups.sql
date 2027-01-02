@@ -12,7 +12,7 @@ COMMENT ON COLUMN agent_versions.setup IS
 -- +goose StatementBegin
 CREATE TABLE IF NOT EXISTS agent_setups (
     id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    account_id       uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    account_id       uuid NOT NULL,
     key              text NOT NULL,
     scope            text NOT NULL,
     state            text NOT NULL DEFAULT 'building',
@@ -29,18 +29,20 @@ CREATE TABLE IF NOT EXISTS agent_setups (
     requested_at     timestamptz NOT NULL DEFAULT now(),
     finished_at      timestamptz,
     last_used_at     timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT agent_setups_key_key UNIQUE (account_id, key),
+    retired          boolean NOT NULL DEFAULT false,
     CONSTRAINT agent_setups_key_check CHECK (key ~ '^[0-9a-f]{64}$'),
     CONSTRAINT agent_setups_scope_check CHECK (octet_length(scope) BETWEEN 1 AND 256),
-    CONSTRAINT agent_setups_state_check CHECK (state IN ('building', 'ready', 'failed')),
+    CONSTRAINT agent_setups_state_check CHECK (state IN ('building', 'ready', 'failed', 'deleted')),
+    CONSTRAINT agent_setups_retired_check CHECK (retired OR state <> 'deleted'),
     CONSTRAINT agent_setups_ready_check CHECK (state <> 'ready' OR (storage_key IS NOT NULL AND bytes > 0)),
     CONSTRAINT agent_setups_failed_check CHECK (state <> 'failed' OR error_code IS NOT NULL),
     CONSTRAINT agent_setups_finished_check CHECK ((state = 'building') = (finished_at IS NULL)),
     CONSTRAINT agent_setups_log_check CHECK (octet_length(log_tail) <= 4096)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS agent_setups_current_idx ON agent_setups (account_id, key) WHERE NOT retired;
 CREATE INDEX IF NOT EXISTS agent_setups_building_idx ON agent_setups (requested_at) WHERE state = 'building';
 COMMENT ON TABLE agent_setups IS
-    'ADR-20261231150500 §4-§6: saved setups of hosted agents. agentd asks for one, builderd builds it, and scope says whose runs may use it.';
+    'ADR-20261231150500 §4-§6: saved setups of hosted agents. agentd asks for one, builderd builds it, and scope says whose runs may use it. A key has one row that is not retired; a build that failed keeps its own for the runs it ended. account_id has no foreign key: the sweep of a deleted account''s rows deletes their images.';
 
 CREATE TABLE IF NOT EXISTS agent_run_setups (
     run_id      uuid PRIMARY KEY REFERENCES agent_runs (id) ON DELETE CASCADE,

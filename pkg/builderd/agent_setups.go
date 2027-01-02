@@ -247,7 +247,7 @@ func setupTooLarge(maxBytes int64, err error) error {
 }
 
 func (b *Builderd) publishAgentSetup(ctx context.Context, claim agentsetups.Claim, dir, out string, maxBytes int64) (agentsetups.Built, error) {
-	findings, err := agentcontextimage.Scan(dir)
+	findings, err := agentcontextimage.ScanSetup(dir)
 	if err != nil {
 		return agentsetups.Built{}, fmt.Errorf("scan for secrets: %w", err)
 	}
@@ -267,7 +267,7 @@ func (b *Builderd) publishAgentSetup(ctx context.Context, claim agentsetups.Clai
 		return agentsetups.Built{}, err
 	}
 	defer func() { _ = f.Close() }()
-	key := agentrunproto.SetupImageKey(claim.AccountID, claim.Key)
+	key := agentsetups.ImageKey(claim.AccountID, claim.ID)
 	if err := b.agentSetups.storage.Put(ctx, key, f); err != nil {
 		return agentsetups.Built{}, fmt.Errorf("store the setup: %w", err)
 	}

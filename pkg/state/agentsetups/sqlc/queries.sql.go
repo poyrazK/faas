@@ -33,40 +33,26 @@ func (q *Queries) AppendRunEvent(ctx context.Context, db DBTX, arg AppendRunEven
 }
 
 const askSetup = `-- name: AskSetup :one
-INSERT INTO agent_setups AS s (account_id, key, scope, spec)
+INSERT INTO agent_setups (account_id, key, scope, spec)
  VALUES ($1::text::uuid, $2::text, $3::text, $4::jsonb)
- ON CONFLICT (account_id, key) DO UPDATE SET last_used_at=now(),
-  state=CASE WHEN s.state='failed' AND (s.error_code=ANY($5::text[])
-      OR s.finished_at < now()-make_interval(secs=>$6::double precision)) THEN 'building' ELSE s.state END,
-  spec=CASE WHEN s.state='failed' AND (s.error_code=ANY($5::text[])
-      OR s.finished_at < now()-make_interval(secs=>$6::double precision)) THEN excluded.spec ELSE s.spec END,
-  requested_at=CASE WHEN s.state='failed' AND (s.error_code=ANY($5::text[])
-      OR s.finished_at < now()-make_interval(secs=>$6::double precision)) THEN now() ELSE s.requested_at END,
-  finished_at=CASE WHEN s.state='failed' AND (s.error_code=ANY($5::text[])
-      OR s.finished_at < now()-make_interval(secs=>$6::double precision)) THEN NULL ELSE s.finished_at END,
-  attempts=CASE WHEN s.state='failed' THEN 0 ELSE s.attempts END
+ ON CONFLICT (account_id, key) WHERE NOT retired DO UPDATE SET last_used_at=now()
  RETURNING id
 `
 
 type AskSetupParams struct {
-	AccountID         string
-	Key               string
-	Scope             string
-	Spec              []byte
-	Faults            []string
-	KeepFailedSeconds float64
+	AccountID string
+	Key       string
+	Scope     string
+	Spec      []byte
 }
 
-// Starts the build of a setup nobody asked for, or of one whose failure is
-// older than keep_failed_seconds or was Gregale's (its code is in faults). A ready or building one stays.
+// The setup under a key, or the start of its build.
 func (q *Queries) AskSetup(ctx context.Context, db DBTX, arg AskSetupParams) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, askSetup,
 		arg.AccountID,
 		arg.Key,
 		arg.Scope,
 		arg.Spec,
-		arg.Faults,
-		arg.KeepFailedSeconds,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -123,23 +109,13 @@ func (q *Queries) ClaimSetupBuild(ctx context.Context, db DBTX, arg ClaimSetupBu
 	return i, err
 }
 
-const deleteSetup = `-- name: DeleteSetup :one
-DELETE FROM agent_setups s WHERE s.id=$1::text::uuid AND s.state<>'building' AND s.last_used_at=$2
- RETURNING coalesce(s.storage_key,'')::text AS storage_key
+const deleteSetup = `-- name: DeleteSetup :exec
+DELETE FROM agent_setups WHERE id=$1::text::uuid AND state='deleted'
 `
 
-type DeleteSetupParams struct {
-	ID         string
-	LastUsedAt pgtype.Timestamptz
-}
-
-// Only one still unused since it was listed: a run that takes a setup moves
-// last_used_at, and this waits for the run's transaction.
-func (q *Queries) DeleteSetup(ctx context.Context, db DBTX, arg DeleteSetupParams) (string, error) {
-	row := db.QueryRow(ctx, deleteSetup, arg.ID, arg.LastUsedAt)
-	var storage_key string
-	err := row.Scan(&storage_key)
-	return storage_key, err
+func (q *Queries) DeleteSetup(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, deleteSetup, id)
+	return err
 }
 
 const extendSetupBuild = `-- name: ExtendSetupBuild :execrows
@@ -359,21 +335,57 @@ func (q *Queries) NotifyRunQueued(ctx context.Context, db DBTX) error {
 	return err
 }
 
-const readySetup = `-- name: ReadySetup :one
-SELECT id::text AS id FROM agent_setups
- WHERE account_id=$1::text::uuid AND key=$2::text AND state='ready'
+const retireFailedSetup = `-- name: RetireFailedSetup :exec
+UPDATE agent_setups SET retired=true
+ WHERE account_id=$1::text::uuid AND key=$2::text AND NOT retired AND state='failed'
+   AND (error_code=ANY($3::text[]) OR finished_at < now()-make_interval(secs=>$4::double precision))
 `
 
-type ReadySetupParams struct {
-	AccountID string
-	Key       string
+type RetireFailedSetupParams struct {
+	AccountID         string
+	Key               string
+	Faults            []string
+	KeepFailedSeconds float64
 }
 
-func (q *Queries) ReadySetup(ctx context.Context, db DBTX, arg ReadySetupParams) (string, error) {
-	row := db.QueryRow(ctx, readySetup, arg.AccountID, arg.Key)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+// Lets the next run have a setup built again when its last failure is older
+// than keep_failed_seconds or was Gregale's (its code is in faults). The runs
+// that the failure ended keep its row.
+func (q *Queries) RetireFailedSetup(ctx context.Context, db DBTX, arg RetireFailedSetupParams) error {
+	_, err := db.Exec(ctx, retireFailedSetup,
+		arg.AccountID,
+		arg.Key,
+		arg.Faults,
+		arg.KeepFailedSeconds,
+	)
+	return err
+}
+
+const retireSetup = `-- name: RetireSetup :one
+UPDATE agent_setups s SET state='deleted', retired=true
+ WHERE s.id=$1::text::uuid AND s.state<>'building' AND s.last_used_at=$2
+ RETURNING s.account_id::text AS account_id, coalesce(s.storage_key,'')::text AS storage_key
+`
+
+type RetireSetupParams struct {
+	ID         string
+	LastUsedAt pgtype.Timestamptz
+}
+
+type RetireSetupRow struct {
+	AccountID  string
+	StorageKey string
+}
+
+// Ends the use of a setup before its image is deleted, so no run can start
+// with one whose image is gone. Only one still unused since it was listed: a
+// run that takes a setup moves last_used_at, and this waits for the run's
+// transaction.
+func (q *Queries) RetireSetup(ctx context.Context, db DBTX, arg RetireSetupParams) (RetireSetupRow, error) {
+	row := db.QueryRow(ctx, retireSetup, arg.ID, arg.LastUsedAt)
+	var i RetireSetupRow
+	err := row.Scan(&i.AccountID, &i.StorageKey)
+	return i, err
 }
 
 const runSetup = `-- name: RunSetup :one
@@ -401,7 +413,7 @@ func (q *Queries) RunSetup(ctx context.Context, db DBTX, runID string) (RunSetup
 }
 
 const runSetupView = `-- name: RunSetupView :one
-SELECT s.state, s.error_code, s.exit_code, s.log_tail, s.changed_files, s.requested_at, s.finished_at, l.waited, (l.setup_id IS NULL)::boolean AS gone
+SELECT s.state, s.error_code, s.exit_code, s.log_tail, s.changed_files, s.requested_at, s.finished_at, l.waited, (l.setup_id IS NULL OR s.state='deleted')::boolean AS gone
  FROM agent_run_setups l LEFT JOIN agent_setups s ON s.id=l.setup_id
  WHERE l.run_id=$1::text::uuid AND l.account_id=$2::text::uuid
 `
@@ -444,16 +456,17 @@ const sweepableSetups = `-- name: SweepableSetups :many
 SELECT x.id::text AS id, x.last_used_at FROM (
   SELECT s.id, s.state, s.finished_at, s.last_used_at,
     row_number() OVER newest AS place, a.plan
-   FROM agent_setups s JOIN accounts a ON a.id=s.account_id WHERE s.state<>'building'
+   FROM agent_setups s LEFT JOIN accounts a ON a.id=s.account_id WHERE s.state<>'building'
    WINDOW newest AS (PARTITION BY s.account_id, s.state ORDER BY s.last_used_at DESC, s.id)) x
- WHERE (x.state='failed' AND x.finished_at < now()-interval '1 day'
+ WHERE x.state='deleted'
+    OR (x.state='failed' AND x.finished_at < now()-interval '1 day'
     OR x.state='ready' AND x.place > coalesce(($1::integer[])[array_position($2::text[], x.plan)], 0))
    AND NOT EXISTS (SELECT 1 FROM agent_run_setups l JOIN agent_runs r ON r.id=l.run_id
      WHERE l.setup_id=x.id AND r.state NOT IN ('succeeded','failed','timed_out','out_of_memory','cancelled'))
    AND NOT EXISTS (SELECT 1 FROM agent_run_setups l JOIN agent_run_workspaces w ON w.run_id=l.run_id
-     WHERE l.setup_id=x.id AND w.status='kept' AND w.expires_at > now())
+     WHERE l.setup_id=x.id AND w.status='kept')
    AND NOT EXISTS (SELECT 1 FROM agent_run_setups l JOIN agent_run_checkpoints c ON c.run_id=l.run_id
-     WHERE l.setup_id=x.id AND c.status='kept' AND c.expires_at > now())
+     WHERE l.setup_id=x.id AND c.status='kept')
  ORDER BY x.last_used_at LIMIT $3::integer
 `
 
@@ -468,8 +481,11 @@ type SweepableSetupsRow struct {
 	LastUsedAt pgtype.Timestamptz
 }
 
-// Setups past the plan's number, the longest unused first, and old failures. One that an unfinished run, a kept workspace or a checkpoint can
-// still need stays.
+// Setups past the plan's number, the longest unused first, old failures, the
+// setups of deleted accounts, and those whose deletion was cut short. One that
+// an unfinished run, a kept workspace or a checkpoint can still need stays. An
+// expired workspace or checkpoint counts while its row is there: a run that
+// waits to go on from it keeps the row.
 func (q *Queries) SweepableSetups(ctx context.Context, db DBTX, arg SweepableSetupsParams) ([]SweepableSetupsRow, error) {
 	rows, err := db.Query(ctx, sweepableSetups, arg.SetupsMax, arg.Plans, arg.MaxRows)
 	if err != nil {
@@ -499,6 +515,25 @@ UPDATE agent_runs SET input_untrusted=true WHERE id=$1::text::uuid AND NOT input
 func (q *Queries) TaintRun(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, taintRun, runID)
 	return err
+}
+
+const takeReadySetup = `-- name: TakeReadySetup :one
+UPDATE agent_setups SET last_used_at=now()
+ WHERE account_id=$1::text::uuid AND key=$2::text AND NOT retired AND state='ready'
+ RETURNING id
+`
+
+type TakeReadySetupParams struct {
+	AccountID string
+	Key       string
+}
+
+// A built setup under a key the caller may not build for, or none.
+func (q *Queries) TakeReadySetup(ctx context.Context, db DBTX, arg TakeReadySetupParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, takeReadySetup, arg.AccountID, arg.Key)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const toldSetupEnd = `-- name: ToldSetupEnd :exec

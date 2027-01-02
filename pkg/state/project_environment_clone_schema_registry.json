@@ -28493,6 +28493,7 @@
       "lease_owner",
       "log_tail",
       "requested_at",
+      "retired",
       "scope",
       "spec",
       "state",

@@ -2797,7 +2797,7 @@ type AgentSellerPage struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
-// ADR-20261231150500 §4-§6: saved setups of hosted agents. agentd asks for one, builderd builds it, and scope says whose runs may use it.
+// ADR-20261231150500 §4-§6: saved setups of hosted agents. agentd asks for one, builderd builds it, and scope says whose runs may use it. A key has one row that is not retired; a build that failed keeps its own for the runs it ended. account_id has no foreign key: the sweep of a deleted account's rows deletes their images.
 type AgentSetup struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -2817,6 +2817,7 @@ type AgentSetup struct {
 	RequestedAt    pgtype.Timestamptz
 	FinishedAt     pgtype.Timestamptz
 	LastUsedAt     pgtype.Timestamptz
+	Retired        bool
 }
 
 type AgentSignupLink struct {

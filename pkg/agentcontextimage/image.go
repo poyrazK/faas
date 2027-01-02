@@ -341,6 +341,11 @@ func DepsBuildSource(dir, command, baseImage string, out io.Writer) error {
 	}, out)
 }
 
+// wholeContext is the recipe's own ignore file. BuildKit takes it instead of
+// the repository's .dockerignore, which would leave out files of the commit or
+// the recipe itself.
+const wholeContext = "# Every file of the source is in the build.\n"
+
 // buildSource writes dir and the recipe's files, which go into BuildDir.
 func buildSource(dir string, recipe map[string]string, out io.Writer) error {
 	zw := gzip.NewWriter(out)
@@ -391,6 +396,7 @@ func buildSource(dir string, recipe map[string]string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	recipe["Dockerfile.dockerignore"] = wholeContext
 	for name, body := range recipe {
 		if err := tw.WriteHeader(&tar.Header{Name: BuildDir + "/" + name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
 			return err
@@ -518,13 +524,41 @@ func scanSkipped(name string) bool {
 // Scan runs the ADR-101 secret scan over a staged tree and returns the
 // blocking findings.
 func Scan(dir string) ([]secretscan.Finding, error) {
+	return scan(dir, func(_, name string) bool { return scanSkipped(name) })
+}
+
+// setupPackages are the folders of a setup where package managers put what
+// they downloaded. Published packages hold test keys, which are no secrets of
+// the customer, so they are skipped like node_modules.
+var setupPackages = map[string]bool{
+	"home/.bun/install": true, "home/.bundle/cache": true, "home/.cache": true, "home/.cargo/git": true, "home/.cargo/registry": true,
+	"home/.composer/cache": true, "home/.gem": true, "home/.gradle/caches": true, "home/.gradle/wrapper": true, "home/.ivy2/cache": true,
+	"home/.local/share/gem": true, "home/.local/share/mise/installs": true, "home/.local/share/pnpm": true, "home/.local/share/uv": true,
+	"home/.local/share/virtualenvs": true, "home/.m2/repository": true, "home/.npm": true, "home/.nuget/packages": true, "home/.nvm": true,
+	"home/.pub-cache": true, "home/.pyenv/versions": true, "home/.rbenv/versions": true, "home/.rustup/toolchains": true, "home/.yarn": true,
+	"home/go/pkg/mod": true,
+}
+
+// ScanSetup is Scan for a staged setup.
+func ScanSetup(dir string) ([]secretscan.Finding, error) {
+	return scan(dir, func(rel, name string) bool {
+		return scanSkipped(name) || setupPackages[rel] || name == "site-packages" || name == ".pnpm-store"
+	})
+}
+
+func scan(dir string, skip func(rel, name string) bool) ([]secretscan.Finding, error) {
 	var findings []secretscan.Finding
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if p != dir && scanSkipped(d.Name()) {
+			if p != dir && skip(rel, d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -540,8 +574,6 @@ func Scan(dir string) ([]secretscan.Finding, error) {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, p)
-		rel = filepath.ToSlash(rel)
 		if secretscan.IsTextFile(rel, data) {
 			findings = append(findings, secretscan.ScanFile(rel, data)...)
 		}

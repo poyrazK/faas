@@ -350,6 +350,8 @@ UPDATE agent_rollouts d SET next_check_at=now()+sqlc.arg(wait_seconds)::integer*
 -- One without a winner says something about the version when one of its
 -- candidates does. One with a winner is judged by its own end: Gregale may
 -- have failed to check it (ADR-20261225110748).
+-- A run that its setup ended has no exit code. It counts when setup_outcomes
+-- has its code: the two versions' setups differ (ADR-20261231150500 §5).
 SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeeded'))::integer AS failed,
   coalesce(sum((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=r.id
     OR s.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))),0)::bigint AS spent_millicents
@@ -358,13 +360,20 @@ SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeede
    AND state IN ('succeeded','failed','timed_out','out_of_memory')
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
    AND (state<>'failed' OR exit_code IS NOT NULL AND coalesce(outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])
+    OR coalesce(outcome_code,'')=ANY(coalesce(sqlc.arg(setup_outcomes)::text[],'{}'))
     OR EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_runs c ON c.id=m.run_id
      WHERE m.fanout_run_id=v.id AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=v.id AND f.winner_run_id IS NOT NULL)
       AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
-      AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[]))))
+      AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])
+       OR coalesce(c.outcome_code,'')=ANY(coalesce(sqlc.arg(setup_outcomes)::text[],'{}')))))
    AND NOT version_fixed
    AND (sqlc.narg(since)::timestamptz IS NULL OR finished_at>=sqlc.narg(since)::timestamptz)
   ORDER BY finished_at DESC LIMIT sqlc.arg(max_rows)::integer) r;
+
+-- name: AgentVersionSetupsDiffer :one
+SELECT EXISTS (SELECT 1 FROM agent_versions a JOIN agent_versions b ON b.agent_id=a.agent_id
+ WHERE a.agent_id=sqlc.arg(agent_id)::text::uuid AND a.version=sqlc.arg(version)::integer AND b.version=sqlc.arg(other_version)::integer
+  AND a.setup IS DISTINCT FROM b.setup)::boolean AS differ;
 
 -- name: FinishAgentRollout :execrows
 UPDATE agent_rollouts SET state=sqlc.arg(state)::text,reason=sqlc.narg(reason)::text,evidence=sqlc.narg(evidence)::jsonb,
@@ -12458,7 +12467,7 @@ SELECT m.run_id::text AS run_id, m.seq, w.has_session
  FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user'
  WHERE w.conversation_id=sqlc.arg(conversation_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
   AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
-   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable'))
+   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable','setup','setup_unavailable'))
   AND (SELECT count(*) FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.boot_ms IS NULL
     AND r.outcome_code IN ('transport_failed','lease_lost')) < 2

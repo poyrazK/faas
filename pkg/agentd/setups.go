@@ -41,7 +41,6 @@ type SetupStore interface {
 	ForRun(ctx context.Context, run agentsetups.Run) (agentsetups.Setup, error)
 	Inherit(ctx context.Context, run agentsetups.Run, fromRunID string) (agentsetups.Setup, error)
 	Ask(ctx context.Context, run agentsetups.Run, a agentsetups.Ask) (agentsetups.Setup, error)
-	HasReady(ctx context.Context, accountID, key string) (bool, error)
 	Sweep(ctx context.Context, limit int, deleteObject func(ctx context.Context, storageKey string) error) (int, error)
 }
 
@@ -220,17 +219,16 @@ func (s *Setups) ask(ctx context.Context, claim agentstore.Claim, inputKey strin
 		return agentsetups.Ask{}, &setupError{agentsetups.CodeLockfileMissing, "the repository's top folder has no lockfile that Gregale knows; name yours in setup.lockfiles"}
 	}
 	key := func(scope string) string { return setupKey(claim.AccountID, spec, objects, scope) }
-	if !trusted && claim.Checkout != nil {
-		// One that the default branch built is as good, and its content is
-		// not an outsider's.
-		if trusted, err = s.Store.HasReady(ctx, claim.AccountID, key(agentsetups.ScopeTrusted)); err != nil {
-			return agentsetups.Ask{}, err
-		}
-	}
 	if trusted {
 		scope = agentsetups.ScopeTrusted
 	}
-	return agentsetups.Ask{Key: key(scope), Scope: scope, Spec: spec}, nil
+	ask := agentsetups.Ask{Key: key(scope), Scope: scope, Spec: spec}
+	if !trusted && claim.Checkout != nil {
+		// One that the default branch built is as good, and its content is
+		// not an outsider's.
+		ask.TrustedKey = key(agentsetups.ScopeTrusted)
+	}
+	return ask, nil
 }
 
 // setupKey is a digest of all that decides what a setup holds and who may use

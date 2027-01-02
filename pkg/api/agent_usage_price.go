@@ -121,6 +121,13 @@ func AgentRunJudgingOutcomes() []string {
 	return out
 }
 
+// AgentRunSetupOutcomes are the codes of a run that its version's setup ended
+// before its VM (ADR-20261231150500 §5). They judge a version only against one
+// with another setup.
+func AgentRunSetupOutcomes() []string {
+	return []string{"setup_failed", "setup_lockfile_missing", "setup_secret_found", "setup_too_large"}
+}
+
 // AgentRunPromptOutcomes are the judging outcomes that another prompt can
 // change (ADR-20261227160000 §3). A replay delivers nothing, tries once and
 // has no mission, so it would always seem to fix most of those left out; an
@@ -128,11 +135,10 @@ func AgentRunJudgingOutcomes() []string {
 func AgentRunPromptOutcomes() []string {
 	return slices.DeleteFunc(AgentRunJudgingOutcomes(), func(code string) bool {
 		switch code {
-		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed, "agent_image_unsupported",
-			"setup_failed", "setup_lockfile_missing", "setup_too_large", "setup_secret_found":
+		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed, "agent_image_unsupported":
 			return true
 		}
-		return false
+		return slices.Contains(AgentRunSetupOutcomes(), code)
 	})
 }
 

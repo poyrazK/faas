@@ -7,6 +7,8 @@ package agentsetups
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agentsetups/sqlc"
 )
@@ -26,6 +29,8 @@ const (
 	Building = "building"
 	Ready    = "ready"
 	Failed   = "failed"
+	// deleted: no run may use it any more, and its image is being deleted.
+	deleted = "deleted"
 )
 
 // ScopeTrusted is the scope of a setup built from a commit on the
@@ -92,6 +97,16 @@ type Ask struct {
 	Key   string
 	Scope string
 	Spec  Spec
+	// TrustedKey is the same setup's key in ScopeTrusted, for a run that may
+	// use one the default branch built but must never have one built there.
+	TrustedKey string
+}
+
+// ImageKey is where the image of a setup is stored. Each build has its own,
+// so deleting an old one cannot delete what a later build made.
+func ImageKey(accountID, setupID string) string {
+	sum := sha256.Sum256([]byte("agent-setup/" + setupID))
+	return agentrunproto.SetupImageKey(accountID, hex.EncodeToString(sum[:]))
 }
 
 // Setup is a run's setup.
@@ -141,8 +156,7 @@ func (s *Store) Ask(ctx context.Context, run Run, a Ask) (Setup, error) {
 		if err != nil {
 			return Setup{}, err
 		}
-		id, err := s.q.AskSetup(ctx, tx, sqlc.AskSetupParams{AccountID: run.AccountID, Key: a.Key, Scope: a.Scope, Spec: spec,
-			Faults: faults, KeepFailedSeconds: api.AgentSetupFailureKeptSec})
+		id, err := s.take(ctx, tx, run, a, spec)
 		if err != nil {
 			return Setup{}, fmt.Errorf("ask for a setup: %w", err)
 		}
@@ -154,13 +168,13 @@ func (s *Store) Ask(ctx context.Context, run Run, a Ask) (Setup, error) {
 		if err := s.q.LinkRunSetup(ctx, tx, sqlc.LinkRunSetupParams{RunID: run.ID, AccountID: run.AccountID, SetupID: id, Waited: waits}); err != nil {
 			return Setup{}, fmt.Errorf("link the setup: %w", err)
 		}
-		if a.Scope != ScopeTrusted && !strings.HasPrefix(a.Scope, ScopeDev) {
+		if row.Scope != ScopeTrusted && !strings.HasPrefix(row.Scope, ScopeDev) {
 			if err := s.q.TaintRun(ctx, tx, run.ID); err != nil {
 				return Setup{}, fmt.Errorf("mark the run's input: %w", err)
 			}
 		}
 		if waits {
-			if err := s.event(ctx, tx, run, "setup_started", map[string]any{"scope": scopeLabel(a.Scope)}); err != nil {
+			if err := s.event(ctx, tx, run, "setup_started", map[string]any{"scope": scopeLabel(row.Scope)}); err != nil {
 				return Setup{}, err
 			}
 		}
@@ -168,13 +182,21 @@ func (s *Store) Ask(ctx context.Context, run Run, a Ask) (Setup, error) {
 	})
 }
 
-// HasReady reports whether the account has a built setup under key.
-func (s *Store) HasReady(ctx context.Context, accountID, key string) (bool, error) {
-	_, err := s.q.ReadySetup(ctx, s.pool, sqlc.ReadySetupParams{AccountID: accountID, Key: key})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+// take returns the setup a run gets. A trusted one that a run may only use is
+// taken here, in the run's transaction, and only when it is built: asking for
+// it under its key could build it from the run's own commit.
+func (s *Store) take(ctx context.Context, tx pgx.Tx, run Run, a Ask, spec []byte) (pgtype.UUID, error) {
+	if a.TrustedKey != "" {
+		id, err := s.q.TakeReadySetup(ctx, tx, sqlc.TakeReadySetupParams{AccountID: run.AccountID, Key: a.TrustedKey})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return id, err
+		}
 	}
-	return err == nil, err
+	if err := s.q.RetireFailedSetup(ctx, tx, sqlc.RetireFailedSetupParams{AccountID: run.AccountID, Key: a.Key,
+		Faults: faults, KeepFailedSeconds: api.AgentSetupFailureKeptSec}); err != nil {
+		return pgtype.UUID{}, err
+	}
+	return s.q.AskSetup(ctx, tx, sqlc.AskSetupParams{AccountID: run.AccountID, Key: a.Key, Scope: a.Scope, Spec: spec})
 }
 
 // start locks the starting run and returns the setup it has. Without one,
@@ -208,7 +230,7 @@ func (s *Store) linked(ctx context.Context, tx pgx.Tx, run Run) (Setup, error) {
 		return Setup{}, ErrGone
 	}
 	row, err := s.q.LockSetup(ctx, tx, link.SetupID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.State == deleted {
 		return Setup{}, ErrGone
 	}
 	if err != nil {
@@ -336,10 +358,10 @@ func (s *Store) end(ctx context.Context, op string, do func(pgx.Tx) (int64, erro
 }
 
 // Sweep fails the builds that Gregale gave up, and deletes up to limit setups
-// past their account's number that nothing needs. deleteObject removes an
-// image in the transaction that deletes its row, so one that cannot be
-// removed keeps its row for the next sweep.
-func (s *Store) Sweep(ctx context.Context, limit int, deleteObject func(ctx context.Context, storageKey string) error) (deleted int, err error) {
+// past their account's number that nothing needs. A setup is taken from its
+// runs first and its row goes last, so neither a run without its image nor an
+// image without its row is left when this stops half way.
+func (s *Store) Sweep(ctx context.Context, limit int, deleteObject func(ctx context.Context, storageKey string) error) (count int, err error) {
 	n, err := s.q.FailLostSetupBuilds(ctx, s.pool, sqlc.FailLostSetupBuildsParams{ErrorCode: CodeInterrupted,
 		MaxAttempts: api.AgentSetupBuildAttempts, MaxWaitSeconds: api.AgentSetupWaitMaxSec})
 	if err != nil {
@@ -357,25 +379,26 @@ func (s *Store) Sweep(ctx context.Context, limit int, deleteObject func(ctx cont
 		return 0, fmt.Errorf("list unused setups: %w", err)
 	}
 	for _, row := range rows {
-		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			key, err := s.q.DeleteSetup(ctx, tx, sqlc.DeleteSetupParams(row))
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil // a run took it since the listing
-			}
-			if err != nil {
-				return err
-			}
-			deleted++
-			if key == "" {
-				return nil
-			}
-			return deleteObject(ctx, key)
-		})
-		if err != nil {
-			return deleted, fmt.Errorf("delete setup %s: %w", row.ID, err)
+		gone, err := s.q.RetireSetup(ctx, s.pool, sqlc.RetireSetupParams(row))
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // a run took it since the listing
 		}
+		if err != nil {
+			return count, fmt.Errorf("retire setup %s: %w", row.ID, err)
+		}
+		key := gone.StorageKey
+		if key == "" {
+			key = ImageKey(gone.AccountID, row.ID) // of a build that was lost after it stored its image
+		}
+		if err := deleteObject(ctx, key); err != nil {
+			return count, fmt.Errorf("delete the image of setup %s: %w", row.ID, err)
+		}
+		if err := s.q.DeleteSetup(ctx, s.pool, row.ID); err != nil {
+			return count, fmt.Errorf("delete setup %s: %w", row.ID, err)
+		}
+		count++
 	}
-	return deleted, nil
+	return count, nil
 }
 
 // View is what a run's owner sees of its setup.

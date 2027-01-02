@@ -124,6 +124,7 @@ func TestEditedExplainerIsNotReused(t *testing.T) {
 		"scoring":   {func(s *agentstore.VersionSpec) { s.Scoring = &api.AgentScoring{Model: "m"} }, false},
 		"content":   {func(s *agentstore.VersionSpec) { s.RecordContent = true }, false},
 		"workspace": {func(s *agentstore.VersionSpec) { s.KeepWorkspace = true }, false},
+		"setup":     {func(s *agentstore.VersionSpec) { s.Setup = &api.AgentSetup{Run: "npm ci"} }, false},
 		"schema":    {func(s *agentstore.VersionSpec) { s.ResultSchema = json.RawMessage(`{}`) }, false},
 	} {
 		have := made

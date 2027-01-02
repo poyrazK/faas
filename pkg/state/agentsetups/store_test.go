@@ -156,7 +156,15 @@ func TestSetupStaysWithItsRuns(t *testing.T) {
 	if got := sweep(); !slices.Equal(got, []string{"image-2"}) {
 		t.Fatalf("deleted %v; the kept workspace needs image-1", got)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_run_workspaces SET expires_at=now()`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE agent_run_workspaces SET expires_at=now()-interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	// An expired workspace stays while a queued run goes on from it, and that
+	// run needs the setup.
+	if got := sweep(); len(got) != 0 {
+		t.Fatalf("deleted %v under an expired workspace that is still there", got)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM agent_run_workspaces`); err != nil {
 		t.Fatal(err)
 	}
 	if got := sweep(); !slices.Equal(got, []string{"image-1"}) {
@@ -194,4 +202,103 @@ func TestRunsTakeASetupAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+// A run that may only use the default branch's setup never has it built.
+func TestOutsiderNeverBuildsTheTrustedSetup(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	outsider := func(key string) agentsetups.Ask {
+		return agentsetups.Ask{Key: strings.Repeat(key, 64), Scope: "pr:7", TrustedKey: ask("1").Key, Spec: agentsetups.Spec{Command: "npm ci", Commit: "outside"}}
+	}
+	ready(t, s, startRun(t, pool, "a"), "1")
+	untrusted := func(run agentsetups.Run) (out bool) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT input_untrusted FROM agent_runs WHERE id=$1`, run.ID).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	uses := startRun(t, pool, "b")
+	if got, err := s.Ask(ctx, uses, outsider("2")); err != nil || got.StorageKey != "image-1" || got.Scope != agentsetups.ScopeTrusted || untrusted(uses) {
+		t.Fatalf("a built one: %+v, %v", got, err)
+	}
+	// It went, or its build failed, after the run chose its keys.
+	for n, gone := range map[string]string{"c": `UPDATE agent_setups SET state='deleted', retired=true`, "d": `DELETE FROM agent_setups`} {
+		if _, err := pool.Exec(ctx, gone); err != nil {
+			t.Fatal(err)
+		}
+		run := startRun(t, pool, n)
+		got, err := s.Ask(ctx, run, outsider("2"))
+		if err != nil || got.State != agentsetups.Building || got.Scope != "pr:7" || got.Key != outsider("2").Key || !untrusted(run) {
+			t.Fatalf("after %q: %+v, %v", gone, got, err)
+		}
+	}
+	var trusted int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_setups WHERE scope='trusted' AND NOT retired`).Scan(&trusted); err != nil || trusted != 0 {
+		t.Fatalf("%d trusted setups of an outsider's commit, %v", trusted, err)
+	}
+}
+
+// The next try of a setup leaves the end of the last one with its runs.
+func TestFailureStaysWithItsRuns(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	old := startRun(t, pool, "a")
+	if _, err := s.Ask(ctx, old, ask("1")); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := s.ClaimBuild(ctx, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailBuild(ctx, c, "b", agentsetups.Failure{Code: agentsetups.CodeCommand, LogTail: "E404"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Ask(ctx, startRun(t, pool, "b"), ask("1")); err != nil || got.ID != c.ID || got.State != agentsetups.Failed {
+		t.Fatalf("soon after: %+v, %v", got, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_setups SET finished_at=now()-interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	next := startRun(t, pool, "c")
+	got, err := s.Ask(ctx, next, ask("1"))
+	if err != nil || got.ID == c.ID || got.State != agentsetups.Building {
+		t.Fatalf("later: %+v, %v", got, err)
+	}
+	if view, err := s.View(ctx, acct, old.ID); err != nil || view.State != api.AgentRunSetupFailed || view.LogTail != "E404" {
+		t.Errorf("the old run sees %+v, %v", view, err)
+	}
+	if view, err := s.View(ctx, acct, next.ID); err != nil || view.State != api.AgentRunSetupPreparing || view.LogTail != "" {
+		t.Errorf("the next run sees %+v, %v", view, err)
+	}
+}
+
+// A setup whose image may be gone is never given to a run, and its deletion
+// is finished later. That of a deleted account goes too.
+func TestSweepStopsHalfWay(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	first := startRun(t, pool, "a")
+	ready(t, s, first, "1")
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state='succeeded'; DELETE FROM accounts`); err != nil {
+		t.Fatal(err)
+	}
+	down := errors.New("down")
+	if _, err := s.Sweep(ctx, 10, func(context.Context, string) error { return down }); !errors.Is(err, down) {
+		t.Fatalf("Sweep: %v", err)
+	}
+	if view, err := s.View(ctx, acct, first.ID); err != nil || view.State != api.AgentRunSetupDeleted {
+		t.Errorf("view %+v, %v", view, err)
+	}
+	if got, err := s.Inherit(ctx, startRun(t, pool, "b"), first.ID); !errors.Is(err, agentsetups.ErrGone) {
+		t.Errorf("Inherit = %+v, %v", got, err)
+	}
+	if got, err := s.Ask(ctx, startRun(t, pool, "c"), ask("1")); err != nil || got.State != agentsetups.Building {
+		t.Errorf("Ask = %+v, %v", got, err)
+	}
+	var keys []string
+	if n, err := s.Sweep(ctx, 10, func(_ context.Context, key string) error { keys = append(keys, key); return nil }); err != nil || n != 1 || !slices.Equal(keys, []string{"image-1"}) {
+		t.Errorf("Sweep = %d %v, %v", n, keys, err)
+	}
 }

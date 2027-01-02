@@ -186,10 +186,18 @@ func (s *Store) latestRollout(ctx context.Context, tx pgx.Tx, agentID string) (s
 		out.Old, out.New = sides.Old, sides.New
 		return row.ID, out, nil
 	}
-	if out.New, err = s.versionRuns(ctx, tx, agentID, out.New.Version, row.StartedAt, api.AgentRolloutRunsMax); err != nil {
+	differ, err := s.q.AgentVersionSetupsDiffer(ctx, tx, sqlc.AgentVersionSetupsDifferParams{AgentID: agentID, Version: row.FromVersion, OtherVersion: row.ToVersion})
+	if err != nil {
+		return "", api.AgentRollout{}, fmt.Errorf("compare the versions' setups: %w", err)
+	}
+	var setupOutcomes []string
+	if differ {
+		setupOutcomes = api.AgentRunSetupOutcomes()
+	}
+	if out.New, err = s.versionRuns(ctx, tx, agentID, out.New.Version, row.StartedAt, api.AgentRolloutRunsMax, setupOutcomes); err != nil {
 		return "", api.AgentRollout{}, err
 	}
-	if out.Old, err = s.versionRuns(ctx, tx, agentID, out.Old.Version, pgtype.Timestamptz{}, api.AgentRolloutBaselineRuns); err != nil {
+	if out.Old, err = s.versionRuns(ctx, tx, agentID, out.Old.Version, pgtype.Timestamptz{}, api.AgentRolloutBaselineRuns, setupOutcomes); err != nil {
 		return "", api.AgentRollout{}, err
 	}
 	return row.ID, out, s.rolloutScores(ctx, tx, agentID, row.StartedAt, &out)
@@ -221,9 +229,9 @@ type rolloutEvidence struct {
 	New api.AgentRolloutSide `json:"new"`
 }
 
-func (s *Store) versionRuns(ctx context.Context, tx pgx.Tx, agentID string, version int, since pgtype.Timestamptz, limit int) (api.AgentRolloutSide, error) {
+func (s *Store) versionRuns(ctx context.Context, tx pgx.Tx, agentID string, version int, since pgtype.Timestamptz, limit int, setupOutcomes []string) (api.AgentRolloutSide, error) {
 	row, err := s.q.AgentVersionRunStats(ctx, tx, sqlc.AgentVersionRunStatsParams{AgentID: agentID, Version: int32(version), Since: since, MaxRows: int32(limit),
-		JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+		JudgingOutcomes: api.AgentRunJudgingOutcomes(), SetupOutcomes: setupOutcomes})
 	if err != nil {
 		return api.AgentRolloutSide{}, fmt.Errorf("read version's runs: %w", err)
 	}

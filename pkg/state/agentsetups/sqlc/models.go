@@ -61,4 +61,5 @@ type AgentSetup struct {
 	RequestedAt    pgtype.Timestamptz
 	FinishedAt     pgtype.Timestamptz
 	LastUsedAt     pgtype.Timestamptz
+	Retired        bool
 }

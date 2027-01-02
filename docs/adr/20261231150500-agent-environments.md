@@ -278,6 +278,18 @@ off. What slice 2 settled or left out:
   `FAAS_AGENTD_RUN_SETUPS` on agentd, besides `agent_environments`. Turn
   builderd's on first: otherwise runs wait for a builder that does not come. With
   agentd's off, a run with a setup fails with `setup_unavailable`.
+- **A commit outside the default branch only uses a trusted setup that is built.**
+  It takes it in the transaction that starts the run. It never asks for a build
+  under the trusted key, also not when that setup goes in between.
+- **Each build is a row of its own** with its own image name. So a failed run
+  keeps its state and log when the next run tries again, and deleting an old
+  image cannot delete a new one. A setup is taken out of use before its image is
+  deleted. The sweep also deletes the setups of deleted accounts.
+- **Rollouts compare setups:** the codes of a failed setup count, for both
+  versions, only when their `setup` differs.
+- **The secret scan leaves out the package caches in the home folder**, such as
+  Go's module cache: published packages hold test keys.
+- **The repository's `.dockerignore` does not apply.** The recipe brings its own.
 - **Proven in a VM** (`TestMetalAgentRunSetup`): the packages are there, the
   commit's files win, the agent's user owns the files, and the kept workspace
   holds only what the agent changed. The build recipe ran with BuildKit on the

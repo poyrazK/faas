@@ -45593,13 +45593,15 @@ CREATE TABLE public.agent_setups (
     requested_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    retired boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_setups_failed_check CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL))),
     CONSTRAINT agent_setups_finished_check CHECK (((state = 'building'::text) = (finished_at IS NULL))),
     CONSTRAINT agent_setups_key_check CHECK ((key ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_setups_log_check CHECK ((octet_length(log_tail) <= 4096)),
     CONSTRAINT agent_setups_ready_check CHECK (((state <> 'ready'::text) OR ((storage_key IS NOT NULL) AND (bytes > 0)))),
+    CONSTRAINT agent_setups_retired_check CHECK ((retired OR (state <> 'deleted'::text))),
     CONSTRAINT agent_setups_scope_check CHECK (((octet_length(scope) >= 1) AND (octet_length(scope) <= 256))),
-    CONSTRAINT agent_setups_state_check CHECK ((state = ANY (ARRAY['building'::text, 'ready'::text, 'failed'::text])))
+    CONSTRAINT agent_setups_state_check CHECK ((state = ANY (ARRAY['building'::text, 'ready'::text, 'failed'::text, 'deleted'::text])))
 );
 
 
@@ -45607,7 +45609,7 @@ CREATE TABLE public.agent_setups (
 -- Name: TABLE agent_setups; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.agent_setups IS 'ADR-20261231150500 §4-§6: saved setups of hosted agents. agentd asks for one, builderd builds it, and scope says whose runs may use it.';
+COMMENT ON TABLE public.agent_setups IS 'ADR-20261231150500 §4-§6: saved setups of hosted agents. agentd asks for one, builderd builds it, and scope says whose runs may use it. A key has one row that is not retired; a build that failed keeps its own for the runs it ended. account_id has no foreign key: the sweep of a deleted account''s rows deletes their images.';
 
 
 --
@@ -91224,14 +91226,6 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 
 --
--- Name: agent_setups agent_setups_key_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.agent_setups
-    ADD CONSTRAINT agent_setups_key_key UNIQUE (account_id, key);
-
-
---
 -- Name: agent_setups agent_setups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112862,6 +112856,13 @@ CREATE INDEX agent_scoring_days_account_idx ON public.agent_scoring_days USING b
 --
 
 CREATE INDEX agent_setups_building_idx ON public.agent_setups USING btree (requested_at) WHERE (state = 'building'::text);
+
+
+--
+-- Name: agent_setups_current_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_setups_current_idx ON public.agent_setups USING btree (account_id, key) WHERE (NOT retired);
 
 
 --
@@ -140859,14 +140860,6 @@ ALTER TABLE ONLY public.agent_seller_pages
 
 ALTER TABLE ONLY public.agent_seller_pages
     ADD CONSTRAINT agent_seller_pages_domain_fkey FOREIGN KEY (domain) REFERENCES public.custom_domains(domain) ON DELETE SET NULL;
-
-
---
--- Name: agent_setups agent_setups_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.agent_setups
-    ADD CONSTRAINT agent_setups_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

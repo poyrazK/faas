@@ -40,8 +40,9 @@ CREATE TABLE agent_setups (
  requested_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz,
  last_used_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (account_id, key)
+ retired boolean NOT NULL DEFAULT false
 );
+CREATE UNIQUE INDEX agent_setups_current_idx ON agent_setups (account_id, key) WHERE NOT retired;
 CREATE TABLE agent_run_setups (
  run_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

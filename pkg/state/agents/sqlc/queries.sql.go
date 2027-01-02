@@ -2127,7 +2127,7 @@ SELECT m.run_id::text AS run_id, m.seq, w.has_session
  FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user'
  WHERE w.conversation_id=$1::text::uuid AND w.status='kept' AND w.expires_at > now()
   AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
-   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable'))
+   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable','setup','setup_unavailable'))
   AND (SELECT count(*) FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.boot_ms IS NULL
     AND r.outcome_code IN ('transport_failed','lease_lost')) < 2
@@ -6462,19 +6462,22 @@ SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeede
    AND state IN ('succeeded','failed','timed_out','out_of_memory')
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
    AND (state<>'failed' OR exit_code IS NOT NULL AND coalesce(outcome_code,'')=ANY($3::text[])
+    OR coalesce(outcome_code,'')=ANY(coalesce($4::text[],'{}'))
     OR EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_runs c ON c.id=m.run_id
      WHERE m.fanout_run_id=v.id AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=v.id AND f.winner_run_id IS NOT NULL)
       AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
-      AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($3::text[]))))
+      AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY($3::text[])
+       OR coalesce(c.outcome_code,'')=ANY(coalesce($4::text[],'{}')))))
    AND NOT version_fixed
-   AND ($4::timestamptz IS NULL OR finished_at>=$4::timestamptz)
-  ORDER BY finished_at DESC LIMIT $5::integer) r
+   AND ($5::timestamptz IS NULL OR finished_at>=$5::timestamptz)
+  ORDER BY finished_at DESC LIMIT $6::integer) r
 `
 
 type AgentVersionRunStatsParams struct {
 	AgentID         string
 	Version         int32
 	JudgingOutcomes []string
+	SetupOutcomes   []string
 	Since           pgtype.Timestamptz
 	MaxRows         int32
 }
@@ -6495,17 +6498,39 @@ type AgentVersionRunStatsRow struct {
 // One without a winner says something about the version when one of its
 // candidates does. One with a winner is judged by its own end: Gregale may
 // have failed to check it (ADR-20261225110748).
+// A run that its setup ended has no exit code. It counts when setup_outcomes
+// has its code: the two versions' setups differ (ADR-20261231150500 §5).
 func (q *Queries) AgentVersionRunStats(ctx context.Context, db DBTX, arg AgentVersionRunStatsParams) (AgentVersionRunStatsRow, error) {
 	row := db.QueryRow(ctx, agentVersionRunStats,
 		arg.AgentID,
 		arg.Version,
 		arg.JudgingOutcomes,
+		arg.SetupOutcomes,
 		arg.Since,
 		arg.MaxRows,
 	)
 	var i AgentVersionRunStatsRow
 	err := row.Scan(&i.Finished, &i.Failed, &i.SpentMillicents)
 	return i, err
+}
+
+const agentVersionSetupsDiffer = `-- name: AgentVersionSetupsDiffer :one
+SELECT EXISTS (SELECT 1 FROM agent_versions a JOIN agent_versions b ON b.agent_id=a.agent_id
+ WHERE a.agent_id=$1::text::uuid AND a.version=$2::integer AND b.version=$3::integer
+  AND a.setup IS DISTINCT FROM b.setup)::boolean AS differ
+`
+
+type AgentVersionSetupsDifferParams struct {
+	AgentID      string
+	Version      int32
+	OtherVersion int32
+}
+
+func (q *Queries) AgentVersionSetupsDiffer(ctx context.Context, db DBTX, arg AgentVersionSetupsDifferParams) (bool, error) {
+	row := db.QueryRow(ctx, agentVersionSetupsDiffer, arg.AgentID, arg.Version, arg.OtherVersion)
+	var differ bool
+	err := row.Scan(&differ)
+	return differ, err
 }
 
 const agentVersionTests = `-- name: AgentVersionTests :one

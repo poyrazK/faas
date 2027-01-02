@@ -54,13 +54,15 @@ type rollout struct {
 	lastID string
 	// checks are the outcome checks every version declares.
 	checks []api.AgentOutcomeCheck
+	// setup is the setup the next version declares.
+	setup *api.AgentSetup
 }
 
 // release puts a version of the agent live; settings are its rollout.
 func (r *rollout) release(prompt string, settings *api.AgentRolloutSettings) int {
 	r.t.Helper()
 	d := declared(prompt)
-	d[0].Spec.Rollout, d[0].Spec.OutcomeChecks = settings, r.checks
+	d[0].Spec.Rollout, d[0].Spec.OutcomeChecks, d[0].Spec.Setup = settings, r.checks, r.setup
 	pins, err := r.s.ResolveDeployment(context.Background(), agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10)
 	if err != nil {
 		r.t.Fatal(err)
@@ -631,6 +633,36 @@ func TestRolloutWaitsOnlyForTheGradesItNeeds(t *testing.T) {
 			exec(queue)
 			if decided := r.judge(); len(decided) != 1 || decided[0].State != api.AgentRolloutCompleted {
 				t.Fatalf("later runs hold the rollout up: %+v", decided)
+			}
+		})
+	}
+}
+
+// adr: 20261231150500 §5 — a run that its setup ended counts against a version
+// whose setup changed, and says nothing when both versions have the same one.
+func TestRolloutCountsAChangedSetup(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before *api.AgentSetup
+		ended  bool
+	}{
+		"changed": {nil, true},
+		"same":    {&api.AgentSetup{Run: "exit 1"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool, s := deployFixture(t)
+			r := &rollout{t: t, pool: pool, s: s, setup: tc.before}
+			r.release("one", nil)
+			r.runs(4, 1)
+			r.finish(1, agents.StateSucceeded, "", 0)
+			r.setup = &api.AgentSetup{Run: "exit 1"}
+			r.release("two", fifth)
+			if got := r.runs(15, 2); got < 2 {
+				t.Fatalf("version 2 took %d runs", got)
+			}
+			r.finish(2, agents.StateFailed, "setup_failed", 0)
+			decided := r.judge()
+			if got := len(decided) == 1 && decided[0].State == api.AgentRolloutReverted && decided[0].Reason == api.AgentRolloutReasonFailures; got != tc.ended {
+				t.Errorf("decided %+v", decided)
 			}
 		})
 	}
