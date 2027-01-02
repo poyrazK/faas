@@ -2,6 +2,7 @@ package api
 
 import (
 	"math"
+	"slices"
 	"time"
 )
 
@@ -198,6 +199,72 @@ func (r PutOutboundAIPolicyRequest) Valid() bool {
 		(!r.QualityAlerts || r.AIProvider != "") && r.SemanticCache.Valid(r.AIProvider)
 }
 
+// Why the gateway estimated an AI call's tokens and cost (ADR-20261231150000):
+// the provider reported no usage for it.
+const (
+	// OutboundAIEstimateReceivedText: a cut answer, estimated from the text
+	// that arrived.
+	OutboundAIEstimateReceivedText = "received_text"
+	// OutboundAIEstimateRunTime: a cut Claude answer that hid output, such as
+	// thinking, estimated from how long it ran.
+	OutboundAIEstimateRunTime = "run_time"
+	// OutboundAIEstimateNoAnswer: the provider never answered, so the call
+	// counts at the most it could have used.
+	OutboundAIEstimateNoAnswer = "no_answer"
+	// OutboundAIEstimateReservedMaximum: the answer does not show what was
+	// used, so the call counts at the most it could have used.
+	OutboundAIEstimateReservedMaximum = "reserved_maximum"
+)
+
+// OutboundAIEstimates are the reasons in the order they are shown.
+var OutboundAIEstimates = []string{OutboundAIEstimateReceivedText, OutboundAIEstimateRunTime, OutboundAIEstimateNoAnswer,
+	OutboundAIEstimateReservedMaximum}
+
+// OutboundAIUsageEstimate is the estimated part of a rollup for one reason.
+type OutboundAIUsageEstimate struct {
+	Reason         string `json:"reason"`
+	Requests       int64  `json:"requests"`
+	CostMillicents int64  `json:"cost_millicents"`
+}
+
+// OutboundAIEstimateText says in a few words how calls were estimated.
+func OutboundAIEstimateText(reason string) string {
+	switch reason {
+	case OutboundAIEstimateReceivedText:
+		return "Cut off: estimated from the text received"
+	case OutboundAIEstimateRunTime:
+		return "Cut off while output was hidden, such as thinking: estimated from the time it ran"
+	case OutboundAIEstimateNoAnswer:
+		return "No answer from the provider: counted at the most it could have used"
+	case OutboundAIEstimateReservedMaximum:
+		return "The answer did not show its usage: counted at the most it could have used"
+	}
+	return reason
+}
+
+// SumOutboundAIEstimates adds estimates up by reason, in the order reasons
+// are shown; ones this release does not know come last.
+func SumOutboundAIEstimates(estimates []OutboundAIUsageEstimate) []OutboundAIUsageEstimate {
+	var sums []OutboundAIUsageEstimate
+	for _, estimate := range estimates {
+		i := slices.IndexFunc(sums, func(sum OutboundAIUsageEstimate) bool { return sum.Reason == estimate.Reason })
+		if i < 0 {
+			sums = append(sums, estimate)
+			continue
+		}
+		sums[i].Requests += estimate.Requests
+		sums[i].CostMillicents += estimate.CostMillicents
+	}
+	order := func(reason string) int {
+		if i := slices.Index(OutboundAIEstimates, reason); i >= 0 {
+			return i
+		}
+		return len(OutboundAIEstimates)
+	}
+	slices.SortStableFunc(sums, func(a, b OutboundAIUsageEstimate) int { return order(a.Reason) - order(b.Reason) })
+	return sums
+}
+
 // OutboundAIUsageItem is one UTC-day rollup for a caller and model. Caller is
 // an app ID, or "runs" for stateless Runs. InputTokens includes cached reads
 // and cache writes; those are also reported separately.
@@ -247,6 +314,12 @@ type OutboundAIUsageItem struct {
 	EvaluatedRequests   int64 `json:"evaluated_requests"`
 	EvaluationScoreSum  int64 `json:"evaluation_score_sum"`
 	EvaluationErrors    int64 `json:"evaluation_errors"`
+	// FreeRequests are calls the provider does not charge for, such as
+	// counting tokens.
+	FreeRequests int64 `json:"free_requests,omitempty"`
+	// Estimates splits the calls whose usage the provider did not report by
+	// how they were estimated; their tokens and cost are in the totals above.
+	Estimates []OutboundAIUsageEstimate `json:"estimates,omitempty"`
 }
 
 // OutboundAIUsageResponse reports one UTC day of AI usage for an integration.
