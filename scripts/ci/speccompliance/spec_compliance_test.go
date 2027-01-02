@@ -115,8 +115,9 @@ var previewFields = map[string]map[string]bool{
 	"ManagedPostgresResize":                {"from_storage_limit_bytes": true, "target_storage_limit_bytes": true},
 	"ManagedPostgresCapabilities":          {"storage_resize": true},
 	// Agent outcome checks, agent connections and private app access are internal capabilities.
-	"HostedAgentVersionSpec":      {"outcome_checks": true},
-	"HostedAgentCapabilityPolicy": {"data": true, "private": true},
+	"HostedAgentVersionSpec": {"outcome_checks": true},
+	// code_tools is set by the build of an agent written in code; a request that carries it is refused.
+	"HostedAgentCapabilityPolicy": {"code_tools": true, "data": true, "private": true},
 	// Sandbox checkpoints, named volumes, private networking and MCP servers are internal capabilities.
 	"CreateSandboxRequest": {"checkpoint": true, "mcp": true, "private": true, "volumes": true},
 	"Sandbox":              {"checkpoint_id": true, "mcp": true, "private": true, "volumes": true},

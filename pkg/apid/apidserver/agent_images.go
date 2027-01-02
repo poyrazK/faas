@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/tarball"
 )
 
 // agentImageBuilds wires the build apps of agent images (ADR-20261223120000
@@ -74,7 +75,11 @@ func (s *server) buildAgentImage(ctx context.Context, acct state.Account, appID 
 			_ = os.Remove(path)
 		}
 	}()
+	var code *agentimage.CodeError
+	var shape *tarball.ShapeError
 	switch err := pack(path); {
+	case errors.As(err, &code), errors.As(err, &shape):
+		return "", api.ErrValidation(err.Error())
 	case errors.Is(err, agentstore.ErrDevSourceMissing):
 		return "", api.NewProblem(422, api.CodeAgentImageMissing, "Agent image missing", "the build folder is not uploaded; upload it and start the run again")
 	case errors.Is(err, agents.ErrImageContext), errors.Is(err, agentimage.ErrNoDockerfile):
