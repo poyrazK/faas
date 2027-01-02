@@ -188,6 +188,20 @@
       "parent": "agents-as-code"
     },
     {
+      "id": "agent-sdk",
+      "name": "Agents in TypeScript",
+      "category": "runtime",
+      "description": "Write a hosted agent, its tools and its settings in TypeScript.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261226200000-agents-in-typescript",
+      "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgentCode",
+      "parent": "agents-as-code",
+      "settings": [
+        "manifest.agents.code"
+      ]
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
@@ -3989,6 +4003,20 @@
       ],
       "cli": [
         "jobs"
+      ]
+    },
+    {
+      "id": "knowledge",
+      "name": "Knowledge bases",
+      "category": "data",
+      "description": "Index documents in your own database and search them with citations, by who may read each one.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20270101112429-knowledge-bases",
+      "acceptance_test": "cmd/gregale/commands_knowledge_test.go::TestKnowledgeAddAndSearch",
+      "parent": "data-api",
+      "cli": [
+        "knowledge"
       ]
     },
     {

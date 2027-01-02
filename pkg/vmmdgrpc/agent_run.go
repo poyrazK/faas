@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -68,7 +69,7 @@ func (s *Server) RunAgent(stream vmmdpb.Vmmd_RunAgentServer) error {
 		return grpcerr.ToStatus(toProblem(err))
 	}
 	if err := stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Booted{Booted: &vmmdpb.RunAgentBooted{
-		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(),
+		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Egress: wake.Egress != nil,
 	}}}); err != nil {
 		destroyAgentRun(ctx, agentVMM, wake.Instance)
 		opErr = err
@@ -159,6 +160,12 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 		}
 		wake.ImageKey = key
 	}
+	if e := start.GetEgress(); e != nil {
+		if wake.Snapshot != nil || !validAgentRunEgress(e) {
+			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("egress needs public domain names, sealed credentials with their set, and no snapshot")
+		}
+		wake.Egress = &fcvm.AgentRunEgress{Allow: e.GetAllow(), CredentialsSealed: e.GetCredentialsSealed(), CredentialSet: e.GetCredentialSet()}
+	}
 	if ms := start.GetModelWaitPauseAfterMs(); ms != 0 {
 		if ms < 0 || ms > api.AgentWaitPauseAfterMaxMillis {
 			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("model_wait_pause_after_ms is out of range")
@@ -179,6 +186,18 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 		}
 	}
 	return wake, run, nil
+}
+
+// validAgentRunEgress takes public domain names, each alone or with a TCP
+// port, and none only beside secrets, which then can only be exposed ones.
+func validAgentRunEgress(e *vmmdpb.RunAgentEgress) bool {
+	sealed := len(e.GetCredentialsSealed()) > 0
+	return (len(e.GetAllow()) > 0 || sealed) && sealed == (e.GetCredentialSet() != "") &&
+		fcvm.ValidSandboxEgressRules(e.GetAllow(), nil) == "" &&
+		!slices.ContainsFunc(e.GetAllow(), func(rule string) bool {
+			r, err := api.ParseSandboxEgressRule(rule)
+			return err != nil || r.Domain == ""
+		})
 }
 
 // agentRunOutputSender forwards guest output; the protocol reader calls it

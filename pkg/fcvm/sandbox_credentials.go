@@ -40,6 +40,9 @@ type sandboxCredentials struct {
 	// dockerAuths are the registry logins guest-init writes for the
 	// session's Docker Engine (ADR-20261207161113 §12).
 	dockerAuths []sandboxproto.DockerAuth
+	// exposed are the values an agent run's process gets; broker is nil when
+	// the set holds nothing else (ADR-20261226200000 §6).
+	exposed map[string]string
 }
 
 // openSandboxCredentials opens req's sealed credentials; a session without
@@ -65,7 +68,14 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 	if err := json.Unmarshal(plain, &sealed); err != nil {
 		return nil, fmt.Errorf("%w: decode the credentials: %w", ErrCredentialBrokerUnsupported, err)
 	}
+	exposed, err := exposedAgentSecrets(req, sealed)
+	if err != nil {
+		return nil, err
+	}
 	if len(sealed.Credentials) == 0 {
+		if len(exposed) > 0 {
+			return &sandboxCredentials{exposed: exposed}, nil
+		}
 		// Only typed credentials (ADR-20261124075005 amendment 27 §2): no
 		// broker, no CA, nothing for the guest until a type_secret action.
 		if len(sealed.Typed) == 0 {
@@ -131,7 +141,26 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 	if _, err := agentproxy.NewBroker(*spec, nil); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCredentialBrokerUnsupported, err)
 	}
-	return &sandboxCredentials{broker: spec, caPEM: sealed.CACertPEM, env: env, dockerAuths: dockerAuths}, nil
+	return &sandboxCredentials{broker: spec, caPEM: sealed.CACertPEM, env: env, dockerAuths: dockerAuths, exposed: exposed}, nil
+}
+
+// exposedAgentSecrets are the values sealed for an agent run's own process. A
+// sandbox session never gets one.
+func exposedAgentSecrets(req SandboxWakeRequest, sealed api.SandboxCredentialsSealed) (map[string]string, error) {
+	if len(sealed.Exposed) == 0 {
+		return nil, nil
+	}
+	if !req.agentRun {
+		return nil, fmt.Errorf("%w: only an agent run takes exposed values", ErrCredentialBrokerUnsupported)
+	}
+	out := make(map[string]string, len(sealed.Exposed))
+	for _, e := range sealed.Exposed {
+		if e.Env == "" || !api.ValidAgentExposedValue(e.Value) {
+			return nil, fmt.Errorf("%w: an exposed value cannot be used", ErrCredentialBrokerUnsupported)
+		}
+		out[e.Env] = e.Value
+	}
+	return out, nil
 }
 
 // installSandboxEgressTrust gives the guest the CA and the placeholders. A

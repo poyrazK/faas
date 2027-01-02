@@ -24,6 +24,10 @@ cp cmd/gregale/templates/data-api/{change-hooks.sql,change-hooks-status.sql} "$r
 cp -R cmd/gregale/templates/data-api/test "$runtime_dir/"
 npm ci --prefix "$runtime_dir" --ignore-scripts
 npm test --prefix "$runtime_dir"
+# Knowledge bases on real PostgreSQL with pgvector, without a server.
+npm install --prefix "$runtime_dir/pglite" --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.3.16
+PGLITE_MODULE="$runtime_dir/pglite/node_modules/@electric-sql/pglite/dist/index.js" PGLITE_VECTOR_MODULE="$runtime_dir/pglite/node_modules/@electric-sql/pglite/dist/vector/index.js" \
+  DATA_API_RUNTIME_DIR="$runtime_dir" node --test tests/data-api/knowledge-sql.test.mjs
 DATA_API_RUNTIME_DIR="$runtime_dir" node --test tests/data-api/connection-observations.test.mjs tests/data-api/data-maintenance.test.mjs
 support_console_dir="$runtime_dir/support-console"
 cp -R cmd/gregale/templates/data-api-support-console "$support_console_dir"

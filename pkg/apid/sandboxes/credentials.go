@@ -9,8 +9,6 @@ package sandboxes
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base32"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -56,18 +54,6 @@ type credentialCaller struct {
 	Registry       *api.SandboxRegistryCredentials
 	RegistryKey    *state.APIKey
 	RegistryAccess *api.Problem
-}
-
-var placeholderEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
-
-// newCredentialPlaceholder is gregale_ph_ and 32 lowercase base32
-// characters: 160 random bits.
-func newCredentialPlaceholder() (string, error) {
-	var b [20]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return api.SandboxCredentialPlaceholderPrefix + strings.ToLower(placeholderEncoding.EncodeToString(b[:])), nil
 }
 
 // credentials fills a's brokered credentials from creds, after the network
@@ -187,7 +173,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 			views = append(views, view)
 			continue
 		}
-		ph, err := newCredentialPlaceholder()
+		ph, err := api.NewSandboxCredentialPlaceholder()
 		if err != nil {
 			return api.ErrCapacity("could not draw a credential placeholder")
 		}

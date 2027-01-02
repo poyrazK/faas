@@ -103,6 +103,15 @@ type SandboxCredentialsSealed struct {
 	// SandboxPackageRulesFeature marker at the front of Credentials. The CA
 	// then covers the registries too.
 	Packages *SandboxPackages `json:"packages,omitempty"`
+	// Exposed are the values an agent run's process gets
+	// (ADR-20261226200000 §6). A session has none.
+	Exposed []SandboxExposedValue `json:"exposed,omitempty"`
+}
+
+// SandboxExposedValue is one of them, by the name of its variable.
+type SandboxExposedValue struct {
+	Env   string `json:"env"`
+	Value string `json:"value"`
 }
 
 // SandboxTypedCredential is one typed credential inside the sealed blob.

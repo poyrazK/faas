@@ -38,6 +38,7 @@ const (
 	ReferenceBucket      = "bucket"
 	ReferenceEndpoint    = "inbound endpoint"
 	ReferenceIntegration = "outbound integration"
+	ReferenceSecret      = "secret"
 )
 
 // EndpointBoundError is a webhook trigger on an endpoint that a person bound
@@ -103,10 +104,12 @@ func (s *Store) ResolveDeployment(ctx context.Context, t DeployTarget, declared 
 			if err != nil {
 				return err
 			}
-			if err := s.resolveNames(ctx, tx, t, &d); err != nil {
-				return err
+			if d.Spec.Code != nil {
+				pins[d.Name], err = s.codeVersion(ctx, tx, t, agent, d.Spec)
+			} else if err = s.resolveNames(ctx, tx, t, &d); err == nil {
+				pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec)
 			}
-			if pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec); err != nil {
+			if err != nil {
 				return err
 			}
 			if err := s.checkDeployedOffer(ctx, tx, t.AccountID, agent.ID, d.Spec.Offer, pins[d.Name]); err != nil {
@@ -155,6 +158,9 @@ func (s *Store) deployedAgent(ctx context.Context, tx pgx.Tx, t DeployTarget, d 
 			return Agent{}, &ManagedError{Agent: d.Name, App: slug}
 		}
 	}
+	if d.Spec.Code != nil {
+		d.Description = agent.Description // known once the image is built
+	}
 	if agent.AppID != appID || !t.Preview && agent.Description != d.Description {
 		if _, err := s.q.ClaimAgentForApp(ctx, tx, sqlc.ClaimAgentForAppParams{AppID: appID, Description: d.Description,
 			AgentID: agent.ID, AccountID: accountID}); err != nil {
@@ -200,7 +206,7 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 	integrations := make(map[string]string, len(d.Spec.Integrations))
 	for _, provider := range sortedKeys(d.Spec.Integrations) {
 		name := d.Spec.Integrations[provider]
-		ids, err := s.q.AgentModelIntegrationsNamed(ctx, tx, sqlc.AgentModelIntegrationsNamedParams{AccountID: t.AccountID, Name: name, AiProvider: provider})
+		ids, err := s.modelIntegrations(ctx, tx, t.AccountID, provider, name)
 		if err != nil {
 			return fmt.Errorf("find model integration: %w", err)
 		}
@@ -232,7 +238,44 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 	if err := s.resolvePolicy(ctx, tx, t.AccountID, d); err != nil {
 		return err
 	}
+	if err := s.resolveEgress(ctx, tx, t, d); err != nil {
+		return err
+	}
 	return s.resolveEndpoints(ctx, tx, t, d)
+}
+
+// resolveEgress requires each secret group to be linked to the agent's app or
+// its project. A person who may change secrets makes that link, so pushing
+// code alone cannot send another group's values to a host of its choice.
+func (s *Store) resolveEgress(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) error {
+	if d.Spec.Egress == nil {
+		return nil
+	}
+	for _, g := range d.Spec.Egress.Groups() {
+		linked := false
+		if t.AppID != "" {
+			var err error
+			if linked, err = s.q.AgentSecretLinked(ctx, tx, sqlc.AgentSecretLinkedParams{AccountID: t.AccountID, AppID: t.AppID, GroupName: g.Group, Key: g.Key}); err != nil {
+				return fmt.Errorf("find secret group value: %w", err)
+			}
+		}
+		if !linked {
+			return &ReferenceError{Agent: d.Name, Kind: ReferenceSecret, Name: g.Group + "/" + g.Key}
+		}
+	}
+	egress := *d.Spec.Egress
+	egress.AppID = t.AppID
+	d.Spec.Egress = &egress
+	return nil
+}
+
+// modelIntegrations are the provider's integrations of that name, or all when
+// name is empty: an agent in code need not name the only one.
+func (s *Store) modelIntegrations(ctx context.Context, tx pgx.Tx, accountID, provider, name string) ([]string, error) {
+	if name == "" {
+		return s.q.AgentModelIntegrationsOf(ctx, tx, sqlc.AgentModelIntegrationsOfParams{AccountID: accountID, AiProvider: provider})
+	}
+	return s.q.AgentModelIntegrationsNamed(ctx, tx, sqlc.AgentModelIntegrationsNamedParams{AccountID: accountID, Name: name, AiProvider: provider})
 }
 
 // resolveEndpoints replaces the endpoint each webhook trigger names with the
