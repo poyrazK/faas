@@ -169,6 +169,22 @@ type AgentCard struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentCodeVersion struct {
+	AgentID      pgtype.UUID
+	Version      int32
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	Scope        string
+	File         string
+	State        string
+	Error        pgtype.Text
+	PendingSince pgtype.Timestamptz
+	BundleDigest pgtype.Text
+	SameAs       pgtype.Int4
+	Preview      bool
+	Description  string
+}
+
 type AgentContext struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -535,6 +551,9 @@ type AgentImage struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	LastUsedAt   pgtype.Timestamptz
+	Definition   pgtype.Text
+	BundleDigest pgtype.Text
+	DefinedAt    pgtype.Timestamptz
 }
 
 type AgentListing struct {
@@ -1840,6 +1859,7 @@ type AgentVersion struct {
 	Rollout               []byte
 	Offer                 []byte
 	OutcomeChecks         []byte
+	Egress                []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -3607,6 +3627,25 @@ type SandboxWorkspaceSnapshot struct {
 
 type ScenarioTestActionPolicy struct {
 	AppID pgtype.UUID
+}
+
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type SecretGroupLink struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	AppID     pgtype.UUID
+}
+
+type SecretGroupValue struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+	Key       string
 }
 
 type StoredWorkflow struct {

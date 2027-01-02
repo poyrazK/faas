@@ -68,6 +68,31 @@ func TestLoadSourceRefManifestAgents(t *testing.T) {
 	}
 }
 
+// adr: 20261226200000 §3 — an agent in code is found with the package it
+// belongs to, and only for an account that has the capability.
+func TestLoadSourceRefManifestAgentCode(t *testing.T) {
+	files := map[string]string{"web/gregale.yaml": "agents:\n  - { name: support, code: agents/support.ts }\n", "web/agents/support.ts": "x",
+		"web/package.json": "{}", "web/package-lock.json": "{}"}
+	load := func(code bool) (*gregalemanifest.Manifest, *api.Problem) {
+		return loadSourceRefManifest(agentSourceArchive(t, files, false), state.App{Slug: "shop", Type: state.AppTypeApp, RootDir: "web"}, api.PlanPro,
+			manifestAgents{steps: true, declared: true, code: code})
+	}
+	m, problem := load(true)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	if got := m.Agents[0].CodeSource; got.Dir != "web" || got.File != "agents/support.ts" || got.Digest == "" || m.AgentSource.Archive == "" {
+		t.Fatalf("code %+v, source %+v", got, m.AgentSource)
+	}
+	if _, problem = load(false); problem == nil || !strings.Contains(problem.Detail, `unknown key "code"`) {
+		t.Fatalf("without the capability: %+v", problem)
+	}
+	delete(files, "web/package-lock.json")
+	if _, problem = load(true); problem == nil || !strings.Contains(problem.Detail, "no lockfile") {
+		t.Fatalf("without a lockfile: %+v", problem)
+	}
+}
+
 func agentSourceArchive(t *testing.T, files map[string]string, link bool) string {
 	t.Helper()
 	name := filepath.Join(t.TempDir(), "source.tar.gz")
@@ -117,7 +142,7 @@ func TestEnqueueBuildPinsAgents(t *testing.T) {
 			store := &bridgeStubStore{app: state.App{ID: "app-1", AccountID: "acct-1", Status: state.AppActive},
 				account: state.Account{ID: "acct-1", Plan: api.PlanPro}}
 			bridge := newBridge(t, store, &bridgeStubNotifier{})
-			bridge.agentsAsCode = func(_ state.Account, orgID string) (bool, bool) { return true, orgID == "" }
+			bridge.agentsAsCode = func(_ state.Account, orgID string) (bool, bool, bool) { return true, true, orgID == "" }
 			bridge.deploymentAgents = func(_ context.Context, acct state.Account, app state.App, _ string, m *gregalemanifest.Manifest) (agentPins, *api.Problem) {
 				if acct.ID != "acct-1" || acct.Plan != api.PlanPro || app.ID != "app-1" || m.Agents[0].PromptText != "Triage" || len(m.Teams) != 1 {
 					t.Errorf("pinned for account %+v, app %s", acct, app.ID)

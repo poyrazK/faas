@@ -174,6 +174,9 @@ func (a *AgentConfig) usable(tool string) bool {
 			}
 		}
 	}
+	if slices.ContainsFunc(a.CodeTools, func(t api.AgentCodeTool) bool { return t.Name == tool }) {
+		return true
+	}
 	return slices.ContainsFunc(a.CallerTools, func(t AgentCallerToolConfig) bool {
 		return t.Name == tool && t.Mode != api.AgentCapabilityDeny
 	})
