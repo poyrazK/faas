@@ -288,8 +288,9 @@ func (s *Store) SandboxTrafficRefusals(ctx context.Context, accountID, id string
 	return out, nil
 }
 
-// PruneSandboxTraffic deletes up to limit expired rows of each table and
-// returns how many it deleted.
+// PruneSandboxTraffic deletes up to limit expired rows of each table of the
+// traffic log and of the history of private calls, and returns how many it
+// deleted.
 func (s *Store) PruneSandboxTraffic(ctx context.Context, limit int) (int64, error) {
 	n, err := s.q.PruneSandboxTraffic(ctx, s.pool, int32(limit)) //nolint:gosec // G115: a batch size.
 	if err != nil {
@@ -299,5 +300,6 @@ func (s *Store) PruneSandboxTraffic(ctx context.Context, limit int) (int64, erro
 	if err != nil {
 		return n, fmt.Errorf("prune session refusals: %w", err)
 	}
-	return n + m, nil
+	private, err := s.pruneSandboxPrivateCalls(ctx, int32(limit)) //nolint:gosec // G115: a batch size.
+	return n + m + private, err
 }

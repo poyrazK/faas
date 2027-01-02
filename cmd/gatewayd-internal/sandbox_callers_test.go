@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalllog"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -71,7 +74,7 @@ func (f sandboxAccessFake) ServiceAddressCallerByHostIP(context.Context, string,
 // environment it opened, while the session's owner may still read the app.
 func TestSandboxCallerTarget(t *testing.T) {
 	address := netip.MustParseAddr("198.19.128.1")
-	app := state.App{ID: "app", AccountID: "acct", Status: state.AppActive, Manifest: state.AppManifest{SandboxTargetEnvironments: []string{state.DefaultEnvScope, "staging"}}}
+	app := state.App{ID: "app", Slug: "shop", AccountID: "acct", Status: state.AppActive, Manifest: state.AppManifest{SandboxTargetEnvironments: []string{state.DefaultEnvScope, "staging"}}}
 	company := app
 	company.OrgID, company.AccountID = "org", "founder"
 	session := agentstore.SandboxCallerTarget{SandboxID: "sbx", AccountID: "acct", Address: address, State: agentstore.SandboxReady, NodeID: "node", Instance: "vm"}
@@ -122,8 +125,12 @@ func TestSandboxCallerTarget(t *testing.T) {
 			t.Errorf("%s: %+v %v %v, asked for %q", tc.name, got, ok, err, asked)
 		}
 		if ok && got != (gateway.SandboxSessionTarget{SandboxID: "sbx", AccountID: "acct", NodeID: "node", InstanceID: "vm",
-			CallerAccountID: tc.app.AccountID, CallerPlan: api.PlanPro}) {
+			CallerAccountID: tc.app.AccountID, CallerPlan: api.PlanPro, CallerAppID: "app", CallerApp: "shop", CallerEnvironment: tc.environment}) {
 			t.Errorf("%s: %+v", tc.name, got)
+		}
+		// A refusal still names both sides, for the session's history.
+		if tc.err != nil && (got.SandboxID != "sbx" || got.CallerAppID != "app" || got.CallerEnvironment != tc.environment) {
+			t.Errorf("%s: refused %+v", tc.name, got)
 		}
 	}
 }
@@ -140,5 +147,33 @@ func TestSandboxForwarderIsShared(t *testing.T) {
 	}
 	if newServiceTCPSandboxes(runDeps{pool: new(pgxpool.Pool), nodeCache: &nodeCache{}}, state.NewMemStore()) != nil {
 		t.Fatal("apps got a forwarder of their own")
+	}
+}
+
+// adr: 20270101075000 — the last report goes once the connections a stopping
+// gateway waits for have ended.
+func TestTheLastReportFollowsTheDrains(t *testing.T) {
+	var order []string
+	failed := errors.New("drain deadline")
+	rec := &sandboxcalllog.Recorder{Write: func(context.Context, agentstore.SandboxPrivateCallReport, time.Time) error {
+		order = append(order, "report")
+		return nil
+	}}
+	drains := thenFlush(rec, []func(context.Context) error{
+		func(context.Context) error {
+			rec.Refuse(api.SandboxPrivatePort, sandboxCallerParty(gateway.SandboxSessionTarget{SandboxID: "sbx", CallerAppID: "app"}, 25))
+			order = append(order, "drained")
+			return nil
+		},
+		func(context.Context) error { return failed },
+	})
+	if len(drains) != 1 {
+		t.Fatalf("%d drains", len(drains))
+	}
+	if err := drains[0](t.Context()); !errors.Is(err, failed) || !slices.Equal(order, []string{"drained", "report"}) {
+		t.Fatalf("%v, in the order %v", err, order)
+	}
+	if got := thenFlush(nil, make([]func(context.Context) error, 2)); len(got) != 2 {
+		t.Fatal("drains changed without a recorder")
 	}
 }
