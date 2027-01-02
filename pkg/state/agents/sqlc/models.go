@@ -2969,6 +2969,27 @@ type SandboxPrivateApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxPrivateCall struct {
+	ID           int64
+	SandboxID    pgtype.UUID
+	Minute       pgtype.Timestamptz
+	Direction    string
+	Kind         string
+	PeerID       string
+	Peer         string
+	Environment  string
+	Port         int32
+	Result       string
+	Calls        int64
+	Responses2xx int64
+	Responses3xx int64
+	Responses4xx int64
+	Responses5xx int64
+	BytesUp      int64
+	BytesDown    int64
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxPrivateCaller struct {
 	SandboxID              pgtype.UUID
 	AppID                  pgtype.UUID
@@ -2988,6 +3009,21 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+type SandboxPrivateRefusal struct {
+	ID          int64
+	SandboxID   pgtype.UUID
+	RefusedAt   pgtype.Timestamptz
+	Direction   string
+	Kind        string
+	PeerID      string
+	Peer        string
+	Environment string
+	Port        int32
+	Reason      string
+	Attempts    int64
+	ExpiresAt   pgtype.Timestamptz
 }
 
 type SandboxPrivateService struct {

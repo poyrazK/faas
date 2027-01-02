@@ -51,6 +51,7 @@ func (j *sandboxJourney) privateApp(t *testing.T) {
 	if out := j.mustRunIn(t, id, token, call); !strings.HasSuffix(out, "403") {
 		t.Errorf("a call after the app takes access back answered %q, want 403", tail(out, 300))
 	}
+	j.privateHistory(t, id, slug)
 	j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key)
 }
 
@@ -114,4 +115,36 @@ func (j *sandboxJourney) privateGroup(t *testing.T) {
 	}
 	j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+stranger, nil, j.key)
 	j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+db, nil, j.key)
+}
+
+// privateHistory: the session and the app each list the calls privateApp made
+// between them, and the refused ones with their reason.
+func (j *sandboxJourney) privateHistory(t *testing.T, id, slug string) {
+	if res := j.tg.apiCall(http.MethodGet, "/v1/sandboxes/"+id+"/private-calls", nil, j.key); res.status != http.StatusOK && strings.Contains(string(res.body), "traffic log is not on") {
+		t.Log("the history of private calls is off on this installation")
+		return
+	}
+	missing := ""
+	for range 8 { // a gateway reports every 15 seconds
+		missing = ""
+		for _, want := range []struct {
+			args []string
+			text string
+		}{
+			{[]string{"sandbox", "session", "calls", "list", id}, "to app " + slug + " in production"},
+			{[]string{"sandbox", "session", "calls", "list", id, "--refusals"}, "app_refuses"},
+			{[]string{"app", slug, "network", "sandbox-calls"}, "from sandbox " + id},
+			{[]string{"app", slug, "network", "sandbox-calls", "--refusals"}, "app_refuses"},
+		} {
+			if out := string(j.tg.ok(t, time.Minute, want.args...).stdout); !strings.Contains(out, want.text) {
+				missing = strings.Join(want.args, " ") + " has no " + want.text
+				break
+			}
+		}
+		if missing == "" {
+			return
+		}
+		time.Sleep(5 * time.Second)
+	}
+	t.Error(missing)
 }

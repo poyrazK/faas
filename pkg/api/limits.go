@@ -26173,6 +26173,17 @@ const (
 	SandboxPrivateConnectTimeoutSec = 10
 )
 
+// The history of private calls (ADR-20270101075000): a gateway reports what
+// it carried every SandboxPrivateCallsReportSec, with at most
+// SandboxPrivateRefusalsPerReport different refusals of a session, and counts
+// a session's calls past SandboxPrivateCallGroupsPerReport groups without
+// their port. It is kept as the traffic log is.
+const (
+	SandboxPrivateCallsReportSec      = 15
+	SandboxPrivateCallGroupsPerReport = 50
+	SandboxPrivateRefusalsPerReport   = 50
+)
+
 // AgentPrivateRecheckSec is how often a gateway checks again that a hosted
 // agent run may keep an open connection that can change something
 // (ADR-20261230130000 §3). Runs share the sandbox sessions' other limits.

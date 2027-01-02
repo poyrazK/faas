@@ -86,12 +86,25 @@ func cloneBucketReservationContract(t *testing.T, s cloneBucketReservationTestSt
 	if _, err := s.ClaimObjectBucket(ctx, account.ID, app.ID, target.ID, "create-target", "provisioning"); err != nil {
 		t.Fatal(err)
 	}
+	// On an always-versioned backend the target starts versioned.
+	if ok, err := s.(state.ObjectBucketVersionedStartStore).StartObjectBucketVersionedAccounting(ctx, account.ID, target.ID); err != nil || !ok {
+		t.Fatalf("clone target did not start versioned: %v, %v", ok, err)
+	}
 	if err := s.FinishObjectBucket(ctx, target.ID, "create-target", "ready"); err != nil {
 		t.Fatal(err)
 	}
 
 	if _, err := s.GetObjectBucket(ctx, account.ID, app.ID, target.ID); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("customer accessed unfinished copy: %v", err)
+	}
+	maintenance := s.(state.ObjectBucketMaintenanceStore)
+	if bucket, err := maintenance.GetObjectBucketForMaintenance(ctx, account.ID, app.ID, target.ID); err != nil || bucket.ID != target.ID {
+		t.Fatalf("recovery lost the unfinished copy: %+v, %v", bucket, err)
+	}
+	for _, id := range [][2]string{{uuid.NewString(), target.ID}, {account.ID, source.ID}} {
+		if _, err := maintenance.GetObjectBucketForMaintenance(ctx, id[0], app.ID, id[1]); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("recovery read another account's or a deleted bucket: %v", err)
+		}
 	}
 	if bucket, err := s.ProjectEnvironmentCloneObjectBucketForLease(ctx, lease, app.ID, source.ID, target.ID); err != nil || bucket.ID != target.ID || bucket.State != "ready" {
 		t.Fatalf("worker lost private target: %+v, %v", bucket, err)
