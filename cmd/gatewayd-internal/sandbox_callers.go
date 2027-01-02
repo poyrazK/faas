@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"net/netip"
 	"slices"
+	"sync"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalllog"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -30,12 +34,19 @@ type sandboxCallers struct {
 	resolve func(ctx context.Context, d agentstore.SandboxCallerDial) (agentstore.SandboxCallerTarget, error)
 }
 
+// admittedSandbox is a session that let an app's environment in.
+type admittedSandbox struct {
+	agentstore.SandboxCallerTarget
+	app         state.App
+	environment string
+}
+
 // session returns the session d reaches for the calling deployment, when both
 // sides agree: the session names the app and environment, and the app lists
 // the environment in sandbox_target_environments. The session's owner must
 // still be allowed to read the app.
-func (c sandboxCallers) session(ctx context.Context, d agentstore.SandboxCallerDial, deploymentID string) (agentstore.SandboxCallerTarget, bool, error) {
-	none := agentstore.SandboxCallerTarget{}
+func (c sandboxCallers) session(ctx context.Context, d agentstore.SandboxCallerDial, deploymentID string) (admittedSandbox, bool, error) {
+	none := admittedSandbox{}
 	app, err := c.store.AppByID(ctx, d.AppID)
 	if errors.Is(err, state.ErrNotFound) || err == nil && (app.Status == state.AppDeleted || len(app.Manifest.SandboxTargetEnvironments) == 0) {
 		return none, false, nil
@@ -60,7 +71,7 @@ func (c sandboxCallers) session(ctx context.Context, d agentstore.SandboxCallerD
 	if err != nil {
 		return none, false, fmt.Errorf("sandbox caller: check the session's access to the app: %w", err)
 	}
-	return target, standing, nil
+	return admittedSandbox{SandboxCallerTarget: target, app: app, environment: d.Environment}, standing, nil
 }
 
 // environment is the scope the deployment runs in. An instance without a
@@ -88,19 +99,17 @@ func (c sandboxCallers) target(ctx context.Context, callerAppID, callerDeploymen
 	if err != nil || !ok {
 		return gateway.SandboxSessionTarget{}, false, err
 	}
+	target := gateway.SandboxSessionTarget{SandboxID: t.SandboxID, AccountID: t.AccountID, NodeID: t.NodeID, InstanceID: t.Instance,
+		CallerAppID: t.app.ID, CallerApp: t.app.Slug, CallerEnvironment: t.environment}
 	if t.State != agentstore.SandboxReady && t.State != agentstore.SandboxFrozen || t.NodeID == "" || t.Instance == "" {
-		return gateway.SandboxSessionTarget{}, false, fmt.Errorf("%w: sandbox session %s is %s", gateway.ErrServiceTCPTargetUnavailable, t.SandboxID, t.State)
+		return target, false, fmt.Errorf("%w: sandbox session %s is %s", gateway.ErrServiceTCPTargetUnavailable, t.SandboxID, t.State)
 	}
-	app, err := c.store.AppByID(ctx, callerAppID)
-	if err != nil {
-		return gateway.SandboxSessionTarget{}, false, fmt.Errorf("sandbox caller: load app: %w", err)
-	}
-	account, err := c.store.AccountByID(ctx, app.AccountID)
+	account, err := c.store.AccountByID(ctx, t.app.AccountID)
 	if err != nil {
 		return gateway.SandboxSessionTarget{}, false, fmt.Errorf("sandbox caller: load the app's account: %w", err)
 	}
-	return gateway.SandboxSessionTarget{SandboxID: t.SandboxID, AccountID: t.AccountID, NodeID: t.NodeID, InstanceID: t.Instance,
-		CallerAccountID: account.ID, CallerPlan: account.Plan}, true, nil
+	target.CallerAccountID, target.CallerPlan = account.ID, account.Plan
+	return target, true, nil
 }
 
 // addresses answers service DNS for session names. A paused session keeps its
@@ -136,7 +145,48 @@ func newServiceTCPSandboxes(deps runDeps, store state.Store) *gateway.ServiceTCP
 	if !ok || deps.sandboxForwarder == nil {
 		return nil
 	}
-	return &gateway.ServiceTCPSandboxes{Resolve: callers.target, Forward: deps.sandboxForwarder.ServeConn}
+	return &gateway.ServiceTCPSandboxes{Resolve: callers.target,
+		Forward: func(ctx context.Context, conn net.Conn, t gateway.SandboxSessionTarget, port int) error {
+			return deps.sandboxCallLog.Serve(conn, func(conn net.Conn) error {
+				return deps.sandboxForwarder.ServeConn(ctx, conn, gateway.Target{AppID: t.SandboxID, NodeID: t.NodeID, InstanceID: t.InstanceID, Port: port})
+			}, sandboxCallerParty(t, port))
+		},
+		Refused: func(t gateway.SandboxSessionTarget, port int, reason string) {
+			deps.sandboxCallLog.Refuse(reason, sandboxCallerParty(t, port))
+		}}
+}
+
+// sandboxCallerParty is the session's side of an app's call to it.
+func sandboxCallerParty(t gateway.SandboxSessionTarget, port int) sandboxcalllog.Party {
+	return sandboxcalllog.Party{SandboxID: t.SandboxID, Direction: api.SandboxPrivateIn, Kind: api.SandboxPrivateKindApp,
+		PeerID: t.CallerAppID, Peer: t.CallerApp, Environment: t.CallerEnvironment, Port: port}
+}
+
+// newSandboxCallLog records private calls for their sessions' histories, nil
+// without a database pool.
+func newSandboxCallLog(deps runDeps, log *slog.Logger) *sandboxcalllog.Recorder {
+	if deps.pool == nil {
+		return nil
+	}
+	return &sandboxcalllog.Recorder{Write: agentstore.New(deps.pool).RecordSandboxPrivateCalls, Log: log}
+}
+
+// thenFlush runs drains at once and then sends what r still holds, so the
+// calls they waited for are in it.
+func thenFlush(r *sandboxcalllog.Recorder, drains []func(context.Context) error) []func(context.Context) error {
+	if r == nil {
+		return drains
+	}
+	return []func(context.Context) error{func(ctx context.Context) error {
+		var open sync.WaitGroup
+		errs := make([]error, len(drains))
+		for i, drainSessions := range drains {
+			open.Go(func() { errs[i] = drainSessions(ctx) })
+		}
+		open.Wait()
+		r.Flush(ctx)
+		return errors.Join(errs...)
+	}}
 }
 
 func newSandboxCallers(deps runDeps, store state.Store) (sandboxCallers, bool) {
