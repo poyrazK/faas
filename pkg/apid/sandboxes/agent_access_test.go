@@ -123,7 +123,7 @@ func TestSandboxSelfAction(t *testing.T) {
 	}
 	tools.live = true
 
-	status, out, p, raw := do("signed", port, "ports")
+	status, out, _, raw := do("signed", port, "ports")
 	if status != http.StatusOK || out.Port != 3000 || out.URL == "" || strings.Contains(raw, "token") {
 		t.Errorf("ports = %d %s", status, raw)
 	}
@@ -137,7 +137,7 @@ func TestSandboxSelfAction(t *testing.T) {
 	}
 
 	before := sb.ExpiresAt
-	if status, out, p, _ = do("signed", extend, "extend"); status != http.StatusOK || !sb.ExpiresAt.Equal(before.Add(10*time.Minute)) ||
+	if status, out, p, _ := do("signed", extend, "extend"); status != http.StatusOK || !sb.ExpiresAt.Equal(before.Add(10*time.Minute)) ||
 		out.ExpiresAt != sb.ExpiresAt.UTC().Format(time.RFC3339) {
 		t.Errorf("extend = %d %+v %+v: %s to %s", status, out, p, before, sb.ExpiresAt)
 	}
