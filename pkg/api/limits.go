@@ -13769,6 +13769,18 @@ var (
 	AgentRolloutBatch          = 50
 	AgentRolloutNoticeAttempts = 5
 
+	// An agent written in code (ADR-20261226200000): how long its file may
+	// take to be imported for its settings, how large those may be, and how
+	// many tools of its own it may have. AgentToolAdmitTimeoutSec bounds
+	// what the gateway does to admit one call, besides a person's wait (§5).
+	AgentDefinitionReadSec  = 10
+	AgentDefinitionMaxBytes = 256 << 10
+	AgentCodeToolsMax       = 64
+	// AgentNetworkAllowMax bounds the names an agent's network.allow lists
+	// (§6). Its secrets use the sandbox credentials' limits.
+	AgentNetworkAllowMax     = 20
+	AgentToolAdmitTimeoutSec = 5
+
 	// AgentImagesPerAccount caps the images Gregale keeps for an account's
 	// agents that are built from their repositories (ADR-20261223120000 §6).
 	// Each is a platform-managed app, counted here instead of in DeployedApps.

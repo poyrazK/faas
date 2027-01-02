@@ -892,6 +892,18 @@ $$;
 
 
 --
+-- Name: agent_version_content(uuid, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.agent_version_content(p_agent uuid, p_version integer) RETURNS integer
+    LANGUAGE sql STABLE
+    SET search_path TO '$user', 'public'
+    AS $$
+    SELECT coalesce((SELECT c.same_as FROM agent_code_versions c WHERE c.agent_id = p_agent AND c.version = p_version), p_version)
+$$;
+
+
+--
 -- Name: agent_work_failure_reason(text, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -10348,8 +10360,10 @@ CREATE FUNCTION public.deployment_waits_for_agents(p_deployment uuid) RETURNS bo
                      JOIN agent_versions v ON v.agent_id = g.id AND v.version = pin.value::integer
                      JOIN agent_images i ON i.account_id = a.account_id AND v.harness_image = 'build:sha256:' || i.digest
                      JOIN deployments b ON b.id = i.deployment_id
+                     LEFT JOIN agent_code_versions c ON c.agent_id = v.agent_id AND c.version = v.version AND c.state = 'pending'
                     WHERE d.id = p_deployment
-                      AND b.status IN ('pending', 'building', 'imaging', 'snapshot_prepare', 'snapshotting'))
+                      AND (b.status IN ('pending', 'building', 'imaging', 'snapshot_prepare', 'snapshotting')
+                           OR c.version IS NOT NULL AND greatest(c.pending_since, i.defined_at) > now() - interval '15 minutes'))
 $$;
 
 
@@ -40672,6 +40686,38 @@ CREATE TABLE public.agent_cards (
 
 
 --
+-- Name: agent_code_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_code_versions (
+    agent_id uuid NOT NULL,
+    version integer NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    scope text NOT NULL,
+    file text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    error text,
+    pending_since timestamp with time zone DEFAULT now() NOT NULL,
+    bundle_digest text,
+    same_as integer,
+    preview boolean DEFAULT false NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_code_versions_bundle_check CHECK (((state = 'ready'::text) = (bundle_digest IS NOT NULL))),
+    CONSTRAINT agent_code_versions_error_check CHECK (((state = 'failed'::text) = (error IS NOT NULL))),
+    CONSTRAINT agent_code_versions_same_check CHECK ((same_as < version)),
+    CONSTRAINT agent_code_versions_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'ready'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE agent_code_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_code_versions IS 'ADR-20261226200000 §3: versions of agents written in code, whose settings come from their build.';
+
+
+--
 -- Name: agent_connection_limits; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42812,6 +42858,9 @@ CREATE TABLE public.agent_images (
     deployment_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    definition text,
+    bundle_digest text,
+    defined_at timestamp with time zone,
     CONSTRAINT agent_images_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text))
 );
 
@@ -45847,8 +45896,10 @@ CREATE TABLE public.agent_versions (
     loop_limit integer,
     outcome_checks jsonb,
     scoring jsonb,
+    egress jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
+    CONSTRAINT agent_versions_egress_check CHECK (((egress IS NULL) OR (jsonb_typeof(egress) = 'object'::text))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
     CONSTRAINT agent_versions_harness_image_check CHECK (((harness_image IS NULL) OR ((char_length(harness_image) >= 1) AND (char_length(harness_image) <= 512)))),
     CONSTRAINT agent_versions_harness_models_check CHECK ((jsonb_typeof(harness_models) = 'object'::text)),
@@ -83008,7 +83059,7 @@ CREATE TABLE public.sandbox_credential_seal_audit (
     credential_set uuid NOT NULL,
     created_by text NOT NULL,
     sealed_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT sandbox_credential_seal_audit_created_by_check CHECK ((created_by ~ '^(key|account):[0-9A-Za-z_-]{1,64}$'::text)),
+    CONSTRAINT sandbox_credential_seal_audit_created_by_run_check CHECK ((created_by ~ '^(key|account|run):[0-9A-Za-z_-]{1,64}$'::text)),
     CONSTRAINT sandbox_credential_seal_audit_key_check CHECK (((length(key) >= 1) AND (length(key) <= 128)))
 );
 
@@ -89800,6 +89851,14 @@ ALTER TABLE ONLY public.agent_callback_revocations
 
 ALTER TABLE ONLY public.agent_cards
     ADD CONSTRAINT agent_cards_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: agent_code_versions agent_code_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_code_versions
+    ADD CONSTRAINT agent_code_versions_pkey PRIMARY KEY (agent_id, version);
 
 
 --
@@ -111049,6 +111108,13 @@ CREATE INDEX agent_callback_revocations_account_idx ON public.agent_callback_rev
 --
 
 CREATE INDEX agent_cards_app_idx ON public.agent_cards USING btree (app_id);
+
+
+--
+-- Name: agent_code_versions_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_code_versions_pending_idx ON public.agent_code_versions USING btree (pending_since) WHERE (state = 'pending'::text);
 
 
 --
@@ -138906,6 +138972,14 @@ ALTER TABLE ONLY public.agent_cards
 
 ALTER TABLE ONLY public.agent_cards
     ADD CONSTRAINT agent_cards_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_code_versions agent_code_versions_version_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_code_versions
+    ADD CONSTRAINT agent_code_versions_version_fkey FOREIGN KEY (agent_id, version) REFERENCES public.agent_versions(agent_id, version) ON DELETE CASCADE;
 
 
 --

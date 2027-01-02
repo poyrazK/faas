@@ -147,7 +147,7 @@ func TestAgentDevRequestRefusals(t *testing.T) {
 		"github":        {name: "triage", dir: dir, github: "acme/shop"},
 		"no manifest":   {name: "triage", dir: t.TempDir()},
 	} {
-		if _, err := agentDevRequest(o); err == nil {
+		if _, err := agentDevRequest(t.Context(), o); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
@@ -177,7 +177,7 @@ func TestAgentDevRequestKeepsAnInlineScript(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("load: %t %v", ok, err)
 	}
-	req, err := agentDevRequest(agentDevOptions{name: "check", dir: dir})
+	req, err := agentDevRequest(t.Context(), agentDevOptions{name: "check", dir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

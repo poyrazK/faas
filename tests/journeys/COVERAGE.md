@@ -515,12 +515,16 @@ port to a guest TCP echo server with `gregale sandbox session port-forward`;
 runs commands over the real ssh with `gregale sandbox session ssh`;
 and reaches that server through a public TCP port (`tcp: true`), which
 survives the port being exposed again without `tcp` and closes once the port
-is removed. Workspace sync (ADR-20261218140941) goes through the CLI: a two-way
-sync that sends only the changed chunks of a large file, conflicts and
-keep-both, merged edits, the bulk-delete stop, `undo`, and `sandbox dev`;
+is removed. Workspace sync (ADR-20261218140941) goes through the CLI, in
+`TestSandboxSync` on a session of its own, which `free-plan-journeys` runs daily
+on the Hobby fixture: a two-way sync that sends only the changed chunks of a large file, conflicts and
+keep-both, merged edits, the bulk-delete stop and `undo`; a Git repository;
+a push whose answer is lost, after which the next sync reports no conflict and
+overwrites nothing;
 `sync -- <program>` with a failing program's exit code and files, its time
 limit, and nothing run after a conflict; `--diff`, then `--only` with the
-reviewed version, refused once the file changed; and a fork's first sync
+reviewed version, refused once the file changed. `TestSandboxes` has
+`sandbox dev`, and a fork's first sync
 starting from its source's record, then `transfer` back into the source (dry
 run, the source's own edit kept, a conflict that changes nothing), with the
 conflict settled by `gregale_transfer_sandbox_files` over hosted MCP. On its own persistent session (ADR-20261122132055) it pauses,

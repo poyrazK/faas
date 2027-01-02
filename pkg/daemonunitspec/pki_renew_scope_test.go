@@ -130,3 +130,38 @@ func renewalRoleIncludes(t *testing.T, path string) []renewalInclude {
 	}
 	return out
 }
+
+// A daemon reads its secretd client leaf at start only, so the renewal of the
+// leaves restarts each daemon that has one, or it keeps an expired leaf.
+// adr: 20261226200000 §6 — agentd has one too.
+func TestSecretdLeafRenewalRestartsItsUsers(t *testing.T) {
+	role := filepath.Join(repoRoot(t), "deploy", "ansible", "roles", "secretd_service")
+	notified := map[string]bool{}
+	for _, task := range flattenRoleTasks(filepath.Join(role, "tasks", "pki.yml"), loadYAMLList(t, filepath.Join(role, "tasks", "pki.yml"))) {
+		if topics, ok := task.body["notify"].([]any); ok {
+			for _, topic := range topics {
+				notified[fmt.Sprint(topic)] = true
+			}
+		}
+	}
+	handlers, err := os.ReadFile(filepath.Join(role, "handlers", "main.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for unit, topic := range map[string]string{
+		"faas-secretd.service": "restart faas-secretd",
+		"faas-apid.service":    "restart faas-apid postgres verifier",
+		"faas-agentd.service":  "restart faas-agentd run secrets",
+	} {
+		if !notified[topic] {
+			t.Errorf("a renewed leaf does not notify %q", topic)
+		}
+		restarts := false
+		for _, handler := range strings.Split(string(handlers), "\n- name: ") {
+			restarts = restarts || strings.Contains(handler, unit) && strings.Contains(handler, "restart") && strings.Contains(handler, "listen: "+topic)
+		}
+		if !restarts {
+			t.Errorf("no handler of %q restarts %s", topic, unit)
+		}
+	}
+}
