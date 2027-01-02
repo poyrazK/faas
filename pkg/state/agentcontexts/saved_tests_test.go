@@ -13,7 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
 
-func everyone(context.Context, string) (bool, error) { return true, nil }
+func testsAllowed(context.Context, string) (bool, error) { return true, nil }
 
 // testedPackage is shop with a live version 1 and saved tests.
 func testedPackage(t *testing.T, req api.PutAgentContextTestsRequest) (*agentcontexts.Store, *pgxpool.Pool) {
@@ -71,7 +71,7 @@ func TestAutomaticTestsOfAgentCases(t *testing.T) {
 		t.Fatalf("a new proposal does not wait for its tests: %+v", got)
 	}
 	for range 2 { // another replica starts nothing more
-		if err := s.AdvanceTests(ctx, everyone, 10); err != nil {
+		if err := s.AdvanceTests(ctx, testsAllowed, 10); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -98,7 +98,7 @@ func TestAutomaticTestsOfAgentCases(t *testing.T) {
 		acct, "agent-run:"+run); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AdvanceTests(ctx, everyone, 10); err != nil {
+	if err := s.AdvanceTests(ctx, testsAllowed, 10); err != nil {
 		t.Fatal(err)
 	}
 	w.Outcome = api.AgentContextSuiteTrialCancelled
@@ -132,7 +132,7 @@ func TestAutomaticTestsSkipAndStop(t *testing.T) {
 	s.WithSuiteAgents(func(context.Context, string, string) (agentcontexts.SuiteAgent, error) {
 		return agentcontexts.SuiteAgent{Version: 5}, nil
 	})
-	if err := s.AdvanceTests(ctx, everyone, 10); err != nil {
+	if err := s.AdvanceTests(ctx, testsAllowed, 10); err != nil {
 		t.Fatal(err)
 	}
 	if got := proposal(t, s, gone.ID); got.TestsError != "agent_context_suite_no_cases" {
@@ -145,7 +145,7 @@ func TestAutomaticTestsSkipAndStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := propose(t, s, "Three.")
-	if err := s.AdvanceTests(ctx, everyone, 10); err != nil {
+	if err := s.AdvanceTests(ctx, testsAllowed, 10); err != nil {
 		t.Fatal(err)
 	}
 	// Turning them off stops what started by itself.
