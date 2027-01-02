@@ -615,7 +615,7 @@ func (w *AIBatchWorker) settleAtReservation(ctx context.Context, batch AIBatch) 
 func settleAIBatchAtReservation(ctx context.Context, usage AIBudgetAlertRecorder, batch AIBatch) error {
 	record := AIUsageRecord{IntegrationID: batch.IntegrationID, Caller: batch.Caller, Outcome: AIUsageOutcomeUnknown,
 		Usage:          AIUsage{Model: batch.Model, InputTokens: batch.ReservedTokens},
-		CostMillicents: batch.ReservedCostMillicents, LeaseID: batchSettlementKey(batch.ID, ""), PlatformTenantID: batch.PlatformTenantID}
+		CostMillicents: batch.ReservedCostMillicents, Estimate: api.OutboundAIEstimateReservedMaximum, LeaseID: batchSettlementKey(batch.ID, ""), PlatformTenantID: batch.PlatformTenantID}
 	_, err := usage.RecordAIUsageAlerts(ctx, record)
 	return err
 }
