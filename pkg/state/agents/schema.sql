@@ -600,7 +600,7 @@ CREATE TABLE sandbox_session_captures (
  delta_base uuid,
  delta_depth smallint NOT NULL DEFAULT 0,
  disk_only boolean NOT NULL DEFAULT false,
-    moved boolean NOT NULL DEFAULT false
+ moved boolean NOT NULL DEFAULT false
 );
 CREATE TABLE sandbox_checkpoints (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
