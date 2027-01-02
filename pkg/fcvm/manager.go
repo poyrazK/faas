@@ -5439,6 +5439,7 @@ func (m *Manager) WakeWithNetworkReady(ctx context.Context, req WakeRequest, hoo
 
 func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNetworkReadyHook) (_ *Instance, err error) {
 	coldStartupStarted := time.Now()
+	defer m.vmStarting()()
 	m.mu.Lock()
 	destination := m.functionMigrationDestinations[req.Instance]
 	blockedDestination := destination != nil && !destination.published && (req.functionMigrationDestination == nil || !destination.grant.Equal(*req.functionMigrationDestination))

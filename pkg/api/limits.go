@@ -13269,6 +13269,10 @@ const (
 	// until the wake's publish and first proxied byte have left the host;
 	// netns/TAP/nft creation contends with them on small nodes.
 	PreparedNetworkRefillDelayMillis = 750
+	// PreparedNetworkRefillYieldMillis is how long a refill waits, before
+	// each network it builds, for the VM starts running on the host to end.
+	// Bounded, so a slow boot cannot keep the pool from filling.
+	PreparedNetworkRefillYieldMillis = 2000
 
 	// ConntrackCap is the spec §7 per-instance conntrack cap value.
 	// Use ConntrackCapProbe() at runtime to get the effective value,

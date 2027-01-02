@@ -98,6 +98,15 @@
   plans): with four, sessions of a few plans would evict every app spare and
   apps would build their network inline. `node_join` renders the size, so it
   reaches nodes that never got the role's drop-in.
+- **Refills yield to starts (amended 2026-12-30):** on the test machine
+  (2026-12-26, 60 warm sandbox starts) the 18 starts that ran while a refill
+  was due had a 172 ms median against 137 ms for the others, and all of the
+  slowest 10% were among them. The refill was inferred from timing, not from a
+  log. Before each network it builds, the refill now waits for the VM starts
+  running on the host to end, for at most `PreparedNetworkRefillYieldMillis`
+  (2 s). It does not wait while the pool holds no spare for the newest policy,
+  since the next start would then build its network inline. A start that begins
+  while a network is already being built still overlaps it.
 - **Bridge identity:** Enabling the cache pins the bridge's current MAC address
   without changing its value. Automatic MAC selection from newly attached
   veth ports can invalidate running namespaces' cached gateway MACs. A first

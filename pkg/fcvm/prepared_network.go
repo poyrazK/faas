@@ -25,6 +25,7 @@ const (
 	preparedNetworkTick    = api.PreparedNetworkMaintenanceSeconds * time.Second
 	preparedNetworkTimeout = api.PreparedNetworkOperationTimeoutSeconds * time.Second
 	preparedNetworkRefill  = api.PreparedNetworkRefillDelayMillis * time.Millisecond
+	preparedNetworkYield   = api.PreparedNetworkRefillYieldMillis * time.Millisecond
 )
 
 type preparedNetworkPolicy struct {
@@ -72,6 +73,10 @@ type preparedNetworkPool struct {
 	claimed  int // successful claims, for diagnostics
 	// refillDelay settles a wake-triggered refill; zero refills at once.
 	refillDelay time.Duration
+	// starting counts the VM starts running on the host; idle, set while a
+	// refill waits for them, is closed when the last one ends.
+	starting int
+	idle     chan struct{}
 	// Injected only by tests; production uses the native namespace binding.
 	move    func(string, string) error
 	removed func(netns.Config) bool
@@ -225,6 +230,54 @@ func (p *preparedNetworkPool) observe(policy preparedNetworkPolicy) {
 	}
 }
 
+// vmStarting marks a VM start running until the returned func is called, so a
+// refill does not build a network beside it: netns, veth and nft creation
+// contend with the start's own jail and network work.
+func (m *Manager) vmStarting() func() {
+	p := m.preparedNetworks
+	if p == nil {
+		return func() {}
+	}
+	p.mu.Lock()
+	p.starting++
+	p.mu.Unlock()
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.starting--
+		if p.starting == 0 && p.idle != nil {
+			close(p.idle)
+			p.idle = nil
+		}
+	}
+}
+
+// yieldToStarts waits up to preparedNetworkYield for the running VM starts to
+// end. It does not wait while the pool has no spare for the newest policy: the
+// next start would then build its network itself, which costs it more.
+func (p *preparedNetworkPool) yieldToStarts() {
+	p.mu.Lock()
+	stale := slices.ContainsFunc(p.ready, func(e preparedNetworkEntry) bool { return time.Since(e.created) >= preparedNetworkTTL/2 })
+	work := stale || len(p.retired) > 0 || len(p.ready) < p.capacity
+	hasSpare := p.desired != nil && slices.ContainsFunc(p.ready, func(e preparedNetworkEntry) bool { return e.policy == *p.desired })
+	if p.starting == 0 || !work || !hasSpare || p.closed {
+		p.mu.Unlock()
+		return
+	}
+	if p.idle == nil {
+		p.idle = make(chan struct{})
+	}
+	idle := p.idle
+	p.mu.Unlock()
+	limit := time.NewTimer(preparedNetworkYield)
+	defer limit.Stop()
+	select {
+	case <-idle:
+	case <-limit.C:
+	case <-p.ctx.Done():
+	}
+}
+
 func (p *preparedNetworkPool) claim(instance string, policy preparedNetworkPolicy) *preparedNetworkEntry {
 	p.mu.Lock()
 	var entry *preparedNetworkEntry
@@ -327,6 +380,7 @@ func (p *preparedNetworkPool) run() {
 
 func (p *preparedNetworkPool) fill() {
 	for p.ctx.Err() == nil {
+		p.yieldToStarts()
 		p.mu.Lock()
 		var expired []preparedNetworkEntry
 		expired = append(expired, p.retired...)

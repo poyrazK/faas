@@ -326,6 +326,8 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if m == nil || m.vmm == nil {
 		return nil, errors.New("fcvm: sandbox sessions are not configured")
 	}
+	// Past Wake's own mark: the guest still grows its workspace.
+	defer m.vmStarting()()
 	if req.Instance == "" || req.SandboxID == "" || req.AccountID == "" || !req.Plan.Valid() || req.BaseKey == "" ||
 		req.LayerKey == "" || req.VcpuCount <= 0 || req.MemSizeMiB <= 0 || req.CPUMillicores <= 0 || req.QuietPauseAfter < 0 {
 		return nil, errors.New("fcvm: incomplete sandbox wake request")
