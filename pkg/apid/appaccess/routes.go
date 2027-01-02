@@ -147,6 +147,7 @@ var routeActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/release-notes-delivery":      authz.OrgActionManageAppSecurity,
 	"DELETE /v1/apps/{slug}/release-notes-delivery":   authz.OrgActionManageAppSecurity,
 	"GET /v1/deployments/{id}/migration-check":        authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/api-changes":            authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/release-notes":          authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/release-notes/summary":  authz.OrgActionReadApp,
 	"POST /v1/deployments/{id}/release-notes/summary": authz.OrgActionDeployApp,

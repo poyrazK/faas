@@ -46,7 +46,7 @@ var localImageConflicts = []string{
 	"function", "runtime", "handler", "dockerfile", "worktree", "anonymous",
 	"dry-run", "plan", "diff", "server-diff", "resume-upload-id",
 	"traffic-percent", "no-traffic", "canary-preset", "canary-stages", "canary-audience", "canary-audience-for", "rollout", "safe",
-	"readiness-path", "mcp-task-migration-override", "accept-migration-risks",
+	"readiness-path", "mcp-task-migration-override", "accept-migration-risks", "accept-api-changes",
 }
 
 // localImageFlagProblem refuses an invalid local-image flag combination.

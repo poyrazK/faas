@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.app_response_api_change_check import AppResponseApiChangeCheck, check_app_response_api_change_check
 from ..models.app_response_app_protocol import AppResponseAppProtocol, check_app_response_app_protocol
 from ..models.app_response_consumer_auth_mode import AppResponseConsumerAuthMode, check_app_response_consumer_auth_mode
 from ..models.app_response_cpu_millicores import AppResponseCpuMillicores, check_app_response_cpu_millicores
@@ -220,6 +221,8 @@ class AppResponse:
     migration_check: AppResponseMigrationCheck | Unset = UNSET
     """Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables:
     warn, or block to refuse it."""
+    api_change_check: AppResponseApiChangeCheck | Unset = UNSET
+    """Preview. What a deploy does about API changes that break clients: warn, or block to refuse it."""
     release_policy: AppResponseReleasePolicy | Unset = UNSET
     """Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive
     health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast
@@ -502,6 +505,10 @@ class AppResponse:
         if not isinstance(self.migration_check, Unset):
             migration_check = self.migration_check
 
+        api_change_check: str | Unset = UNSET
+        if not isinstance(self.api_change_check, Unset):
+            api_change_check = self.api_change_check
+
         release_policy: str | Unset = UNSET
         if not isinstance(self.release_policy, Unset):
             release_policy = self.release_policy
@@ -732,6 +739,8 @@ class AppResponse:
             field_dict["old_tab_protection"] = old_tab_protection
         if migration_check is not UNSET:
             field_dict["migration_check"] = migration_check
+        if api_change_check is not UNSET:
+            field_dict["api_change_check"] = api_change_check
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -1071,6 +1080,13 @@ class AppResponse:
         else:
             migration_check = check_app_response_migration_check(_migration_check)
 
+        _api_change_check = d.pop("api_change_check", UNSET)
+        api_change_check: AppResponseApiChangeCheck | Unset
+        if isinstance(_api_change_check, Unset):
+            api_change_check = UNSET
+        else:
+            api_change_check = check_app_response_api_change_check(_api_change_check)
+
         _release_policy = d.pop("release_policy", UNSET)
         release_policy: AppResponseReleasePolicy | Unset
         if isinstance(_release_policy, Unset):
@@ -1335,6 +1351,7 @@ class AppResponse:
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
             old_tab_protection=old_tab_protection,
             migration_check=migration_check,
+            api_change_check=api_change_check,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             route_metrics_enabled=route_metrics_enabled,

@@ -146,6 +146,14 @@ See [Flags reference](flags-reference.md), [Gregale Flags](flags.md).
 
 HTTP 409 Conflict · Another canary is receiving traffic
 
+### `api_changes_found`
+
+HTTP 422 Unprocessable Entity · Breaking API changes
+
+Keep the old operation or field beside the new one until clients have moved, or deploy with --accept-api-changes (accept_api_changes in the API).
+
+See [Check API changes before a release](api-change-check.md).
+
 ### `api_key_expired`
 
 HTTP 401 Unauthorized · API key expired; Deploy token expired
@@ -5952,7 +5960,7 @@ HTTP 401 Unauthorized · Many operations send this code; the response's `title` 
 
 Migration unavailable
 
-See [Manage apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
+See [Check API changes before a release](api-change-check.md), [Manage apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md).
 
 ### `undo_plan_changed`
 

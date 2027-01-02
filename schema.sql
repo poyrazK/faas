@@ -48110,6 +48110,20 @@ CREATE TABLE public.api_status_hours (
 
 
 --
+-- Name: app_api_documents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_api_documents (
+    app_id uuid NOT NULL,
+    sha256 bytea NOT NULL,
+    body bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_api_documents_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 2200000))),
+    CONSTRAINT app_api_documents_sha256_check CHECK ((octet_length(sha256) = 32))
+);
+
+
+--
 -- Name: app_api_routes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -54887,6 +54901,29 @@ CREATE TABLE public.deployment_aliases (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT deployment_aliases_name_format_chk CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: deployment_api_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_api_changes (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    baseline_id uuid,
+    status text NOT NULL,
+    policy text NOT NULL,
+    accepted boolean DEFAULT false NOT NULL,
+    document_sha256 bytea,
+    document_path text DEFAULT ''::text NOT NULL,
+    findings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_api_changes_check CHECK (((status <> 'breaking'::text) OR (findings ? 'changes'::text))),
+    CONSTRAINT deployment_api_changes_document_path_check CHECK ((octet_length(document_path) <= 4096)),
+    CONSTRAINT deployment_api_changes_findings_check CHECK (((jsonb_typeof(findings) = 'object'::text) AND (pg_column_size(findings) <= 1048576))),
+    CONSTRAINT deployment_api_changes_policy_check CHECK ((policy = ANY (ARRAY['warn'::text, 'block'::text]))),
+    CONSTRAINT deployment_api_changes_status_check CHECK ((status = ANY (ARRAY['clear'::text, 'breaking'::text, 'incomplete'::text, 'first_release'::text, 'no_baseline'::text, 'no_document'::text, 'unavailable'::text])))
 );
 
 
@@ -92521,6 +92558,14 @@ ALTER TABLE ONLY public.api_status_hours
 
 
 --
+-- Name: app_api_documents app_api_documents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_api_documents
+    ADD CONSTRAINT app_api_documents_pkey PRIMARY KEY (app_id, sha256);
+
+
+--
 -- Name: app_api_routes app_api_routes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95766,6 +95811,14 @@ ALTER TABLE ONLY public.deployment_agent_tests
 
 ALTER TABLE ONLY public.deployment_aliases
     ADD CONSTRAINT deployment_aliases_pkey PRIMARY KEY (app_id, name);
+
+
+--
+-- Name: deployment_api_changes deployment_api_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_api_changes
+    ADD CONSTRAINT deployment_api_changes_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -116783,6 +116836,20 @@ CREATE INDEX deployment_agent_tests_run_idx ON public.deployment_agent_tests USI
 --
 
 CREATE INDEX deployment_aliases_deployment_idx ON public.deployment_aliases USING btree (deployment_id);
+
+
+--
+-- Name: deployment_api_changes_baseline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_api_changes_baseline_idx ON public.deployment_api_changes USING btree (baseline_id) WHERE (baseline_id IS NOT NULL);
+
+
+--
+-- Name: deployment_api_changes_document_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_api_changes_document_idx ON public.deployment_api_changes USING btree (app_id, document_sha256);
 
 
 --
@@ -142474,6 +142541,14 @@ ALTER TABLE ONLY public.api_status_hours
 
 
 --
+-- Name: app_api_documents app_api_documents_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_api_documents
+    ADD CONSTRAINT app_api_documents_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_api_routes app_api_routes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -146511,6 +146586,38 @@ ALTER TABLE ONLY public.deployment_aliases
 
 ALTER TABLE ONLY public.deployment_aliases
     ADD CONSTRAINT deployment_aliases_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_api_changes deployment_api_changes_app_id_document_sha256_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_api_changes
+    ADD CONSTRAINT deployment_api_changes_app_id_document_sha256_fkey FOREIGN KEY (app_id, document_sha256) REFERENCES public.app_api_documents(app_id, sha256);
+
+
+--
+-- Name: deployment_api_changes deployment_api_changes_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_api_changes
+    ADD CONSTRAINT deployment_api_changes_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_api_changes deployment_api_changes_baseline_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_api_changes
+    ADD CONSTRAINT deployment_api_changes_baseline_id_fkey FOREIGN KEY (baseline_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: deployment_api_changes deployment_api_changes_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_api_changes
+    ADD CONSTRAINT deployment_api_changes_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

@@ -82,6 +82,9 @@ func newMultipartWriterWithSourceRoot(dst *bytes.Buffer, slug string, dockerfile
 	if a.AcceptMigrationRisks {
 		_ = w.WriteField("accept_migration_risks", "true")
 	}
+	if a.AcceptAPIChanges {
+		_ = w.WriteField("accept_api_changes", "true")
+	}
 	if a.OverrideFreeze != "" {
 		_ = w.WriteField("override_freeze", a.OverrideFreeze)
 	}
@@ -190,7 +193,9 @@ type DeployAnnotations struct {
 	Canary                   *CanaryPresetSpec
 	MCPTaskMigrationOverride bool
 	// AcceptMigrationRisks deploys although the app blocks risky migrations.
-	AcceptMigrationRisks   bool
+	AcceptMigrationRisks bool
+	// AcceptAPIChanges deploys although the app blocks breaking API changes.
+	AcceptAPIChanges       bool
 	RollbackOn5xx          *bool
 	DisableStartupCPUBoost *bool
 	Healthcheck            *DeploymentHealthcheck

@@ -118,6 +118,10 @@ export type SourceRefDeployRequest = {
    */
   accept_migration_risks?: boolean;
   /**
+   * Preview. Accept this ref's API changes that break clients when the app's api_change_check is block.
+   */
+  accept_api_changes?: boolean;
+  /**
    * Release this source ref to production while a deploy freeze is active; the reason is audited.
    */
   override_freeze?: string;

@@ -81,6 +81,9 @@ class SourceTarballDeployRequest:
     versions it does not provide."""
     accept_migration_risks: bool | Unset = UNSET
     """Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."""
+    accept_api_changes: bool | Unset = UNSET
+    """Preview. Deploy although the app's api_change_check is block and the source brings API changes that break
+    clients."""
     override_freeze: str | Unset = UNSET
     """Release this source tarball to production while a deploy freeze is active; the reason is audited."""
     release_at: datetime.datetime | Unset = UNSET
@@ -151,6 +154,8 @@ class SourceTarballDeployRequest:
 
         accept_migration_risks = self.accept_migration_risks
 
+        accept_api_changes = self.accept_api_changes
+
         override_freeze = self.override_freeze
 
         release_at: str | Unset = UNSET
@@ -198,6 +203,8 @@ class SourceTarballDeployRequest:
             field_dict["mcp_task_migration_override"] = mcp_task_migration_override
         if accept_migration_risks is not UNSET:
             field_dict["accept_migration_risks"] = accept_migration_risks
+        if accept_api_changes is not UNSET:
+            field_dict["accept_api_changes"] = accept_api_changes
         if override_freeze is not UNSET:
             field_dict["override_freeze"] = override_freeze
         if release_at is not UNSET:
@@ -296,6 +303,8 @@ class SourceTarballDeployRequest:
 
         accept_migration_risks = d.pop("accept_migration_risks", UNSET)
 
+        accept_api_changes = d.pop("accept_api_changes", UNSET)
+
         override_freeze = d.pop("override_freeze", UNSET)
 
         _release_at = d.pop("release_at", UNSET)
@@ -331,6 +340,7 @@ class SourceTarballDeployRequest:
             rollback_on_5xx=rollback_on_5xx,
             mcp_task_migration_override=mcp_task_migration_override,
             accept_migration_risks=accept_migration_risks,
+            accept_api_changes=accept_api_changes,
             override_freeze=override_freeze,
             release_at=release_at,
             release_notify=release_notify,

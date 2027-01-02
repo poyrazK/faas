@@ -79,6 +79,7 @@ since the previous deployment, use `gregale release summary v42 --app my-api`.
 
 ## Related
 
+- [Check API changes before a release](api-change-check.md)
 - [See how your releases are doing](release-report.md)
 - [See what looks different in a release](visual-checks.md)
 - [How the default canary decides](rollouts-automatic-canary.md)

@@ -129,6 +129,9 @@ var cliTreeReadNouns = []string{
 	// `release migrations` shows what a release's SQL migrations can break
 	// (ADR-20261227090000).
 	"migrations",
+	// `release api-changes` shows what a release's API breaks and who calls it
+	// (ADR-20270101120000).
+	"api-changes",
 }
 
 // Rule 6: hyphens only inside these compound words.
@@ -142,6 +145,7 @@ var cliTreeCompoundWords = []string{
 	"grace-window", "payment-method", "server-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map", "browser-key", "browser-map",
+	"api-changes",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
 	"visual-check",
 	"notes-delivery",

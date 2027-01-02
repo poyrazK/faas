@@ -371,6 +371,7 @@ type MemStore struct {
 	releaseNotesDeliveries                     map[string]ReleaseNotesDelivery
 	releaseNotesSends                          map[string]*memReleaseNotesSend
 	migrationChecks                            map[string]MigrationCheckRecord
+	apiChanges                                 map[string]APIChangeRecord
 	imagePreparations                          map[string]ImagePreparation
 	deploymentActivationMu                     sync.Mutex
 	deploymentActivationLocks                  map[string]*deploymentActivationLock

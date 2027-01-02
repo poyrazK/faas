@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.app_manifest_api_change_check import AppManifestApiChangeCheck, check_app_manifest_api_change_check
 from ..models.app_manifest_crawler_policy import AppManifestCrawlerPolicy, check_app_manifest_crawler_policy
 from ..models.app_manifest_execution_mode_type_1 import (
     AppManifestExecutionModeType1,
@@ -228,6 +229,9 @@ class AppManifest:
     migration_check: AppManifestMigrationCheck | Unset = UNSET
     """Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or
     lock its tables, block refuses them."""
+    api_change_check: AppManifestApiChangeCheck | Unset = UNSET
+    """Preview. The API change check of new deploys: warn reports API changes that break clients, block refuses
+    them."""
     release_policy: AppManifestReleasePolicy | Unset = UNSET
     """Effective default rollout for production releases."""
     release_probe_paths: list[str] | Unset = UNSET
@@ -470,6 +474,10 @@ class AppManifest:
         if not isinstance(self.migration_check, Unset):
             migration_check = self.migration_check
 
+        api_change_check: str | Unset = UNSET
+        if not isinstance(self.api_change_check, Unset):
+            api_change_check = self.api_change_check
+
         release_policy: str | Unset = UNSET
         if not isinstance(self.release_policy, Unset):
             release_policy = self.release_policy
@@ -581,6 +589,8 @@ class AppManifest:
             field_dict["old_tab_protection"] = old_tab_protection
         if migration_check is not UNSET:
             field_dict["migration_check"] = migration_check
+        if api_change_check is not UNSET:
+            field_dict["api_change_check"] = api_change_check
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -1049,6 +1059,13 @@ class AppManifest:
         else:
             migration_check = check_app_manifest_migration_check(_migration_check)
 
+        _api_change_check = d.pop("api_change_check", UNSET)
+        api_change_check: AppManifestApiChangeCheck | Unset
+        if isinstance(_api_change_check, Unset):
+            api_change_check = UNSET
+        else:
+            api_change_check = check_app_manifest_api_change_check(_api_change_check)
+
         _release_policy = d.pop("release_policy", UNSET)
         release_policy: AppManifestReleasePolicy | Unset
         if isinstance(_release_policy, Unset):
@@ -1108,6 +1125,7 @@ class AppManifest:
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
             old_tab_protection=old_tab_protection,
             migration_check=migration_check,
+            api_change_check=api_change_check,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
         )

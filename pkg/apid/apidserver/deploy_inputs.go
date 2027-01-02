@@ -154,6 +154,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		disableStartupCPUBoost   *bool
 		mcpTaskMigrationOverride bool
 		acceptMigrationRisks     bool
+		acceptAPIChanges         bool
 		overrideFreeze           string
 		releaseAt                string
 		releaseNotify            []string
@@ -334,6 +335,14 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			acceptMigrationRisks = value
+		case "accept_api_changes":
+			b, readErr := io.ReadAll(io.LimitReader(part, 16))
+			value, parseErr := strconv.ParseBool(strings.TrimSpace(string(b)))
+			if readErr != nil || parseErr != nil {
+				api.WriteProblem(w, api.ErrValidation("accept_api_changes must be a boolean"))
+				return
+			}
+			acceptAPIChanges = value
 		case "override_freeze":
 			b, readErr := io.ReadAll(io.LimitReader(part, 4*api.ReleaseFreezeReasonMax+1))
 			if readErr != nil || len(b) > 4*api.ReleaseFreezeReasonMax {
@@ -671,6 +680,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			OverrideMainDependsOn:     append(json.RawMessage(nil), rollout.OverrideMainDependsOn...),
 			MCPTaskMigrationOverride:  rollout.MCPTaskMigrationOverride,
 			AcceptMigrationRisks:      acceptMigrationRisks,
+			AcceptAPIChanges:          acceptAPIChanges,
 			CanaryPreset:              rollout.CanaryPreset,
 			CanaryStep:                rollout.CanaryStep,
 			CanaryTotalSteps:          rollout.CanaryTotalSteps,

@@ -405,6 +405,7 @@ from .app_log_drain_response import AppLogDrainResponse
 from .app_log_drain_response_auth_header_masked import AppLogDrainResponseAuthHeaderMasked
 from .app_log_drain_response_kind import AppLogDrainResponseKind
 from .app_manifest import AppManifest
+from .app_manifest_api_change_check import AppManifestApiChangeCheck
 from .app_manifest_crawler_policy import AppManifestCrawlerPolicy
 from .app_manifest_env import AppManifestEnv
 from .app_manifest_env_secrets import AppManifestEnvSecrets
@@ -445,6 +446,7 @@ from .app_resource_inventory_response import AppResourceInventoryResponse
 from .app_resource_inventory_response_kind import AppResourceInventoryResponseKind
 from .app_resource_inventory_response_schema_version import AppResourceInventoryResponseSchemaVersion
 from .app_response import AppResponse
+from .app_response_api_change_check import AppResponseApiChangeCheck
 from .app_response_app_protocol import AppResponseAppProtocol
 from .app_response_consumer_auth_mode import AppResponseConsumerAuthMode
 from .app_response_cpu_millicores import AppResponseCpuMillicores
@@ -5421,6 +5423,9 @@ from .update_analytics_settings_request import UpdateAnalyticsSettingsRequest
 from .update_app_log_drain_request import UpdateAppLogDrainRequest
 from .update_app_log_drain_request_kind import UpdateAppLogDrainRequestKind
 from .update_app_request import UpdateAppRequest
+from .update_app_request_api_change_check_type_1 import UpdateAppRequestApiChangeCheckType1
+from .update_app_request_api_change_check_type_2_type_1 import UpdateAppRequestApiChangeCheckType2Type1
+from .update_app_request_api_change_check_type_3_type_1 import UpdateAppRequestApiChangeCheckType3Type1
 from .update_app_request_app_protocol import UpdateAppRequestAppProtocol
 from .update_app_request_consumer_auth_mode_type_1 import UpdateAppRequestConsumerAuthModeType1
 from .update_app_request_consumer_auth_mode_type_2_type_1 import UpdateAppRequestConsumerAuthModeType2Type1
@@ -6210,6 +6215,7 @@ __all__ = (
     "ApplyResponse",
     "ApplyResponseAppsItem",
     "AppManifest",
+    "AppManifestApiChangeCheck",
     "AppManifestCrawlerPolicy",
     "AppManifestEnv",
     "AppManifestEnvSecrets",
@@ -6250,6 +6256,7 @@ __all__ = (
     "AppResourceInventoryResponseKind",
     "AppResourceInventoryResponseSchemaVersion",
     "AppResponse",
+    "AppResponseApiChangeCheck",
     "AppResponseAppProtocol",
     "AppResponseConsumerAuthMode",
     "AppResponseCpuMillicores",
@@ -10928,6 +10935,9 @@ __all__ = (
     "UpdateAppLogDrainRequest",
     "UpdateAppLogDrainRequestKind",
     "UpdateAppRequest",
+    "UpdateAppRequestApiChangeCheckType1",
+    "UpdateAppRequestApiChangeCheckType2Type1",
+    "UpdateAppRequestApiChangeCheckType3Type1",
     "UpdateAppRequestAppProtocol",
     "UpdateAppRequestConsumerAuthModeType1",
     "UpdateAppRequestConsumerAuthModeType2Type1",

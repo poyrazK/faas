@@ -274,7 +274,9 @@ type EnqueueParams struct {
 	OverrideEnv              json.RawMessage
 	MCPTaskMigrationOverride bool
 	// AcceptMigrationRisks deploys although the app blocks risky migrations.
-	AcceptMigrationRisks  bool
+	AcceptMigrationRisks bool
+	// AcceptAPIChanges deploys although the app blocks breaking API changes.
+	AcceptAPIChanges      bool
 	OverrideHealthcheck   json.RawMessage
 	OverrideLivenessProbe json.RawMessage
 	// OverrideReadinessProbe is the primary app's steady-state traffic gate
@@ -620,6 +622,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	// already has its own, a retry keeps none.
 	var buildRegistryScope []string
 	var migrations *state.MigrationCheckRecord
+	var apiChanges *state.APIChangeRecord
 	if recovered != nil {
 		sourceSHA256 = recovered.SourceSHA256
 		inferredProfile = append(json.RawMessage(nil), recovered.InferredProfile...)
@@ -635,6 +638,9 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		}
 		var problem *api.Problem
 		if migrations, problem = checkMigrations(ctx, store, p); problem != nil {
+			return EnqueueResult{}, problem
+		}
+		if apiChanges, problem = checkAPIChanges(ctx, store, p); problem != nil {
 			return EnqueueResult{}, problem
 		}
 		profileStart := time.Now()
@@ -876,6 +882,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	}
 
 	saveMigrationCheck(ctx, store, p, d.ID, migrations)
+	saveAPIChanges(ctx, store, p, d.ID, apiChanges)
 
 	out, err := finishSourceEnqueue(ctx, store, notif, p, d, prev, buildID, replayable)
 	out.DeploymentID = d.ID

@@ -228,3 +228,7 @@ plain unclaimed_accounts.claim_token_sha256
 # Workflow agent sessions: SHA-256 of the Idempotency-Key and of the create request; not credentials.
 plain workflow_agent_sessions.create_key
 plain workflow_agent_sessions.fingerprint
+# ADR-20270101120000: an app's public OpenAPI document and its SHA-256; not secrets.
+plain app_api_documents.body
+plain app_api_documents.sha256
+plain deployment_api_changes.document_sha256

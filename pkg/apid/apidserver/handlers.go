@@ -1321,6 +1321,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 			RevisionPinTTLSeconds:        a.Manifest.RevisionPinTTLSeconds,
 			OldTabProtection:             a.Manifest.OldTabProtection,
 			MigrationCheck:               a.Manifest.MigrationCheck,
+			APIChangeCheck:               a.Manifest.APIChangeCheck,
 			ReleasePolicy:                a.Manifest.ReleasePolicy,
 			ReleaseProbePaths:            a.Manifest.ReleaseProbePaths,
 		},
@@ -1359,6 +1360,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		RevisionPinTTLSeconds:        a.Manifest.RevisionPinTTLSeconds,
 		OldTabProtection:             a.Manifest.OldTabProtection,
 		MigrationCheck:               api.EffectiveMigrationCheckPolicy(a.Manifest.MigrationCheck),
+		APIChangeCheck:               api.EffectiveAPIChangePolicy(a.Manifest.APIChangeCheck),
 		ReleasePolicy:                api.EffectiveReleasePolicy(a.Manifest.ReleasePolicy),
 		ReleaseProbePaths:            a.Manifest.ReleaseProbePaths,
 		// ADR-093: per-route observability opt-in (DB round-trip).

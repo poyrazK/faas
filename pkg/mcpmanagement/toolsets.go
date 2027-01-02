@@ -241,6 +241,7 @@ var toolsetOf = map[string]string{
 	"gregale_run_saved_insight":           ToolsetDiagnose,
 	"gregale_get_environment":             ToolsetRelease,
 	"gregale_get_release_review":          ToolsetRelease,
+	apiChangesTool:                        ToolsetRelease,
 	"gregale_plan_environment_promotion":  ToolsetRelease,
 	"gregale_apply_environment_promotion": ToolsetRelease,
 	"gregale_get_environment_promotion":   ToolsetRelease,

@@ -219,6 +219,10 @@ export type UpdateAppRequest = {
    */
   migration_check?: 'warn' | 'block';
   /**
+   * Preview. warn shows them and deploys; block refuses the deploy. Omit for no change.
+   */
+  api_change_check?: 'warn' | 'block';
+  /**
    * Set the default rollout for production releases. Omit for no change.
    */
   release_policy?: 'safe' | 'fast' | 'immediate';

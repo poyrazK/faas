@@ -67,6 +67,7 @@ type deployIdempotencyIntent struct {
 	DeployExclude            string                        `json:"deploy_exclude,omitempty"`
 	MCPTaskMigrationOverride bool                          `json:"mcp_task_migration_override,omitempty"`
 	AcceptMigrationRisks     bool                          `json:"accept_migration_risks,omitempty"`
+	AcceptAPIChanges         bool                          `json:"accept_api_changes,omitempty"`
 }
 
 // validateDeployIdempotencyKey validates the user-facing logical key before

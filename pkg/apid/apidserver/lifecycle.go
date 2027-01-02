@@ -66,6 +66,9 @@ func lifecycleProblem(plan api.Plan, manifest api.AppManifest, maxConcurrency in
 	if !api.ValidMigrationCheckPolicy(manifest.MigrationCheck) {
 		return api.ErrValidation("migration_check must be warn or block")
 	}
+	if !api.ValidAPIChangePolicy(manifest.APIChangeCheck) {
+		return api.ErrValidation("api_change_check must be warn or block")
+	}
 	if err := manifest.ValidateLifecyclePlan(plan); err != nil {
 		return api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid lifecycle configuration", err.Error())
@@ -190,6 +193,7 @@ func stateManifestFromAPI(manifest api.AppManifest) state.AppManifest {
 		RevisionPinTTLSeconds:        manifest.RevisionPinTTLSeconds,
 		OldTabProtection:             manifest.OldTabProtection,
 		MigrationCheck:               manifest.MigrationCheck,
+		APIChangeCheck:               manifest.APIChangeCheck,
 		ReleasePolicy:                manifest.ReleasePolicy,
 		ReleaseProbePaths:            manifest.ReleaseProbePaths,
 	}
@@ -247,6 +251,7 @@ func apiManifestFromState(manifest state.AppManifest) api.AppManifest {
 		RevisionPinTTLSeconds:        manifest.RevisionPinTTLSeconds,
 		OldTabProtection:             manifest.OldTabProtection,
 		MigrationCheck:               manifest.MigrationCheck,
+		APIChangeCheck:               manifest.APIChangeCheck,
 		ReleasePolicy:                manifest.ReleasePolicy,
 		ReleaseProbePaths:            manifest.ReleaseProbePaths,
 	}
@@ -259,7 +264,7 @@ func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppM
 		req.BeforeCheckpoint != nil || req.Warmup != nil || req.Profiling != nil || req.Tracing != nil ||
 		req.WorkerReplicas != nil || req.StopGracePeriodS != nil || req.StopSignal != nil ||
 		req.Favicon != nil || req.RobotsTxt != nil || req.HeadWakes != nil || req.CrawlerPolicy != nil || req.PreAuthRateLimit != nil ||
-		req.HealthPath != nil || req.HealthPathWakes != nil || req.SessionAffinity != nil || req.VersionAffinityCookie != nil || req.VersionAffinityManagedCookie != nil || req.RevisionPinTTLSeconds != nil || req.OldTabProtection != nil || req.MigrationCheck != nil || req.Ports != nil ||
+		req.HealthPath != nil || req.HealthPathWakes != nil || req.SessionAffinity != nil || req.VersionAffinityCookie != nil || req.VersionAffinityManagedCookie != nil || req.RevisionPinTTLSeconds != nil || req.OldTabProtection != nil || req.MigrationCheck != nil || req.APIChangeCheck != nil || req.Ports != nil ||
 		req.ReleasePolicy != nil || req.ReleaseProbePaths != nil
 	if !changed {
 		return api.AppManifest{}, false
@@ -382,6 +387,9 @@ func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppM
 	if req.MigrationCheck != nil {
 		manifest.MigrationCheck = *req.MigrationCheck
 	}
+	if req.APIChangeCheck != nil {
+		manifest.APIChangeCheck = *req.APIChangeCheck
+	}
 	if req.ReleasePolicy != nil {
 		manifest.ReleasePolicy = *req.ReleasePolicy
 	}
@@ -428,6 +436,7 @@ func stateManifestForUpdate(app state.App, req *api.UpdateAppRequest) (*state.Ap
 	updated.RevisionPinTTLSeconds = manifest.RevisionPinTTLSeconds
 	updated.OldTabProtection = manifest.OldTabProtection
 	updated.MigrationCheck = manifest.MigrationCheck
+	updated.APIChangeCheck = manifest.APIChangeCheck
 	updated.ReleasePolicy = manifest.ReleasePolicy
 	updated.ReleaseProbePaths = manifest.ReleaseProbePaths
 	return &updated, true

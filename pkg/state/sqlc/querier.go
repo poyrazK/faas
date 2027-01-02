@@ -1282,6 +1282,8 @@ type Querier interface {
 	// A candidate that reuses a signed build serves the card of the deployment
 	// that was built.
 	CopyBuildArtifactAgentCard(ctx context.Context, db DBTX, arg CopyBuildArtifactAgentCardParams) error
+	// A retry deploys the original's source again.
+	CopyDeploymentAPIChanges(ctx context.Context, db DBTX, arg CopyDeploymentAPIChangesParams) error
 	// ADR-20261218143724 §2.1: a deployment made from another one's artifact
 	// serves the same agent card.
 	CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error
@@ -3543,6 +3545,8 @@ type Querier interface {
 	GetDatabaseRoleVerifier(ctx context.Context, db DBTX, arg GetDatabaseRoleVerifierParams) (string, error)
 	GetDatabaseUpgradeRehearsal(ctx context.Context, db DBTX, drillID pgtype.UUID) (DatabaseUpgradeRehearsal, error)
 	GetDatabaseVM(ctx context.Context, db DBTX, databaseID pgtype.UUID) (DatabaseVm, error)
+	GetDeploymentAPIChanges(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (DeploymentApiChange, error)
+	GetDeploymentAPIDocument(ctx context.Context, db DBTX, deploymentID pgtype.UUID) ([]byte, error)
 	GetDeploymentArtifactScanByID(ctx context.Context, db DBTX, id pgtype.UUID) (DeploymentArtifactScan, error)
 	GetDeploymentArtifactScanPointer(ctx context.Context, db DBTX, arg GetDeploymentArtifactScanPointerParams) (pgtype.UUID, error)
 	GetDeploymentArtifactWorkloads(ctx context.Context, db DBTX, arg GetDeploymentArtifactWorkloadsParams) (GetDeploymentArtifactWorkloadsRow, error)
@@ -4227,6 +4231,9 @@ type Querier interface {
 	// partitions wholesale.
 	InsertDataUpstreamProbe(ctx context.Context, db DBTX, arg InsertDataUpstreamProbeParams) error
 	InsertDatabaseVM(ctx context.Context, db DBTX, arg InsertDatabaseVMParams) (int64, error)
+	// A replayed deploy keeps its first check: the second would compare the
+	// release with itself. Releases with the same document share one copy.
+	InsertDeploymentAPIChanges(ctx context.Context, db DBTX, arg InsertDeploymentAPIChangesParams) error
 	InsertDeploymentArtifactScan(ctx context.Context, db DBTX, arg InsertDeploymentArtifactScanParams) (DeploymentArtifactScan, error)
 	InsertDeploymentDependencyGate(ctx context.Context, db DBTX, arg InsertDeploymentDependencyGateParams) error
 	// ADR-20261101030512: the event subscriptions a production manifest deploy
@@ -5208,6 +5215,9 @@ type Querier interface {
 	// scopes is the auth permission set surfaced to the dashboard and the
 	// /v1/keys listing. See ADR-034 rev2.
 	ListAPIKeys(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAPIKeysRow, error)
+	// Who called each route of an environment, from retained request telemetry.
+	// The identity joins check ownership: an ID of another account has no name.
+	ListAPIRouteCalls(ctx context.Context, db DBTX, arg ListAPIRouteCallsParams) ([]ListAPIRouteCallsRow, error)
 	ListAPISandboxApprovalChecks(ctx context.Context, db DBTX, sourceDeploymentID pgtype.UUID) ([]ListAPISandboxApprovalChecksRow, error)
 	ListAPISandboxComparisonBaselines(ctx context.Context, db DBTX, arg ListAPISandboxComparisonBaselinesParams) ([]ListAPISandboxComparisonBaselinesRow, error)
 	ListAPISandboxComparisons(ctx context.Context, db DBTX, sourceDeploymentID pgtype.UUID) ([]ListAPISandboxComparisonsRow, error)

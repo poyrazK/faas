@@ -198,6 +198,32 @@
     "kind": "operational"
   },
   {
+    "table": "app_api_documents",
+    "columns": [
+      "app_id",
+      "body",
+      "created_at",
+      "sha256"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "deployment_api_changes",
+    "columns": [
+      "accepted",
+      "app_id",
+      "baseline_id",
+      "created_at",
+      "deployment_id",
+      "document_path",
+      "document_sha256",
+      "findings",
+      "policy",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "deployment_migration_checks",
     "columns": [
       "accepted",

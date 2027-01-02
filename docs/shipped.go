@@ -45,6 +45,7 @@ import "embed"
 //go:embed alerts-presets.md
 //go:embed alerts-webhooks.md
 //go:embed antigravity.md
+//go:embed api-change-check.md
 //go:embed api-hosting-openapi.md
 //go:embed api-keys.md
 //go:embed api-monetization.md
@@ -506,6 +507,7 @@ var Shipped = []ShippedPage{
 	{Slug: "alerts-presets", File: "alerts-presets.md"},
 	{Slug: "alerts-webhooks", File: "alerts-webhooks.md"},
 	{Slug: "antigravity", File: "antigravity.md"},
+	{Slug: "api-change-check", File: "api-change-check.md"},
 	{Slug: "api-hosting-openapi", File: "api-hosting-openapi.md"},
 	{Slug: "api-keys", File: "api-keys.md"},
 	{Slug: "api-monetization", File: "api-monetization.md", Capabilities: []string{"api-monetization"}},

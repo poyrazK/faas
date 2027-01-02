@@ -637,6 +637,7 @@ sql:
       - "pkg/state/visual_check_queries.sql"
       - "pkg/state/release_notes_delivery_queries.sql"
       - "pkg/state/migration_check_queries.sql"
+      - "pkg/state/api_change_queries.sql"
       - "pkg/state/old_tab_queries.sql"
       - "pkg/state/release_report_queries.sql"
       - "pkg/state/release_review_queries.sql"

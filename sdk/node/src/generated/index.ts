@@ -211,6 +211,9 @@ export type { AnalyticsReleaseReviewSummary } from './models/AnalyticsReleaseRev
 export type { AnalyticsSettings } from './models/AnalyticsSettings.js';
 export type { AnonymousSessionRequest } from './models/AnonymousSessionRequest.js';
 export type { AnonymousSessionResponse } from './models/AnonymousSessionResponse.js';
+export type { APICaller } from './models/APICaller.js';
+export type { APIChange } from './models/APIChange.js';
+export type { APIChanges } from './models/APIChanges.js';
 export type { APIConsumerBillingInvoiceProgress } from './models/APIConsumerBillingInvoiceProgress.js';
 export type { APIConsumerBillingPolicyResponse } from './models/APIConsumerBillingPolicyResponse.js';
 export type { APIConsumerBillingProgressResponse } from './models/APIConsumerBillingProgressResponse.js';
@@ -260,6 +263,7 @@ export type { APIConsumerUsageWaiverResponse } from './models/APIConsumerUsageWa
 export type { APIKeyExportResponse } from './models/APIKeyExportResponse.js';
 export type { APIKeyResponse } from './models/APIKeyResponse.js';
 export type { APIMonetizationFunnelResponse } from './models/APIMonetizationFunnelResponse.js';
+export type { APIRouteCallers } from './models/APIRouteCallers.js';
 export type { APISandboxApprovalCheck } from './models/APISandboxApprovalCheck.js';
 export type { APISandboxApprovalChecksResponse } from './models/APISandboxApprovalChecksResponse.js';
 export type { APISandboxComparisonBaseline } from './models/APISandboxComparisonBaseline.js';
