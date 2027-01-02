@@ -29,6 +29,14 @@ name: free-plan-journeys
 # Its granted_call_is_charged step needs a second account with sandbox tools,
 # so it skips here.
 #
+# TestSandboxSync runs on the Hobby fixture as well: workspace sync from the
+# released CLI to a production session (ADR-20261218140941). Its
+# workspace_sync_lost_answer step is not in sandbox_steps, because it skips on
+# a CLI older than its fix; when it runs and fails, the job fails.
+#
+# A scheduled run that fails sends FaasProductionJourneyFailed (warn) through
+# the control plane's Alertmanager (docs/runbooks/FaasProductionJourneyFailed.md).
+#
 # Sandboxes are released per account, so both fixtures need the agents
 # capability, and Hobby also needs stored_workflows for pipelines and
 # sandbox_tools for tools (docs/runbooks/SandboxBeta.md). Every sandbox step must pass: a skipped one
@@ -78,6 +86,12 @@ jobs:
             journeys: ^TestSandboxTools$
             sandbox_test: TestSandboxTools
             sandbox_steps: gating publish cli_call call_returns_files mcp_call agent_builds_and_publishes delete
+          - plan: hobby
+            report: hobby-plan-sandbox-sync
+            name: Workspace sync on Hobby
+            journeys: ^TestSandboxSync$
+            sandbox_test: TestSandboxSync
+            sandbox_steps: workspace_sync workspace_sync_safety workspace_sync_run workspace_sync_review workspace_sync_git close_session
     runs-on: ["self-hosted", "linux", "faas-fleet-us"]
     environment: production-us
     timeout-minutes: 45
@@ -193,6 +207,26 @@ jobs:
           set -euo pipefail
           [[ "$KEY_ID" =~ ^[0-9a-f-]{36}$ ]]
           $CP_SSH "gregalectl journey-fixture revoke-token --plan $PLAN --key-id $KEY_ID --yes --reason=journey_fixture"
+
+      - name: Alert the operator
+        # A job past its time limit ends as cancelled, not failed.
+        if: (failure() || cancelled()) && github.event_name == 'schedule'
+        timeout-minutes: 2
+        env:
+          REPORT: ${{ matrix.report }}
+          LEG: ${{ matrix.name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ -n "${CP_SSH:-}" ]] || {
+            echo "::error::no alert was sent: control-plane SSH was not set up" >&2
+            exit 1
+          }
+          # Step names only: the report's notes may quote a command's output.
+          failed="$(jq -r '[.steps | to_entries[] | select(.value.result == "fail") | .key] | join(", ")' \
+            "$RUNNER_TEMP/journeys/summary.json" 2>/dev/null || true)"
+          $CP_SSH "env CANARY_ALERTNAME=FaasProductionJourneyFailed CANARY_SEVERITY=warn CANARY_FAMILY=production_journey CANARY_TTL_MINUTES=1500 CANARY_JOURNEY=$REPORT CANARY_RUN_URL=$RUN_URL bash -s -- $(printf %q "daily production check failed: $LEG") $(printf %q "${failed:-no step failed; open the run}")" \
+            < scripts/ops/canary_alert.sh
 
       - name: Remove local credentials
         if: always()
