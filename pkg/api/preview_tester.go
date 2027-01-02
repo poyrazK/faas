@@ -273,7 +273,8 @@ func ReadPreviewTestReport(data []byte, pictures int) (PreviewTestReport, error)
 var previewSeverities = []string{PreviewProblemHigh, PreviewProblemMedium, PreviewProblemLow}
 
 // Outcome is the state the report ends the test in, and why when nothing
-// could be tested.
+// could be tested. A request that answered 5xx is a problem whatever the agent
+// says: it may not have noticed the failure.
 func (r PreviewTestReport) Outcome() (state, detail string) {
 	worked := false
 	for _, t := range r.Tasks {
@@ -283,7 +284,7 @@ func (r PreviewTestReport) Outcome() (state, detail string) {
 		worked = worked || t.Result == PreviewTaskWorked
 	}
 	switch {
-	case len(r.Problems) > 0:
+	case len(r.Problems) > 0 || len(r.ServerErrors) > 0:
 		return PreviewTestProblems, ""
 	case !worked:
 		return PreviewTestFailed, "the agent could not test anything: " + cmp.Or(r.Summary, "it gave no reason")
@@ -298,10 +299,14 @@ func (t PreviewTest) Markdown() string {
 	headline := "An agent used this preview and found nothing broken"
 	if t.State == PreviewTestProblems {
 		headline = "An agent used this preview and found problems"
-		if n := len(t.Report.Problems); n == 1 {
+		broken := slices.ContainsFunc(t.Report.Tasks, func(r PreviewTaskResult) bool { return r.Result == PreviewTaskBroken })
+		switch n := len(t.Report.Problems); {
+		case n == 1:
 			headline = "An agent used this preview and found 1 problem"
-		} else if n > 1 {
+		case n > 1:
 			headline = fmt.Sprintf("An agent used this preview and found %d problems", n)
+		case !broken && len(t.Report.ServerErrors) > 0:
+			headline = "An agent used this preview and some requests failed"
 		}
 	}
 	line("### %s", headline)

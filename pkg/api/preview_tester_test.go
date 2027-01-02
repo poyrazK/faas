@@ -36,10 +36,12 @@ func TestPreviewTestOutcome(t *testing.T) {
 		report api.PreviewTestReport
 		want   string
 	}{
-		"worked":        {api.PreviewTestReport{Tasks: task(api.PreviewTaskWorked, api.PreviewTaskNotTested)}, api.PreviewTestPassed},
-		"broken task":   {api.PreviewTestReport{Tasks: task(api.PreviewTaskWorked, api.PreviewTaskBroken)}, api.PreviewTestProblems},
-		"a problem":     {api.PreviewTestReport{Tasks: task(api.PreviewTaskWorked), Problems: []api.PreviewTestProblem{{Title: "x"}}}, api.PreviewTestProblems},
-		"nothing tried": {api.PreviewTestReport{Tasks: task(api.PreviewTaskNotTested)}, api.PreviewTestFailed},
+		"worked":               {api.PreviewTestReport{Tasks: task(api.PreviewTaskWorked, api.PreviewTaskNotTested)}, api.PreviewTestPassed},
+		"broken task":          {api.PreviewTestReport{Tasks: task(api.PreviewTaskWorked, api.PreviewTaskBroken)}, api.PreviewTestProblems},
+		"a problem":            {api.PreviewTestReport{Tasks: task(api.PreviewTaskWorked), Problems: []api.PreviewTestProblem{{Title: "x"}}}, api.PreviewTestProblems},
+		"failed requests":      {api.PreviewTestReport{Tasks: task(api.PreviewTaskWorked), ServerErrors: []api.PreviewServerError{{Route: "GET /", Errors: 1}}}, api.PreviewTestProblems},
+		"only failed requests": {api.PreviewTestReport{ServerErrors: []api.PreviewServerError{{Route: "GET /", Errors: 1}}}, api.PreviewTestProblems},
+		"nothing tried":        {api.PreviewTestReport{Tasks: task(api.PreviewTaskNotTested)}, api.PreviewTestFailed},
 	} {
 		if got, _ := tc.report.Outcome(); got != tc.want {
 			t.Errorf("%s = %s, want %s", name, got, tc.want)
@@ -60,6 +62,15 @@ func TestPreviewTestMarkdown(t *testing.T) {
 		if strings.Contains(got, bad) {
 			t.Errorf("%q is not escaped in:\n%s", bad, got)
 		}
+	}
+}
+
+func TestPreviewTestMarkdownNamesFailedRequests(t *testing.T) {
+	r := api.PreviewTestReport{Tasks: []api.PreviewTaskResult{{Task: "Buy", Result: api.PreviewTaskWorked}}, ServerErrors: []api.PreviewServerError{{Route: "POST /cart", Errors: 2}}}
+	state, _ := r.Outcome()
+	got := api.PreviewTest{State: state, Report: r}.Markdown()
+	if strings.Contains(got, "nothing broken") || !strings.Contains(got, "some requests failed") || !strings.Contains(got, "POST /cart (2)") {
+		t.Errorf("the headline hides the failed requests:\n%s", got)
 	}
 }
 
