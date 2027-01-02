@@ -77,6 +77,8 @@ type FlagEventsDropped struct {
 	UnknownCustomer int `json:"unknown_customer"`
 	NameLimit       int `json:"name_limit"`
 	Invalid         int `json:"invalid"`
+	// Bot counts browser events of a visitor that says it is automated.
+	Bot int `json:"bot,omitempty"`
 }
 
 // FlagEventsMonth is the account's conversion event usage this month.

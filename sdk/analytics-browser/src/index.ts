@@ -360,6 +360,7 @@ class Client {
       unknown_customer: 'no customer has this customerRef',
       name_limit: 'an anonymous visitor cannot add an event name; send it once from your server first',
       invalid: 'refused as invalid',
+      bot: 'this browser says it is automated (crawler or headless)',
     };
     for (const [reason, count] of Object.entries(body.dropped ?? {})) {
       if (count) this.warn(`${count} dropped: ${why[reason] ?? reason}`);
