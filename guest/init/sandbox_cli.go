@@ -20,7 +20,7 @@ type sandboxCLIConn interface {
 }
 
 func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandboxCLIConn, error)) int {
-	const usage = "usage: gregale [--json] <whoami|status|deployments|logs> [--limit N]\n       gregale [--json] identity-token --audience AUDIENCE\n       gregale [--json] sign-request --authority HOST"
+	const usage = "usage: gregale [--json] <whoami|status|deployments|logs> [--limit N]\n       gregale [--json] identity-token --audience AUDIENCE\n       gregale [--json] sign-request --authority HOST\n       gregale sandbox <info|service|checkpoint|extend|expose>; see gregale sandbox help"
 	globalJSON := len(args) > 0 && args[0] == "--json"
 	if globalJSON {
 		args = args[1:]
@@ -28,6 +28,13 @@ func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandbox
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, _ = fmt.Fprintln(stdout, usage)
 		return 0
+	}
+	if args[0] == "sandbox" {
+		return newSandboxSelf(sandboxSelf{stdout: stdout, stderr: stderr, dialHost: dial, json: globalJSON}).run(args[1:])
+	}
+	if args[0] == sandboxproto.CLIInfo {
+		_, _ = fmt.Fprintln(stderr, "use gregale sandbox info")
+		return 2
 	}
 	req := sandboxproto.CLIRequest{Command: args[0]}
 	fs := flag.NewFlagSet("gregale "+req.Command, flag.ContinueOnError)
@@ -78,13 +85,17 @@ func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandbox
 }
 
 func requestSandboxCLI(req sandboxproto.CLIRequest, dial func() (sandboxCLIConn, error)) (sandboxproto.CLIReply, error) {
+	return requestSandboxCLIWithin(req, dial, sandboxproto.CLITimeout)
+}
+
+func requestSandboxCLIWithin(req sandboxproto.CLIRequest, dial func() (sandboxCLIConn, error), timeout time.Duration) (sandboxproto.CLIReply, error) {
 	var reply sandboxproto.CLIReply
 	conn, err := dial()
 	if err != nil {
 		return reply, err
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.SetDeadline(time.Now().Add(sandboxproto.CLITimeout)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return reply, err
 	}
 	if err := sandboxproto.WriteCLIRequest(conn, req); err != nil {

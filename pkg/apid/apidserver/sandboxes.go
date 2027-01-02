@@ -96,6 +96,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
 		// ADR-20261231093237: MCP servers, once outboundd and every vmmd carry them.
 		MCP: strings.TrimSpace(getenv("FAAS_SANDBOX_MCP")) == "1",
+		// ADR-20270101160500: the agent briefing, once every node's guest
+		// image writes it, and self-service, once outboundd passes it on and
+		// every vmmd opens the relay to sessions.
+		Briefing:    strings.TrimSpace(getenv("FAAS_SANDBOX_AGENT_BRIEFING")) == "1",
+		SelfService: strings.TrimSpace(getenv("FAAS_SANDBOX_SELF_SERVICE")) == "1",
 		// ADR-20261226073706 §6: connectors to a customer's own network, once
 		// bridged and every node's gatewayd-internal, vmmd and agent base image
 		// carry them.
@@ -316,6 +321,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		s.sandboxStorageBilling = &sandboxes.StorageBilling{Store: agentstore.New(pool), Accounts: s.store,
 			Log: s.log, Now: time.Now}
 		h.StorageBilling = s.sandboxStorageBilling
+	}
+	if s.workloadVerifier != nil {
+		h.RelayVerifier = s.workloadVerifier
 	}
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID

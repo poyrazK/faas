@@ -116,7 +116,9 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 			return gateway.SandboxSessionTarget{SandboxID: sessionID, AccountID: account, NodeID: "node-1", InstanceID: session,
 				CallerAccountID: account, CallerPlan: api.PlanPro}, true, nil
 		},
-		Forward: forwarder.ServeConn,
+		Forward: func(ctx context.Context, conn net.Conn, t gateway.SandboxSessionTarget, port int) error {
+			return forwarder.ServeConn(ctx, conn, gateway.Target{AppID: t.SandboxID, NodeID: t.NodeID, InstanceID: t.InstanceID, Port: port})
+		},
 	}
 
 	// The apps boot before the listeners start: callerOf reads apps from

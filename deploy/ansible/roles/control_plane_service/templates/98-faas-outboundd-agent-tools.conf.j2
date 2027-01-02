@@ -14,6 +14,8 @@ Environment=FAAS_OUTBOUND_AGENT_LARGE_RESULTS={{ (faas_environment == 'productio
 Environment=FAAS_OUTBOUND_AGENT_CONNECTIONS={{ (faas_environment == 'production' and (faas_agent_connections | default(false) | bool)) | ternary('1', '0') }}
 # ADR-20261231093237: the MCP servers a sandbox session was created with.
 Environment=FAAS_SANDBOX_MCP={{ (faas_environment == 'production' and (faas_sandbox_mcp | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20270101160500: a sandbox session's actions on itself.
+Environment=FAAS_SANDBOX_SELF_SERVICE={{ (faas_environment == 'production' and (faas_sandbox_self_service | default(false) | bool)) | ternary('1', '0') }}
 # ADR-20261227160000: tools that the account's own code answers.
 Environment=FAAS_OUTBOUND_AGENT_CALLER_TOOLS={{ (faas_agent_caller_tools | default(false) | bool) | ternary('1', '0') }}
 # ADR-20261224201500: facts runs learn, and the search over them.

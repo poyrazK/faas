@@ -84,6 +84,10 @@ func runSandboxGuest(log *slog.Logger) error {
 		return err // already mounted, so never
 	}
 	srv.docker.onVolume = volume
+	srv.briefer = &sandboxBriefer{root: "/", ask: askSandboxHost(dialSandboxCLIHost), memMB: func() int { return sandboxLocalFacts().MemoryTotalMB }, log: log}
+	if err := serveSandboxServices(context.Background(), srv, sandboxServicesSocket, log); err != nil {
+		log.Warn("sandbox: services socket unavailable", "err", err)
+	}
 	// A template's ready command gates the listener, so vmmd's wait for the
 	// sandbox port is the wait for the template (ADR-20261027090013).
 	started, err := startSandboxTemplate(srv, runner, log)

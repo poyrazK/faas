@@ -77,6 +77,8 @@ type SandboxExecResult struct {
 	Stderr         string `json:"stderr"`
 	StdoutDropped  int64  `json:"stdout_dropped,omitempty"`
 	StderrDropped  int64  `json:"stderr_dropped,omitempty"`
+	// Hint is SandboxCommandHint's next step after a failure.
+	Hint string `json:"hint,omitempty"`
 }
 
 // SandboxExecFileRead is a file_read action's end: the file's text, or its

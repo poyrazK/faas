@@ -91,25 +91,34 @@ func LoadVerifier(path, issuer string) (*Verifier, error) {
 }
 func (v *Verifier) Verify(token, audience string, now time.Time) (Claims, error) {
 	var c Claims
-	if v == nil || len(token) > 8192 {
-		return c, errors.New("workload identity: unavailable or oversized token")
+	if err := v.signedClaims(token, &c); err != nil {
+		return c, err
 	}
-	parsed, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.RS256})
-	if err != nil || len(parsed.Headers) != 1 {
-		return c, errors.New("workload identity: invalid signed token")
-	}
-	keys := v.keys.Key(parsed.Headers[0].KeyID)
-	if len(keys) != 1 {
-		return c, errors.New("workload identity: untrusted key")
-	}
-	if err = parsed.Claims(keys[0].Key, &c); err != nil {
-		return c, errors.New("workload identity: invalid signature")
-	}
-	if err = c.ValidateWithLeeway(jwt.Expected{Issuer: v.issuer, AnyAudience: jwt.Audience{audience}, Time: now}, 5*time.Second); err != nil {
+	if err := c.ValidateWithLeeway(jwt.Expected{Issuer: v.issuer, AnyAudience: jwt.Audience{audience}, Time: now}, 5*time.Second); err != nil {
 		return c, errors.New("workload identity: invalid claims")
 	}
 	if c.AccountID == "" || c.AppID == "" || c.InstanceID == "" || !c.SubjectMatches() || c.ID == "" || c.Expiry == nil || c.IssuedAt == nil || c.Expiry.Time().Sub(c.IssuedAt.Time()) > DefaultTokenTTL || !c.Expiry.Time().After(c.IssuedAt.Time()) {
 		return c, errors.New("workload identity: missing or unbounded workload claims")
 	}
 	return c, nil
+}
+
+// signedClaims reads the claims of a token one of the trusted keys signed.
+// The caller checks the claims.
+func (v *Verifier) signedClaims(token string, claims any) error {
+	if v == nil || len(token) > 8192 {
+		return errors.New("workload identity: unavailable or oversized token")
+	}
+	parsed, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil || len(parsed.Headers) != 1 {
+		return errors.New("workload identity: invalid signed token")
+	}
+	keys := v.keys.Key(parsed.Headers[0].KeyID)
+	if len(keys) != 1 {
+		return errors.New("workload identity: untrusted key")
+	}
+	if err = parsed.Claims(keys[0].Key, claims); err != nil {
+		return errors.New("workload identity: invalid signature")
+	}
+	return nil
 }

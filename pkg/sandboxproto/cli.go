@@ -24,6 +24,8 @@ const (
 	CLIStatus      = "status"
 	CLIDeployments = "deployments"
 	CLILogs        = "logs"
+	// CLIInfo describes the session to itself (ADR-20270101160500 §2).
+	CLIInfo = "info"
 	// CLIIdentityToken mints an OIDC token for the session's identity
 	// (ADR-20261223213000).
 	CLIIdentityToken = "identity-token"
@@ -68,7 +70,7 @@ func (r CLIRequest) Validate() error {
 		return fmt.Errorf("sandbox CLI command %q takes no audience", r.Command)
 	}
 	switch r.Command {
-	case CLIWhoami, CLIStatus:
+	case CLIWhoami, CLIStatus, CLIInfo:
 		if r.Limit == 0 {
 			return nil
 		}
@@ -123,13 +125,37 @@ type CLIReply struct {
 	// IdentityToken answers CLIIdentityToken.
 	IdentityToken *CLIIdentity `json:"identity_token,omitempty"`
 	// SignedRequest answers CLISignRequest.
-	SignedRequest *CLISignature   `json:"signed_request,omitempty"`
-	Error         string          `json:"error,omitempty"`
+	SignedRequest *CLISignature `json:"signed_request,omitempty"`
+	Error         string        `json:"error,omitempty"`
+	// Session answers CLIInfo.
+	Session       *CLISession     `json:"session,omitempty"`
 	SandboxID     string          `json:"sandbox_id,omitempty"`
 	App           *CLIApp         `json:"app,omitempty"`
 	Recent        []CLIDeployment `json:"deployments,omitempty"`
 	Logs          []CLILog        `json:"logs,omitempty"`
 	LogDeployment *CLIDeployment  `json:"log_deployment,omitempty"`
+}
+
+// CLISession is what the platform knows about the session. The guest adds
+// what only it can see.
+type CLISession struct {
+	Kind         string    `json:"kind"`
+	Preset       string    `json:"preset"`
+	RAMMB        int       `json:"ram_mb"`
+	VCPU         int       `json:"vcpu,omitempty"`
+	VolumeGB     int       `json:"volume_gb,omitempty"`
+	Docker       bool      `json:"docker,omitempty"`
+	Network      string    `json:"network"`
+	EgressAllow  []string  `json:"egress_allow,omitempty"`
+	EgressDeny   []string  `json:"egress_deny,omitempty"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	IdleTimeoutS int       `json:"idle_timeout_s"`
+	PrivatePorts []int32   `json:"private_ports,omitempty"`
+	PublicPorts  []int32   `json:"public_ports,omitempty"`
+	MCPServers   []string  `json:"mcp_servers,omitempty"`
+	SelfService  []string  `json:"self_service,omitempty"`
+	RefusedHosts []string  `json:"refused_hosts,omitempty"`
+	Briefing     bool      `json:"briefing,omitempty"`
 }
 
 type CLIApp struct {

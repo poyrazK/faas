@@ -283,6 +283,9 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	if opts.AllowWrites && m.executionAccess() == nil && m.toolListed("gregale_start_job") {
 		jobInstructions = " Local job dispatch uses a retained request_id. Retry unchanged inputs with that UUID only within native idempotency retention."
 	}
+	if m.toolListed("gregale_create_sandbox") {
+		jobInstructions += sandboxInstructions
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-management", Version: opts.Version}, &mcp.ServerOptions{
 		Capabilities:      capabilities,
 		SchemaCache:       managementSchemaCache,

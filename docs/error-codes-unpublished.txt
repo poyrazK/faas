@@ -115,6 +115,7 @@ issue_ticket_pending
 # integrations page.
 outbound_agent_run_*
 outbound_sandbox_not_authorized
+outbound_sandbox_self_unavailable
 
 # Postgres change workers, preview databases and production forks (preview;
 # docs unpublished).

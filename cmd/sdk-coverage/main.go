@@ -483,6 +483,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-tools/close_thread":                                   true,
 	"POST /v1/agent-tools/run-calls":                                      true, // host-to-host: capability gateway
 	"POST /v1/agent-tools/run-screenshots":                                true, // host-to-host: capability gateway
+	"POST /v1/sandbox-self/actions":                                       true, // host-to-host: a sandbox session's actions on itself
 	"POST /v1/agent-tools/webhooks/{id}":                                  true, // internal signed agent event delivery
 	"POST /v1/agent-tools/inbox/resolve":                                  true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":                      true, // internal app setup for the delivery endpoint

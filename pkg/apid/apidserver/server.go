@@ -5055,6 +5055,7 @@ func (s *server) handler() http.Handler {
 	// run's tool call. Host-to-host: the run's lease backs it, and any other
 	// caller gets the 404 of an unknown route.
 	mux.Handle("POST /v1/agent-tools/run-calls", s.agentRunToolRoute(s.agentRunToolCall))         // api.AgentRunToolCallsPath; a literal for the route inventory
+	mux.Handle("POST /v1/sandbox-self/actions", s.agentRunToolRoute(s.sandboxSelfAction))         // api.SandboxSelfActionsPath; likewise
 	mux.Handle("POST /v1/agent-tools/run-screenshots", s.agentRunToolRoute(s.agentRunScreenshot)) // api.AgentRunScreenshotsPath; likewise
 	mux.HandleFunc("GET /v1/jobs/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getJob))))
 	mux.HandleFunc("PATCH /v1/jobs/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateJob))))

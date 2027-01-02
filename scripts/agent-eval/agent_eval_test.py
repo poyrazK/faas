@@ -67,7 +67,8 @@ class TaskTests(unittest.TestCase):
         self.assertEqual([t["id"] for t in tasks], ["deploy-starter", "fix-failed-deploy", "fix-private-preview", "rollback-bad-release", "diagnose-failure", "deploy-retail-store", "deploy-voting-app", "first-hour-private", "first-hour-edit",
                                                     "deploy-express-render", "migrate-fastapi-render", "deploy-flask-render", "migrate-django-heroku", "deploy-go-heroku",
                                                 "day2-config-change", "day2-schedule", "day2-no-cold-start", "db-create-notes", "db-migrate-notes",
-                                                "browser-extract-price", "browser-place-order"])
+                                                "browser-extract-price", "browser-place-order",
+                                                "sandbox-fix-tests", "sandbox-share-server", "sandbox-out-of-memory", "sandbox-blocked-host", "sandbox-compare-two"])
 
     def test_preview_repair_requires_a_passed_local_check_and_exact_link(self):
         failed, fix = "a" * 32, "b" * 32
@@ -103,7 +104,7 @@ class TaskTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         # The sandbox toolset registers its tools in its own files.
         served = set()
-        for name in ("toolsets.go", "sandboxes.go", "sandbox_browser.go"):
+        for name in ("toolsets.go", "sandboxes.go", "sandbox_services.go", "sandbox_browser.go"):
             served |= set(re.findall(r'"(gregale_[a-z_]+)"', (repo / "pkg/mcpmanagement" / name).read_text()))
         for task in ev.load_tasks():
             for feature in task.get("features", []):
@@ -1382,6 +1383,43 @@ class OwnerResponseTests(unittest.TestCase):
         ]
         self.assertFalse(ev.owner_response_check(client, "test-app", {})[0])
         client.cli.assert_not_called()
+
+
+class SandboxTasks(unittest.TestCase):
+    """The sandbox tasks' fixtures and checks (ADR-20270101160500 §1)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.tasks = {t["fixture"]: t for t in ev.load_tasks() if t.get("fixture") in ev.sandbox_fixtures.KINDS}
+
+    def test_every_kind_has_a_task_whose_values_are_filled_in(self):
+        self.assertEqual(set(self.tasks), set(ev.sandbox_fixtures.KINDS))
+        for kind, task in self.tasks.items():
+            values = ev.sandbox_fixtures.write(kind, self.dir / kind, "s1")
+            checks = json.dumps(ev.sandbox_fixture(task, values)["checks"])
+            self.assertNotIn("{", checks.replace("{\"", ""), kind)
+            if "checksum" in values:
+                self.assertIn(values["checksum"], checks)
+                self.assertNotIn(values["checksum"], task["prompt"])
+
+    def test_python_tests(self):
+        project = self.dir / "p"
+        ev.sandbox_fixtures.write("sandbox-tests", project, "s1")
+        check = {"file": "test_slugs.py"}
+        self.assertFalse(ev.python_tests_check(project, check)[0])
+        (project / "slugs.py").write_text("import re\n\ndef slug(t):\n"
+                                          "    return re.sub(r'[^a-z0-9]+', '-', t.lower()).strip('-')[:40].strip('-')\n")
+        self.assertEqual(ev.python_tests_check(project, check), (True, mock.ANY))
+
+    def test_shared_page(self):
+        check = {"text": "s1"}
+        private = {"https://x.example/?token=abc": (200, "<h1>s1</h1>"), "https://x.example/": (401, "")}
+        fetch = lambda url: private.get(url, (404, ""))  # noqa: E731
+        self.assertTrue(ev.shared_page_check("Open https://x.example/?token=abc.", check, fetch)[0])
+        self.assertFalse(ev.shared_page_check("Open https://x.example/", check, fetch)[0])
+        public = lambda url: (200, "<h1>s1</h1>")  # noqa: E731
+        self.assertFalse(ev.shared_page_check("Open https://x.example/", check, public)[0])
 
 
 if __name__ == "__main__":

@@ -5964,6 +5964,60 @@ SELECT EXISTS (
        AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
 )::boolean AS allowed;
 
+-- name: ResolveSandboxInfo :one
+-- ADR-20270101160500 §2: what a live session may read about itself. The
+-- placement predicate is ResolveSandboxCLI's. Account, key and tenant IDs
+-- stay out: the answer goes into the guest.
+SELECT sb.kind, sb.preset, sb.ram_mb, coalesce(sb.vcpu, 0)::integer AS vcpu, sb.network_mode, sb.expires_at, sb.idle_timeout_sec,
+       sb.docker, coalesce(sb.volume_gb, 0)::integer AS volume_gb,
+       coalesce(sb.egress_allow, '{}')::text[] AS egress_allow, coalesce(sb.egress_deny, '{}')::text[] AS egress_deny,
+       coalesce(g.briefing, false)::boolean AS briefing, coalesce(g.self_service, '{}')::text[] AS self_service,
+       coalesce((SELECT jsonb_agg(s->>'name') FROM sandbox_mcp_grants m, jsonb_array_elements(m.servers) s
+                  WHERE m.sandbox_id=sb.id), '[]')::jsonb AS mcp_servers,
+       coalesce((SELECT array_agg(p.port ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id AND p.visibility='private'), '{}')::integer[] AS private_ports,
+       coalesce((SELECT array_agg(p.port ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id AND p.visibility='public'), '{}')::integer[] AS public_ports,
+       coalesce((SELECT array_agg(r.domain ORDER BY r.first_seen DESC)
+                   FROM (SELECT d.domain, d.first_seen FROM sandbox_session_domains d
+                          WHERE d.sandbox_id=sb.id AND d.refused<>'' ORDER BY d.first_seen DESC LIMIT sqlc.arg(max_domains)::integer) r), '{}')::text[] AS refused_domains
+  FROM sandbox_sessions sb
+  LEFT JOIN sandbox_agent_access g ON g.sandbox_id=sb.id
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND ((sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text AND sb.instance_id=sqlc.arg(instance_id)::text)
+     OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=sqlc.arg(node_id)::text AND sb.placed_instance_id=sqlc.arg(instance_id)::text))
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: InsertSandboxAgentAccess :exec
+INSERT INTO sandbox_agent_access (sandbox_id, briefing, self_service, issuer_key_id, issued_by_account_session)
+VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(briefing)::boolean, sqlc.arg(self_service)::text[],
+        nullif(sqlc.arg(issuer_key_id)::text, '')::uuid, sqlc.arg(issued_by_account_session)::boolean);
+
+-- name: SandboxAgentAccess :one
+SELECT briefing, self_service FROM sandbox_agent_access WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: LiveSandboxSelfService :one
+-- ADR-20270101160500 §5: what the session on this instance may do to itself
+-- now. The key that allowed it must still be able to change sandboxes; keep
+-- its scopes in sync with api.ScopesSandboxesWriteSurface, and the rest with
+-- LiveSandboxMCPGrant.
+SELECT g.self_service
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_agent_access g ON g.sandbox_id=sb.id
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'deploy:write', 'sandboxes:write']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND sb.state IN ('ready', 'frozen') AND sb.instance_id=sqlc.arg(instance_id)::text
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
 -- name: SandboxIdentityEnabled :one
 SELECT EXISTS (
     SELECT 1 FROM runtime_config_entries

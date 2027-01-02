@@ -106,6 +106,10 @@ func execCommand(ctx context.Context, conn net.Conn, in api.SandboxExecAction, t
 		return nil, guestError(err)
 	}
 	out := api.SandboxExecResult{ExitCode: res.ExitCode, Signal: res.Signal, TimedOut: res.TimedOut, WallTimeMillis: res.WallTimeMillis}
+	outText, _ := stdout.String()
+	errText, _ := stderr.String()
+	out.Hint = api.SandboxCommandHint(api.SandboxCommandEnd{SandboxCommandTermination: res.SandboxCommandTermination,
+		ExitCode: res.ExitCode, TimedOut: res.TimedOut, Stdout: outText, Stderr: errText})
 	return fitExecResult(out, stdout, stderr), nil
 }
 

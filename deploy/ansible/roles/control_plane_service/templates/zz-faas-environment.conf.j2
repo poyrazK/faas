@@ -216,6 +216,10 @@ Environment=FAAS_OUTBOUND_AGENT_CONNECTIONS={{ (faas_environment == 'production'
 # ADR-20261231093237: MCP servers on sandbox create, with outboundd's half in
 # 98-faas-outboundd-agent-tools.conf (faas_sandbox_mcp).
 Environment=FAAS_SANDBOX_MCP={{ (faas_environment == 'production' and (faas_sandbox_mcp | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20270101160500: the briefing of preset agents, and a session's actions on
+# itself, with outboundd's half in 98-faas-outboundd-agent-tools.conf.
+Environment=FAAS_SANDBOX_AGENT_BRIEFING={{ (faas_environment == 'production' and (faas_sandbox_agent_briefing | default(false) | bool)) | ternary('1', '0') }}
+Environment=FAAS_SANDBOX_SELF_SERVICE={{ (faas_environment == 'production' and (faas_sandbox_self_service | default(false) | bool)) | ternary('1', '0') }}
 # ADR-20261227160000: longer runs, and tools that the account's own code answers.
 Environment=FAAS_AGENT_LONG_RUNS={{ '1' if (faas_agent_long_runs | default(false) | bool) else '0' }}
 Environment=FAAS_OUTBOUND_AGENT_CALLER_TOOLS={{ (faas_agent_caller_tools | default(false) | bool) | ternary('1', '0') }}

@@ -656,6 +656,20 @@ prompt is Scope's wording plus one sentence saying the CLI is logged in.
 - The account needs a free database slot. Runs are sequential, so one slot is
   enough.
 
+### Sandbox tasks (ADR-20270101160500)
+
+Five tasks measure how well an agent uses a sandbox from outside it:
+
+- `sandbox-fix-tests`: fix failing tests in a sandbox and bring the fix back.
+- `sandbox-share-server`: serve a page and give a link that opens it.
+- `sandbox-out-of-memory`: finish a job whose first try is killed for memory.
+- `sandbox-blocked-host`: explain why a host cannot be reached.
+- `sandbox-compare-two`: compare two programs from the same starting state.
+
+Run them with `--toolsets sandbox`. They open real sandboxes on your account.
+All but `sandbox-share-server` check that the agent closed what it opened; the
+shared page has to stay up until it is checked.
+
 ## Run
 
 Runs deploy and delete real apps. Use an API key of a dedicated evaluation

@@ -967,6 +967,15 @@ test('a filesystem pause sends its mode', async () => {
   assert.deepEqual(fake.pauseBodies, [{ mode: 'filesystem' }]);
 });
 
+// adr: 20270101160500 — what the session's agent is told and may do.
+test('a session is created with its briefing and self-service choices', async () => {
+  const { fake, client } = setup();
+  await client.create({ options: { briefing: false, selfService: ['ports'] } });
+  assert.deepEqual([fake.created?.briefing, fake.created?.self_service], [false, ['ports']]);
+  await client.create({});
+  assert.ok(!('briefing' in fake.created!) && !('self_service' in fake.created!));
+});
+
 // adr: 20261227171500 — a session's own paused retention.
 test('a paused retention is set at create and changed later', async () => {
   const { fake, client } = setup();

@@ -247,6 +247,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		log.Info("capability gateway: sandbox sessions are on")
 	}
+	if sandboxSelfServiceEnabled() {
+		if handler.SandboxSelf, err = outbound.NewSandboxSelfService(outboundApidURL(os.Getenv)); err != nil {
+			return fmt.Errorf("outboundd: FAAS_OUTBOUND_APID_URL: %w", err)
+		}
+		log.Info("sandbox self-service is on")
+	}
 	if agentRunsOn {
 		agentRuns, err := outbound.NewPostgresAgentRuns(pool)
 		if err != nil {

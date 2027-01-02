@@ -39,6 +39,9 @@ type relayPrincipal struct {
 	executionIntegrations map[string]struct{}
 	agentRun              *AgentRunIdentity
 	sandbox               *SandboxIdentity
+	// assertion is the session's own, for apid to verify again when the
+	// session acts on itself (ADR-20270101160500 §5). Never logged.
+	assertion string
 }
 
 func (p relayPrincipal) accountID() string {
@@ -244,7 +247,7 @@ func readRelayPrincipal(conn net.Conn, verifier RelayIdentityVerifier) (relayPri
 		// no grant list.
 		if sessions, ok := verifier.(SandboxRelayIdentityVerifier); ok {
 			if session, err := sessions.VerifySandboxRelay(preamble.Assertion); err == nil {
-				principal = relayPrincipal{sandbox: &session}
+				principal = relayPrincipal{sandbox: &session, assertion: preamble.Assertion}
 				break
 			}
 		}

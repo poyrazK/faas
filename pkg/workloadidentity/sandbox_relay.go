@@ -48,3 +48,23 @@ func (s *Signer) MintSandboxRelay(now time.Time, accountID, sandboxID, instanceI
 	}
 	return ExecutionToken{jwt: raw}, nil
 }
+
+// VerifySandboxRelay accepts only the assertion MintSandboxRelay makes, and
+// returns the session it names.
+func (v *Verifier) VerifySandboxRelay(token string, now time.Time) (SandboxRelayClaims, error) {
+	var c SandboxRelayClaims
+	if err := v.signedClaims(token, &c); err != nil {
+		return SandboxRelayClaims{}, err
+	}
+	if err := c.ValidateWithLeeway(jwt.Expected{Issuer: v.issuer, AnyAudience: jwt.Audience{OutboundRelayAudience}, Time: now}, 5*time.Second); err != nil {
+		return SandboxRelayClaims{}, errors.New("workload identity: invalid claims")
+	}
+	_, accountErr := uuid.Parse(c.AccountID)
+	_, sandboxErr := uuid.Parse(c.SandboxID)
+	if accountErr != nil || sandboxErr != nil || len(c.Audience) != 1 || c.InstanceID == "" || c.ID == "" ||
+		c.Subject != SandboxRelaySubjectPrefix+c.SandboxID || c.IssuedAt == nil || c.NotBefore == nil || c.Expiry == nil ||
+		c.Expiry.Time().Sub(c.IssuedAt.Time()) > DefaultTokenTTL {
+		return SandboxRelayClaims{}, errors.New("workload identity: missing or unbounded sandbox claims")
+	}
+	return c, nil
+}

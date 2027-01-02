@@ -23352,6 +23352,14 @@ type SandboxAction struct {
 	PdfBytes       pgtype.Int8
 }
 
+type SandboxAgentAccess struct {
+	SandboxID              pgtype.UUID
+	Briefing               bool
+	SelfService            []string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
 // ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
 type SandboxBrowserChallenge struct {
 	ID                 pgtype.UUID

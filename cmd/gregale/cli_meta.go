@@ -6467,6 +6467,8 @@ var cliCommands = []cliCommand{
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
 				{Name: "request-rules", Short: "the browser's request rules from its first page: a JSON file (see sandbox browser rules)", Value: "FILE"},
 				{Name: "block", Short: "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)", Value: "TYPES"},
+				{Name: "briefing", Short: "tell the preset's coding agent about its sandbox; --briefing=false leaves it out", Bool: true},
+				{Name: "self-service", Short: "what the sandbox may do to itself, comma-separated: checkpoint, extend, ports", Value: "ACTIONS"},
 				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)", Bool: true},
 				{Name: "registry-credentials", Short: "with --docker: docker pull with the project's stored registry credentials, brokered: the guest sees placeholders",
 					Value: "PROJECT=REGISTRY[,REGISTRY]"},
@@ -6771,6 +6773,10 @@ var cliCommands = []cliCommand{
 				},
 				Notes:    []string{"A sync keeps the local files it replaces or deletes for 7 days on this computer, up to 2 GiB in all (the oldest go first). Without --from this lists them. A restore checks that each file is still as the sync left it and changes nothing when one is not. The next sync sends the restored files to the sandbox. Files a sync replaced or deleted in the sandbox are not kept, and neither are those the SDKs' sync replaces."},
 				Examples: []string{"gregale sandbox session undo .", "gregale sandbox session undo . --from latest --path src/main.go"}},
+			{Name: "expose", Short: "Give a port inside a session a web address and print the link", Positionals: []string{"<id>", "<port>"},
+				Flags: []cliFlag{
+					{Name: "public", Short: "anyone with the address may open it; without it only holders of the printed link", Bool: true},
+				}, Examples: []string{"gregale sandbox session expose 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 3000"}},
 			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
 				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
 				Flags: []cliFlag{

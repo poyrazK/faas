@@ -82556,6 +82556,20 @@ CREATE TABLE public.sales_team_members (
 
 
 --
+-- Name: sandbox_agent_access; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_agent_access (
+    sandbox_id uuid NOT NULL,
+    briefing boolean DEFAULT false NOT NULL,
+    self_service text[] DEFAULT '{}'::text[] NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_agent_access_self_service_check CHECK ((self_service <@ ARRAY['checkpoint'::text, 'extend'::text, 'ports'::text]))
+);
+
+
+--
 -- Name: sandbox_browser_challenge_channels; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -107966,6 +107980,14 @@ ALTER TABLE public.sandbox_actions
 
 ALTER TABLE ONLY public.sandbox_actions
     ADD CONSTRAINT sandbox_actions_session_id_seq_key UNIQUE (session_id, seq);
+
+
+--
+-- Name: sandbox_agent_access sandbox_agent_access_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_agent_access
+    ADD CONSTRAINT sandbox_agent_access_pkey PRIMARY KEY (sandbox_id);
 
 
 --
@@ -160583,6 +160605,14 @@ ALTER TABLE ONLY public.sandbox_actions
 
 ALTER TABLE ONLY public.sandbox_actions
     ADD CONSTRAINT sandbox_actions_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_agent_access sandbox_agent_access_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_agent_access
+    ADD CONSTRAINT sandbox_agent_access_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

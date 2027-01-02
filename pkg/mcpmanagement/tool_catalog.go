@@ -198,7 +198,7 @@ func (m *management) publishCatalog(s *mcp.Server) {
 	c.deferring = limit > 0 && len(pending) > limit && !m.opts.agentKeyToolsetSelection
 	c.limit, c.findable = limit, map[string]queuedTool{}
 	if c.deferring {
-		c.pinned = pinnedCatalogTools(pending, limit)
+		c.pinned = pinnedCatalogTools(pending, limit, slices.Contains(m.opts.Toolsets, ToolsetSandbox))
 		c.index = make([]discoveryEntry, 0, len(pending))
 		for _, t := range pending {
 			c.index = append(c.index, indexTool(t))
@@ -228,7 +228,11 @@ func (m *management) publishCatalog(s *mcp.Server) {
 
 // Prioritize entry points that let a new connection identify a release,
 // inspect the response, and resume an approved or interrupted operation.
-func pinnedCatalogTools(tools []queuedTool, limit int) map[string]bool {
+//
+// A connection that names the sandbox toolset also keeps sandboxEssentialTools
+// listed (ADR-20270101160500 §6): without them its first listing showed no
+// way to open a sandbox. The all selection does not name it.
+func pinnedCatalogTools(tools []queuedTool, limit int, sandbox bool) map[string]bool {
 	const discoverySlots = 1
 	reserved := min(maxFoundTools, max(1, limit/8))
 	budget := max(0, limit-discoverySlots-reserved)
@@ -244,11 +248,14 @@ func pinnedCatalogTools(tools []queuedTool, limit int) map[string]bool {
 
 	names := make([]string, 0, len(tools))
 	for _, t := range tools {
-		if toolsetIncludes(t.name, ToolsetCore) {
+		if toolsetIncludes(t.name, ToolsetCore) || sandbox && slices.Contains(sandboxEssentialTools, t.name) {
 			names = append(names, t.name)
 		}
 	}
 	slices.Sort(names)
+	if sandbox {
+		priority = append(priority, sandboxEssentialTools...)
+	}
 	pinned := make(map[string]bool, budget)
 	for _, name := range slices.Concat(priority, names) {
 		if len(pinned) == budget {
@@ -260,6 +267,19 @@ func pinnedCatalogTools(tools []queuedTool, limit int) map[string]bool {
 	}
 	return pinned
 }
+
+// sandboxEssentialTools are the sandbox tools most sessions need: open a
+// sandbox, work in it, share and save the work, and close it. The rest of
+// the sandbox toolset is found by search or called by name.
+var sandboxEssentialTools = []string{
+	"gregale_create_sandbox", "gregale_get_sandbox", "gregale_run_sandbox_command",
+	"gregale_read_sandbox_file", "gregale_edit_sandbox_file", searchSandboxFilesTool,
+	startSandboxServiceTool, "gregale_expose_sandbox_port", "gregale_create_sandbox_checkpoint",
+	"gregale_close_sandbox",
+}
+
+// sandboxInstructions tell a client how the sandbox tools fit together.
+const sandboxInstructions = " To work in a sandbox: open one with gregale_create_sandbox, run commands with gregale_run_sandbox_command, and use background or a named service for anything longer than 60 seconds. Keep one sandbox for a whole task. Save a checkpoint before risky work. When a command fails, read its hint before you retry. Close the sandbox when done; it bills while it runs."
 
 // catalogMiddleware refreshes capability-gated tools and narrows each
 // session's tools/list page to its pinned and discovered tools.

@@ -63,6 +63,10 @@ func (s *metalIdentityStore) SandboxCLIBinding(context.Context, string, string, 
 	return agentstore.SandboxCLIApp{}, nil
 }
 
+func (s *metalIdentityStore) SandboxInfo(context.Context, string, string, string, string) (agentstore.SandboxInfo, error) {
+	return agentstore.SandboxInfo{}, agentstore.ErrNotFound
+}
+
 func (s *metalIdentityStore) SandboxSigningAllowed(context.Context, string, string, string, string) (bool, error) {
 	return false, nil
 }

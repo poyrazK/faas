@@ -90,7 +90,10 @@ type Handler struct {
 	Capabilities http.Handler
 	// SandboxMCP serves CapabilityMCPPath to sandbox sessions
 	// (ADR-20261231093237); without it a session reaches nothing here.
-	SandboxMCP         http.Handler
+	SandboxMCP http.Handler
+	// SandboxSelf serves api.SandboxSelfPath to sandbox sessions
+	// (ADR-20270101160500 §5); nil answers 404.
+	SandboxSelf        http.Handler
 	WorkflowAuthorizer WorkflowAuthorizer
 	workflowClient     *http.Client
 	CredentialResolver ManagedCredentialResolver

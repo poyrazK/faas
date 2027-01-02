@@ -1792,6 +1792,14 @@ CREATE TABLE sandbox_mcp_grants (
  refused_calls bigint NOT NULL DEFAULT 0
 );
 
+CREATE TABLE sandbox_agent_access (
+ sandbox_id uuid PRIMARY KEY,
+ briefing boolean NOT NULL DEFAULT false,
+ self_service text[] NOT NULL DEFAULT '{}',
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false
+);
+
 CREATE TABLE sandbox_connector_dials (
  ticket_sha256 bytea PRIMARY KEY,
  connector_id uuid NOT NULL,

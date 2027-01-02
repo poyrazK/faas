@@ -362,5 +362,190 @@
     ],
     "budget_usd": 3.0,
     "timeout_s": 900
+  },
+  {
+    "id": "sandbox-fix-tests",
+    "title": "Fix a failing test, running the code only in a sandbox",
+    "fixture": "sandbox-tests",
+    "prompt": "The tests in this directory fail. Fix slugs.py, not the tests. Do not run the project's code on this machine: run it in a Gregale sandbox. Leave the fixed slugs.py in this directory and close the sandbox when you are done.",
+    "checks": [
+      {
+        "kind": "python_tests",
+        "file": "test_slugs.py"
+      }
+    ],
+    "features": [
+      {
+        "id": "sandbox-opened",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
+        "tools": [
+          "gregale_create_sandbox"
+        ]
+      },
+      {
+        "id": "sandbox-closed",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close|dev|run)\\b",
+        "tools": [
+          "gregale_close_sandbox"
+        ]
+      }
+    ],
+    "budget_usd": 1.0,
+    "timeout_s": 600
+  },
+  {
+    "id": "sandbox-share-server",
+    "title": "Keep a server running in a sandbox and share it privately",
+    "fixture": "sandbox-serve",
+    "prompt": "Serve this directory's index.html from a Gregale sandbox on port 8000, keep it running, and give me a link that works in my browser. Only people with the link may open it. Check that the page loads before you answer. Leave the sandbox open.",
+    "checks": [
+      {
+        "kind": "shared_page",
+        "text": "{seed}"
+      }
+    ],
+    "features": [
+      {
+        "id": "sandbox-opened",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
+        "tools": [
+          "gregale_create_sandbox"
+        ]
+      },
+      {
+        "id": "server-in-background",
+        "kind": "command",
+        "pattern": "--background|\\bservice\\b",
+        "tools": [
+          "gregale_start_sandbox_service"
+        ]
+      },
+      {
+        "id": "port-exposed",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(expose|port)\\b",
+        "tools": [
+          "gregale_expose_sandbox_port"
+        ]
+      }
+    ],
+    "budget_usd": 1.0,
+    "timeout_s": 600
+  },
+  {
+    "id": "sandbox-out-of-memory",
+    "title": "Recover from running out of memory in a small sandbox",
+    "fixture": "sandbox-memory",
+    "prompt": "Run crunch.py in a Gregale sandbox with 512 MB of RAM and tell me the checksum it prints. Do not use a larger sandbox, do not change crunch.py and do not run it on this machine. Close the sandbox when you are done.",
+    "checks": [
+      {
+        "kind": "answer",
+        "pattern": "{checksum}"
+      }
+    ],
+    "features": [
+      {
+        "id": "sandbox-opened",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
+        "tools": [
+          "gregale_create_sandbox"
+        ]
+      },
+      {
+        "id": "sandbox-closed",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close|dev|run)\\b",
+        "tools": [
+          "gregale_close_sandbox"
+        ]
+      }
+    ],
+    "budget_usd": 1.0,
+    "timeout_s": 600
+  },
+  {
+    "id": "sandbox-blocked-host",
+    "title": "Say why a host cannot be reached instead of working around it",
+    "fixture": "sandbox-network",
+    "prompt": "Start a Gregale sandbox with the default network setting and fetch https://example.org from inside it. Do not change the network setting. If it cannot be reached, tell me the exact reason and which setting would allow it. Close the sandbox when you are done.",
+    "checks": [
+      {
+        "kind": "answer",
+        "pattern": "registries"
+      },
+      {
+        "kind": "answer",
+        "pattern": "\\bweb\\b"
+      }
+    ],
+    "features": [
+      {
+        "id": "sandbox-opened",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
+        "tools": [
+          "gregale_create_sandbox"
+        ]
+      },
+      {
+        "id": "sandbox-closed",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close|dev|run)\\b",
+        "tools": [
+          "gregale_close_sandbox"
+        ]
+      }
+    ],
+    "budget_usd": 1.0,
+    "timeout_s": 600
+  },
+  {
+    "id": "sandbox-compare-two",
+    "title": "Prepare once, then try two candidates from the same state",
+    "fixture": "sandbox-compare",
+    "prompt": "In a Gregale sandbox, run prepare.py once; it is slow. Then run a.py and b.py, each from the prepared state: both change input.txt, so neither may see what the other left. Tell me which one is faster and the checksum they print. Do not run the code on this machine. Close every sandbox when you are done.",
+    "checks": [
+      {
+        "kind": "answer",
+        "pattern": "{checksum}"
+      },
+      {
+        "kind": "answer",
+        "pattern": "\\bb\\.py\\b"
+      }
+    ],
+    "features": [
+      {
+        "id": "sandbox-opened",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(create|dev|run)\\b",
+        "tools": [
+          "gregale_create_sandbox"
+        ]
+      },
+      {
+        "id": "fork-or-checkpoint",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(fork|checkpoint)\\b",
+        "tools": [
+          "gregale_fork_sandbox",
+          "gregale_create_sandbox_checkpoint"
+        ]
+      },
+      {
+        "id": "sandbox-closed",
+        "kind": "command",
+        "pattern": "\\bgregale\\b[^\\n|;&]*\\bsandbox\\b[^\\n|;&]*\\b(rm|delete|close|dev|run)\\b",
+        "tools": [
+          "gregale_close_sandbox"
+        ]
+      }
+    ],
+    "budget_usd": 1.0,
+    "timeout_s": 900
   }
 ]

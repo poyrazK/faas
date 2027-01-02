@@ -254,12 +254,18 @@ func runBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionCon
 	return jsonOut(err)
 }
 
+func sandboxExecHint(r api.SandboxForegroundExecResult) string {
+	return api.SandboxCommandHint(api.SandboxCommandEnd{SandboxCommandTermination: r.SandboxCommandTermination,
+		ExitCode: r.ExitCode, TimedOut: r.TimedOut, Stdout: r.Stdout, Stderr: r.Stderr})
+}
+
 func renderSandboxExecResult(id string, result api.SandboxForegroundExecResult) int {
 	if jsonOutput {
 		view := struct {
 			SandboxID string `json:"sandbox_id"`
 			api.SandboxForegroundExecResult
-		}{id, result}
+			Hint string `json:"hint,omitempty"`
+		}{id, result, sandboxExecHint(result)}
 		if code := jsonOut(writeJSON(view)); code != 0 {
 			return code
 		}
@@ -274,6 +280,9 @@ func renderSandboxExecResult(id string, result api.SandboxForegroundExecResult) 
 			_, _ = fmt.Fprintln(osStderr, "Sandbox command timed out.")
 		} else if result.TerminationReason == "oom_killed" {
 			_, _ = fmt.Fprintln(osStderr, "The sandbox command was killed by the kernel after running out of memory.")
+		}
+		if hint := sandboxExecHint(result); hint != "" {
+			_, _ = fmt.Fprintln(osStderr, hint)
 		}
 	}
 	return sandboxCommandExitCode(result.ExitCode, result.Signal, result.TimedOut)

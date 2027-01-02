@@ -246,6 +246,7 @@
         "/v1/sandbox-telemetry",
         "/v1/sandbox-templates",
         "/v1/sandboxes",
+        "/v1/sandbox-self/actions",
         "=/v1/sandboxes:batch_create",
         "/v1/sandbox-job-definitions",
         "/v1/sandbox-pipelines",
