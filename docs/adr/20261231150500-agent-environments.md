@@ -1,8 +1,8 @@
 # ADR-20261231150500: Agents bring their toolchain, and setup is built once
 
 Date: 2026-12-31
-Status: Proposed (owner decisions D1–D4 below, 2026-12-31). Nothing is built; §2 is proven in containers.
-Amends (when accepted):
+Status: Accepted (owner decisions D1–D4 below, 2026-12-31). Slices 1 and 2 are built and off; see "Built so far".
+Amends:
 
 - [ADR-20261223120000](20261223120000-agents-as-code.md) §6: an image of the
   agent's own may be combined with a preset;
@@ -66,8 +66,8 @@ agents:
   `setup_lockfile_missing`, which names the long form.
 - `harness` takes `preset` with at most one of `build` and `toolchain`. `build`
   without a preset works as it does now and needs `run`.
-- `setup` works with any harness. It needs a run with a checkout: a run without
-  one skips it, and its timeline says so.
+- `setup` needs a preset, for now without `build` ("Built so far"). It needs a
+  run with a checkout: a run without one skips it.
 - Both are part of the version, so changing one makes a new version. The new
   fields are left out of a stored version when empty; otherwise every unchanged
   agent would get a new version at its next deploy.
@@ -151,7 +151,8 @@ agent uses it.
   toolchain or own image), the command, the lockfiles' paths and Git object IDs,
   the paths of §4 "kept", and the trust scope. githubd returns the object IDs for
   a commit (`GetAgentSourceBlobs`), so no host reads the source to find a setup.
-  For the uploaded files of `agent dev`, apid computes the same IDs on upload.
+  The uploaded files of `agent dev` are in no repository, so agentd hashes their
+  lockfiles from the stored input image.
 - **Build.** The job of agent contexts, in a builder microVM and with its limits
   (15 minutes, `AgentContextImageMaxMB` 1/4/10 GiB, builds never outrank wakes),
   with three changes: the source is at `/input/repo`, `HOME` is the harness's, and
@@ -254,6 +255,45 @@ fields of a request.
 run starts without a build; a pull request that changes an install script does not
 change what a main branch run mounts; and a run returns no package files as
 changes. Leakcheck is clean.
+
+## Built so far
+
+Slice 1 merged on 2027-01-01 (#9746). Slice 2 was built the same day. Both are
+off. What slice 2 settled or left out:
+
+- **`setup` with `build` is refused** at validation. An own image needs setup as
+  a further stage of its Dockerfile, and a key with that image's digest.
+- **The command runs as uid 1000**, the user of the run, with that user's home.
+  So the files have the right owner and a run reads them as its own. The command
+  cannot install system packages, which would not be kept anyway.
+- **Package manager caches are not kept:** npm's is in `/tmp` and pip keeps none.
+  They would double the image.
+- **The command's own failure** is told from a fault of Gregale by a last line
+  with its exit code. Running out of time or memory counts as the command's. A
+  builder that is lost or preempted is tried again, three times at most, and then
+  the runs end with `setup_interrupted`, which is not kept.
+- **Own tables** (`agent_setups` and the runs that use one) and not those of
+  contexts: a setup belongs to a key and its waiting runs, a context to a branch.
+- **Switches:** `FAAS_BUILDER_AGENT_SETUPS` on builderd and
+  `FAAS_AGENTD_RUN_SETUPS` on agentd, besides `agent_environments`. Turn
+  builderd's on first: otherwise runs wait for a builder that does not come. With
+  agentd's off, a run with a setup fails with `setup_unavailable`.
+- **A commit outside the default branch only uses a trusted setup that is built.**
+  It takes it in the transaction that starts the run. It never asks for a build
+  under the trusted key, also not when that setup goes in between.
+- **Each build is a row of its own** with its own image name. So a failed run
+  keeps its state and log when the next run tries again, and deleting an old
+  image cannot delete a new one. A setup is taken out of use before its image is
+  deleted. The sweep also deletes the setups of deleted accounts.
+- **Rollouts compare setups:** the codes of a failed setup count, for both
+  versions, only when their `setup` differs.
+- **The secret scan leaves out the package caches in the home folder**, such as
+  Go's module cache: published packages hold test keys.
+- **The repository's `.dockerignore` does not apply.** The recipe brings its own.
+- **Proven in a VM** (`TestMetalAgentRunSetup`): the packages are there, the
+  commit's files win, the agent's user owns the files, and the kept workspace
+  holds only what the agent changed. The build recipe ran with BuildKit on the
+  test box. The sample projects of "Done means" have not run yet.
 
 ## Rejected
 

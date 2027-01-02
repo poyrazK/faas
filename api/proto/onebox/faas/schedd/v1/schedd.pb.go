@@ -9235,7 +9235,12 @@ type AgentRunStart struct {
 	AvoidNodeId string `protobuf:"bytes,18,opt,name=avoid_node_id,json=avoidNodeId,proto3" json:"avoid_node_id,omitempty"`
 	// egress gives the run a network (ADR-20261226200000 §6). Absent: the VM
 	// has no network device. Such a run cold boots.
-	Egress        *AgentRunEgress `protobuf:"bytes,19,opt,name=egress,proto3" json:"egress,omitempty"`
+	Egress *AgentRunEgress `protobuf:"bytes,19,opt,name=egress,proto3" json:"egress,omitempty"`
+	// setup_key is the storage key of the run's setup image
+	// (ADR-20261231150500 §5): a read-only drive after the input drive. Empty
+	// (or an older agentd): none. It needs input_key and excludes a context; the
+	// run cold boots.
+	SetupKey      string `protobuf:"bytes,20,opt,name=setup_key,json=setupKey,proto3" json:"setup_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9401,6 +9406,13 @@ func (x *AgentRunStart) GetEgress() *AgentRunEgress {
 		return x.Egress
 	}
 	return nil
+}
+
+func (x *AgentRunStart) GetSetupKey() string {
+	if x != nil {
+		return x.SetupKey
+	}
+	return ""
 }
 
 // AgentRunEgress is what an agent run may reach (ADR-20261226200000 §6).
@@ -15582,7 +15594,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"leaseToken\"-\n" +
 	"\x0eAgentRunExtend\x12\x1b\n" +
 	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x11\n" +
-	"\x0fAgentRunProceed\"\xbd\x05\n" +
+	"\x0fAgentRunProceed\"\xda\x05\n" +
 	"\rAgentRunStart\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
@@ -15604,7 +15616,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\timage_key\x18\x10 \x01(\tR\bimageKey\x12\x18\n" +
 	"\aattempt\x18\x11 \x01(\x05R\aattempt\x12\"\n" +
 	"\ravoid_node_id\x18\x12 \x01(\tR\vavoidNodeId\x12=\n" +
-	"\x06egress\x18\x13 \x01(\v2%.onebox.faas.schedd.v1.AgentRunEgressR\x06egress\"|\n" +
+	"\x06egress\x18\x13 \x01(\v2%.onebox.faas.schedd.v1.AgentRunEgressR\x06egress\x12\x1b\n" +
+	"\tsetup_key\x18\x14 \x01(\tR\bsetupKey\"|\n" +
 	"\x0eAgentRunEgress\x12\x14\n" +
 	"\x05allow\x18\x01 \x03(\tR\x05allow\x12-\n" +
 	"\x12credentials_sealed\x18\x02 \x01(\fR\x11credentialsSealed\x12%\n" +

@@ -568,6 +568,26 @@ func (q *Queries) NodeBuildsAgentContextOf(ctx context.Context, db DBTX, arg Nod
 	return builds, err
 }
 
+const nodeBuildsAgentSetupOf = `-- name: NodeBuildsAgentSetupOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_setups
+     WHERE account_id = $1::uuid AND state = 'building'
+       AND lease_owner = $2::text AND lease_expires_at > now()
+) AS builds
+`
+
+type NodeBuildsAgentSetupOfParams struct {
+	AccountID pgtype.UUID
+	NodeName  string
+}
+
+func (q *Queries) NodeBuildsAgentSetupOf(ctx context.Context, db DBTX, arg NodeBuildsAgentSetupOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeBuildsAgentSetupOf, arg.AccountID, arg.NodeName)
+	var builds bool
+	err := row.Scan(&builds)
+	return builds, err
+}
+
 const nodeBuildsDeployment = `-- name: NodeBuildsDeployment :one
 SELECT EXISTS (
     SELECT 1 FROM builds

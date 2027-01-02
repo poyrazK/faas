@@ -267,6 +267,9 @@ type AgentVersionSpec struct {
 	// Fanout has each run try the task several times and keep the best
 	// result (ADR-20261224162000).
 	Fanout *AgentFanout `json:"fanout,omitempty"`
+	// Setup prepares the checkout of the version's runs
+	// (ADR-20261231150500).
+	Setup *AgentSetup `json:"setup,omitempty"`
 	// Memory has the version's runs remember facts for later runs
 	// (ADR-20261224201500). It needs record_content. Off by default.
 	Memory *AgentMemory `json:"memory,omitempty"`
@@ -914,6 +917,9 @@ type AgentRun struct {
 	// or on a pull request or issue, so it was tainted before its first call;
 	// only reading one run sets it.
 	InputUntrusted bool `json:"input_untrusted,omitempty"`
+	// Setup is the run's setup, when its agent has one; only reading one run
+	// sets it. A queued run whose setup is preparing waits for it.
+	Setup *AgentRunSetup `json:"setup,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).
@@ -944,6 +950,8 @@ const (
 	AgentRunEventTainted           = "tainted"
 	AgentRunEventModelCall         = "model_call"
 	AgentRunEventLoopDetected      = "loop_detected"
+	AgentRunEventSetupStarted      = "setup_started"
+	AgentRunEventSetupFinished     = "setup_finished"
 )
 
 // AgentRunEvent is one entry of a run's timeline. Data is metadata: it never

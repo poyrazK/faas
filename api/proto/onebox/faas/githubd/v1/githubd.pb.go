@@ -4453,8 +4453,11 @@ func (x *OpenAgentPullRequestRequest) GetBaseBranch() string {
 type GetAgentSourceBlobsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// target.commit_sha is the commit to read, and is required.
-	Target        *AgentGitHubTarget `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
-	Paths         []string           `protobuf:"bytes,2,rep,name=paths,proto3" json:"paths,omitempty"`
+	Target *AgentGitHubTarget `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	Paths  []string           `protobuf:"bytes,2,rep,name=paths,proto3" json:"paths,omitempty"`
+	// default_branch asks whether the commit is on the repository's default
+	// branch.
+	DefaultBranch bool `protobuf:"varint,3,opt,name=default_branch,json=defaultBranch,proto3" json:"default_branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4503,14 +4506,23 @@ func (x *GetAgentSourceBlobsRequest) GetPaths() []string {
 	return nil
 }
 
+func (x *GetAgentSourceBlobsRequest) GetDefaultBranch() bool {
+	if x != nil {
+		return x.DefaultBranch
+	}
+	return false
+}
+
 type GetAgentSourceBlobsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// objects maps each path that is taken in the commit to the ID of the Git
 	// object there. When a directory of the path is a file, it is that file's.
 	// A path that is free is left out.
-	Objects       map[string]string `protobuf:"bytes,1,rep,name=objects,proto3" json:"objects,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Objects map[string]string `protobuf:"bytes,1,rep,name=objects,proto3" json:"objects,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// on_default_branch is set when it was asked and is so.
+	OnDefaultBranch bool `protobuf:"varint,2,opt,name=on_default_branch,json=onDefaultBranch,proto3" json:"on_default_branch,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetAgentSourceBlobsResponse) Reset() {
@@ -4548,6 +4560,13 @@ func (x *GetAgentSourceBlobsResponse) GetObjects() map[string]string {
 		return x.Objects
 	}
 	return nil
+}
+
+func (x *GetAgentSourceBlobsResponse) GetOnDefaultBranch() bool {
+	if x != nil {
+		return x.OnDefaultBranch
+	}
+	return false
 }
 
 type AgentGitHubResultResponse struct {
@@ -7538,12 +7557,14 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\tR\x04body\x12=\n" +
 	"\x05files\x18\x05 \x03(\v2'.onebox.faas.githubd.v1.AgentFileChangeR\x05files\x12\x1f\n" +
 	"\vbase_branch\x18\x06 \x01(\tR\n" +
-	"baseBranch\"u\n" +
+	"baseBranch\"\x9c\x01\n" +
 	"\x1aGetAgentSourceBlobsRequest\x12A\n" +
 	"\x06target\x18\x01 \x01(\v2).onebox.faas.githubd.v1.AgentGitHubTargetR\x06target\x12\x14\n" +
-	"\x05paths\x18\x02 \x03(\tR\x05paths\"\xb5\x01\n" +
+	"\x05paths\x18\x02 \x03(\tR\x05paths\x12%\n" +
+	"\x0edefault_branch\x18\x03 \x01(\bR\rdefaultBranch\"\xe1\x01\n" +
 	"\x1bGetAgentSourceBlobsResponse\x12Z\n" +
-	"\aobjects\x18\x01 \x03(\v2@.onebox.faas.githubd.v1.GetAgentSourceBlobsResponse.ObjectsEntryR\aobjects\x1a:\n" +
+	"\aobjects\x18\x01 \x03(\v2@.onebox.faas.githubd.v1.GetAgentSourceBlobsResponse.ObjectsEntryR\aobjects\x12*\n" +
+	"\x11on_default_branch\x18\x02 \x01(\bR\x0fonDefaultBranch\x1a:\n" +
 	"\fObjectsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"F\n" +

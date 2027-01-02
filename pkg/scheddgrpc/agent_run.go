@@ -160,6 +160,10 @@ func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmiss
 		}
 		admission.ContextSrcKey, admission.ContextDepsKey, admission.ContextPkgKey = src, deps, pkg
 	}
+	if !run.ValidSetupKey(start.GetSetupKey(), start.GetAccountId()) {
+		return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "a setup and its image key go together")
+	}
+	admission.SetupKey = start.GetSetupKey()
 	if key := start.GetImageKey(); key != "" {
 		if !storagekey.IsSandboxTemplateLayer(key) {
 			return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "image_key is not a built image")

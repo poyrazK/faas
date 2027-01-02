@@ -11880,7 +11880,12 @@ type RunAgentStart struct {
 	ImageKey string `protobuf:"bytes,18,opt,name=image_key,json=imageKey,proto3" json:"image_key,omitempty"`
 	// egress gives the run a network (ADR-20261226200000 §6). Absent: the VM
 	// has no network device. It is refused together with a snapshot.
-	Egress        *RunAgentEgress `protobuf:"bytes,19,opt,name=egress,proto3" json:"egress,omitempty"`
+	Egress *RunAgentEgress `protobuf:"bytes,19,opt,name=egress,proto3" json:"egress,omitempty"`
+	// setup_key is the storage key of the run's setup image
+	// (ADR-20261231150500 §5): a read-only drive after the input drive. Empty
+	// (or an older schedd): none. It needs input_key and is refused together
+	// with a context or a snapshot.
+	SetupKey      string `protobuf:"bytes,20,opt,name=setup_key,json=setupKey,proto3" json:"setup_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12046,6 +12051,13 @@ func (x *RunAgentStart) GetEgress() *RunAgentEgress {
 		return x.Egress
 	}
 	return nil
+}
+
+func (x *RunAgentStart) GetSetupKey() string {
+	if x != nil {
+		return x.SetupKey
+	}
+	return ""
 }
 
 // RunAgentEgress is what an agent run may reach (ADR-20261226200000 §6).
@@ -31281,7 +31293,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06extend\x18\x03 \x01(\v2#.onebox.faas.vmmd.v1.RunAgentExtendH\x00R\x06extendB\a\n" +
 	"\x05frame\"-\n" +
 	"\x0eRunAgentExtend\x12\x1b\n" +
-	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\xdb\x05\n" +
+	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\xf8\x05\n" +
 	"\rRunAgentStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -31305,7 +31317,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x10context_deps_key\x18\x10 \x01(\tR\x0econtextDepsKey\x12&\n" +
 	"\x0fcontext_pkg_key\x18\x11 \x01(\tR\rcontextPkgKey\x12\x1b\n" +
 	"\timage_key\x18\x12 \x01(\tR\bimageKey\x12;\n" +
-	"\x06egress\x18\x13 \x01(\v2#.onebox.faas.vmmd.v1.RunAgentEgressR\x06egress\"|\n" +
+	"\x06egress\x18\x13 \x01(\v2#.onebox.faas.vmmd.v1.RunAgentEgressR\x06egress\x12\x1b\n" +
+	"\tsetup_key\x18\x14 \x01(\tR\bsetupKey\"|\n" +
 	"\x0eRunAgentEgress\x12\x14\n" +
 	"\x05allow\x18\x01 \x03(\tR\x05allow\x12-\n" +
 	"\x12credentials_sealed\x18\x02 \x01(\fR\x11credentialsSealed\x12%\n" +

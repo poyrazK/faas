@@ -1783,6 +1783,7 @@ export type { HostedAgentRunFanoutCandidate } from './models/HostedAgentRunFanou
 export type { HostedAgentRunID } from './models/HostedAgentRunID.js';
 export type { HostedAgentRunList } from './models/HostedAgentRunList.js';
 export type { HostedAgentRunOutcomeCheck } from './models/HostedAgentRunOutcomeCheck.js';
+export type { HostedAgentRunSetup } from './models/HostedAgentRunSetup.js';
 export type { HostedAgentRunUsage } from './models/HostedAgentRunUsage.js';
 export type { HostedAgentRunWorkspace } from './models/HostedAgentRunWorkspace.js';
 export type { HostedTaskBindingCheck } from './models/HostedTaskBindingCheck.js';

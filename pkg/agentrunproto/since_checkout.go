@@ -45,7 +45,7 @@ func ScanCheckout(dirs WorkspaceDirs, k KeepWorkspace, skip map[string]bool, dea
 	s := workspaceScan{limits: k, skip: skip, deadline: deadline, since: &WorkspaceState{}, fresh: time.Now().Add(-FreshWindow).UnixNano(),
 		now: &WorkspaceState{entries: map[string]entryState{}, checkout: true}}
 	defer s.close()
-	if err := s.tree(dirs.Repo, WorkspaceRepo, "."); err != nil {
+	if err := s.tree(dirs.Own().Repo, WorkspaceRepo, "."); err != nil {
 		return nil, err
 	}
 	return s.now, nil
@@ -59,13 +59,13 @@ func ScanCheckout(dirs WorkspaceDirs, k KeepWorkspace, skip map[string]bool, dea
 func ExtractCheckoutChanges(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout, k *KeepWorkspace, skip map[string]bool, deadline time.Time) (*WorkspaceState, error) {
 	commit := io.LimitReader(&deadlineReader{archive, deadline}, c.CheckoutBytes)
 	c.KeepTimes = true
-	if err := ExtractCheckout(commit, dirs.Repo, c); err != nil {
+	if err := extractCheckout(commit, dirs.Repo, c, nil, dirs.Upper != nil); err != nil {
 		return nil, err
 	}
 	if _, err := io.Copy(io.Discard, commit); err != nil { // up to the first workspace archive
 		return nil, fmt.Errorf("agentrunproto: read checkout: %w", err)
 	}
-	if err := ChownTree(dirs.Repo, uid); err != nil {
+	if err := ChownTree(dirs.Own().Repo, dirs.Repo, uid); err != nil {
 		return nil, err
 	}
 	var state *WorkspaceState
@@ -75,13 +75,19 @@ func ExtractCheckoutChanges(archive io.Reader, dirs WorkspaceDirs, uid int, c Ch
 	return state, ExtractWorkspace(archive, dirs, uid, c, deadline)
 }
 
-// ChownTree gives dir and all it holds to uid.
-func ChownTree(dir string, uid int) error {
-	err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, walkErr error) error {
+// ChownTree gives dir and what listed holds of it to uid. The two differ when
+// dir is an overlay: giving away all of dir would copy every file of the setup
+// image up to the run's disk.
+func ChownTree(listed, dir string, uid int) error {
+	err := filepath.WalkDir(listed, func(p string, _ fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		return os.Lchown(p, uid, uid)
+		rel, err := filepath.Rel(listed, p)
+		if err != nil {
+			return err
+		}
+		return os.Lchown(filepath.Join(dir, rel), uid, uid)
 	})
 	if err != nil {
 		return fmt.Errorf("agentrunproto: chown checkout: %w", err)

@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/state/agentsetups"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
@@ -173,6 +174,9 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 			return nil, &agents.A2ACredentialRefused{Reason: "secret group credentials for outside agents are not on for this control plane"}
 		}
 		return (*open)(ctx, accountID, group, key, remoteID)
+	}
+	if pool != nil {
+		h.Setups = agentsetups.New(pool)
 	}
 	s.configureObservations(h)
 	s.configureHostedApprovalInbox(h)

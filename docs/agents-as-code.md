@@ -572,6 +572,58 @@ An image is removed after 24 hours without use when no recent release needs
 it. If you see `image_unavailable`, or a build failed, deploy again. Retrying
 the old deployment does not build the image.
 
+## Install dependencies before a run
+
+A run has no network, so it cannot install packages. Set `setup` to the command
+that does:
+
+```yaml
+agents:
+  - name: pr-fixer
+    harness: { preset: claude-code }
+    setup: npm ci
+```
+
+Gregale runs it once in the commit's files, with network access, and saves what
+it creates in the repository and in the home folder. Each run whose commit has
+the same lockfiles starts with that, so tests and builds work. A new lockfile
+runs the command again.
+
+Gregale looks for `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,
+`uv.lock`, `poetry.lock`, `requirements.txt`, `go.sum`, `Cargo.lock` and
+`Gemfile.lock` in the top folder. Name other files yourself:
+
+```yaml
+    setup:
+      run: |
+        cd web && npm ci
+        cd ../api && go mod download
+      lockfiles: [web/package-lock.json, api/go.sum]
+```
+
+- **Waiting.** The first run stays `queued` while the command runs, for up to 15
+  minutes. This is not billed as running time. `gregale agent run get <run>`
+  shows `preparing its setup`, and other runs do not wait.
+- **What is kept.** New files in the repository and in the home folder. The
+  repository's own files stay as they are in the commit, and the run's timeline
+  names those that the command changed. System packages from `apk add` are not
+  kept.
+- **Python.** Create the virtual environment in the repository:
+  `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
+- **Failure.** The run ends with `setup_failed`, and `gregale agent run get <run>`
+  shows the end of the command's output. Runs in the next 10 minutes that need the
+  same setup fail the same way, without another try.
+- **Secrets.** The command gets none. Private registries do not work yet.
+- **Pull requests.** A commit outside the default branch never changes the setup of
+  runs on the default branch. It uses theirs when its lockfiles are the same, and
+  otherwise gets its own. The command can run scripts from the pull request, and
+  these have network access. So with `forks: true`, a fork's code can send out the
+  files of its own commit.
+
+`setup` needs a preset and a checkout. It does not work with `build` yet. This is
+off until it is released for your account: a deploy then answers
+`agent_environments_unavailable`.
+
 ## Move an existing agent into the repository
 
 ```sh
@@ -601,6 +653,9 @@ A release runs the test cases of each agent it changes, once per version.
 | Agents in one `gregale.yaml` | 5 | 20 | 50 |
 | Images kept per account | 10 | 50 | 200 |
 | Files kept for `agent dev` | 1 GiB | 5 GiB | 10 GiB |
+| Saved setups per account | 5 | 25 | 100 |
+| Size of one saved setup | 1 GiB | 4 GiB | 10 GiB |
+| Setups built at once | 1 | 2 | 4 |
 | Outcome checks of one agent | 3 | 10 | 20 |
 
 Each agent can have 5 triggers and 10 test cases. A change to any part of the

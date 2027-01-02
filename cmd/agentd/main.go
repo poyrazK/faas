@@ -104,6 +104,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		replica.WithRunContexts(agentcontexts.New(pool))
 		log.Info("agentd: run contexts enabled")
 	}
+	closeSetups, err := withSetups(ctx, os.Getenv, pool, replica, log)
+	if err != nil {
+		return err
+	}
+	defer closeSetups()
 	closeSecrets, err := withRunSecrets(ctx, os.Getenv, replica, log)
 	if err != nil {
 		return err

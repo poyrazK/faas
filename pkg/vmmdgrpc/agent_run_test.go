@@ -373,6 +373,52 @@ func TestRunAgentAttachesContextDrives(t *testing.T) {
 	}
 }
 
+// A setup and its image key travel together, without a snapshot.
+func TestRunAgentAttachesTheSetupDrive(t *testing.T) {
+	good := agentrunproto.SetupImageKey("acct", strings.Repeat("e", 64))
+	digest := strings.Repeat("b", 64)
+	start := func(key string, setup bool) *vmmdpb.RunAgentRequest {
+		req := agentRunStart(t, "codex")
+		body, err := json.Marshal(agentrunproto.Request{Version: agentrunproto.Version, RunID: "run-1", Command: []string{"codex"},
+			TimeoutSec: 30, MaxLogBytes: 1024, MaxResultBytes: 1024, MaxOutputFiles: 1, MaxOutputBytes: 1024, Setup: setup,
+			Checkout: &agentrunproto.Checkout{SHA256: digest, Bytes: 1, MaxExtractedBytes: 1, MaxEntries: 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.GetStart().Run, req.GetStart().InputKey, req.GetStart().SetupKey = body, agentrunproto.InputImageKey("acct", digest), key
+		return req
+	}
+	fromSnapshot := start(good, true)
+	fromSnapshot.GetStart().Snapshot = &vmmdpb.AgentRunSnapshot{StorageKey: "m", VmstateStorageKey: "s", FcVersion: "1", MemBytes: 1}
+	fake := &agentRunFake{fakeVMM: &fakeVMM{}}
+	cli := newAgentRunServer(t, fake, true)
+	for _, tc := range []struct {
+		name string
+		req  *vmmdpb.RunAgentRequest
+		want codes.Code
+	}{
+		{"setup", start(good, true), codes.OK},
+		{"no setup", start("", false), codes.OK},
+		{"key, no setup", start(good, false), codes.InvalidArgument},
+		{"setup, no key", start("", true), codes.InvalidArgument},
+		{"another account", start(agentrunproto.SetupImageKey("other", strings.Repeat("e", 64)), true), codes.InvalidArgument},
+		{"with a snapshot", fromSnapshot, codes.InvalidArgument},
+	} {
+		stream, err := cli.RunAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = stream.Send(tc.req)
+		_ = stream.CloseSend()
+		if _, err := collect(t, stream); status.Code(err) != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
+		}
+	}
+	if len(fake.woke) != 2 || fake.woke[0].SetupKey != good || fake.woke[1].SetupKey != "" {
+		t.Fatalf("wake %+v", fake.woke)
+	}
+}
+
 func TestRunAgentRestoresASnapshot(t *testing.T) {
 	fake := &agentRunFake{fakeVMM: &fakeVMM{}}
 	cli := newAgentRunServer(t, fake, true)

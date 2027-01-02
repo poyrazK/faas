@@ -2690,6 +2690,16 @@ type AgentRunScoreToken struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+// ADR-20261231150500 §5: the setup a run waits for or has. setup_id is null once the setup was deleted.
+type AgentRunSetup struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	SetupID   pgtype.UUID
+	Waited    bool
+	ToldEnd   bool
+	CreatedAt pgtype.Timestamptz
+}
+
 type AgentRunTimeline struct {
 	RunID     pgtype.UUID
 	AccountID pgtype.UUID
@@ -2805,6 +2815,29 @@ type AgentSellerPage struct {
 	Logo        []byte
 	LogoType    pgtype.Text
 	UpdatedAt   pgtype.Timestamptz
+}
+
+// ADR-20261231150500 §4-§6: saved setups of hosted agents. agentd asks for one, builderd builds it, and scope says whose runs may use it. A key has one row that is not retired; a build that failed keeps its own for the runs it ended. account_id has no foreign key: the sweep of a deleted account's rows deletes their images.
+type AgentSetup struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Key            string
+	Scope          string
+	State          string
+	Spec           []byte
+	StorageKey     pgtype.Text
+	Bytes          pgtype.Int8
+	ChangedFiles   []byte
+	ErrorCode      pgtype.Text
+	ExitCode       pgtype.Int4
+	LogTail        string
+	Attempts       int32
+	LeaseOwner     pgtype.Text
+	LeaseExpiresAt pgtype.Timestamptz
+	RequestedAt    pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	Retired        bool
 }
 
 type AgentSignupLink struct {
@@ -2991,6 +3024,8 @@ type AgentVersion struct {
 	// ADR-20261222121500 amendment 8: the model, criteria, sample and monthly budget that grade the version's runs; null grades none.
 	Scoring []byte
 	Egress  []byte
+	// ADR-20261231150500: the command and lockfiles of the setup the version's runs need; null: none.
+	Setup []byte
 }
 
 type AgentWebhookReceipt struct {

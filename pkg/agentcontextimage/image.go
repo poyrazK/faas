@@ -335,6 +335,19 @@ func Dockerfile(baseImage string) string {
 // DepsBuildSource writes the builder VM's build context as a gzip tar: the
 // staged source tree plus BuildDir/Dockerfile and BuildDir/install.sh.
 func DepsBuildSource(dir, command, baseImage string, out io.Writer) error {
+	return buildSource(dir, map[string]string{
+		"Dockerfile": Dockerfile(baseImage),
+		"install.sh": "cd /work\n" + command + "\n",
+	}, out)
+}
+
+// wholeContext is the recipe's own ignore file. BuildKit takes it instead of
+// the repository's .dockerignore, which would leave out files of the commit or
+// the recipe itself.
+const wholeContext = "# Every file of the source is in the build.\n"
+
+// buildSource writes dir and the recipe's files, which go into BuildDir.
+func buildSource(dir string, recipe map[string]string, out io.Writer) error {
 	zw := gzip.NewWriter(out)
 	tw := tar.NewWriter(zw)
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -383,11 +396,9 @@ func DepsBuildSource(dir, command, baseImage string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	for name, body := range map[string]string{
-		BuildDir + "/Dockerfile": Dockerfile(baseImage),
-		BuildDir + "/install.sh": "cd /work\n" + command + "\n",
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+	recipe["Dockerfile.dockerignore"] = wholeContext
+	for name, body := range recipe {
+		if err := tw.WriteHeader(&tar.Header{Name: BuildDir + "/" + name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
 			return err
 		}
 		if _, err := io.WriteString(tw, body); err != nil {
@@ -406,6 +417,15 @@ func DepsBuildSource(dir, command, baseImage string, out io.Writer) error {
 // The export is first rewritten as the canonical archive ociarchive.Inspect
 // verifies, in tmpDir, so BuildKit's layout details do not matter.
 func StageDeps(exportTar, tmpDir string, source Tree, dst string, maxBytes int64) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	b := &budget{left: maxBytes}
+	return eachLayer(exportTar, tmpDir, func(tr *tar.Reader) error { return stageLayer(tr, source, dst, b) })
+}
+
+// eachLayer calls do with each layer of the builder's OCI archive in order.
+func eachLayer(exportTar, tmpDir string, do func(*tar.Reader) error) error {
 	imageTar := filepath.Join(tmpDir, "canonical.tar")
 	out, err := os.Create(imageTar)
 	if err != nil {
@@ -430,20 +450,16 @@ func StageDeps(exportTar, tmpDir string, source Tree, dst string, maxBytes int64
 	if len(summary.LayerDescriptors) == 0 {
 		return fmt.Errorf("%w: the image has no layers", ErrBadOutput)
 	}
-	if err := os.MkdirAll(dst, 0o755); err != nil {
-		return err
-	}
-	b := &budget{left: maxBytes}
 	for _, layer := range summary.LayerDescriptors {
-		if err := stageLayer(imageTar, "blobs/sha256/"+strings.TrimPrefix(string(layer.Digest), "sha256:"), source, dst, b); err != nil {
+		if err := openLayer(imageTar, "blobs/sha256/"+strings.TrimPrefix(string(layer.Digest), "sha256:"), do); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func stageLayer(imageTar, blob string, source Tree, dst string, b *budget) error {
-	f, err := os.Open(imageTar) //nolint:forbidigo // imageTar is the canonical archive StageDeps wrote in tmpDir
+func openLayer(imageTar, blob string, do func(*tar.Reader) error) error {
+	f, err := os.Open(imageTar) //nolint:forbidigo // imageTar is the canonical archive eachLayer wrote in tmpDir
 	if err != nil {
 		return err
 	}
@@ -466,7 +482,10 @@ func stageLayer(imageTar, blob string, source Tree, dst string, b *budget) error
 		return fmt.Errorf("%w: %w", ErrBadOutput, err)
 	}
 	defer func() { _ = lr.Close() }()
-	tr := tar.NewReader(lr)
+	return do(tar.NewReader(lr))
+}
+
+func stageLayer(tr *tar.Reader, source Tree, dst string, b *budget) error {
 	return apply(dst, func() (*tar.Header, io.Reader, error) {
 		for {
 			hdr, err := tr.Next()
@@ -505,13 +524,41 @@ func scanSkipped(name string) bool {
 // Scan runs the ADR-101 secret scan over a staged tree and returns the
 // blocking findings.
 func Scan(dir string) ([]secretscan.Finding, error) {
+	return scan(dir, func(_, name string) bool { return scanSkipped(name) })
+}
+
+// setupPackages are the folders of a setup where package managers put what
+// they downloaded. Published packages hold test keys, which are no secrets of
+// the customer, so they are skipped like node_modules.
+var setupPackages = map[string]bool{
+	"home/.bun/install": true, "home/.bundle/cache": true, "home/.cache": true, "home/.cargo/git": true, "home/.cargo/registry": true,
+	"home/.composer/cache": true, "home/.gem": true, "home/.gradle/caches": true, "home/.gradle/wrapper": true, "home/.ivy2/cache": true,
+	"home/.local/share/gem": true, "home/.local/share/mise/installs": true, "home/.local/share/pnpm": true, "home/.local/share/uv": true,
+	"home/.local/share/virtualenvs": true, "home/.m2/repository": true, "home/.npm": true, "home/.nuget/packages": true, "home/.nvm": true,
+	"home/.pub-cache": true, "home/.pyenv/versions": true, "home/.rbenv/versions": true, "home/.rustup/toolchains": true, "home/.yarn": true,
+	"home/go/pkg/mod": true,
+}
+
+// ScanSetup is Scan for a staged setup.
+func ScanSetup(dir string) ([]secretscan.Finding, error) {
+	return scan(dir, func(rel, name string) bool {
+		return scanSkipped(name) || setupPackages[rel] || name == "site-packages" || name == ".pnpm-store"
+	})
+}
+
+func scan(dir string, skip func(rel, name string) bool) ([]secretscan.Finding, error) {
 	var findings []secretscan.Finding
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if p != dir && scanSkipped(d.Name()) {
+			if p != dir && skip(rel, d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -527,8 +574,6 @@ func Scan(dir string) ([]secretscan.Finding, error) {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, p)
-		rel = filepath.ToSlash(rel)
 		if secretscan.IsTextFile(rel, data) {
 			findings = append(findings, secretscan.ScanFile(rel, data)...)
 		}

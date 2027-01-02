@@ -44,7 +44,7 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 			prob = h.runWorkspaceProblem(acct, agent.Spec.KeepWorkspace, agent.Spec.Checkpoints)
 		}
 		if prob == nil {
-			prob = h.environmentProblem(acct, agent.Spec.Harness)
+			prob = h.environmentProblem(acct, agent.Spec)
 		}
 		if prob == nil {
 			prob = firstProblem(h.memoryProblem(acct, agent.Spec.Memory != nil), h.scoringProblem(acct, agent.Spec.Scoring != nil))
@@ -123,7 +123,7 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
 		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a),
-		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace, LoopLimit: a.LoopLimit, Checkpoints: a.Checkpoints}
+		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace, LoopLimit: a.LoopLimit, Checkpoints: a.Checkpoints, Setup: a.AgentSetup()}
 	if m := a.Memory; m != nil {
 		in.Memory = &api.AgentMemory{Provider: m.Provider, Model: m.Model}
 	}

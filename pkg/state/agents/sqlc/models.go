@@ -1627,6 +1627,11 @@ type AgentRunScoreToken struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type AgentRunSetup struct {
+	RunID   pgtype.UUID
+	SetupID pgtype.UUID
+}
+
 type AgentRunTimeline struct {
 	RunID          pgtype.UUID
 	AccountID      pgtype.UUID
@@ -1698,6 +1703,11 @@ type AgentScoringDay struct {
 	AccountID       pgtype.UUID
 	Graded          int32
 	SpentMillicents int64
+}
+
+type AgentSetup struct {
+	ID    pgtype.UUID
+	State string
 }
 
 type AgentSignupLink struct {
@@ -1850,6 +1860,7 @@ type AgentVersion struct {
 	Memory                []byte
 	Checkpoints           bool
 	LoopLimit             pgtype.Int4
+	Setup                 []byte
 	Scoring               []byte
 	SpecDigest            pgtype.Text
 	Triggers              []byte

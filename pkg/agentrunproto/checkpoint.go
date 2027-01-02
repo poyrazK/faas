@@ -206,6 +206,7 @@ type scanned struct {
 // marked as holding only what changed since. The rest is as WriteWorkspace. The workspace
 // must not change meanwhile.
 func WriteWorkspaceChanges(w io.Writer, dirs WorkspaceDirs, k KeepWorkspace, skip map[string]bool, since *WorkspaceState, deadline time.Time) (*WorkspaceState, error) {
+	dirs = dirs.Own()
 	if since == nil {
 		since = &WorkspaceState{}
 	}

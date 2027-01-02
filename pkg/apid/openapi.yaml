@@ -164608,6 +164608,23 @@ components:
         tool_calls_after_step: { type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell." }
         checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
         input_untrusted: { type: boolean, description: True when the run started with text an outsider may have written. Only reading one run sets it. }
+        setup: { $ref: '#/components/schemas/HostedAgentRunSetup' }
+
+    HostedAgentRunSetup:
+      description: >-
+        What the `setup` command of the run's agent prepared for it. A queued
+        run whose setup is `preparing` starts when it is ready. Only reading one
+        run returns it, and only for an agent with a setup.
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [preparing, ready, failed, deleted], description: "`deleted`: the run used it, and it is not stored any more." }
+        log_tail: { type: string, description: The end of a failed setup's output. }
+        files_not_kept:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: Files of the repository that the command changed. The run has them as they are in its commit.
 
     HostedAgentRunOutcomeCheck:
       description: One outcome check of a hosted run, declared in the agent's gregale.yaml.
@@ -164707,7 +164724,7 @@ components:
       required: [seq, type, at, data]
       properties:
         seq: { type: integer, format: int64, description: "The event's position, from 1 without gaps." }
-        type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call, loop_detected] }
+        type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call, loop_detected, setup_started, setup_finished] }
         at: { type: string, format: date-time }
         data: { type: object, additionalProperties: true, description: Metadata of the event; its keys depend on the type. }
         has_content: { type: boolean, description: The event's recorded content can be read. }

@@ -53,6 +53,14 @@ type AgentRunFanoutMember struct {
 	FanoutRunID pgtype.UUID
 }
 
+type AgentSetup struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	LeaseOwner     pgtype.Text
+	LeaseExpiresAt pgtype.Timestamptz
+}
+
 type AgentVersion struct {
 	AgentID      pgtype.UUID
 	Version      int32

@@ -214,12 +214,22 @@ func OpenInputArchive(drive io.ReaderAt, c Checkout) (io.Reader, error) {
 // and the entry count and unpacked bytes are bounded. Directories, regular
 // files and symlinks are kept; anything else is skipped.
 func ExtractCheckout(archive io.Reader, dir string, c Checkout) error {
-	return ExtractCheckoutWithBaseline(archive, dir, c, nil)
+	return extractCheckout(archive, dir, c, nil, false)
 }
 
 // ExtractCheckoutWithBaseline is ExtractCheckout, and adds the version of
 // each file it writes to base.
 func ExtractCheckoutWithBaseline(archive io.Reader, dir string, c Checkout, base CheckoutBaseline) error {
+	return extractCheckout(archive, dir, c, base, false)
+}
+
+// ExtractCheckoutOverSetup is ExtractCheckoutWithBaseline into a directory
+// that already holds a setup's files: the commit's replace them.
+func ExtractCheckoutOverSetup(archive io.Reader, dir string, c Checkout, base CheckoutBaseline) error {
+	return extractCheckout(archive, dir, c, base, true)
+}
+
+func extractCheckout(archive io.Reader, dir string, c Checkout, base CheckoutBaseline, replace bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("agentrunproto: create checkout dir: %w", err)
 	}
@@ -257,6 +267,11 @@ func ExtractCheckoutWithBaseline(archive io.Reader, dir string, c Checkout, base
 		name, ok := checkoutPath(hdr.Name)
 		if !ok {
 			continue
+		}
+		if replace {
+			if err := makeWay(root, name, hdr.Typeflag == tar.TypeDir); err != nil {
+				return fmt.Errorf("agentrunproto: replace %s: %w", name, err)
+			}
 		}
 		if err := extractEntry(root, tr, hdr, name, &total, c, base); err != nil {
 			if full := errors.Is(err, syscall.ENOSPC); full || errors.Is(err, ErrCheckoutTooLarge) {
@@ -308,6 +323,27 @@ func checkoutPath(name string) (string, bool) {
 		return "", false
 	}
 	return rest, true
+}
+
+// makeWay removes what stands where an entry goes: whatever is at name, unless
+// both are directories, and a parent that is a file or a link.
+func makeWay(root *os.Root, name string, dir bool) error {
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		at := strings.Join(parts[:i+1], "/")
+		info, err := root.Lstat(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if last := i == len(parts)-1; info.IsDir() && (!last || dir) {
+			continue
+		}
+		return root.RemoveAll(at)
+	}
+	return nil
 }
 
 func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, total *int64, c Checkout, base CheckoutBaseline) error {

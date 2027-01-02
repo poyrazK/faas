@@ -384,7 +384,9 @@ type agentRunEventData struct {
 	Repeats        int    `json:"repeats"`
 	Calls          int    `json:"calls"`
 	Stopped        bool   `json:"stopped"`
-	ToolCalls      []struct {
+	// FilesNotKept are files of the repository that the setup changed.
+	FilesNotKept []string `json:"files_not_kept"`
+	ToolCalls    []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"tool_calls"`
@@ -408,6 +410,16 @@ func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
 		}
 	case api.AgentRunEventBoot:
 		line = fmt.Sprintf("booted in %d ms", d.BootMS)
+	case api.AgentRunEventSetupStarted:
+		line = "preparing: the agent's setup command runs; later runs with the same lockfiles start at once"
+	case api.AgentRunEventSetupFinished:
+		line = fmt.Sprintf("setup %s after %d s", d.State, d.DurationMS/1000)
+		if d.OutcomeCode != "" {
+			line += ": " + d.OutcomeCode
+		}
+		if len(d.FilesNotKept) > 0 {
+			line += "; changes to these files are not kept: " + strings.Join(d.FilesNotKept, ", ")
+		}
 	case api.AgentRunEventToolStarted:
 		line = "tool " + d.Tool
 	case api.AgentRunEventToolFinished:

@@ -3250,6 +3250,11 @@ message RunAgentStart {
   // egress gives the run a network (ADR-20261226200000 §6). Absent: the VM
   // has no network device. It is refused together with a snapshot.
   RunAgentEgress egress = 19;
+  // setup_key is the storage key of the run's setup image
+  // (ADR-20261231150500 §5): a read-only drive after the input drive. Empty
+  // (or an older schedd): none. It needs input_key and is refused together
+  // with a context or a snapshot.
+  string setup_key = 20;
 }
 
 // RunAgentEgress is what an agent run may reach (ADR-20261226200000 §6).

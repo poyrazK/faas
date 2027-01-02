@@ -76,6 +76,9 @@ type AgentRunWakeRequest struct {
 	ContextDepsKey string
 	// ContextPkgKey is the context's package image (ADR-20261218233807 §2).
 	ContextPkgKey string
+	// SetupKey is the storage key of the run's setup image (ADR-20261231150500
+	// §5), attached read-only after the input drive; empty: none. It cold boots.
+	SetupKey string
 	// ImageKey boots the agent's own image, a full root filesystem, as drive1
 	// in place of LayerKey (ADR-20261223120000 §6). vmmd stages
 	// /etc/faas/agent.json on the VM's private copy, so the customer's image
@@ -162,6 +165,12 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 	if (req.ContextDepsKey != "" || req.ContextPkgKey != "") && req.ContextSrcKey == "" {
 		return nil, errors.New("fcvm: an agent run's context dependency or package image needs its source image")
 	}
+	if req.SetupKey != "" && (req.ContextSrcKey != "" || req.InputKey == "") {
+		return nil, errors.New("fcvm: an agent run's setup image needs a checkout and no context")
+	}
+	if req.SetupKey != "" {
+		req.Snapshot = nil // a preset snapshot has no setup drive
+	}
 	if req.ContextSrcKey != "" {
 		// Preset snapshots carry no context drives yet (ADR-20261027090019
 		// §3): a run with a context cold boots (ADR-005).
@@ -193,6 +202,7 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, agentRunOnly: true, agentRunRelay: relay, agentRunInputKey: req.InputKey,
 		agentRunContextSrcKey: req.ContextSrcKey, agentRunContextDepsKey: req.ContextDepsKey, agentRunContextPkgKey: req.ContextPkgKey,
+		agentRunSetupKey:       req.SetupKey,
 		agentRunWaitPauseAfter: req.ModelWaitPauseAfter, agentRunManifest: manifest,
 		sandboxNetwork: network, sandboxEgressAllow: allow, sandboxBroker: broker,
 		AccountID: req.AccountID, Plan: req.Plan,

@@ -54,6 +54,9 @@ const (
 	// ClassAgentContextArchive keys are the source archives such a build
 	// reads.
 	ClassAgentContextArchive Class = "agent_context_archive"
+	// ClassAgentSetupImage keys are an account's saved agent setups: a node
+	// building one writes them, and nodes running its agent runs read them.
+	ClassAgentSetupImage Class = "agent_setup_image"
 	// ClassJob keys belong to one job.
 	ClassJob Class = "job"
 	// ClassBuild keys (a build's uploaded source) belong to one build.
@@ -145,6 +148,13 @@ func Resolve(key string) Subject {
 		return resolveAgents(rest)
 	case "agent-contexts":
 		return resolveAgentContext(rest)
+	case "agent-setups":
+		// <account>/<sha256>.ext4 (agentrunproto.SetupImageKey).
+		if account, name, ok := strings.Cut(rest, "/"); ok && canonicalUUID(account) {
+			if sum, ok := strings.CutSuffix(name, ".ext4"); ok && sha256Hex(sum) {
+				return Subject{Class: ClassAgentSetupImage, ID: account}
+			}
+		}
 	case "agent-artifacts":
 		// <account>/<artifact> (pkg/agentartifacts Key).
 		if account, id, ok := strings.Cut(rest, "/"); ok && canonicalUUID(account) && canonicalUUID(id) {

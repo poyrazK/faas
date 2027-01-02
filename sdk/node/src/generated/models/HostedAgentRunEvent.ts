@@ -10,7 +10,7 @@ export type HostedAgentRunEvent = {
    * The event's position, from 1 without gaps.
    */
   seq: number;
-  type: 'state' | 'boot' | 'cancel_requested' | 'output' | 'tool_started' | 'tool_finished' | 'tool_refused' | 'approval_requested' | 'approval_closed' | 'tainted' | 'model_call' | 'loop_detected';
+  type: 'state' | 'boot' | 'cancel_requested' | 'output' | 'tool_started' | 'tool_finished' | 'tool_refused' | 'approval_requested' | 'approval_closed' | 'tainted' | 'model_call' | 'loop_detected' | 'setup_started' | 'setup_finished';
   at: string;
   /**
    * Metadata of the event; its keys depend on the type.

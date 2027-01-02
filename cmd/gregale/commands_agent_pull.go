@@ -198,7 +198,7 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},
 		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
 		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate,
-		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace, LoopLimit: v.LoopLimit, Checkpoints: v.Checkpoints}
+		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace, LoopLimit: v.LoopLimit, Setup: gregalemanifest.NewAgentSetupConfig(v.Setup), Checkpoints: v.Checkpoints}
 	if m := v.Memory; m != nil {
 		out.Memory = &gregalemanifest.AgentMemoryConfig{Provider: m.Provider, Model: m.Model}
 	}

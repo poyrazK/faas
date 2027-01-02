@@ -134,19 +134,19 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks,egress,scoring)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,setup,memory,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks,egress,scoring)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.arg(checkpoints)::boolean,sqlc.narg(loop_limit)::integer,sqlc.narg(memory)::jsonb,
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.arg(checkpoints)::boolean,sqlc.narg(loop_limit)::integer,sqlc.narg(setup)::jsonb,sqlc.narg(memory)::jsonb,
   sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb,sqlc.narg(offer)::json,sqlc.narg(fanout)::jsonb,sqlc.narg(outcome_checks)::jsonb,sqlc.narg(egress)::jsonb,sqlc.narg(scoring)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress,scoring;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress,scoring,setup;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress,scoring FROM agent_versions v
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,egress,scoring,setup FROM agent_versions v
  WHERE v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid AND v.version=sqlc.arg(version)::integer
   AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready');
 
@@ -447,6 +447,8 @@ UPDATE agent_rollouts d SET next_check_at=now()+sqlc.arg(wait_seconds)::integer*
 -- One without a winner says something about the version when one of its
 -- candidates does. One with a winner is judged by its own end: Gregale may
 -- have failed to check it (ADR-20261225110748).
+-- A run that its setup ended has no exit code. It counts when setup_outcomes
+-- has its code: the two versions' setups differ (ADR-20261231150500 §5).
 SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeeded'))::integer AS failed,
   coalesce(sum((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=r.id
     OR s.run_id IN (SELECT m.run_id FROM agent_run_fanout_members m WHERE m.fanout_run_id=r.id))),0)::bigint AS spent_millicents
@@ -455,13 +457,20 @@ SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeede
    AND state IN ('succeeded','failed','timed_out','out_of_memory')
    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
    AND (state<>'failed' OR exit_code IS NOT NULL AND coalesce(outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])
+    OR coalesce(outcome_code,'')=ANY(coalesce(sqlc.arg(setup_outcomes)::text[],'{}'))
     OR EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_runs c ON c.id=m.run_id
      WHERE m.fanout_run_id=v.id AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=v.id AND f.winner_run_id IS NOT NULL)
       AND m.role='candidate' AND c.state IN ('succeeded','failed','timed_out','out_of_memory')
-      AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[]))))
+      AND (c.state<>'failed' OR c.exit_code IS NOT NULL AND coalesce(c.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])
+       OR coalesce(c.outcome_code,'')=ANY(coalesce(sqlc.arg(setup_outcomes)::text[],'{}')))))
    AND NOT version_fixed
    AND (sqlc.narg(since)::timestamptz IS NULL OR finished_at>=sqlc.narg(since)::timestamptz)
   ORDER BY finished_at DESC LIMIT sqlc.arg(max_rows)::integer) r;
+
+-- name: AgentVersionSetupsDiffer :one
+SELECT EXISTS (SELECT 1 FROM agent_versions a JOIN agent_versions b ON b.agent_id=a.agent_id
+ WHERE a.agent_id=sqlc.arg(agent_id)::text::uuid AND a.version=sqlc.arg(version)::integer AND b.version=sqlc.arg(other_version)::integer
+  AND a.setup IS DISTINCT FROM b.setup)::boolean AS differ;
 
 -- name: FinishAgentRollout :execrows
 UPDATE agent_rollouts SET state=sqlc.arg(state)::text,reason=sqlc.narg(reason)::text,evidence=sqlc.narg(evidence)::jsonb,
@@ -735,11 +744,14 @@ UPDATE agent_runs SET cancel_requested_at=coalesce(cancel_requested_at,now()), u
 -- concurrency (§7).
 -- A restarted run that still waits for its machine to come back is left out
 -- too (ADR-20261224110000).
+-- So is a run whose setup is being built (ADR-20261231150500 §5).
 -- The list locks nothing: ClaimRun takes the account's lock and reads its
 -- oldest run again with ReadClaimableAgentRunHead.
 WITH heads AS (
  SELECT DISTINCT ON (r.account_id) r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
-  WHERE r.state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
+  WHERE r.state='queued'
+   AND (r.cancel_requested_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM agent_run_setups u JOIN agent_setups p ON p.id=u.setup_id WHERE u.run_id=r.id AND p.state='building'))
+   AND NOT EXISTS (SELECT 1 FROM platform_tenants t
     WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
    AND (NOT r.customer_started OR (SELECT count(*) FROM agent_runs l
           WHERE l.account_id=r.account_id AND l.customer_started AND l.state IN ('starting','running','verifying','delivering'))
@@ -769,6 +781,7 @@ SELECT h.id::text AS id, coalesce(h.ram_mb, 0)::integer AS ram_mb, coalesce(h.ha
  FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at, r.ram_mb, v.harness_preset
    FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state='queued'
+   AND (r.cancel_requested_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM agent_run_setups u JOIN agent_setups p ON p.id=u.setup_id WHERE u.run_id=r.id AND p.state='building'))
    AND NOT EXISTS (SELECT 1 FROM platform_tenants t WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
    AND (sqlc.arg(customer_room)::boolean OR NOT r.customer_started)
     AND (r.attempt=1 OR r.cancel_requested_at IS NOT NULL
@@ -846,7 +859,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
   -- A team delivers its own result (ADR-20261229103500 §7).
   -- The run of its result task prepares what those deliveries carry.
-  v.result_schema, coalesce((SELECT CASE WHEN tc.number=t.result_task THEN coalesce(tv.definition->'deliver', '[]') ELSE '[]' END
+  v.setup, v.result_schema, coalesce((SELECT CASE WHEN tc.number=t.result_task THEN coalesce(tv.definition->'deliver', '[]') ELSE '[]' END
     FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
     LEFT JOIN agent_team_versions tv ON tv.app_id=t.app_id AND tv.name=t.name AND tv.version=t.version
     WHERE tc.run_id=r.id), v.deliveries)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
@@ -12664,7 +12677,7 @@ SELECT m.run_id::text AS run_id, m.seq, w.has_session
  FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user'
  WHERE w.conversation_id=sqlc.arg(conversation_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
   AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
-   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable'))
+   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable','setup','setup_unavailable'))
   AND (SELECT count(*) FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.boot_ms IS NULL
     AND r.outcome_code IN ('transport_failed','lease_lost')) < 2

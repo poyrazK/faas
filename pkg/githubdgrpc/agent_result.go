@@ -60,19 +60,33 @@ type AgentSourceService interface {
 	AgentSourceBlobs(ctx context.Context, t AgentTarget, paths []string) (map[string]string, error)
 }
 
+// AgentSetupSourceService is optional too. AgentSetupSource is
+// AgentSourceBlobs, and says whether t.Commit is on the repository's default
+// branch (ADR-20261231150500 §6).
+type AgentSetupSourceService interface {
+	AgentSetupSource(ctx context.Context, t AgentTarget, paths []string) (objects map[string]string, onDefaultBranch bool, err error)
+}
+
 // GetAgentSourceBlobs serves the RPC of the same name.
 func (s *Server) GetAgentSourceBlobs(ctx context.Context, req *githubdpb.GetAgentSourceBlobsRequest) (*githubdpb.GetAgentSourceBlobsResponse, error) {
+	setups, hasSetups := s.svc.(AgentSetupSourceService)
 	service, ok := s.svc.(AgentSourceService)
-	if !ok {
+	if !ok || req.GetDefaultBranch() && !hasSetups {
 		return nil, status.Error(codes.Unimplemented, "githubd: agent sources are not configured")
 	}
 	start := time.Now()
-	objects, err := service.AgentSourceBlobs(ctx, targetFromPB(req.GetTarget()), req.GetPaths())
+	resp := &githubdpb.GetAgentSourceBlobsResponse{}
+	var err error
+	if req.GetDefaultBranch() {
+		resp.Objects, resp.OnDefaultBranch, err = setups.AgentSetupSource(ctx, targetFromPB(req.GetTarget()), req.GetPaths())
+	} else {
+		resp.Objects, err = service.AgentSourceBlobs(ctx, targetFromPB(req.GetTarget()), req.GetPaths())
+	}
 	s.ops.Observe("GetAgentSourceBlobs", time.Since(start), err)
 	if err != nil {
 		return nil, toStatusErr(err)
 	}
-	return &githubdpb.GetAgentSourceBlobsResponse{Objects: objects}, nil
+	return resp, nil
 }
 
 // AgentSourceBlobs calls GetAgentSourceBlobs.
@@ -82,6 +96,16 @@ func (c *Client) AgentSourceBlobs(ctx context.Context, t AgentTarget, paths []st
 		return nil, err // keeps the gRPC status
 	}
 	return resp.GetObjects(), nil
+}
+
+// AgentSetupSource calls GetAgentSourceBlobs. A githubd that does not know the
+// question answers that the commit is not on the default branch.
+func (c *Client) AgentSetupSource(ctx context.Context, t AgentTarget, paths []string) (map[string]string, bool, error) {
+	resp, err := c.cli.GetAgentSourceBlobs(ctx, &githubdpb.GetAgentSourceBlobsRequest{Target: t.pb(), Paths: paths, DefaultBranch: true})
+	if err != nil {
+		return nil, false, err // keeps the gRPC status
+	}
+	return resp.GetObjects(), resp.GetOnDefaultBranch(), nil
 }
 
 func (s *Server) agentResult(op string, write func(AgentResultService) (AgentResult, error)) (*githubdpb.AgentGitHubResultResponse, error) {

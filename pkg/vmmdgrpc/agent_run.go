@@ -154,6 +154,10 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 		}
 		wake.ContextSrcKey, wake.ContextDepsKey, wake.ContextPkgKey = src, deps, pkg
 	}
+	if key := start.GetSetupKey(); !run.ValidSetupKey(key, wake.AccountID) || (key != "" && wake.Snapshot != nil) {
+		return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("a setup and its image key go together, without a snapshot")
+	}
+	wake.SetupKey = start.GetSetupKey()
 	if key := start.GetImageKey(); key != "" {
 		if !storagekey.IsSandboxTemplateLayer(key) || wake.Snapshot != nil {
 			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("image_key must be a built image, without a snapshot")

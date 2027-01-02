@@ -268,6 +268,16 @@ CREATE TABLE agent_context_versions (
     build_lease_until timestamptz
 );
 
+-- Projection of agent_setups: the node building one of an account's agent
+-- setups (ADR-20261231150500 §4).
+CREATE TABLE agent_setups (
+    id               uuid NOT NULL PRIMARY KEY,
+    account_id       uuid NOT NULL,
+    state            text NOT NULL,
+    lease_owner      text,
+    lease_expires_at timestamptz
+);
+
 -- Projection of sandbox_volume_uploads: the nodes writing an account's volume
 -- files now (ADR-20261117190000 amendment 3).
 CREATE TABLE sandbox_volume_uploads (

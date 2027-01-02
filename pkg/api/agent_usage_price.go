@@ -51,6 +51,9 @@ var agentRunOutcomes = map[string]bool{
 	"judge_inputs_unavailable":       true,
 	"checkout":                       true,
 	"context":                        true,
+	"setup":                          true, // its setup image could not be mounted (ADR-20261231150500)
+	"setup_interrupted":              true, // no builder finished its setup
+	"setup_unavailable":              true, // the setup it goes on from is gone, or this deployment builds none
 	"workspace":                      true,
 	"workspace_unavailable":          true,
 	"files_unavailable":              true, // of a conversation's message (ADR-20261224213000 amendment 6)
@@ -71,6 +74,10 @@ var agentRunOutcomes = map[string]bool{
 	"context_unavailable":       false,
 	"image_unavailable":         false,
 	"agent_image_unsupported":   false, // its own image cannot run the preset (ADR-20261231150500)
+	"setup_failed":              false, // its setup command ended with an error
+	"setup_lockfile_missing":    false,
+	"setup_too_large":           false,
+	"setup_secret_found":        false,
 	"invalid_run":               false,
 	"no_candidate_passed":       false, // every try of a fan-out failed (ADR-20261224162000)
 	"delivery_failed":           false,
@@ -115,6 +122,13 @@ func AgentRunJudgingOutcomes() []string {
 	return out
 }
 
+// AgentRunSetupOutcomes are the codes of a run that its version's setup ended
+// before its VM (ADR-20261231150500 §5). They judge a version only against one
+// with another setup.
+func AgentRunSetupOutcomes() []string {
+	return []string{"setup_failed", "setup_lockfile_missing", "setup_secret_found", "setup_too_large"}
+}
+
 // AgentRunPromptOutcomes are the judging outcomes that another prompt can
 // change (ADR-20261227160000 §3). A replay delivers nothing, tries once and
 // has no mission, so it would always seem to fix most of those left out; an
@@ -125,7 +139,7 @@ func AgentRunPromptOutcomes() []string {
 		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed, "agent_image_unsupported":
 			return true
 		}
-		return false
+		return slices.Contains(AgentRunSetupOutcomes(), code)
 	})
 }
 

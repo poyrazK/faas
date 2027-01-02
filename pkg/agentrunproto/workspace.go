@@ -118,6 +118,21 @@ func (s Workspace) validate(k *KeepWorkspace) error {
 // WorkspaceDirs are where a workspace lives in the guest.
 type WorkspaceDirs struct {
 	Work, Repo, Home string
+	// Upper is set when Repo and Home are overlays on a setup image
+	// (ADR-20261231150500 §5): the folders that hold what the run itself wrote.
+	// A workspace is read there, so the image's packages are not part of it, and
+	// restored through the overlays. Those are fresh, so a restore does not
+	// empty Repo: that would hide the packages.
+	Upper *WorkspaceDirs
+}
+
+// Own returns the folders that hold the run's own files and nothing of a setup
+// image.
+func (d WorkspaceDirs) Own() WorkspaceDirs {
+	if d.Upper != nil {
+		return *d.Upper
+	}
+	return d
 }
 
 func (d WorkspaceDirs) at(top string) string {
@@ -142,6 +157,7 @@ func WriteWorkspace(w io.Writer, dirs WorkspaceDirs, k KeepWorkspace, skip map[s
 	if err != nil {
 		return false, err
 	}
+	dirs = dirs.Own()
 	a := &workspaceWriter{tw: tar.NewWriter(gz), limits: k, skip: skip, deadline: deadline}
 	if _, err := a.tree(dirs.Work, WorkspaceWork, "."); err != nil {
 		return false, err
@@ -280,11 +296,12 @@ func (d *deadlineReader) Read(p []byte) (int, error) {
 
 // ExtractWorkspace unpacks a workspace archive into dirs, giving everything
 // it creates to uid. It replaces the working directory and the checkout: what
-// the image ships there and the earlier run deleted stays deleted. Writes stay
-// inside each directory (os.Root); entry count and unpacked bytes are bounded
-// by c. It stops at deadline. With c.Layers the archive is that many, each
-// applied over the ones before it (ADR-20261224211500). With c.CheckoutBytes
-// the checkout stays: it was just unpacked, and the archives change it.
+// the image ships there and the earlier run deleted stays deleted, but for a
+// setup's packages, which come back. Writes stay inside each directory
+// (os.Root); entry count and unpacked bytes are bounded by c. It stops at
+// deadline. With c.Layers the archive is that many, each applied over the ones
+// before it (ADR-20261224211500). With c.CheckoutBytes the checkout stays: it
+// was just unpacked, and the archives change it.
 func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout, deadline time.Time) error {
 	in := bufio.NewReader(&deadlineReader{archive, deadline})
 	gz, err := gzip.NewReader(in)
@@ -293,7 +310,7 @@ func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout
 	}
 	defer func() { _ = gz.Close() }()
 	replaced := []string{dirs.Work, dirs.Repo}
-	if c.CheckoutBytes > 0 {
+	if dirs.Upper != nil || c.CheckoutBytes > 0 {
 		replaced = replaced[:1]
 	}
 	for _, dir := range replaced {
@@ -449,6 +466,11 @@ func (x *workspaceReader) entry(hdr *tar.Header) error {
 	}
 	if hdr.PAXRecords[removedRecord] != "" {
 		return x.removeEntry(root, top, name)
+	}
+	if x.dirs.Upper != nil {
+		if err := makeWay(root, name, hdr.Typeflag == tar.TypeDir); err != nil {
+			return err
+		}
 	}
 	if err := x.mkdirAll(root, path.Dir(name)); err != nil {
 		return err

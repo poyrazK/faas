@@ -41,6 +41,21 @@ func (s *agentResultSvc) AgentSourceBlobs(_ context.Context, t githubdgrpc.Agent
 	return map[string]string{"a": "1"}, s.err
 }
 
+func (s *agentResultSvc) AgentSetupSource(_ context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, bool, error) {
+	s.got = []any{t, paths}
+	return map[string]string{"a": "1"}, true, s.err
+}
+
+func TestAgentSetupSourceRoundTrip(t *testing.T) {
+	svc := &agentResultSvc{}
+	client := commentClient(t, svc)
+	target := githubdgrpc.AgentTarget{AccountID: "owner", InstallationID: 42, Repository: "acme/app", Commit: "c", Marker: "m"}
+	got, trusted, err := client.AgentSetupSource(t.Context(), target, []string{"a"})
+	if err != nil || !trusted || got["a"] != "1" || !reflect.DeepEqual(svc.got, []any{target, []string{"a"}}) {
+		t.Fatalf("%v %v %v, request %+v", got, trusted, err, svc.got)
+	}
+}
+
 func TestAgentSourceBlobsRoundTrip(t *testing.T) {
 	svc := &agentResultSvc{}
 	client, old := commentClient(t, svc), commentClient(t, githubdgrpc.UnimplementedService{})

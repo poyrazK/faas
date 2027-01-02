@@ -193,6 +193,9 @@ type Builderd struct {
 	// contextImages builds agent context images (ADR-20261027090019 §2,
 	// rollout step 3) when the app and environment queues are empty.
 	contextImages *contextImageDeps
+	// agentSetups builds the setups of hosted agents (ADR-20261231150500
+	// §4); nil leaves them to other builders.
+	agentSetups *agentSetupDeps
 	// releasePaused reports the break-glass release pause (ADR
 	// 20261022140000); while it is true no queued build is claimed.
 	releasePaused func() bool
@@ -711,7 +714,12 @@ func (b *Builderd) ProcessNext(ctx context.Context) (BuildResult, error) {
 		if errors.Is(err, state.ErrNotFound) {
 			res, envErr := b.processNextEnvironment(ctx)
 			if errors.Is(envErr, state.ErrNotFound) {
-				return b.processNextContextImage(ctx)
+				// A setup goes first: runs wait for it.
+				res, err := b.processNextAgentSetup(ctx)
+				if errors.Is(err, state.ErrNotFound) {
+					return b.processNextContextImage(ctx)
+				}
+				return res, err
 			}
 			return res, envErr
 		}

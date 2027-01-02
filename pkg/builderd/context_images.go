@@ -496,27 +496,17 @@ func (b *Builderd) runContextDep(ctx context.Context, claim agentcontexts.ImageC
 		return fmt.Errorf("deps source %s: build context: %w", r.Source, werr)
 	}
 	runID := uuid.NewString()
-	handle, err := b.vm.Spawn(ctx, VMRequest{BuildID: runID, TenantID: claim.AccountID, DeploymentID: claim.VersionID,
+	outcome, err := b.runContextVM(ctx, VMRequest{BuildID: runID, TenantID: claim.AccountID, DeploymentID: claim.VersionID,
 		SourcePath: f.Name(), SourceSHA256: hex.EncodeToString(h.Sum(nil)), DockerfilePath: agentcontextimage.BuildDir + "/Dockerfile",
 		Framework: FrameworkDocker, RAMMB: api.BuildVMRAMMB, TimeoutSec: api.AgentContextBuildTimeoutSec, Plan: string(claim.Plan)})
-	if err != nil {
-		return fmt.Errorf("deps source %s: spawn builder: %w", r.Source, err)
-	}
-	if !b.registerActiveVM(runID, handle) {
-		_ = b.vm.Cancel(ctx, runID)
-		_, _ = b.vm.WaitForCompletion(ctx, handle)
-		return ErrDraining
-	}
-	defer b.unregisterActiveVM(runID)
-	outcome, err := b.vm.WaitForCompletion(ctx, handle)
 	defer cleanupEnvironmentExport(outcome, runID)
 	if err != nil {
-		return fmt.Errorf("deps source %s: builder: %w", r.Source, err)
+		return fmt.Errorf("deps source %s: %w", r.Source, err)
 	}
 	if outcome.ExitCode != 0 {
 		return failContext(codeContextDepsFailed, fmt.Errorf("deps source %s: %q exited %d: %s", r.Source, r.Command, outcome.ExitCode, tailWholeLines(outcome.LogTail, 2048)))
 	}
-	if !filepath.IsAbs(outcome.ExportDir) || filepath.Base(outcome.ExportDir) != runID || outcome.OCIImage != filepath.Join(outcome.ExportDir, "build", "out", "image.tar") {
+	if !contextExport(outcome, runID) {
 		return failContext(codeContextDepsFailed, fmt.Errorf("deps source %s: unexpected builder export", r.Source))
 	}
 	convert, err := os.MkdirTemp(spool, "oci-*")
@@ -532,6 +522,32 @@ func (b *Builderd) runContextDep(ctx context.Context, claim agentcontexts.ImageC
 		return failContext(codeContextDepsFailed, fmt.Errorf("deps source %s: %w", r.Source, err))
 	}
 	return err
+}
+
+// runContextVM runs one build in a builder VM and waits for its end.
+func (b *Builderd) runContextVM(ctx context.Context, req VMRequest) (BuildOutcome, error) {
+	handle, err := b.vm.Spawn(ctx, req)
+	if err != nil {
+		return BuildOutcome{}, fmt.Errorf("spawn builder: %w", err)
+	}
+	if !b.registerActiveVM(req.BuildID, handle) {
+		_ = b.vm.Cancel(ctx, req.BuildID)
+		_, _ = b.vm.WaitForCompletion(ctx, handle)
+		return BuildOutcome{}, ErrDraining
+	}
+	defer b.unregisterActiveVM(req.BuildID)
+	outcome, err := b.vm.WaitForCompletion(ctx, handle)
+	if err != nil {
+		return outcome, fmt.Errorf("builder: %w", err)
+	}
+	return outcome, nil
+}
+
+// contextExport reports whether the outcome's image is where the builder of
+// runID exports it.
+func contextExport(outcome BuildOutcome, runID string) bool {
+	return filepath.IsAbs(outcome.ExportDir) && filepath.Base(outcome.ExportDir) == runID &&
+		outcome.OCIImage == filepath.Join(outcome.ExportDir, "build", "out", "image.tar")
 }
 
 // publishContextImage reuses the account's image under key, or scans,

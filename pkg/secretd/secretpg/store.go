@@ -598,6 +598,19 @@ func (s *Store) NodeBuildsAgentContextOf(ctx context.Context, accountID, nodeNam
 	return ok, nil
 }
 
+// NodeBuildsAgentSetupOf implements secretd.StorageGrantStore.
+func (s *Store) NodeBuildsAgentSetupOf(ctx context.Context, accountID, nodeName string) (bool, error) {
+	account, err := pgUUID(accountID)
+	if err != nil || nodeName == "" {
+		return false, nil //nolint:nilerr // a malformed id builds nothing
+	}
+	ok, err := s.q.NodeBuildsAgentSetupOf(ctx, s.db, sqlc.NodeBuildsAgentSetupOfParams{AccountID: account, NodeName: nodeName})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: node builds agent context: %w", err)
+	}
+	return ok, nil
+}
+
 // RecordStorageGrant implements secretd.StorageGrantStore.
 func (s *Store) RecordStorageGrant(ctx context.Context, r secretd.StorageGrantRecord) error {
 	node, err := pgUUID(r.NodeID)

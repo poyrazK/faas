@@ -13808,6 +13808,12 @@ var (
 	// account with nothing live may always start one, whatever its size.
 	AgentRunMemoryMBPerAccount = [4]int{1024, 5120, 20_480, 81_920}
 
+	// AgentSetupsMax is how many saved setups an account keeps, and
+	// AgentSetupBuildsMax how many it builds at once (ADR-20261231150500 §7).
+	// The setup unused the longest goes first.
+	AgentSetupsMax      = [4]int{0, 5, 25, 100}
+	AgentSetupBuildsMax = [4]int{0, 1, 2, 4}
+
 	// AgentRunQueuedPerAccount bounds an account's queued runs; admission
 	// beyond it is refused with a limit error (ADR-20261027090010 §5).
 	AgentRunQueuedPerAccount = [4]int{2, 20, 100, 1000}
@@ -16328,6 +16334,20 @@ const (
 	AgentContextComparisonsMax          = 4
 	AgentContextEmbedFileWorkers        = 4
 	AgentContextEmbedQueryWorkers       = 16
+
+	// Saved agent setups (ADR-20261231150500 §7). A build gets the limit and
+	// the image size of an agent context's. A failed setup answers the next
+	// runs for AgentSetupFailureKeptSec. Gregale gives one up after
+	// AgentSetupBuildAttempts lost builders, or when none took it in
+	// AgentSetupWaitMaxSec. Its runs then fail, and a later run asks again.
+	AgentSetupBuildAttempts   = 3
+	AgentSetupLeaseSec        = 300
+	AgentSetupFailureKeptSec  = 600
+	AgentSetupWaitMaxSec      = 3600
+	AgentSetupLogTailMaxBytes = 4096
+	AgentSetupCommandMaxBytes = 1024
+	AgentSetupLockfilesMax    = 8
+	AgentSetupChangedFilesMax = 20
 
 	// Agent contexts (ADR-20261027090019 §2, §5): a build gets the ADR-791
 	// build VM limit, a node's context cache stays within this share of its

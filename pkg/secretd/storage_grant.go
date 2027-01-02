@@ -51,6 +51,9 @@ type StorageGrantStore interface {
 	// NodeBuildsAgentContextOf reports whether nodeName leases the image
 	// build of one of accountID's agent context versions.
 	NodeBuildsAgentContextOf(ctx context.Context, accountID, nodeName string) (bool, error)
+	// NodeBuildsAgentSetupOf reports whether nodeName leases the build of one
+	// of the account's agent setups.
+	NodeBuildsAgentSetupOf(ctx context.Context, accountID, nodeName string) (bool, error)
 	// NodeRunsSandboxTemplateOf reports whether nodeID runs a live sandbox
 	// session using an unpinned template the app builds.
 	NodeRunsSandboxTemplateOf(ctx context.Context, appID, nodeID string) (bool, error)
@@ -188,7 +191,7 @@ func (s *Server) GrantStorageObjects(ctx context.Context, req *secretdpb.GrantSt
 				class = storagegrant.ClassPlatform
 			case storagegrant.ClassSandboxVolume, storagegrant.ClassSandboxVolumeInput, storagegrant.ClassSandboxArchive,
 				storagegrant.ClassBrowserProfile, storagegrant.ClassAgentRunInput, storagegrant.ClassAgentContextImage,
-				storagegrant.ClassAgentContextArchive:
+				storagegrant.ClassAgentContextArchive, storagegrant.ClassAgentSetupImage:
 				class = storagegrant.ClassSandboxAccount
 			}
 			if sub.subject.Class == storagegrant.ClassPlatform {
@@ -309,7 +312,7 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 		}
 		budgetKey = appID
 	case storagegrant.ClassBrowserProfile, storagegrant.ClassAgentRunInput, storagegrant.ClassAgentContextImage,
-		storagegrant.ClassAgentContextArchive:
+		storagegrant.ClassAgentContextArchive, storagegrant.ClassAgentSetupImage:
 		why, err := s.agentFilePlaced(ctx, name, nodeID, sub)
 		if err != nil {
 			return lookupFailed(string(sub.subject.Class), err)
@@ -422,7 +425,15 @@ func (s *Server) agentFilePlaced(ctx context.Context, name, nodeID string, sub s
 			return "no node writes an agent run's input", nil
 		}
 		why = "the caller runs no agent run of the object's account"
-		ok, err = st.NodeRunsAgentRunOf(ctx, account, nodeID)
+		if ok, err = st.NodeRunsAgentRunOf(ctx, account, nodeID); err == nil && !ok {
+			// A setup is built from the run's input.
+			ok, err = st.NodeBuildsAgentSetupOf(ctx, account, name)
+		}
+	case storagegrant.ClassAgentSetupImage:
+		why = "the caller neither builds an agent setup of the object's account nor runs its agents"
+		if ok, err = st.NodeBuildsAgentSetupOf(ctx, account, name); err == nil && !ok && !write {
+			ok, err = st.NodeRunsAgentRunOf(ctx, account, nodeID)
+		}
 	case storagegrant.ClassAgentContextArchive, storagegrant.ClassAgentContextImage:
 		archive := sub.subject.Class == storagegrant.ClassAgentContextArchive
 		if archive && write {

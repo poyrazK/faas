@@ -216,6 +216,8 @@ func TestConversationLeavesUnusableWorkspace(t *testing.T) {
 	}{
 		{"the guest cannot restore it", "workspace", true, 1},
 		{"agentd has none", "workspace_unavailable", false, 1},
+		{"its setup cannot be mounted", "setup", true, 1},
+		{"its setup is gone", "setup_unavailable", false, 1},
 		{"its VM never boots", agents.LostTransport, false, 2},
 		{"its VM is lost later", agents.LostTransport, true, 0},
 		{"the harness fails", "", true, 0},

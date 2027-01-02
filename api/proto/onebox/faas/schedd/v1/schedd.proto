@@ -2317,6 +2317,11 @@ message AgentRunStart {
   // egress gives the run a network (ADR-20261226200000 §6). Absent: the VM
   // has no network device. Such a run cold boots.
   AgentRunEgress egress = 19;
+  // setup_key is the storage key of the run's setup image
+  // (ADR-20261231150500 §5): a read-only drive after the input drive. Empty
+  // (or an older agentd): none. It needs input_key and excludes a context; the
+  // run cold boots.
+  string setup_key = 20;
 }
 
 // AgentRunEgress is what an agent run may reach (ADR-20261226200000 §6).
