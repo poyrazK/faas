@@ -119,7 +119,7 @@ func (s *Service) GetTrace(w http.ResponseWriter, r *http.Request, acct state.Ac
 				ID: entry.ID, CreatedAt: entry.CreatedAt, Caller: entry.Caller, Model: entry.Model, Status: entry.Status,
 				Outcome: entry.Outcome, InputTokens: entry.InputTokens, OutputTokens: entry.OutputTokens,
 				CostMillicents: entry.CostMillicents, DurationMS: entry.DurationMS, TimeToFirstByteMS: copyInt64(entry.TTFBMS),
-				ToolCalls: append([]string{}, entry.ToolCalls...),
+				ToolCalls: append([]string{}, entry.ToolCalls...), UsageEstimate: entry.UsageEstimate,
 			})
 		}
 		w.Header().Set("Cache-Control", "no-store")

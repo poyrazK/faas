@@ -163,3 +163,35 @@ func TestPostgresUsageEstimates(t *testing.T) {
 		t.Fatalf("%d old estimates left, %v", left, err)
 	}
 }
+
+func TestPostgresLoggedCallKeepsItsEstimate(t *testing.T) {
+	f := newAIPreviewFixture(t, okChatCompletion, state.OutboundAIPolicy{})
+	ctx := context.Background()
+	backend, err := NewPostgresBackend(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []AIUsageRecord{
+		{Outcome: AIUsageOutcomeUnknown, Estimate: api.OutboundAIEstimateRunTime, CostMillicents: 4, Usage: AIUsage{Model: "cut", OutputTokens: 500}},
+		{Outcome: AIUsageOutcomeKnown, CostMillicents: 2, Usage: AIUsage{Model: "whole", OutputTokens: 5}},
+	} {
+		record.IntegrationID, record.Caller = f.offer.ID, f.app.ID
+		record.Log = &AIRequestLog{Status: 200, DurationMS: 10, Attempts: 1}
+		if _, err := backend.RecordAIUsageAlerts(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, err := f.store.ListOutboundAIRequestLog(ctx, f.account.ID, f.offer.ID, nil, 10)
+	if err != nil || len(log) != 2 {
+		t.Fatalf("log = %+v, %v", log, err)
+	}
+	for _, entry := range log {
+		want := map[string]string{"cut": api.OutboundAIEstimateRunTime}[entry.Model]
+		if entry.UsageEstimate != want {
+			t.Fatalf("call to %s is estimated by %q, want %q", entry.Model, entry.UsageEstimate, want)
+		}
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE outbound_ai_request_log SET usage_estimate = 'guess' WHERE model = 'cut'`); err == nil {
+		t.Fatal("a reason nobody defined was stored")
+	}
+}

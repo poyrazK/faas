@@ -17334,7 +17334,8 @@
       "tags",
       "tool_calls",
       "trace_id",
-      "ttfb_ms"
+      "ttfb_ms",
+      "usage_estimate"
     ],
     "kind": "operational"
   },

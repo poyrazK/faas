@@ -678,6 +678,9 @@ type OutboundAIRequestLogEntry struct {
 	Feedback        *string  `json:"feedback,omitempty"`
 	FeedbackLabel   *string  `json:"feedback_label,omitempty"`
 	EvaluationScore *int32   `json:"evaluation_score,omitempty"`
+	// UsageEstimate is why the call's tokens and cost are an estimate, one of
+	// OutboundAIEstimates; empty when the provider reported its usage.
+	UsageEstimate string `json:"usage_estimate,omitempty"`
 }
 
 // Encodings of a captured body: text that is valid UTF-8, or base64.

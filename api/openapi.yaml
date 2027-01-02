@@ -122003,6 +122003,7 @@ components:
         feedback: { type: string, enum: [good, bad], description: The call's rating. }
         feedback_label: { type: string, maxLength: 32, pattern: '^[a-z][a-z0-9_.-]{0,31}$', description: The rating's label. }
         evaluation_score: { type: integer, format: int32, minimum: 1, maximum: 5, description: The online evaluation's score. }
+        usage_estimate: { type: string, enum: [received_text, run_time, no_answer, reserved_maximum], description: 'Why the tokens and cost are an estimate; the reasons are those of OutboundAIUsageEstimate. Left out when the provider reported the usage.' }
         id: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
         caller: { type: string, description: 'App UUID, or "runs".' }
@@ -122297,6 +122298,7 @@ components:
       description: One logged call of an AI trace.
       required: [id, created_at, caller, model, status, outcome, input_tokens, output_tokens, cost_millicents, duration_ms, ttfb_ms, tool_calls]
       properties:
+        usage_estimate: { type: string, enum: [received_text, run_time, no_answer, reserved_maximum], description: 'Why the tokens and cost are an estimate; the reasons are those of OutboundAIUsageEstimate. Left out when the provider reported the usage.' }
         id: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
         caller: { type: string }

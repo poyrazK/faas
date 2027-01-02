@@ -17640,6 +17640,7 @@ type OutboundAiRequestLog struct {
 	PromptID            pgtype.UUID
 	PromptVersion       pgtype.Int4
 	PlatformTenantID    pgtype.UUID
+	UsageEstimate       pgtype.Text
 }
 
 type OutboundAiRollout struct {

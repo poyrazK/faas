@@ -132,12 +132,17 @@ func TestOutboundAIAlertsAndRequestLog(t *testing.T) {
 
 	ttfb := int64(120)
 	for i := 0; i < 3; i++ {
-		(*e.Store()).SeedOutboundAIRequestLog(id, state.OutboundAIRequestLogEntry{ID: "r" + string(rune('0'+i)), CreatedAt: day.Add(time.Duration(i) * time.Minute),
+		estimate := ""
+		if i == 2 {
+			estimate = api.OutboundAIEstimateNoAnswer
+		}
+		(*e.Store()).SeedOutboundAIRequestLog(id, state.OutboundAIRequestLogEntry{UsageEstimate: estimate, ID: "r" + string(rune('0'+i)), CreatedAt: day.Add(time.Duration(i) * time.Minute),
 			Caller: "runs", Model: "gpt-4o", Status: 200, Outcome: "known", InputTokens: 10, OutputTokens: 5, DurationMS: 900, TTFBMS: &ttfb, Attempts: 1})
 	}
 	var page api.OutboundAIRequestLogList
 	first := e.Do(t, http.MethodGet, "/v1/outbound/integrations/"+id+"/ai-requests?limit=2", nil, nil)
 	if json.Unmarshal(first.Body.Bytes(), &page) != nil || len(page.Items) != 2 || page.Items[0].ID != "r2" || page.NextBefore == nil ||
+		page.Items[0].UsageEstimate != api.OutboundAIEstimateNoAnswer || page.Items[1].UsageEstimate != "" ||
 		page.Items[0].TimeToFirstByteMS == nil || *page.Items[0].TimeToFirstByteMS != 120 {
 		t.Fatalf("first page = %s", first.Body.String())
 	}

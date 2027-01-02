@@ -239,6 +239,7 @@ func requestLogResponse(entries []state.OutboundAIRequestLogEntry, visible map[s
 			CacheWriteTokens: entry.CacheWriteTokens, OutputTokens: entry.OutputTokens, CostMillicents: entry.CostMillicents,
 			DurationMS: entry.DurationMS, TimeToFirstByteMS: copyInt64(entry.TTFBMS), Attempts: entry.Attempts,
 			ContentCaptured: entry.ContentCaptured, Tags: append([]string{}, entry.Tags...),
+			UsageEstimate: entry.UsageEstimate,
 		}
 		if entry.TraceID != "" {
 			traceID := entry.TraceID

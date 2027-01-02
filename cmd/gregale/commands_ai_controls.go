@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -271,7 +272,8 @@ func cmdAILogs(args []string) int {
 		return 0
 	}
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "TIME\tID\tCALLER\tEND USER\tMODEL\tSTATUS\tIN\tOUT\tCOST\tMS\tTTFB\tATTEMPTS\tCONTENT")
+	_, _ = fmt.Fprintln(tw, "TIME\tID\tCALLER\tEND USER\tMODEL\tSTATUS\tIN\tOUT\tCOST\tMS\tTTFB\tATTEMPTS\tCONTENT\tESTIMATE")
+	var estimates []string
 	for _, entry := range page.Items {
 		endUser, content := "-", "-"
 		if entry.EndUser != nil {
@@ -280,11 +282,21 @@ func cmdAILogs(args []string) int {
 		if entry.ContentCaptured {
 			content = "yes"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%d\t%s\t%d\t%s\n", entry.CreatedAt.UTC().Format(time.RFC3339), entry.ID,
+		estimate := "-"
+		if entry.UsageEstimate != "" {
+			estimate = entry.UsageEstimate
+			if !slices.Contains(estimates, estimate) {
+				estimates = append(estimates, estimate)
+			}
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%d\t%s\t%d\t%s\t%s\n", entry.CreatedAt.UTC().Format(time.RFC3339), entry.ID,
 			entry.Caller, endUser, entry.Model, entry.Status, entry.InputTokens, entry.OutputTokens, financialMoney(entry.CostMillicents),
-			entry.DurationMS, formatOptionalCount(entry.TimeToFirstByteMS), entry.Attempts, content)
+			entry.DurationMS, formatOptionalCount(entry.TimeToFirstByteMS), entry.Attempts, content, estimate)
 	}
 	_ = tw.Flush()
+	for _, estimate := range estimates {
+		_, _ = fmt.Fprintf(osStdout, "%s: %s\n", estimate, api.OutboundAIEstimateText(estimate))
+	}
 	if page.NextBefore != nil {
 		_, _ = fmt.Fprintf(osStdout, "more: --before %s\n", page.NextBefore.UTC().Format(time.RFC3339Nano))
 	}

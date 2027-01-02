@@ -4377,14 +4377,21 @@ const (
 	// before its usage (ADR-20261231150000 am. 1), in bytes per 100 tokens of
 	// English letters and spaces, of digits and symbols, and of non-ASCII
 	// text. Claude also bills tokens around each tool call. Measured on billed
-	// Claude answers and with OpenAI's public tokenizers.
-	OutboundAIAnswerLetterBytesPer100Tokens       int64 = 500
-	OutboundAIAnswerSymbolBytesPer100Tokens       int64 = 150
-	OutboundAIAnswerWideBytesPer100Tokens         int64 = 300
-	OutboundAIClaudeAnswerLetterBytesPer100Tokens int64 = 300
-	OutboundAIClaudeAnswerSymbolBytesPer100Tokens int64 = 150
-	OutboundAIClaudeAnswerWideBytesPer100Tokens   int64 = 200
-	OutboundAIClaudeAnswerTokensPerToolCall       int64 = 100
+	// Claude answers and with OpenAI's public tokenizers. Claude's rates were
+	// measured per script, with its token counter (am. 4): a text where one
+	// letter byte in OutboundAIClaudeAnswerAccentShare is part of an accented
+	// Latin letter is not English, and has fewer bytes a token.
+	OutboundAIAnswerLetterBytesPer100Tokens               int64 = 500
+	OutboundAIAnswerSymbolBytesPer100Tokens               int64 = 150
+	OutboundAIAnswerWideBytesPer100Tokens                 int64 = 300
+	OutboundAIClaudeAnswerLetterBytesPer100Tokens         int64 = 300
+	OutboundAIClaudeAnswerSymbolBytesPer100Tokens         int64 = 150
+	OutboundAIClaudeAnswerAccentedLetterBytesPer100Tokens int64 = 240
+	OutboundAIClaudeAnswerAccentShare                     int64 = 100
+	OutboundAIClaudeAnswerCyrillicBytesPer100Tokens       int64 = 480
+	OutboundAIClaudeAnswerAsianBytesPer100Tokens          int64 = 300
+	OutboundAIClaudeAnswerWideBytesPer100Tokens           int64 = 260
+	OutboundAIClaudeAnswerTokensPerToolCall               int64 = 100
 	// OutboundAIClaudeMaxTokensPerSecond caps what a cut Claude call can have
 	// generated out of sight, such as thinking (ADR-20261231150000 am. 2). It
 	// must stay above the fastest model: 373 measured, Haiku 5.5, 2027-01-01.

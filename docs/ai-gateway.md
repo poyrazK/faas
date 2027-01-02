@@ -270,6 +270,9 @@ the cost per reason. That cost is part of the totals:
 Calls a provider does not charge for, such as counting tokens, are listed as
 free calls (`free_requests`) and cost nothing.
 
+With the request log on, each estimated call has the same reason in
+`gregale ai logs <id>`, its trace and your log drains (`usage_estimate`).
+
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
 

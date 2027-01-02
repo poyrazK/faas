@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -204,6 +205,9 @@ func callRow(number int, call state.OutboundAIRequestLogEntry, apps map[string]s
 		Cost: money(call.CostMillicents), Duration: duration(call.DurationMS), TTFB: milliseconds(call.TTFBMS),
 		Tools: joinOr(call.ToolCalls, "—"), Flags: joinOr(call.QualityFlags, "—"), Feedback: "—", Score: "—",
 		Caller: callerName(call.Caller, apps), Error: call.Outcome == "error" || call.Status >= 400}
+	if call.UsageEstimate != "" {
+		row.Estimate = api.OutboundAIEstimateText(call.UsageEstimate)
+	}
 	if call.Feedback != "" {
 		row.Feedback = call.Feedback
 		if call.FeedbackLabel != "" {

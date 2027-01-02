@@ -9,6 +9,11 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.outbound_ai_trace_call_outcome import OutboundAITraceCallOutcome, check_outbound_ai_trace_call_outcome
+from ..models.outbound_ai_trace_call_usage_estimate import (
+    OutboundAITraceCallUsageEstimate,
+    check_outbound_ai_trace_call_usage_estimate,
+)
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="OutboundAITraceCall")
 
@@ -30,6 +35,9 @@ class OutboundAITraceCall:
     ttfb_ms: int | None
     tool_calls: list[str]
     """The names of the tools the call's response requested."""
+    usage_estimate: OutboundAITraceCallUsageEstimate | Unset = UNSET
+    """Why the tokens and cost are an estimate; the reasons are those of OutboundAIUsageEstimate. Left out when the
+    provider reported the usage."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +66,10 @@ class OutboundAITraceCall:
 
         tool_calls = self.tool_calls
 
+        usage_estimate: str | Unset = UNSET
+        if not isinstance(self.usage_estimate, Unset):
+            usage_estimate = self.usage_estimate
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -76,6 +88,8 @@ class OutboundAITraceCall:
                 "tool_calls": tool_calls,
             }
         )
+        if usage_estimate is not UNSET:
+            field_dict["usage_estimate"] = usage_estimate
 
         return field_dict
 
@@ -111,6 +125,13 @@ class OutboundAITraceCall:
 
         tool_calls = cast(list[str], d.pop("tool_calls"))
 
+        _usage_estimate = d.pop("usage_estimate", UNSET)
+        usage_estimate: OutboundAITraceCallUsageEstimate | Unset
+        if isinstance(_usage_estimate, Unset):
+            usage_estimate = UNSET
+        else:
+            usage_estimate = check_outbound_ai_trace_call_usage_estimate(_usage_estimate)
+
         outbound_ai_trace_call = cls(
             id=id,
             created_at=created_at,
@@ -124,6 +145,7 @@ class OutboundAITraceCall:
             duration_ms=duration_ms,
             ttfb_ms=ttfb_ms,
             tool_calls=tool_calls,
+            usage_estimate=usage_estimate,
         )
 
         outbound_ai_trace_call.additional_properties = d

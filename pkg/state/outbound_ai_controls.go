@@ -92,6 +92,8 @@ type OutboundAIRequestLogEntry struct {
 	Feedback        string
 	FeedbackLabel   string
 	EvaluationScore *int32
+	// UsageEstimate is why the tokens and cost are an estimate, or empty.
+	UsageEstimate string
 }
 
 // OutboundAIRequestContent is one logged call's captured bodies (ADR-996):

@@ -132,5 +132,7 @@ type AITimelineTick struct {
 type AITraceCallRow struct {
 	Number, Started, Model, Status, Tokens, Cost, Duration, TTFB string
 	Tools, Flags, Feedback, Score, Caller                        string
-	Error                                                        bool
+	// Estimate says why the tokens and cost are an estimate, or is empty.
+	Estimate string
+	Error    bool
 }
