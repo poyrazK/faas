@@ -237,6 +237,18 @@ func grpcObservedStatus(r *http.Request, status int, h http.Header) int {
 	return httpStatusForGRPC(code)
 }
 
+// IsGRPCRequest, GRPCObservedStatus and StatusClientClosedRequest are for the
+// packages that record a call's outcome outside a proxy.
+func IsGRPCRequest(r *http.Request) bool { return isGRPCRequest(r) }
+
+// GRPCObservedStatus is grpcObservedStatus.
+func GRPCObservedStatus(r *http.Request, status int, h http.Header) int {
+	return grpcObservedStatus(r, status, h)
+}
+
+// StatusClientClosedRequest is the status recorded when the caller left first.
+const StatusClientClosedRequest = statusClientClosedRequest
+
 func httpStatusForGRPC(code int) int {
 	switch code {
 	case 1: // CANCELLED

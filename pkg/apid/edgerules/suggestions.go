@@ -161,6 +161,9 @@ func (s *Service) publiclyServed(ctx context.Context, app state.App) (bool, erro
 // out rules without a detection in the window.
 func (s *Service) wafPromotions(ctx context.Context, acct state.Account, app state.App, rules []state.EdgeRule, now time.Time, needDetection bool) []api.EdgeWAFPromotion {
 	q := DefaultWAFReviewQuery(acct.Plan, app.ID, now)
+	// Lower plans read fewer days of events, but switching to block needs
+	// the same week of evidence on every plan (ADR-831 amendment 31).
+	q.Since = now.Add(-state.EdgeRuleEventRetention)
 	var candidates []api.EdgeWAFPromotionRule
 	for _, rule := range rules {
 		if rule.Kind != state.EdgeRuleKindWAF || rule.Action.WAF == nil {

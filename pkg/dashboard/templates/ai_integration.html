@@ -61,6 +61,19 @@
         <div><small>Saved by caching</small><strong>{{.Data.Summary.CacheSaved}}</strong></div>
       </section>
 
+      {{if .Data.Summary.Estimates}}
+        <h2>Estimated calls</h2>
+        <p class="muted">The provider did not report the usage of these calls. Their cost is included above.</p>
+        <table>
+          <thead><tr><th>Why</th><th>Calls</th><th>Cost</th></tr></thead>
+          <tbody>
+            {{range .Data.Summary.Estimates}}
+              <tr><td>{{.Why}}</td><td>{{.Requests}}</td><td>{{.Cost}}</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      {{end}}
+
       <h2>By model</h2>
       {{if .Data.Models}}
         <div style="overflow-x:auto">

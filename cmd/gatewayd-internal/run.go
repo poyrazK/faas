@@ -77,6 +77,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/egresssink"
 	"github.com/onebox-faas/faas/pkg/gateway/ingress"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalllog"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/gateway/writegate"
 	"github.com/onebox-faas/faas/pkg/gatewayconfirmation"
@@ -1544,6 +1545,8 @@ type runDeps struct {
 	// sandboxForwarder is newSandboxForwarder's, shared by sessions' calls to
 	// each other and apps' calls to sessions.
 	sandboxForwarder *sandboxtcp.Forwarder
+	// sandboxCallLog records both for the sessions' histories.
+	sandboxCallLog *sandboxcalllog.Recorder
 	// pgStore is the shared state.Store; used by the githubd proxy
 	// for the issue #294 replay dedupe and by the gatewayd audit
 	// emitter. nil in tests (the githubdProxy then skips the
@@ -5084,7 +5087,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if tlsErr != nil {
 		return tlsErr
 	}
-	deps.sandboxForwarder = newSandboxForwarder(deps)
+	deps.sandboxForwarder, deps.sandboxCallLog = newSandboxForwarder(deps), newSandboxCallLog(deps, log)
 	if serviceTCPAddr := strings.TrimSpace(cfg.ServiceTCPListen); serviceTCPAddr != "" {
 		if err := validateServiceTCPListen(serviceTCPAddr, serviceProxyAddr); err != nil {
 			return err
@@ -5100,6 +5103,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if guestServices != nil && deps.pool != nil && deps.sandboxForwarder != nil {
 		sessionDrains = append(sessionDrains, startSandboxCalls(ctx, deps, guestServices, errc, log))
+	}
+	if deps.sandboxCallLog != nil {
+		go deps.sandboxCallLog.Run(ctx)
+		sessionDrains = thenFlush(deps.sandboxCallLog, sessionDrains)
 	}
 	if err := validateDatabaseRoute(cfg); err != nil {
 		return err
