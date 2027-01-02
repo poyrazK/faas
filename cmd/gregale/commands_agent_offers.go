@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|dispute list|dispute accept|dispute reject|key list|key delete|page get|page set|signup list|signup approve|signup hold|schedule list|schedule delete> [args]"
+	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|dispute list|dispute accept|dispute reject|key list|key delete|page get|page set|earning list|earning get|signup list|signup approve|signup hold|schedule list|schedule delete> [args]"
 	// agentOfferNone clears an optional limit.
 	agentOfferNone = "none"
 	// agentOfferSchemaMaxBytes stops a wrong file before it is sent; the API
@@ -67,8 +67,11 @@ var agentOfferVerbs = map[string]agentOfferVerb{
 	"widget": {run: agentOfferWidget, usage: "widget get"},
 	"widget-set": {optional: []string{"site", "visitor-messages", "visitor-messages-per-day"}, run: agentOfferWidgetSet,
 		usage: "widget set [--site ORIGIN]... [--visitor-messages N] [--visitor-messages-per-day N] (--site replaces the list)"},
-	"widget-delete":   {run: agentOfferWidgetDelete, usage: "widget delete"},
-	"ratings":         {args: 1, run: agentOfferRatings, usage: "rating list <agent>"},
+	"widget-delete": {run: agentOfferWidgetDelete, usage: "widget delete"},
+	"ratings":       {args: 1, run: agentOfferRatings, usage: "rating list <agent>"},
+	// ADR-20270102120000.
+	"earnings":        {optional: []string{"month"}, run: agentOfferEarnings, usage: "earning list [--month YYYY-MM]"},
+	"earnings-get":    {args: 1, optional: []string{"month"}, run: agentOfferEarningsGet, usage: "earning get <agent> [--month YYYY-MM]"},
 	"signups":         {optional: []string{"standing"}, run: agentOfferSignups, usage: "signup list [--standing trial|card|approved|held]"},
 	"signup-approve":  {args: 1, run: agentOfferSignupApprove, usage: "signup approve <tenant-id>"},
 	"signup-hold":     {args: 1, run: agentOfferSignupHold, usage: "signup hold <tenant-id>"},
@@ -751,6 +754,14 @@ func agentOfferRatings(ctx context.Context, c *Client, f *agentOfferFlags) (any,
 	return c.ListAgentRatings(ctx, f.arg)
 }
 
+func agentOfferEarnings(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return c.ListAgentEarnings(ctx, f.month)
+}
+
+func agentOfferEarningsGet(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	return c.GetAgentEarnings(ctx, f.arg, f.month)
+}
+
 func agentOfferSignups(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
 	return c.ListAgentSignups(ctx, f.standing)
 }
@@ -808,6 +819,56 @@ func printAgentPage(tw io.Writer, p api.AgentSellerPage) {
 	}
 	for _, warning := range p.Warnings {
 		_, _ = fmt.Fprintf(tw, "Warning\t%s\n", terminalSafe(warning.Message))
+	}
+}
+
+const agentEarningColumns = "RUNS\tSUCCEEDED\tCHARGED\tFREE\tEARNED\tMODELS\tMEMORY\tMARGIN\tWAIVED"
+
+func agentEarningCells(currency string, s api.AgentEarningsSums) string {
+	return fmt.Sprintf("%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s", s.Runs, s.Succeeded, s.ChargedRuns, s.TrialRuns+s.IncludedRuns,
+		formatMillicents(currency, s.RevenueMillicents), formatMillicents(currency, s.AICostMillicents), formatMillicents(currency, s.ComputeCostMillicents),
+		formatMillicents(currency, s.MarginMillicents), formatMillicents(currency, s.WaivedMillicents))
+}
+
+func formatAgentRating(r *api.PublicAgentRating) string {
+	if r == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%d%% of %d", r.PositivePercent, r.Customers)
+}
+
+func printAgentEarnings(tw io.Writer, v api.AgentEarningsList) {
+	_, _ = fmt.Fprintf(tw, "AGENT\tCUSTOMERS\t%s\tHAPPY\n", agentEarningColumns)
+	for _, a := range v.Items {
+		name := a.Agent
+		if a.Deleted {
+			name += " (deleted)"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", name, a.Customers, agentEarningCells(v.Currency, a.AgentEarningsSums), formatAgentRating(a.Rating))
+	}
+	_, _ = fmt.Fprintf(tw, "total\t\t%s\t\n", agentEarningCells(v.Currency, v.Total))
+	printAgentEarningNotes(tw, v.Month, v.Total)
+}
+
+func printAgentEarningsReport(tw io.Writer, v api.AgentEarningsReport) {
+	_, _ = fmt.Fprintf(tw, "CUSTOMER\tTENANT\t%s\n", agentEarningColumns)
+	for _, c := range v.Items {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(terminalSafeLine(c.Customer, 40)), c.TenantID, agentEarningCells(v.Currency, c.AgentEarningsSums))
+	}
+	_, _ = fmt.Fprintf(tw, "total\t\t%s\n", agentEarningCells(v.Currency, v.AgentEarningsSums))
+	printAgentEarningNotes(tw, v.Month, v.AgentEarningsSums)
+	if n := int64(len(v.Items)); n < v.Customers {
+		_, _ = fmt.Fprintf(tw, "Showing the %d customers with the lowest margin, of %d.\n", n, v.Customers)
+	}
+	if v.Rating != nil {
+		_, _ = fmt.Fprintf(tw, "Happy customers, last year: %s\n", formatAgentRating(v.Rating))
+	}
+}
+
+func printAgentEarningNotes(tw io.Writer, month string, sums api.AgentEarningsSums) {
+	_, _ = fmt.Fprintf(tw, "\nRuns that finished in %s (UTC). Memory is an estimate. Plan prices are not in EARNED.\n", month)
+	if sums.PendingRuns > 0 {
+		_, _ = fmt.Fprintf(tw, "%d runs are not charged yet.\n", sums.PendingRuns)
 	}
 }
 
@@ -877,6 +938,10 @@ func printAgentOffers(w io.Writer, out any) error {
 		printAgentRunCharges(tw, api.BillingCurrency, []api.AgentRunCharge{v})
 	case api.AgentWidget:
 		printAgentWidget(tw, v)
+	case api.AgentEarningsList:
+		printAgentEarnings(tw, v)
+	case api.AgentEarningsReport:
+		printAgentEarningsReport(tw, v)
 	case api.AgentSellerPage:
 		printAgentPage(tw, v)
 	case api.AgentSignupList:

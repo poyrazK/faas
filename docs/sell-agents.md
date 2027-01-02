@@ -487,10 +487,36 @@ On a page of your own, open a dispute with the customer's token:
 
 ## 6. Check your margin
 
-`gregale api tenant overview --id "$TENANT_ID"` shows, for each agent, what the
-runs earned and what they cost you: model calls, including those of failed
-runs, and memory at $0.05 per GB-hour. The memory cost is an estimate. It
-counts memory your plan's included GB-hours cover.
+See what each agent earned and cost this month, over all its customers:
+
+```sh
+gregale agent offer earning list
+gregale agent offer earning list --month 2026-12
+```
+
+- `EARNED` is what the runs charged, billed or not. Waived charges are in
+  `WAIVED` instead. What a customer pays for its plan is not in it, so an agent
+  that plans include can show a negative margin.
+- `MODELS` is what model calls cost you, including those of failed and free
+  runs. It is nothing for runs on the customer's own key.
+- `MEMORY` is an estimate: $0.05 per GB-hour, also for memory your plan's
+  included GB-hours cover.
+- `MARGIN` is `EARNED` less both costs.
+- `HAPPY` shows how many charged customers rated the agent in the last year, and
+  how many percent of them were happy.
+
+To find customers that cost more than they pay, look at one agent. The customers
+with the lowest margin come first:
+
+```sh
+gregale agent offer earning get contract-review
+```
+
+For everything about one customer, use
+`gregale api tenant overview --id "$TENANT_ID"`.
+
+The API has the same numbers at `GET /v1/agent-earnings` and
+`GET /v1/agent-offers/{agent}/earnings`.
 
 ## Use the customer's own model key
 

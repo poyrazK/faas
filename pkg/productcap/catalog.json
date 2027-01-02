@@ -149,6 +149,7 @@
       "parent": "agents",
       "routes": [
         "/v1/agent-offers",
+        "/v1/agent-earnings",
         "/v1/account/platform-tenant-plans/{}/agents",
         "/v1/account/platform-tenants/{}/agent-charges",
         "/v1/account/platform-tenants/{}/agent-model-keys",

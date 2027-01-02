@@ -405,6 +405,8 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
 	"POST /v1/platform-tenant-self/agent-runs/{id}/dispute":                  true,
 	"GET /v1/agent-offers/{agent}/ratings":                                   true,
+	"GET /v1/agent-offers/{agent}/earnings":                                  true,
+	"GET /v1/agent-earnings":                                                 true,
 	"GET /v1/platform-tenant-self/agent-runs/{id}/approvals":                 true,
 	"POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}":  true,
 	"POST /v1/account/platform-tenants/{id}/agents-link":                     true,

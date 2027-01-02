@@ -13651,6 +13651,9 @@ const (
 	AgentRatingPublicMinCustomers = 5
 	AgentRatingWindowDays         = 365
 
+	// ADR-20270102120000: the customers an agent's earnings report lists.
+	AgentEarningsCustomersMax = 100
+
 	// ADR-20261230092924: a customer may dispute a run's charge for this many
 	// days after the run finished.
 	AgentChargeDisputeDays = 30

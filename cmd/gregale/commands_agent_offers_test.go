@@ -162,6 +162,10 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"page-set --public-name acme --signup-plan team", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8","public":{"slug":"acme","signup_plan_id":"p1"}}`},
 		{"page-set --public-name none", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8"}`},
 		{"ratings triage", "GET /v1/agent-offers/triage/ratings"},
+		{"earnings", "GET /v1/agent-earnings"},
+		{"earnings --month 2026-12", "GET /v1/agent-earnings?month=2026-12"},
+		{"earnings-get triage --month 2026-12", "GET /v1/agent-offers/triage/earnings?month=2026-12"},
+		{"earnings-get", ""},
 		{"page-set --public-name acme --signup-plan team --show-ratings", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8","public":{"slug":"acme","signup_plan_id":"p1","show_ratings":true}}`},
 		{"signups --standing trial", "GET /v1/account/agent-signups?standing=trial"},
 		{"widget", "GET /v1/account/agent-widget"},
@@ -206,6 +210,35 @@ func TestAgentOfferCommandsAreListed(t *testing.T) {
 		}
 		if !found || !aliased {
 			t.Errorf("agents offers %s: in help %v, in the tree %v", verb, found, aliased)
+		}
+	}
+}
+
+// adr: 20270102120000 — a negative margin, a deleted agent and a cut list are
+// plain to see.
+func TestPrintAgentEarnings(t *testing.T) {
+	sums := api.AgentEarningsSums{Runs: 4, Succeeded: 3, ChargedRuns: 1, TrialRuns: 1, IncludedRuns: 1, PendingRuns: 1, RevenueMillicents: 100_000,
+		AICostMillicents: 150_000, ComputeCostMillicents: 50_000, MarginMillicents: -100_000}
+	for _, tc := range []struct {
+		out  any
+		want []string
+	}{
+		{api.AgentEarningsList{Currency: "USD", Month: "2026-12", Total: sums, Items: []api.AgentEarnings{
+			{Agent: "triage", Customers: 2, AgentEarningsSums: sums, Rating: &api.PublicAgentRating{Customers: 2, PositivePercent: 50}}, {Agent: "old", Deleted: true}}},
+			[]string{"triage 2 4 3 1 2 " + formatMillicents("USD", 100_000), formatMillicents("USD", -100_000), "50% of 2", "old (deleted)", "1 runs are not charged yet", "finished in 2026-12"}},
+		{api.AgentEarningsReport{Currency: "USD", Month: "2026-12", AgentEarnings: api.AgentEarnings{Agent: "triage", Customers: 200, AgentEarningsSums: sums},
+			Items: []api.AgentCustomerEarnings{{TenantID: "t1", Customer: "ada\x1b[31m", AgentEarningsSums: sums}}},
+			[]string{"t1 4 3 1 2", "Showing the 1 customers with the lowest margin, of 200."}},
+	} {
+		var buf strings.Builder
+		if err := printAgentOffers(&buf, tc.out); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(strings.Fields(buf.String()), " ")
+		for _, want := range tc.want {
+			if !strings.Contains(got, want) || strings.Contains(got, "\x1b") {
+				t.Errorf("printed %q; want %q", got, want)
+			}
 		}
 	}
 }

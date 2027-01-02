@@ -26,6 +26,7 @@ const signupPlan = "00000000-0000-0000-0000-00000000900d"
 
 // publicExtras is the fake's public page.
 type publicExtras struct {
+	earningExtras
 	public    *agentstore.PublicPage
 	publicErr error
 	listed    []agentstore.Offer

@@ -517,10 +517,27 @@ func (j *agentsSoldJourney) margin(t *testing.T) {
 			if num(u, "compute_mb_ms") <= 0 || int64(num(u, "revenue_millicents")) != billed {
 				t.Fatalf("the agent's part = %s, want revenue %d", compact(u), billed)
 			}
+			j.earnings(t, billed)
 			return
 		}
 	}
 	t.Fatalf("the overview lacks agent %s: %s", j.usage.name, compact(field(doc, "agents")))
+}
+
+// earnings: the agent's own view over every customer has the same money
+// (ADR-20270102120000).
+func (j *agentsSoldJourney) earnings(t *testing.T, billed int64) {
+	doc := j.offerCLI(t, "earning", "get", j.usage.name)
+	if int64(num(doc, "revenue_millicents")) != billed || num(doc, "compute_cost_millicents") <= 0 ||
+		num(doc, "margin_millicents") != num(doc, "revenue_millicents")-num(doc, "ai_cost_millicents")-num(doc, "compute_cost_millicents") {
+		t.Fatalf("earnings = %s, want revenue %d", compact(doc), billed)
+	}
+	for _, c := range issueObjects(field(doc, "items")) {
+		if str(c, "tenant_id") == j.usage.tenant && int64(num(c, "revenue_millicents")) == billed {
+			return
+		}
+	}
+	t.Fatalf("the earnings of %s lack its customer: %s", j.usage.name, compact(doc))
 }
 
 // page: the link opens the customer's page once, for that customer only, and
