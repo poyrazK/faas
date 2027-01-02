@@ -1,4 +1,4 @@
--- filename: 20270101124131300_agent_purchase_approvals.sql
+-- filename: 20270102043357300_agent_purchase_approvals.sql
 -- migration-compat: expand
 -- ADR-20261231203032 slice 4: a run approval can ask about a purchase, and
 -- account receivers may name the purchase events. Both CHECKs are added NOT

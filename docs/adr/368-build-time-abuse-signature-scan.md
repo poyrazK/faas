@@ -29,3 +29,36 @@
   - **ClamAV or YARA.** Both add a host daemon or cgo dependency on every node and signature-update plumbing, for the small set of tools that matter here.
   - **Hash lists of known binaries.** One rebuild evades them.
   - **Scanning inside the builder VM.** The builder runs tenant code and cannot be trusted to report on it.
+
+## Amendment 1 (2026-12-28): phishing kits
+
+An app that serves another company's sign-in page from its own `gregale.app`
+address passed the scan, which had no rule for phishing. Three blocking rules in
+a new `phishing` category cover this kind of kit:
+
+- `phishing-phishlet`: an evilginx phishlet, or the evilginx binary, which
+  embeds the same keys.
+- `phishing-login-relay`: code that replaces a Google or Microsoft sign-in host
+  with another value, in a file that also drops the `content-security-policy`
+  header. Relays do both, so that the copied page works at their own address.
+  It recognises the usual JavaScript, Python, Go and nginx ways of writing each.
+  An app that shows Google's sign-in button, tidies up an issuer address or sets
+  its own policy does not match.
+- `phishing-login-capture`: a script that hooks the buttons of Google's sign-in
+  page, reads its cookies, and has two ways of collecting or sending data, one of
+  them a call that sends it from the page. A browser test that signs in to Google
+  and saves the session does not match.
+
+A kit's Dockerfile can copy only the relay and its script into the image and
+leave the phishlet out, so the phishlet rule alone is not enough.
+
+To keep the scan fast, a rule's "at least N of those" strings are now searched
+only in files where all of its "all of these" strings were found. Such a file is
+read a second time. The code forms of the last two rules are searched only near
+the host, header or call they concern, and in at most 64 MiB of text per image; an image
+that reaches that limit is logged as truncated.
+
+Limits: a relay passes when it keeps the provider's host in a variable, or when it
+rewrites the host in one file and drops the header in another. So does a static
+copy of a sign-in page, which has no strings of its own to match. A file that
+prints a complete kit, such as an article about one, is blocked.

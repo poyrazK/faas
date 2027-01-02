@@ -1,4 +1,4 @@
--- filename: 20270101124131200_agent_purchases.sql
+-- filename: 20270102043357200_agent_purchases.sql
 -- migration-compat: expand
 -- ADR-20261231203032 slice 1: what agents buy from outside sellers with the
 -- customer's own wallet. Purchase policies, their daily and monthly totals,

@@ -1,6 +1,6 @@
--- filename: 20270101124131400_agent_purchase_approvals_validate.sql
+-- filename: 20270102043357400_agent_purchase_approvals_validate.sql
 -- migration-compat: expand
--- Validates the CHECKs 20270101124131300 widened, in a later transaction, so
+-- Validates the CHECKs 20270102043357300 widened, in a later transaction, so
 -- the scans do not hold the ADDs' locks, and drops the narrower one.
 
 -- +goose Up

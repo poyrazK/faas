@@ -1,4 +1,4 @@
--- filename: 20270101124131100_agent_payment_connections.sql
+-- filename: 20270102043357100_agent_payment_connections.sql
 -- migration-compat: expand
 -- ADR-20261231203032 slice 1: wallets that agents pay from.
 -- +goose Up

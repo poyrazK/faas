@@ -426,7 +426,8 @@ func (j *sandboxJourney) background(t *testing.T) {
 	}
 }
 
-// files: the files API reads and writes inside /workspace only.
+// files: the files API reads and writes the workspace by relative paths, and
+// the rest of the guest by absolute ones (ADR-20270101094500).
 func (j *sandboxJourney) files(t *testing.T) {
 	content := []byte("hello from " + j.label + "\n")
 	put := j.data(http.MethodPut, j.id, j.token, "/files", url.Values{"path": {"notes/hello.txt"}, "parents": {"true"}}, content)
@@ -444,16 +445,36 @@ func (j *sandboxJourney) files(t *testing.T) {
 	if list.err != nil || list.status != http.StatusOK || !strings.Contains(string(list.body), "hello.txt") {
 		t.Errorf("list notes = %s", j.tg.redact(list.String()))
 	}
-	for _, escape := range []string{"../etc/passwd", "/etc/passwd"} {
-		res := j.data(http.MethodGet, j.id, j.token, "/files", url.Values{"path": {escape}}, nil)
-		if res.err == nil && res.status == http.StatusOK {
-			t.Errorf("reading %q outside the workspace answered 200", escape)
-		}
+	if res := j.data(http.MethodGet, j.id, j.token, "/files", url.Values{"path": {"../etc/passwd"}}, nil); res.err == nil && res.status == http.StatusOK {
+		t.Errorf("reading ../etc/passwd out of the workspace answered 200")
 	}
-	// A symlink that leaves the workspace is refused too (§2).
+	j.filesOutside(t, content)
+	// A relative path through a symlink that leaves the workspace is refused
+	// too (§2).
 	j.mustRun(t, "", "ln -sf /etc/passwd /workspace/escape")
 	if res := j.data(http.MethodGet, j.id, j.token, "/files", url.Values{"path": {"escape"}}, nil); res.err == nil && res.status == http.StatusOK {
 		t.Errorf("reading a symlink out of the workspace answered 200")
+	}
+}
+
+// filesOutside: E2B's home path works, and outside the workspace a call has
+// the session user's permissions unless it asks for root's.
+func (j *sandboxJourney) filesOutside(t *testing.T, content []byte) {
+	t.Helper()
+	home := url.Values{"path": {"/home/user/hello.txt"}}
+	if put := j.data(http.MethodPut, j.id, j.token, "/files", home, content); put.err != nil || put.status/100 != 2 {
+		t.Errorf("write /home/user/hello.txt: %s", j.tg.redact(put.String()))
+	}
+	if got := j.mustRun(t, "", "cat ~/hello.txt"); got != strings.TrimSpace(string(content)) {
+		t.Errorf("the guest sees %q at home, want the written content", got)
+	}
+	system := url.Values{"path": {"/etc/gregale-journey"}}
+	if res := j.data(http.MethodPut, j.id, j.token, "/files", system, content); problemCode(res.body) != "sandbox_permission_denied" {
+		t.Errorf("write /etc as the user: %s, want sandbox_permission_denied", j.tg.redact(res.String()))
+	}
+	system.Set("run_as", "root")
+	if res := j.data(http.MethodPut, j.id, j.token, "/files", system, content); res.err != nil || res.status/100 != 2 {
+		t.Errorf("write /etc as root: %s", j.tg.redact(res.String()))
 	}
 }
 

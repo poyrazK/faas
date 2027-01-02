@@ -449,6 +449,9 @@ type AgentCapabilityPolicy struct {
 	// in one run (ADR-20261228090000).
 	Rules  []AgentToolRule  `json:"rules,omitempty"`
 	Limits []AgentToolLimit `json:"limits,omitempty"`
+	// Private is what runs reach directly, outside the tools: the account's
+	// internal apps and services behind a connector (ADR-20261230130000).
+	Private *AgentPrivateAccess `json:"private,omitempty"`
 	// Unattended: nobody can decide, as in a test run, so a call that a rule
 	// or a limit would hold is refused. The platform sets it; a version that
 	// carries it is refused.

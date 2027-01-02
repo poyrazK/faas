@@ -284,3 +284,22 @@ already specifies: creating an ingest key or a saved insight answers `402
 plan_feature_gated`, and every query answers `422` because Free keeps no
 events. The capability catalog still lists the two capabilities on Hobby, Pro
 and Scale only.
+
+## Amendment 5 (2027-01-01): a small event allowance for Free
+
+**Decision (owner, 2027-01-01).** Free gets 10,000 events a month, kept for 7
+days. An event takes 432 to 768 bytes with its indexes, so all 465 active Free
+accounts at their full quota hold under 1 GB, and 5,000 such accounts 5 to 9
+GB, before backups.
+
+- **Free gets:** events, trends, funnels, retention, dashboards, ingest keys,
+  saved insights and deploy comparisons.
+- **Paid plans only** (`AdvancedAnalyticsAllowed`, `402 plan_feature_gated`):
+  experiments, cohorts, user profiles, exports, and release reviews, monitors
+  and recovery. Experiments and release reviews count who saw a flag from
+  request telemetry, which Free does not have, so an experiment there would
+  never get a participant.
+- **Switch.** The numbers are in `pkg/api/limits.go`, but Free gets them only
+  while the platform flag `free_product_analytics` is on (default off). Off,
+  decision 2 and amendment 4 apply unchanged, except that events an account
+  stored on a paid plan stay 7 days after a downgrade instead of going at once.

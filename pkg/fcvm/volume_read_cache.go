@@ -4,7 +4,9 @@ package fcvm
 // jobs read. A version is made a file once, whole, and stays after its last
 // reader ends, so an app that scaled to zero wakes without downloading it
 // again. The cache has a byte budget: a new version drops the least recently
-// used ones no VM reads. A sandbox session's read copies are apart from these
+// used ones no VM reads. It is part of the node's volume budget
+// (sandbox_volume_budget.go), whose claims drop idle copies too. A sandbox
+// session's read copies are apart from these
 // (ADR-20261209094558 §2.4).
 
 import (
@@ -12,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -50,6 +53,11 @@ type VolumeReadCache struct {
 	now   func() time.Time
 	proc  string
 	disk  func(path string) (size, free int64, err error)
+	// bytesOf is the disk a copy takes; tests replace it.
+	bytesOf func(info os.FileInfo) int64
+	// shared has the node's volume budget (ShareBudget); nil leaves the
+	// cache its own limits alone.
+	shared *SandboxVolumes
 
 	mu sync.Mutex
 	// readers holds, per copy, the VMs that read it.
@@ -68,7 +76,7 @@ type volumeFill struct {
 // NewVolumeReadCache keeps copies under root, at most maxBytes of them, and
 // checks them with volumes' e2fsck.
 func NewVolumeReadCache(root string, maxBytes int64, volumes *SandboxVolumes) *VolumeReadCache {
-	return &VolumeReadCache{root: root, maxBytes: maxBytes, now: time.Now, proc: "/proc", disk: diskSpace, check: volumes.checkWhole,
+	return &VolumeReadCache{root: root, maxBytes: maxBytes, now: time.Now, proc: "/proc", disk: diskSpace, bytesOf: diskBytes, check: volumes.checkWhole,
 		readers: map[string]map[string]bool{}, reserved: map[string]int64{}, filling: map[string]*volumeFill{}}
 }
 
@@ -286,50 +294,163 @@ func (c *VolumeReadCache) dropReader(path, reader string) {
 // reserve makes room for need more bytes, dropping the least recently used
 // copies nothing reads.
 func (c *VolumeReadCache) reserve(path string, need int64) error {
+	limit, keepFree := c.maxBytes, int64(0)
+	if c.shared != nil {
+		// No claim is made between this look and the reservation.
+		b := c.shared.budget
+		b.claiming.Lock()
+		defer b.claiming.Unlock()
+		if budget := b.limitBytes(); budget > 0 {
+			limit = min(limit, budget-c.shared.ClaimedBytes())
+		}
+		if b.floor != nil {
+			// The downloads are in the cache's own count.
+			if floor := b.floor(); floor > 0 {
+				keepFree = floor - c.pending()
+			}
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	copies, err := c.copies()
 	if err != nil {
 		return err
 	}
-	budget, err := c.budget(copies)
+	budget, err := c.budget(copies, limit, keepFree)
 	if err != nil {
 		return err
 	}
-	total := need
-	for _, n := range c.reserved {
-		total += n
-	}
-	var idle []volumeCopy
-	var idleBytes int64
-	for _, f := range copies {
-		total += f.bytes
-		if len(c.readers[f.path]) == 0 {
-			idle = append(idle, f)
-			idleBytes += f.bytes
-		}
-	}
+	idle, used := c.split(copies)
+	total := used + need
 	// Nothing is dropped for a version that will not fit anyway.
-	if total-idleBytes > budget {
-		return fmt.Errorf("%w: %d bytes needed, %d in use, %d allowed", ErrVolumeReadCacheFull, need, total-idleBytes-need, budget)
+	if total > budget {
+		if c.shared != nil {
+			c.shared.budget.refuse()
+		}
+		return fmt.Errorf("%w: %d bytes needed, %d in use, %d allowed", ErrVolumeReadCacheFull, need, used, budget)
 	}
-	sort.Slice(idle, func(i, j int) bool { return idle[i].used.Before(idle[j].used) })
 	for _, f := range idle {
-		if total <= budget {
-			break
-		}
-		if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("fcvm: evict volume copy: %w", err)
-		}
-		total -= f.bytes
+		total += f.bytes
+	}
+	if err := evictCopies(idle, total-budget); err != nil {
+		return err
 	}
 	c.reserved[path] = need
 	return nil
 }
 
-// budget is what the cache may hold: maxBytes, or less where that would
-// leave the disk, which snapshots and layers share, short of space.
-func (c *VolumeReadCache) budget(copies []volumeCopy) (int64, error) {
+// split returns the copies nothing reads, the least recently used first, and
+// the bytes of the others and the running downloads. The caller holds mu.
+func (c *VolumeReadCache) split(copies []volumeCopy) (idle []volumeCopy, used int64) {
+	for _, n := range c.reserved {
+		used += n
+	}
+	for _, f := range copies {
+		if len(c.readers[f.path]) == 0 {
+			idle = append(idle, f)
+		} else {
+			used += f.bytes
+		}
+	}
+	sort.Slice(idle, func(i, j int) bool { return idle[i].used.Before(idle[j].used) })
+	return idle, used
+}
+
+// evictCopies deletes idle copies in order until excess bytes are gone.
+func evictCopies(idle []volumeCopy, excess int64) error {
+	for _, f := range idle {
+		if excess <= 0 {
+			break
+		}
+		if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("fcvm: evict volume copy: %w", err)
+		}
+		excess -= f.bytes
+	}
+	return nil
+}
+
+// volumeReadUsage is the disk the cache takes, running downloads whole. kept
+// is the part no claim on the node's budget drops: what VMs read and what is
+// downloading, and idle copies up to the share apps keep.
+type volumeReadUsage struct{ total, kept int64 }
+
+func (c *VolumeReadCache) usage(keep int64) (volumeReadUsage, error) {
+	u, _, err := c.makeRoom(math.MaxInt64, 0, keep, false)
+	return u, err
+}
+
+// makeRoom reports whether the cache can go down to most bytes and give up
+// short bytes of disk without going below what it keeps, and with evict does
+// so. No copy gets a reader in between.
+func (c *VolumeReadCache) makeRoom(most, short, keep int64, evict bool) (u volumeReadUsage, ok bool, err error) {
+	if c == nil {
+		return u, most >= 0 && short <= 0, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	copies, err := c.copies()
+	if err != nil {
+		return u, false, err
+	}
+	idle, used := c.split(copies)
+	u.total = used
+	for _, f := range idle {
+		u.total += f.bytes
+	}
+	u.kept = max(used, min(u.total, keep))
+	excess := max(u.total-most, short)
+	if excess > u.total-u.kept && excess > 0 {
+		return u, false, nil
+	}
+	if !evict || excess <= 0 {
+		return u, true, nil
+	}
+	// First the ones whose removal leaves what is kept whole.
+	var first, last []volumeCopy
+	left := u.total
+	for _, f := range idle {
+		if left-f.bytes >= u.kept {
+			first, left = append(first, f), left-f.bytes
+		} else {
+			last = append(last, f)
+		}
+	}
+	return u, true, evictCopies(append(first, last...), excess)
+}
+
+// pending is what the running downloads may still write.
+func (c *VolumeReadCache) pending() int64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var bytes int64
+	for _, n := range c.reserved {
+		bytes += n
+	}
+	written, err := c.downloaded()
+	if err != nil {
+		return bytes
+	}
+	return max(bytes-written, 0)
+}
+
+// Bytes is the disk the cache takes, and the part VMs read or that is being
+// downloaded.
+func (c *VolumeReadCache) Bytes() (total, used int64) {
+	u, err := c.usage(0)
+	if err != nil {
+		return 0, 0
+	}
+	return u.total, u.kept
+}
+
+// budget is what the cache may hold: limit, or less where that would leave
+// the disk, which snapshots and layers share, short of a tenth of its size or
+// of keepFree bytes.
+func (c *VolumeReadCache) budget(copies []volumeCopy, limit, keepFree int64) (int64, error) {
 	if err := os.MkdirAll(c.root, 0o700); err != nil { //nolint:forbidigo // a node-owned path.
 		return 0, fmt.Errorf("fcvm: volume read cache: %w", err)
 	}
@@ -346,7 +467,7 @@ func (c *VolumeReadCache) budget(copies []volumeCopy) (int64, error) {
 	for _, f := range copies {
 		held += f.bytes
 	}
-	return min(c.maxBytes, held+free-size/volumeReadCacheFreeShare), nil
+	return min(limit, held+free-max(size/volumeReadCacheFreeShare, keepFree)), nil
 }
 
 // downloaded is the disk space of the running downloads' files.
@@ -417,7 +538,7 @@ func (c *VolumeReadCache) copies() ([]volumeCopy, error) {
 		if err != nil {
 			return nil, fmt.Errorf("fcvm: volume copy: %w", err)
 		}
-		out = append(out, volumeCopy{path: p, bytes: diskBytes(info), used: info.ModTime(), info: info})
+		out = append(out, volumeCopy{path: p, bytes: c.bytesOf(info), used: info.ModTime(), info: info})
 	}
 	return out, nil
 }

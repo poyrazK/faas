@@ -120,6 +120,16 @@ func vmmUnavailable(err error) bool {
 	return false
 }
 
+// healthyCaptureNode returns only nodeID's node, or none when placement would
+// keep new work off it: alone on the list, it would be taken all the same.
+func (e *Engine) healthyCaptureNode(ctx context.Context, nodes []state.ComputeNode, nodeID string) []state.ComputeNode {
+	nodes = withoutDegradedNodes(agentPoolNodes(nodes, map[string]bool{nodeID: true}))
+	if e.restartNotices != nil && e.restartNotices.Active(ctx, nodeID) {
+		return nil
+	}
+	return nodes
+}
+
 // preferUnnoticed returns the nodes without an active notice when that
 // leaves any, so placement tries them first; otherwise all of them.
 func preferUnnoticed(ctx context.Context, notices *RestartNotices, nodes []state.ComputeNode) ([]state.ComputeNode, bool) {

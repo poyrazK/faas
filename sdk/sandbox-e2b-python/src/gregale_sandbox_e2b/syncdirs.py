@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Set, Tuple
+from typing import Dict, Iterable, List, Set, Tuple, Union
 
 from . import wsync
 from .wsync import Dirs, Index
@@ -44,7 +44,7 @@ class DirPlan:
         return [("rmdir", p) for p in self.pull_remove] + [("mkdir", p) for p in self.pull_make]
 
 
-def syncable_remote_dir(p: object, matcher: wsync.Matcher) -> bool:
+def syncable_remote_dir(p: object, matcher: Union[wsync.Matcher, wsync.WalkMatcher]) -> bool:
     """Whether a directory the sandbox lists may be planned on, as syncable_remote_entry."""
     return isinstance(p, str) and wsync.valid_path(p) and not matcher.ignored(p, True)
 

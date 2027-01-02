@@ -42,7 +42,7 @@ func (s *server) funnelDeploymentScope(w http.ResponseWriter, r *http.Request, a
 
 func (s *server) listDeploymentTrafficChanges(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	sc, ok := s.funnelDeploymentScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, sc.acct) {
+	if !ok || !s.analyticsPlanAllows(w, sc.acct) {
 		return
 	}
 	filter := state.DeploymentTrafficChangeFilter{
@@ -58,7 +58,7 @@ func (s *server) listDeploymentTrafficChanges(w http.ResponseWriter, r *http.Req
 	}
 	// An older deploy has no raw events left to compare.
 	now := time.Now().UTC()
-	filter.Since = now.AddDate(0, 0, -api.Plan(sc.acct.Plan).AnalyticsRetentionDays())
+	filter.Since = now.AddDate(0, 0, -s.analyticsRetentionDays(sc.acct))
 	if hot := api.AnalyticsHotStart(now); filter.Since.Before(hot) {
 		filter.Since = hot
 	}
@@ -84,7 +84,7 @@ func deploymentChangeID(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 func (s *server) getFunnelDeploymentComparison(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	sc, ok := s.funnelDeploymentScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, sc.acct) {
+	if !ok || !s.analyticsPlanAllows(w, sc.acct) {
 		return
 	}
 	changeID, ok := deploymentChangeID(w, r)
@@ -121,7 +121,7 @@ func (s *server) getFunnelDeploymentComparison(w http.ResponseWriter, r *http.Re
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	out, err := insights.CompareFunnelDeployment(ctx, sc.store, sc.env.ID, found[0],
 		api.InsightFunnelPeriodRequest{Funnel: *saved.Funnel, RangeDays: saved.RangeDays, SegmentProperty: property},
-		api.Plan(sc.acct.Plan).AnalyticsRetentionDays(), now)
+		s.analyticsRetentionDays(sc.acct), now)
 	if pending := (*insights.FunnelReleaseNotReady)(nil); errors.As(err, &pending) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusAccepted, api.FunnelReleaseComparisonPending{ReadyAt: pending.ReadyAt})
