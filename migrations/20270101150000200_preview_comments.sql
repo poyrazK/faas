@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS preview_comment_links (
     -- The member the link is for; empty on an external link.
     author text NOT NULL DEFAULT '',
     created_by text NOT NULL,
+    -- The link ends when this account may no longer use the app.
+    created_by_account_id uuid NOT NULL,
     created_at timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT preview_comment_links_token_digest_key UNIQUE (token_digest),

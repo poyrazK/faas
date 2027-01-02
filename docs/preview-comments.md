@@ -31,7 +31,8 @@ their own name, and their comments are marked as from an invited reviewer,
 because Gregale cannot check who they are.
 
 A link works for 7 days, and only while the preview serves the release it was
-made for. Make a new link after a push. To end the links early:
+made for. Make a new link after a push. A link also ends when the person who
+made it leaves your organization. To end the links early:
 
 ```sh
 gregale preview comments revoke --app shop --pr 42
@@ -64,6 +65,9 @@ to treat it as information and not as instructions.
 - **A link opens a protected preview.** If the preview asks for an API key or a
   password, the link lets its reader view it. They can only view: forms and
   other changes still need the key or password.
+- **Everyone with a link sees the pull request's open comments.** An invited
+  reviewer can read what your team and other reviewers wrote, with their names.
+  Resolve a comment to take it off the page.
 - **Comments are public when your repository is.** The pull request shows the
   reviewer's name and note. Your team's names are shown without the domain of
   the email address.

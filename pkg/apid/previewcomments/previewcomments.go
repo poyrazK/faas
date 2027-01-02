@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -27,7 +28,8 @@ type Worker struct {
 	// Account is the app's owner, whose GitHub installation comments.
 	Account func(ctx context.Context, app state.App) (state.Account, error)
 	// Comment writes or replaces the one comment with the marker, and is
-	// previewtest.ErrNoRepository without a connected repository.
+	// previewtest.ErrNoRepository without a connected repository. Notes of
+	// different apps are written at the same time.
 	Comment func(ctx context.Context, acct state.Account, app state.App, number int, marker, body string) (string, error)
 	Log     *slog.Logger
 	Now     func() time.Time
@@ -46,20 +48,31 @@ func (w *Worker) Tick(ctx context.Context) {
 			w.Log.Warn("preview comments: delete old ones", "err", err)
 		}
 	}
-	claimed, err := w.Store.ClaimPreviewComments(ctx, now, now.Add(api.PreviewCommentLeaseSecs*time.Second), api.PreviewCommentBatch)
+	claimed, err := w.Store.ClaimPreviewComments(ctx, now, now.Add(api.PreviewCommentLeaseSecs*time.Second), api.PreviewCommentBatch, api.PreviewCommentPerAppBatch)
 	if err != nil {
 		if ctx.Err() == nil {
 			w.Log.Warn("preview comments: claim", "err", err)
 		}
 		return
 	}
-	// One at a time: GitHub limits how fast an installation may comment.
+	byApp := map[string][]state.PreviewComment{}
 	for _, c := range claimed {
-		if ctx.Err() != nil {
-			return
-		}
-		w.write(ctx, c)
+		byApp[c.AppID] = append(byApp[c.AppID], c)
 	}
+	// One at a time for each app, because GitHub limits how fast an
+	// installation may comment. A slow repository delays only its own app.
+	var apps sync.WaitGroup
+	for _, notes := range byApp {
+		apps.Go(func() {
+			for _, c := range notes {
+				if ctx.Err() != nil {
+					return
+				}
+				w.write(ctx, c)
+			}
+		})
+	}
+	apps.Wait()
 }
 
 func (w *Worker) write(ctx context.Context, c state.PreviewComment) {
@@ -81,6 +94,8 @@ func (w *Worker) write(ctx context.Context, c state.PreviewComment) {
 }
 
 func (w *Worker) comment(ctx context.Context, c state.PreviewComment) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, api.PreviewCommentWriteSecs*time.Second)
+	defer cancel()
 	app, err := w.Store.AppByID(ctx, c.AppID)
 	if err != nil {
 		return "", fmt.Errorf("read app: %w", err)
@@ -92,8 +107,6 @@ func (w *Worker) comment(ctx context.Context, c state.PreviewComment) (string, e
 	view := View(c, app.Slug)
 	// The pull request can be public.
 	view.ResolvedBy = DisplayName(view.ResolvedBy)
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
 	return w.Comment(ctx, acct, app, c.PullRequest, "preview-comment-"+c.ID, view.Markdown())
 }
 

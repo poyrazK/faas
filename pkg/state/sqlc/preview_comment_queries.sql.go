@@ -12,15 +12,18 @@ import (
 )
 
 const authorizePreviewCommentLink = `-- name: AuthorizePreviewCommentLink :one
-SELECT l.id, l.app_id, l.account_id, l.preview_app_id, l.deployment_id, l.pr_number, l.token_digest, l.external, l.author, l.created_by, l.created_at, l.expires_at FROM preview_comment_links l
+SELECT l.id, l.app_id, l.account_id, l.preview_app_id, l.deployment_id, l.pr_number, l.token_digest, l.external, l.author, l.created_by, l.created_by_account_id, l.created_at, l.expires_at FROM preview_comment_links l
 JOIN deployments d ON d.id = l.deployment_id
 JOIN apps p ON p.id = l.preview_app_id
 JOIN apps a ON a.id = l.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
 WHERE l.token_digest = $1 AND l.deployment_id = $2 AND l.preview_app_id = $3
   AND l.expires_at > $4::timestamptz
   AND d.status = 'live' AND d.deleted_at IS NULL AND p.deleted_at IS NULL AND a.deleted_at IS NULL
   AND (p.id = a.id OR p.preview_pr_state = 'open')
   AND (p.preview_expires_at IS NULL OR p.preview_expires_at > $4::timestamptz)
+  AND CASE WHEN o.id IS NULL OR o.personal_org THEN a.account_id = l.created_by_account_id
+      ELSE EXISTS (SELECT 1 FROM org_memberships m WHERE m.org_id = o.id AND m.account_id = l.created_by_account_id AND m.removed_at IS NULL) END
 `
 
 type AuthorizePreviewCommentLinkParams struct {
@@ -30,7 +33,8 @@ type AuthorizePreviewCommentLinkParams struct {
 	Now          pgtype.Timestamptz
 }
 
-// The link works while its release serves and the preview is open.
+// The link works while its release serves, the preview is open and the person
+// who made it may still use the app.
 func (q *Queries) AuthorizePreviewCommentLink(ctx context.Context, db DBTX, arg AuthorizePreviewCommentLinkParams) (PreviewCommentLink, error) {
 	row := db.QueryRow(ctx, authorizePreviewCommentLink,
 		arg.TokenDigest,
@@ -50,6 +54,7 @@ func (q *Queries) AuthorizePreviewCommentLink(ctx context.Context, db DBTX, arg 
 		&i.External,
 		&i.Author,
 		&i.CreatedBy,
+		&i.CreatedByAccountID,
 		&i.CreatedAt,
 		&i.ExpiresAt,
 	)
@@ -60,19 +65,28 @@ const claimPreviewComments = `-- name: ClaimPreviewComments :many
 UPDATE preview_comments SET attempts = attempts + 1, next_attempt_at = $1
 WHERE id IN (
     SELECT c.id FROM preview_comments c
-    WHERE c.github_due AND c.next_attempt_at <= $2::timestamptz
-    ORDER BY c.next_attempt_at, c.id LIMIT $3::integer FOR UPDATE SKIP LOCKED)
+    JOIN (SELECT due.id, row_number() OVER (PARTITION BY due.app_id ORDER BY due.next_attempt_at, due.id) AS place
+          FROM preview_comments due WHERE due.github_due AND due.next_attempt_at <= $2::timestamptz) ranked ON ranked.id = c.id
+    WHERE ranked.place <= $3::bigint AND c.github_due AND c.next_attempt_at <= $2::timestamptz
+    ORDER BY c.next_attempt_at, c.id LIMIT $4::integer FOR UPDATE OF c SKIP LOCKED)
 RETURNING id, app_id, account_id, deployment_id, link_id, pr_number, commit_sha, page, selector, element_text, x, y, viewport_width, body, author, external, state, resolved_by, resolved_at, github_due, github_url, attempts, next_attempt_at, created_at, changed_at
 `
 
 type ClaimPreviewCommentsParams struct {
 	LeasedUntil pgtype.Timestamptz
 	Now         pgtype.Timestamptz
+	MaxApp      int64
 	MaxRows     int32
 }
 
+// max_app keeps one app's notes from filling the batch.
 func (q *Queries) ClaimPreviewComments(ctx context.Context, db DBTX, arg ClaimPreviewCommentsParams) ([]PreviewComment, error) {
-	rows, err := db.Query(ctx, claimPreviewComments, arg.LeasedUntil, arg.Now, arg.MaxRows)
+	rows, err := db.Query(ctx, claimPreviewComments,
+		arg.LeasedUntil,
+		arg.Now,
+		arg.MaxApp,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -193,25 +207,26 @@ func (q *Queries) CreatePreviewComment(ctx context.Context, db DBTX, arg CreateP
 
 const createPreviewCommentLink = `-- name: CreatePreviewCommentLink :one
 
-INSERT INTO preview_comment_links (app_id, account_id, preview_app_id, deployment_id, pr_number, token_digest, external, author, created_by, created_at, expires_at)
+INSERT INTO preview_comment_links (app_id, account_id, preview_app_id, deployment_id, pr_number, token_digest, external, author, created_by, created_by_account_id, created_at, expires_at)
 SELECT $1, $2, d.app_id, d.id, $3, $4, $5, $6,
-       $7, $8, $9
+       $7, $8, $9, $10
 FROM deployments d
-WHERE d.id = $10
-RETURNING id, app_id, account_id, preview_app_id, deployment_id, pr_number, token_digest, external, author, created_by, created_at, expires_at
+WHERE d.id = $11
+RETURNING id, app_id, account_id, preview_app_id, deployment_id, pr_number, token_digest, external, author, created_by, created_by_account_id, created_at, expires_at
 `
 
 type CreatePreviewCommentLinkParams struct {
-	AppID        pgtype.UUID
-	AccountID    pgtype.UUID
-	PrNumber     int32
-	TokenDigest  string
-	External     bool
-	Author       string
-	CreatedBy    string
-	Now          pgtype.Timestamptz
-	ExpiresAt    pgtype.Timestamptz
-	DeploymentID pgtype.UUID
+	AppID              pgtype.UUID
+	AccountID          pgtype.UUID
+	PrNumber           int32
+	TokenDigest        string
+	External           bool
+	Author             string
+	CreatedBy          string
+	CreatedByAccountID pgtype.UUID
+	Now                pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	DeploymentID       pgtype.UUID
 }
 
 // Comments on preview pages (ADR-20270101170000).
@@ -224,6 +239,7 @@ func (q *Queries) CreatePreviewCommentLink(ctx context.Context, db DBTX, arg Cre
 		arg.External,
 		arg.Author,
 		arg.CreatedBy,
+		arg.CreatedByAccountID,
 		arg.Now,
 		arg.ExpiresAt,
 		arg.DeploymentID,
@@ -240,6 +256,7 @@ func (q *Queries) CreatePreviewCommentLink(ctx context.Context, db DBTX, arg Cre
 		&i.External,
 		&i.Author,
 		&i.CreatedBy,
+		&i.CreatedByAccountID,
 		&i.CreatedAt,
 		&i.ExpiresAt,
 	)

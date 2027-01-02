@@ -81,7 +81,8 @@ func (s *server) createPreviewCommentLink(external bool) accountHandler {
 			return
 		}
 		actor := releaseApprovalActorLabel(r, acct)
-		link := state.PreviewCommentLink{AppID: app.ID, AccountID: app.AccountID, PullRequest: req.PullRequest, External: external, CreatedBy: actor}
+		link := state.PreviewCommentLink{AppID: app.ID, AccountID: app.AccountID, PullRequest: req.PullRequest, External: external, CreatedBy: actor,
+			CreatedByAccountID: actorAccount(r, acct).ID}
 		if !external {
 			link.Author = previewcomments.DisplayName(actor)
 		}

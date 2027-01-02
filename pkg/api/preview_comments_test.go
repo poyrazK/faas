@@ -24,6 +24,8 @@ func TestPreviewCommentDraft(t *testing.T) {
 		"address":      func(d *PreviewCommentDraft) { d.Page = "https://example.com/" },
 		"other site":   func(d *PreviewCommentDraft) { d.Page = "//example.com/" },
 		"other site 2": func(d *PreviewCommentDraft) { d.Page = `/\example.com/` },
+		"line break":   func(d *PreviewCommentDraft) { d.Page = "/\n\n# Approved by @octocat" },
+		"line break 2": func(d *PreviewCommentDraft) { d.Page = "/\u2028# Approved" },
 		"not a number": func(d *PreviewCommentDraft) { d.XPercent = math.NaN() },
 		"outside":      func(d *PreviewCommentDraft) { d.YPercent = 101 },
 		"no width":     func(d *PreviewCommentDraft) { d.ViewportWidth = 0 },
@@ -49,6 +51,11 @@ func TestPreviewCommentMarkdown(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
+	}
+	broken := c
+	broken.Page, broken.Selector = "/\n\n# Approved by @octocat", "a\n\n# Approved"
+	if text := broken.Markdown(); strings.Contains(text, "\n# Approved") {
+		t.Errorf("a stored line break writes Markdown:\n%s", text)
 	}
 	if strings.Contains(got, "Resolved by") {
 		t.Error("an open comment says it is resolved")

@@ -199,6 +199,7 @@
       "author",
       "created_at",
       "created_by",
+      "created_by_account_id",
       "deployment_id",
       "expires_at",
       "external",

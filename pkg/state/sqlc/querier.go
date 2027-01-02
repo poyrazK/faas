@@ -573,7 +573,8 @@ type Querier interface {
 	AuthorizeEnvironmentBindingRetirement(ctx context.Context, db DBTX, arg AuthorizeEnvironmentBindingRetirementParams) (bool, error)
 	AuthorizeEnvironmentBindingTraffic(ctx context.Context, db DBTX, arg AuthorizeEnvironmentBindingTrafficParams) (bool, error)
 	AuthorizeLifecycleTraffic(ctx context.Context, db DBTX, fences string) (string, error)
-	// The link works while its release serves and the preview is open.
+	// The link works while its release serves, the preview is open and the person
+	// who made it may still use the app.
 	AuthorizePreviewCommentLink(ctx context.Context, db DBTX, arg AuthorizePreviewCommentLinkParams) (PreviewCommentLink, error)
 	AuthorizePromotionControlRollback(ctx context.Context, db DBTX, arg AuthorizePromotionControlRollbackParams) error
 	AuthorizePromotionQueueDispatch(ctx context.Context, db DBTX, arg AuthorizePromotionQueueDispatchParams) error
@@ -955,6 +956,7 @@ type Querier interface {
 	ClaimPostgresMigrationRehearsalCleanup(ctx context.Context, db DBTX) (ManagedPostgresMigrationRehearsal, error)
 	ClaimPostgresPromotionQueryAlert(ctx context.Context, db DBTX, availableAt pgtype.Timestamptz) (pgtype.UUID, error)
 	ClaimPostgresRehearsalPullRequest(ctx context.Context, db DBTX, leaseID pgtype.UUID) (ManagedPostgresRehearsalPullRequest, error)
+	// max_app keeps one app's notes from filling the batch.
 	ClaimPreviewComments(ctx context.Context, db DBTX, arg ClaimPreviewCommentsParams) ([]PreviewComment, error)
 	// Moving next_attempt_at forward is the lease; attempts tells a late worker
 	// that another one took over.

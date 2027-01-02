@@ -54,7 +54,7 @@ func newPreviewCommentsTest(t *testing.T, visibility api.AppVisibility) *preview
 	}))
 	t.Cleanup(upstream.Close)
 	p := &previewCommentsTest{t: t, store: store, host: hostidentity.BuildDeploymentHost(hostidentity.DeploySuffix(), d.Revision, app.Slug),
-		link: state.PreviewCommentLink{AppID: production.ID, AccountID: account.ID, DeploymentID: d.ID, PullRequest: 42, CreatedBy: "ada@example.test", ExpiresAt: time.Now().Add(time.Hour)}}
+		link: state.PreviewCommentLink{AppID: production.ID, AccountID: account.ID, DeploymentID: d.ID, PullRequest: 42, CreatedBy: "ada@example.test", CreatedByAccountID: account.ID, ExpiresAt: time.Now().Add(time.Hour)}}
 	backend := &fakeBackend{host: p.host, app: App{ID: app.ID, Slug: app.Slug, AccountID: account.ID, Plan: api.PlanPro, MaxConcurrency: 1, IsPreview: true, Visibility: visibility,
 		RequireAuthn: true, PublicAuth: PublicAuthConfig{Mode: api.AppPublicAuthModeOpen}, PinnedDeploymentID: d.ID, PinnedDeploymentScope: api.DefaultEnvScope}}
 	backend.AddTarget(Target{AppID: app.ID, DeploymentID: d.ID, InstanceID: "one", NodeID: upstream.Listener.Addr().String()})

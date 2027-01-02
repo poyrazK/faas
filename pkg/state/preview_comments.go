@@ -28,7 +28,10 @@ type PreviewCommentLink struct {
 	TokenDigest                                      string
 	External                                         bool
 	Author, CreatedBy                                string
-	CreatedAt, ExpiresAt                             time.Time
+	// CreatedByAccountID is who made the link; it ends when they may no
+	// longer use the app.
+	CreatedByAccountID   string
+	CreatedAt, ExpiresAt time.Time
 }
 
 // PreviewCommentPlace is where a note points: X and Y are the place inside
@@ -61,7 +64,8 @@ type PreviewComment struct {
 // notes of their reviewers.
 type PreviewCommentGate interface {
 	// AuthorizePreviewCommentLink is ErrNotFound unless the link is for this
-	// release, is not expired and its preview still serves.
+	// release, is not expired, its preview still serves and its maker may
+	// still use the app.
 	AuthorizePreviewCommentLink(ctx context.Context, previewAppID, deploymentID, digest string, now time.Time) (PreviewCommentLink, error)
 	// CreatePreviewComment is ErrPreviewCommentsFull past the limits.
 	CreatePreviewComment(ctx context.Context, link PreviewCommentLink, place PreviewCommentPlace, author, body string, now time.Time) (PreviewComment, error)
@@ -83,8 +87,9 @@ type PreviewCommentStore interface {
 	// SetPreviewCommentState is ErrNotFound when the note is in the state
 	// already.
 	SetPreviewCommentState(ctx context.Context, appID, id, commentState, actor string, now time.Time) (PreviewComment, error)
-	// ClaimPreviewComments claims notes the pull request does not show yet.
-	ClaimPreviewComments(ctx context.Context, now, leasedUntil time.Time, limit int) ([]PreviewComment, error)
+	// ClaimPreviewComments claims notes the pull request does not show yet, at
+	// most perApp of one app.
+	ClaimPreviewComments(ctx context.Context, now, leasedUntil time.Time, limit, perApp int) ([]PreviewComment, error)
 	// FinishPreviewCommentGitHub records a claimed note's comment; due says to
 	// try again at next.
 	FinishPreviewCommentGitHub(ctx context.Context, c PreviewComment, due bool, next time.Time) error
@@ -98,7 +103,7 @@ var (
 func previewCommentLink(row sqlc.PreviewCommentLink) PreviewCommentLink {
 	return PreviewCommentLink{ID: pgUUIDString(row.ID), AppID: pgUUIDString(row.AppID), AccountID: pgUUIDString(row.AccountID), PreviewAppID: pgUUIDString(row.PreviewAppID),
 		DeploymentID: pgUUIDString(row.DeploymentID), PullRequest: int(row.PrNumber), TokenDigest: row.TokenDigest, External: row.External, Author: row.Author,
-		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.Time.UTC(), ExpiresAt: row.ExpiresAt.Time.UTC()}
+		CreatedBy: row.CreatedBy, CreatedByAccountID: pgUUIDString(row.CreatedByAccountID), CreatedAt: row.CreatedAt.Time.UTC(), ExpiresAt: row.ExpiresAt.Time.UTC()}
 }
 
 func previewComment(row sqlc.PreviewComment) PreviewComment {
@@ -127,12 +132,12 @@ func previewComments(rows []sqlc.PreviewComment, err error) ([]PreviewComment, e
 }
 
 func (s *PgStore) CreatePreviewCommentLink(ctx context.Context, l PreviewCommentLink, now time.Time) (PreviewCommentLink, error) {
-	ids, err := previewTestUUIDs(l.AppID, l.AccountID, l.DeploymentID)
+	ids, err := previewTestUUIDs(l.AppID, l.AccountID, l.DeploymentID, l.CreatedByAccountID)
 	if err != nil {
 		return PreviewCommentLink{}, err
 	}
 	row, err := sqlc.New().CreatePreviewCommentLink(ctx, s.pool, sqlc.CreatePreviewCommentLinkParams{AppID: ids[0], AccountID: ids[1], DeploymentID: ids[2],
-		PrNumber: int32(l.PullRequest), TokenDigest: l.TokenDigest, External: l.External, Author: l.Author, CreatedBy: l.CreatedBy, Now: pgTime(now), ExpiresAt: pgTime(l.ExpiresAt)})
+		PrNumber: int32(l.PullRequest), TokenDigest: l.TokenDigest, External: l.External, Author: l.Author, CreatedBy: l.CreatedBy, CreatedByAccountID: ids[3], Now: pgTime(now), ExpiresAt: pgTime(l.ExpiresAt)})
 	if err != nil {
 		return PreviewCommentLink{}, fmt.Errorf("state: create preview comment link: %w", mapErr(err))
 	}
@@ -232,8 +237,8 @@ func (s *PgStore) SetPreviewCommentState(ctx context.Context, appID, id, comment
 	return previewComment(row), nil
 }
 
-func (s *PgStore) ClaimPreviewComments(ctx context.Context, now, leasedUntil time.Time, limit int) ([]PreviewComment, error) {
-	return previewComments(sqlc.New().ClaimPreviewComments(ctx, s.pool, sqlc.ClaimPreviewCommentsParams{LeasedUntil: pgTime(leasedUntil), Now: pgTime(now), MaxRows: int32(limit)}))
+func (s *PgStore) ClaimPreviewComments(ctx context.Context, now, leasedUntil time.Time, limit, perApp int) ([]PreviewComment, error) {
+	return previewComments(sqlc.New().ClaimPreviewComments(ctx, s.pool, sqlc.ClaimPreviewCommentsParams{LeasedUntil: pgTime(leasedUntil), Now: pgTime(now), MaxRows: int32(limit), MaxApp: int64(perApp)}))
 }
 
 func (s *PgStore) FinishPreviewCommentGitHub(ctx context.Context, c PreviewComment, due bool, next time.Time) error {
@@ -300,12 +305,24 @@ func (m *MemStore) AuthorizePreviewCommentLink(_ context.Context, previewAppID, 
 	for _, l := range m.previewCommentLinks {
 		if l.TokenDigest != digest || l.DeploymentID != deploymentID || l.PreviewAppID != previewAppID || !l.ExpiresAt.After(now) ||
 			d.Status != DeployLive || d.DeletedAt != nil || p.Status == AppDeleted || m.apps[l.AppID].Status == AppDeleted ||
-			p.ID != l.AppID && p.PreviewPrState != PreviewPrStateOpen || p.PreviewExpiresAt != nil && !p.PreviewExpiresAt.After(now) {
+			p.ID != l.AppID && p.PreviewPrState != PreviewPrStateOpen || p.PreviewExpiresAt != nil && !p.PreviewExpiresAt.After(now) ||
+			!m.mayUseAppLocked(m.apps[l.AppID], l.CreatedByAccountID) {
 			continue
 		}
 		return l, nil
 	}
 	return PreviewCommentLink{}, ErrNotFound
+}
+
+// mayUseAppLocked reports whether account owns app, or is a member of the
+// organization app belongs to.
+func (m *MemStore) mayUseAppLocked(app App, account string) bool {
+	org, shared := m.orgs[app.OrgID]
+	if !shared || org.Personal {
+		return app.AccountID == account
+	}
+	mem, ok := m.memberships[orgAccountKey{OrgID: org.ID, AccountID: account}]
+	return ok && mem.RemovedAt == nil
 }
 
 func (m *MemStore) CreatePreviewComment(_ context.Context, link PreviewCommentLink, place PreviewCommentPlace, author, body string, now time.Time) (PreviewComment, error) {
@@ -374,17 +391,18 @@ func (m *MemStore) SetPreviewCommentState(_ context.Context, appID, id, commentS
 	return c.PreviewComment, nil
 }
 
-func (m *MemStore) ClaimPreviewComments(_ context.Context, now, leasedUntil time.Time, limit int) ([]PreviewComment, error) {
+func (m *MemStore) ClaimPreviewComments(_ context.Context, now, leasedUntil time.Time, limit, perApp int) ([]PreviewComment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	due := slices.SortedFunc(maps.Values(m.previewComments), func(a, b *memPreviewComment) int {
 		return cmp.Or(a.nextAttemptAt.Compare(b.nextAttemptAt), cmp.Compare(a.ID, b.ID))
 	})
-	out := []PreviewComment{}
+	out, ofApp := []PreviewComment{}, map[string]int{}
 	for _, c := range due {
-		if !c.GitHubDue || c.nextAttemptAt.After(now) || len(out) == limit {
+		if !c.GitHubDue || c.nextAttemptAt.After(now) || len(out) == limit || ofApp[c.AppID] == perApp {
 			continue
 		}
+		ofApp[c.AppID]++
 		c.Attempts++
 		c.nextAttemptAt = leasedUntil
 		out = append(out, c.PreviewComment)

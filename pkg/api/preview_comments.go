@@ -116,6 +116,17 @@ func printable(s string) string {
 	}, safetext.Clean(s))
 }
 
+// breaksLine reports a character that could end the line a page's path is
+// shown on, which would let its author write Markdown.
+func breaksLine(r rune) bool {
+	return unicode.IsControl(r) || unicode.IsSpace(r) && r != ' '
+}
+
+// codeText is s inside a Markdown code span: one line without backticks.
+func codeText(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "")), " ")
+}
+
 // Normalize checks d and cuts what the page said about itself.
 func (d *PreviewCommentDraft) Normalize() error {
 	d.Body, d.Author = strings.TrimSpace(printable(d.Body)), strings.Join(strings.Fields(printable(d.Author)), " ")
@@ -127,7 +138,7 @@ func (d *PreviewCommentDraft) Normalize() error {
 		return fmt.Errorf("a comment must have 1 to %d characters", PreviewCommentMaxChars)
 	case utf8.RuneCountInString(d.Author) > PreviewCommentAuthorMaxChars:
 		return fmt.Errorf("a name may have at most %d characters", PreviewCommentAuthorMaxChars)
-	case !strings.HasPrefix(d.Page, "/") || strings.HasPrefix(d.Page, "//") || strings.Contains(d.Page, `\`) || len(d.Page) > 2000 || printable(d.Page) != d.Page:
+	case !strings.HasPrefix(d.Page, "/") || strings.HasPrefix(d.Page, "//") || strings.Contains(d.Page, `\`) || len(d.Page) > 2000 || printable(d.Page) != d.Page || strings.ContainsFunc(d.Page, breaksLine):
 		return errors.New("page must be a path on the preview")
 	case !(d.XPercent >= 0 && d.XPercent <= 100 && d.YPercent >= 0 && d.YPercent <= 100) || d.ViewportWidth < 1 || d.ViewportWidth > 20000:
 		return errors.New("the place on the page is not valid")
@@ -145,7 +156,7 @@ func (c PreviewComment) Markdown() string {
 	if c.External {
 		who += " (invited reviewer, name not verified)"
 	}
-	line("**%s** commented on `%s` in the preview of `%s`", who, strings.ReplaceAll(c.Page, "`", ""), c.App)
+	line("**%s** commented on `%s` in the preview of `%s`", who, codeText(c.Page), c.App)
 	if c.State == PreviewCommentResolved {
 		line("\n✅ Resolved by %s", markdownText(c.ResolvedBy))
 	}
@@ -157,7 +168,7 @@ func (c PreviewComment) Markdown() string {
 		line("\nOn: “%s”", markdownText(c.ElementText))
 	}
 	if c.Selector != "" {
-		line("\nElement: `%s`", strings.ReplaceAll(c.Selector, "`", ""))
+		line("\nElement: `%s`", codeText(c.Selector))
 	}
 	commit := ""
 	if c.CommitSHA != "" {

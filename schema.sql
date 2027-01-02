@@ -74318,6 +74318,7 @@ CREATE TABLE public.preview_comment_links (
     external boolean NOT NULL,
     author text DEFAULT ''::text NOT NULL,
     created_by text NOT NULL,
+    created_by_account_id uuid NOT NULL,
     created_at timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT preview_comment_links_author_check CHECK (((external = (author = ''::text)) AND (length(author) <= 320) AND ((length(created_by) >= 1) AND (length(created_by) <= 320)))),

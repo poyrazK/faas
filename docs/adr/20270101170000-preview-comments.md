@@ -18,14 +18,19 @@ meant.
    break its caching, compression and content security policy.
 2. **A link is for one release.** It works for 7 days while that release serves
    and the preview is open. The token is in the URL's fragment; the page trades
-   it for a `__Host-` cookie, and only its digest is stored.
+   it for a `__Host-` cookie, and only its digest is stored. Every use checks
+   that the account that made it still owns the app or is a member of its
+   organization, so a removed member's links end with the membership.
 3. **Team and invited reviewers.** A member's link writes under the member's
    name. An external link asks for a name, its comments are marked, and only an
-   admin can make one. An organization that wants to know who wrote a note
+   admin can make one. Everyone with a link reads all open notes of the pull
+   request, the team's included. An organization that wants to know who wrote a note
    shares no external links.
 4. **Each note becomes one comment on the pull request**, which changes when the
    note is resolved or opened again. An apid worker writes it, so GitHub being
-   down delays the comment and loses nothing. Apps without a connected repository
+   down delays the comment and loses nothing. It writes the notes of different
+   apps at the same time and takes a few of each, so one slow repository delays
+   no other customer. Apps without a connected repository
    keep the notes in Gregale only.
 5. **Ownership:** gatewayd adds notes through a narrow store interface, as it
    does for browser grants; apid owns links, states and deletion.

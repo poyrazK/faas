@@ -44,7 +44,7 @@ func TestPreviewComments(t *testing.T) {
 			newLink := func(external bool, author string, expires time.Time) state.PreviewCommentLink {
 				t.Helper()
 				l, err := s.CreatePreviewCommentLink(ctx, state.PreviewCommentLink{AppID: app.ID, AccountID: account.ID, DeploymentID: d.ID, PullRequest: 42,
-					TokenDigest: digest(), External: external, Author: author, CreatedBy: "ada@example.com", ExpiresAt: expires}, now)
+					TokenDigest: digest(), External: external, Author: author, CreatedBy: "ada@example.com", CreatedByAccountID: account.ID, ExpiresAt: expires}, now)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -93,7 +93,7 @@ func TestPreviewComments(t *testing.T) {
 
 			claim := func(at time.Time) (state.PreviewComment, bool) {
 				t.Helper()
-				all, err := s.ClaimPreviewComments(ctx, at, at.Add(time.Minute), 1000)
+				all, err := s.ClaimPreviewComments(ctx, at, at.Add(time.Minute), 1000, 1000)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -152,6 +152,16 @@ func TestPreviewComments(t *testing.T) {
 			if _, err := s.CreatePreviewComment(ctx, link, place, "ada", "More", now); !errors.Is(err, state.ErrPreviewCommentsFull) {
 				t.Fatalf("past the link's limit: %v", err)
 			}
+			some, err := s.ClaimPreviewComments(ctx, now, now.Add(time.Minute), 1000, 3)
+			ofApp := 0
+			for _, c := range some {
+				if c.AppID == app.ID {
+					ofApp++
+				}
+			}
+			if err != nil || ofApp != 3 {
+				t.Fatalf("claimed %d notes of one app, %v; want 3", ofApp, err)
+			}
 			old := newLink(true, "", now.Add(-time.Hour))
 			if n, err := s.DeleteExpiredPreviewCommentLinks(ctx, now); err != nil || n < 1 {
 				t.Fatalf("deleted %d expired links, %v", n, err)
@@ -170,6 +180,70 @@ func TestPreviewComments(t *testing.T) {
 			}
 			if n, err := s.DeleteOldPreviewComments(ctx, now.Add(time.Second)); err != nil || n < api.PreviewCommentsPerLinkMax || list(0, "") != 0 {
 				t.Fatalf("deleted %d old comments, %v", n, err)
+			}
+		})
+	}
+}
+
+// A link ends when the person who made it leaves the app's organization.
+func TestPreviewCommentLinkEndsWithItsMaker(t *testing.T) {
+	pg, ctx, _ := pgWithPool(t)
+	for name, s := range map[string]contractTestStore{"mem": state.NewMemStore(), "pg": pg} {
+		t.Run(name, func(t *testing.T) {
+			suffix := uuid.NewString()[:8]
+			newAccount := func(who string) state.Account {
+				t.Helper()
+				a, err := s.CreateAccount(ctx, who+"-"+suffix+"@example.com", api.PlanPro)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return a
+			}
+			owner, member, stranger := newAccount("owner"), newAccount("member"), newAccount("stranger")
+			org, err := s.CreateOrg(ctx, state.Org{Slug: "notes-" + suffix, Name: "Notes", Plan: api.PlanPro})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for account, role := range map[string]state.OrgRole{owner.ID: state.OrgRoleOwner, member.ID: state.OrgRoleDeveloper} {
+				if err := s.AddOrgMember(ctx, org.ID, account, role, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			app, err := s.CreateApp(ctx, state.App{AccountID: owner.ID, OrgID: org.ID, Slug: "notes-" + suffix, Type: state.AppTypeApp, RAMMB: 128, MaxConcurrency: 1, IdleTimeoutS: 60})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := s.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + uuid.NewString(), Status: state.DeployPending, Scope: "default"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.MarkDeploymentLive(ctx, d.ID); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			works := map[string]func() bool{}
+			for _, maker := range []state.Account{owner, member, stranger} {
+				digest := uuid.NewString()[:32] + uuid.NewString()[:32]
+				if _, err := s.CreatePreviewCommentLink(ctx, state.PreviewCommentLink{AppID: app.ID, AccountID: owner.ID, DeploymentID: d.ID, PullRequest: 1, TokenDigest: digest,
+					External: true, CreatedBy: "x", CreatedByAccountID: maker.ID, ExpiresAt: now.Add(time.Hour)}, now); err != nil {
+					t.Fatal(err)
+				}
+				works[maker.ID] = func() bool {
+					_, err := s.AuthorizePreviewCommentLink(ctx, app.ID, d.ID, digest, now)
+					if err != nil && !errors.Is(err, state.ErrNotFound) {
+						t.Fatal(err)
+					}
+					return err == nil
+				}
+			}
+			if !works[owner.ID]() || !works[member.ID]() || works[stranger.ID]() {
+				t.Fatal("only links of members work")
+			}
+			if err := s.RemoveOrgMember(ctx, org.ID, member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if works[member.ID]() || !works[owner.ID]() {
+				t.Fatal("a removed member's link works on, or another one's ended")
 			}
 		})
 	}

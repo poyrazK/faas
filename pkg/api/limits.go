@@ -26873,8 +26873,13 @@ const (
 	PreviewCommentLinkDays     = 7
 	PreviewCommentIntervalSecs = 5
 	PreviewCommentBatch        = 16
-	PreviewCommentLeaseSecs    = 90
-	PreviewCommentRetrySecs    = 60
+	// PreviewCommentPerAppBatch notes of one app are written one after the
+	// other, each within PreviewCommentWriteSecs. Together they end before
+	// their claim does, so no other worker writes them too.
+	PreviewCommentPerAppBatch = 4
+	PreviewCommentWriteSecs   = 20
+	PreviewCommentLeaseSecs   = 120
+	PreviewCommentRetrySecs   = 60
 	// PreviewCommentGitHubHours is how long writing a comment on the pull
 	// request is tried.
 	PreviewCommentGitHubHours = 24

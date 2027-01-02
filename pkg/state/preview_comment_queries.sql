@@ -1,9 +1,9 @@
 -- Comments on preview pages (ADR-20270101170000).
 
 -- name: CreatePreviewCommentLink :one
-INSERT INTO preview_comment_links (app_id, account_id, preview_app_id, deployment_id, pr_number, token_digest, external, author, created_by, created_at, expires_at)
+INSERT INTO preview_comment_links (app_id, account_id, preview_app_id, deployment_id, pr_number, token_digest, external, author, created_by, created_by_account_id, created_at, expires_at)
 SELECT sqlc.arg(app_id), sqlc.arg(account_id), d.app_id, d.id, sqlc.arg(pr_number), sqlc.arg(token_digest), sqlc.arg(external), sqlc.arg(author),
-       sqlc.arg(created_by), sqlc.arg(now), sqlc.arg(expires_at)
+       sqlc.arg(created_by), sqlc.arg(created_by_account_id), sqlc.arg(now), sqlc.arg(expires_at)
 FROM deployments d
 WHERE d.id = sqlc.arg(deployment_id)
 RETURNING *;
@@ -17,16 +17,20 @@ WHERE app_id = sqlc.arg(app_id) AND (sqlc.arg(pr_number)::integer = 0 OR pr_numb
 DELETE FROM preview_comment_links WHERE expires_at < sqlc.arg(before)::timestamptz;
 
 -- name: AuthorizePreviewCommentLink :one
--- The link works while its release serves and the preview is open.
+-- The link works while its release serves, the preview is open and the person
+-- who made it may still use the app.
 SELECT l.* FROM preview_comment_links l
 JOIN deployments d ON d.id = l.deployment_id
 JOIN apps p ON p.id = l.preview_app_id
 JOIN apps a ON a.id = l.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
 WHERE l.token_digest = sqlc.arg(token_digest) AND l.deployment_id = sqlc.arg(deployment_id) AND l.preview_app_id = sqlc.arg(preview_app_id)
   AND l.expires_at > sqlc.arg(now)::timestamptz
   AND d.status = 'live' AND d.deleted_at IS NULL AND p.deleted_at IS NULL AND a.deleted_at IS NULL
   AND (p.id = a.id OR p.preview_pr_state = 'open')
-  AND (p.preview_expires_at IS NULL OR p.preview_expires_at > sqlc.arg(now)::timestamptz);
+  AND (p.preview_expires_at IS NULL OR p.preview_expires_at > sqlc.arg(now)::timestamptz)
+  AND CASE WHEN o.id IS NULL OR o.personal_org THEN a.account_id = l.created_by_account_id
+      ELSE EXISTS (SELECT 1 FROM org_memberships m WHERE m.org_id = o.id AND m.account_id = l.created_by_account_id AND m.removed_at IS NULL) END;
 
 -- name: CreatePreviewComment :one
 -- The counts keep one link, and one pull request, from filling the table.
@@ -59,11 +63,14 @@ WHERE id = sqlc.arg(id) AND app_id = sqlc.arg(app_id) AND state <> sqlc.arg(stat
 RETURNING *;
 
 -- name: ClaimPreviewComments :many
+-- max_app keeps one app's notes from filling the batch.
 UPDATE preview_comments SET attempts = attempts + 1, next_attempt_at = sqlc.arg(leased_until)
 WHERE id IN (
     SELECT c.id FROM preview_comments c
-    WHERE c.github_due AND c.next_attempt_at <= sqlc.arg(now)::timestamptz
-    ORDER BY c.next_attempt_at, c.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+    JOIN (SELECT due.id, row_number() OVER (PARTITION BY due.app_id ORDER BY due.next_attempt_at, due.id) AS place
+          FROM preview_comments due WHERE due.github_due AND due.next_attempt_at <= sqlc.arg(now)::timestamptz) ranked ON ranked.id = c.id
+    WHERE ranked.place <= sqlc.arg(max_app)::bigint AND c.github_due AND c.next_attempt_at <= sqlc.arg(now)::timestamptz
+    ORDER BY c.next_attempt_at, c.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF c SKIP LOCKED)
 RETURNING *;
 
 -- name: FinishPreviewCommentGitHub :execrows

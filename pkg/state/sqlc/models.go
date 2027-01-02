@@ -18866,18 +18866,19 @@ type PreviewComment struct {
 }
 
 type PreviewCommentLink struct {
-	ID           pgtype.UUID
-	AppID        pgtype.UUID
-	AccountID    pgtype.UUID
-	PreviewAppID pgtype.UUID
-	DeploymentID pgtype.UUID
-	PrNumber     int32
-	TokenDigest  string
-	External     bool
-	Author       string
-	CreatedBy    string
-	CreatedAt    pgtype.Timestamptz
-	ExpiresAt    pgtype.Timestamptz
+	ID                 pgtype.UUID
+	AppID              pgtype.UUID
+	AccountID          pgtype.UUID
+	PreviewAppID       pgtype.UUID
+	DeploymentID       pgtype.UUID
+	PrNumber           int32
+	TokenDigest        string
+	External           bool
+	Author             string
+	CreatedBy          string
+	CreatedByAccountID pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
 }
 
 type PreviewTest struct {

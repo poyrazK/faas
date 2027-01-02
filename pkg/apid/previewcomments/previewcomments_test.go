@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestWorkerWritesEachNoteOnItsPullRequest(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	link, err := store.CreatePreviewCommentLink(ctx, state.PreviewCommentLink{AppID: app.ID, AccountID: account.ID, DeploymentID: d.ID, PullRequest: 42,
-		TokenDigest: "d", Author: "ada", CreatedBy: "ada@example.com", ExpiresAt: now.Add(time.Hour)}, now)
+		TokenDigest: "d", Author: "ada", CreatedBy: "ada@example.com", CreatedByAccountID: account.ID, ExpiresAt: now.Add(time.Hour)}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +98,70 @@ func TestWorkerWritesEachNoteOnItsPullRequest(t *testing.T) {
 	now = now.Add(api.PreviewCommentGitHubHours * time.Hour)
 	if tick() != 1 || tick() != 0 {
 		t.Error("a comment is tried forever")
+	}
+}
+
+// A repository that answers slowly holds up its own app only, and what a worker
+// claims of one app is written before the claim ends.
+func TestWorkerKeepsAppsApart(t *testing.T) {
+	if api.PreviewCommentPerAppBatch*api.PreviewCommentWriteSecs >= api.PreviewCommentLeaseSecs {
+		t.Fatal("writing one app's notes can take longer than their claim")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	store := state.NewMemStore()
+	account, err := store.CreateAccount(ctx, "ada@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for slug, notes := range map[string]int{"slow": 3 * api.PreviewCommentPerAppBatch, "quick": 1} {
+		app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: slug})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Status: state.DeployLive})
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, err := store.CreatePreviewCommentLink(ctx, state.PreviewCommentLink{AppID: app.ID, AccountID: account.ID, DeploymentID: d.ID, PullRequest: 1,
+			TokenDigest: slug, Author: "ada", CreatedBy: "ada", CreatedByAccountID: account.ID, ExpiresAt: now.Add(time.Hour)}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The quick app's note is the newest, so it is last in the queue.
+		at := now
+		if slug == "slow" {
+			at = now.Add(-time.Minute)
+		}
+		for range notes {
+			if _, err := store.CreatePreviewComment(ctx, link, state.PreviewCommentPlace{Page: "/", ViewportWidth: 1280}, "ada", "Note", at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	quick := make(chan struct{})
+	var mu sync.Mutex
+	written := map[string]int{}
+	w := &Worker{Store: store, Account: func(context.Context, state.App) (state.Account, error) { return account, nil }, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now },
+		Comment: func(ctx context.Context, _ state.Account, app state.App, _ int, _, _ string) (string, error) {
+			if app.Slug == "quick" {
+				close(quick)
+			} else {
+				select {
+				case <-quick:
+				case <-ctx.Done():
+					return "", ctx.Err()
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			written[app.Slug]++
+			return "https://github.com/c/1", nil
+		}}
+	w.Tick(ctx)
+	if written["quick"] != 1 || written["slow"] != api.PreviewCommentPerAppBatch {
+		t.Errorf("written = %v; want the quick app's note and one share of the slow app's", written)
 	}
 }
 
