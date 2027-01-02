@@ -7221,6 +7221,9 @@ func (m *Manager) parkCapture(ctx context.Context, instance string, spec Snapsho
 	if snapshotErr != nil {
 		snapshotErr = fmt.Errorf("snapshot: %w", snapshotErr)
 	}
+	if snapshotErr == nil && spec.captured != nil {
+		spec.captured(operationCtx)
+	}
 	// Even a failed capture can leave a paused guest. Retain ownership if
 	// teardown fails, and never report a successful park before releasing RAM.
 	cleanupCtx := context.WithoutCancel(ctx)

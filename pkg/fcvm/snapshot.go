@@ -351,6 +351,9 @@ type SnapshotSpec struct {
 	// upload was handed ("" when it uploads whole).
 	memDeltaBase string
 	memDeltaUsed *string
+	// captured, when set, runs once a park's capture succeeded: the guest is
+	// stopped and its namespace is still there.
+	captured func(ctx context.Context)
 	// diskOnly captures the private drive alone (a sandbox filesystem
 	// pause, ADR-20261224185300): no memory, vmstate or backing is written.
 	// StorageKey still names the capture; its drive key derives from it.

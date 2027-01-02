@@ -690,7 +690,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
 		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0, NetworkUpdate: s.networkUpdates(),
 		CredentialsUpdate: s.credentialUpdates(wake.Instance), Ipv6: s.sandboxIPv6(wake.Instance),
-		UploadLimit: wake.Upload != nil && s.uploadLimits(),
+		UploadLimit: wake.Network == api.SandboxNetworkWeb && s.uploadLimits(),
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -925,6 +925,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				// The VM is gone: its last records, then paused, end the
 				// stream (ADR-20261122132055 §2).
 				act.gone.Store(true)
+				if err := s.sendFinalUpload(stream, act); err != nil {
+					return err
+				}
 				// The VM is gone, so each named volume is as the capture
 				// left it: its pause version is what the resume restores
 				// (ADR-20261209094558 §2.5).
@@ -1336,6 +1339,7 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 		return nil, nil, status.Error(codes.Aborted, "sandbox pause failed: the session's VM ended while it was being captured")
 	}
 	snap := captured.Snapshot
+	act.upload.final = captured.Upload
 	s.publishSandboxCapture(ctx, snap.StorageKey)
 	// The VM is gone, so the volume is as the capture left it.
 	volumeBackup := s.prepareSandboxPauseBackup(ctx, act)

@@ -85246,6 +85246,7 @@ CREATE TABLE public.sandbox_traffic (
     bytes_down bigint NOT NULL,
     addresses text[] DEFAULT '{}'::text[] NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    not_allowed bigint DEFAULT 0 NOT NULL,
     CONSTRAINT sandbox_traffic_addresses_check CHECK ((cardinality(addresses) <= 64)),
     CONSTRAINT sandbox_traffic_bytes_down_check CHECK ((bytes_down >= 0)),
     CONSTRAINT sandbox_traffic_bytes_up_check CHECK ((bytes_up >= 0)),

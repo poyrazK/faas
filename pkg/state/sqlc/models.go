@@ -24638,6 +24638,7 @@ type SandboxTraffic struct {
 	BytesDown   int64
 	Addresses   []string
 	ExpiresAt   pgtype.Timestamptz
+	NotAllowed  int64
 }
 
 // Connections and lookups sandbox sessions were refused, one row each, written by agentd.

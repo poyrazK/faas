@@ -51,8 +51,8 @@ func TestPgSandboxRefusals(t *testing.T) {
 	refuse(a, "evil.example", "policy", 2*time.Hour)
 	refuse(a, "busy.example", "budget", time.Minute)
 	refuse(session(other.ID, "queued", now), "evil.example", "policy", time.Minute)
-	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, bytes_up, bytes_down, expires_at)
-		VALUES ($1, $2, '', 0, 'tcp', 'refused', 4, 0, 0, now() + interval '1 day')`, a, now.Truncate(time.Minute)); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, not_allowed, bytes_up, bytes_down, expires_at)
+		VALUES ($1, $2, '', 0, 'tcp', 'refused', 9, 4, 0, 0, now() + interval '1 day')`, a, now.Truncate(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	since := now.Add(-time.Hour)

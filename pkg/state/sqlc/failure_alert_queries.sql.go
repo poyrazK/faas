@@ -263,7 +263,7 @@ WITH open AS MATERIALIZED (
 )
 SELECT ((SELECT count(*) FROM open o JOIN sandbox_traffic_refusals r ON r.sandbox_id = o.id
           WHERE r.refused_at > $1::timestamptz AND r.reason = ANY ($2::text[]))
-      + coalesce((SELECT sum(t.connections) FROM open o JOIN sandbox_traffic t ON t.sandbox_id = o.id
+      + coalesce((SELECT sum(t.not_allowed) FROM open o JOIN sandbox_traffic t ON t.sandbox_id = o.id
           WHERE t.minute > $1::timestamptz AND t.result = 'refused'), 0))::bigint AS total
 `
 
@@ -275,7 +275,7 @@ type CountAccountSandboxRefusalsParams struct {
 
 // The sandbox_refused_connections alert metric (ADR-20270101090000 §5): the
 // refusals in the traffic logs of the account's sessions that were open in
-// the window. Refusals past a log's cap are in sandbox_traffic.
+// the window. Those past a log's cap are sandbox_traffic.not_allowed.
 func (q *Queries) CountAccountSandboxRefusals(ctx context.Context, db DBTX, arg CountAccountSandboxRefusalsParams) (int64, error) {
 	row := db.QueryRow(ctx, countAccountSandboxRefusals, arg.Since, arg.Reasons, arg.AccountID)
 	var total int64

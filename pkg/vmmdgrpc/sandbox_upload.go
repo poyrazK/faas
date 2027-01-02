@@ -17,20 +17,26 @@ import (
 // sandboxUploadReadTimeout bounds one reading of a namespace's firewall.
 const sandboxUploadReadTimeout = 5 * time.Second
 
-// sandboxUploadVMM reads what a session has sent. *fcvm.Manager implements
-// it; a VMM without it neither counts nor limits.
+// sandboxUploadVMM reads what a session has sent, and starts the count of one
+// that runs without. *fcvm.Manager implements it; a VMM without it neither
+// counts nor limits.
 type sandboxUploadVMM interface {
 	SandboxUpload(ctx context.Context, instance string) (u netns.SandboxUpload, ok bool, err error)
+	StartSandboxUpload(ctx context.Context, instance string, u netns.SandboxUpload) error
 }
 
 // sandboxUpload is a session's upload reporting. wanted is set by the start
-// frame or a later network frame; only the stream's loop uses the rest.
+// frame or a later network frame, and again by a network frame, after which the
+// next tick reports even what did not change: its owner ignores what it hears
+// of the old limit. Only the stream's loop uses the rest.
 type sandboxUpload struct {
-	wanted atomic.Bool
+	wanted, again atomic.Bool
 	// skip is how many ticks a session without a limit sits out.
 	skip int
 	sent bool
 	last netns.SandboxUpload
+	// final is what a pause read once the guest had stopped.
+	final *netns.SandboxUpload
 }
 
 // uploadLimits reports whether this vmmd counts and limits a session's upload.
@@ -49,6 +55,9 @@ func sandboxUploadStart(start *vmmdpb.RunSandboxStart) *netns.SandboxUpload {
 
 // uploadTick reports on a tick, skipping most of a session without a limit.
 func (s *Server) uploadTick(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxServer, instance string, act *sandboxActivity) error {
+	if act.upload.again.Swap(false) {
+		act.upload.sent, act.upload.skip = false, 0
+	}
 	if act.upload.skip > 0 {
 		act.upload.skip--
 		return nil
@@ -79,13 +88,48 @@ func (s *Server) sendSandboxUpload(ctx context.Context, stream vmmdpb.Vmmd_RunSa
 	if u.LimitBytes == 0 {
 		act.upload.skip = api.SandboxTrafficReportSec/api.SandboxUploadReportSec - 1
 	}
-	if act.upload.sent && u.SentBytes == act.upload.last.SentBytes && u.Reached == act.upload.last.Reached {
+	return act.upload.send(stream, u)
+}
+
+// send sends u unless it was the last report.
+func (r *sandboxUpload) send(stream vmmdpb.Vmmd_RunSandboxServer, u netns.SandboxUpload) error {
+	if r.sent && u.SentBytes == r.last.SentBytes && u.Reached == r.last.Reached {
 		return nil
 	}
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Upload{Upload: &vmmdpb.RunSandboxUpload{
 		SentBytes: u.SentBytes, LimitReached: u.Reached}}}); err != nil {
 		return err
 	}
-	act.upload.sent, act.upload.last = true, u
+	r.sent, r.last = true, u
 	return nil
+}
+
+// sendFinalUpload sends what a paused session had sent when its guest stopped.
+func (s *Server) sendFinalUpload(stream vmmdpb.Vmmd_RunSandboxServer, act *sandboxActivity) error {
+	if act.upload.final == nil || !act.upload.wanted.Load() {
+		return nil
+	}
+	return act.upload.send(stream, *act.upload.final)
+}
+
+// reattachUpload brings a VM that ran on without an owner to the count its new
+// one asks for, and reports whether the node holds the session's limit.
+func (s *Server) reattachUpload(ctx context.Context, start *vmmdpb.RunSandboxStart, act *sandboxActivity) bool {
+	// The new owner hears the count again.
+	act.upload.sent, act.upload.skip = false, 0
+	u := sandboxUploadStart(start)
+	vmm, ok := s.vmm.(sandboxUploadVMM)
+	if u == nil || !ok {
+		return ok
+	}
+	act.upload.wanted.Store(true)
+	startCtx, cancel := context.WithTimeout(ctx, sandboxUploadReadTimeout)
+	defer cancel()
+	if err := vmm.StartSandboxUpload(startCtx, start.GetInstance(), *u); err != nil {
+		if s.log != nil {
+			s.log.Warn("sandbox: upload of a reattached session not counted", "instance", start.GetInstance(), "err", err)
+		}
+		return u.LimitBytes == 0
+	}
+	return true
 }

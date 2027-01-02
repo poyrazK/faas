@@ -139,5 +139,6 @@ func (s *Server) sandboxNetworkEnd(ctx context.Context, instance string, act *sa
 	if n.GetUploadReport() {
 		act.upload.wanted.Store(true)
 	}
+	act.upload.again.Store(true)
 	return networkApplied(rev, "")
 }

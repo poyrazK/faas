@@ -3687,18 +3687,20 @@ SELECT d.domain, d.refused, d.first_seen
 -- name: AddSandboxTraffic :execrows
 -- Adds groups to a session's traffic (ADR-20261228185458 §4) while the lease
 -- is held; a group already there is added to. The session may be ending.
-INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, bytes_up, bytes_down, addresses, expires_at)
-SELECT s.id, x.minute, x.host, x.port, x.protocol, x.result, x.connections, x.bytes_up, x.bytes_down, string_to_array(x.addresses, ','),
+INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, not_allowed, bytes_up, bytes_down, addresses, expires_at)
+SELECT s.id, x.minute, x.host, x.port, x.protocol, x.result, x.connections, x.not_allowed, x.bytes_up, x.bytes_down, string_to_array(x.addresses, ','),
        x.minute + make_interval(days => sqlc.arg(retention_days)::integer)
   FROM sandbox_sessions s,
        (SELECT unnest(sqlc.arg(minutes)::timestamptz[]) AS minute, unnest(sqlc.arg(hosts)::text[]) AS host,
                unnest(sqlc.arg(ports)::integer[]) AS port, unnest(sqlc.arg(protocols)::text[]) AS protocol,
                unnest(sqlc.arg(results)::text[]) AS result, unnest(sqlc.arg(connections)::bigint[]) AS connections,
+               unnest(sqlc.arg(not_allowed)::bigint[]) AS not_allowed,
                unnest(sqlc.arg(bytes_up)::bigint[]) AS bytes_up, unnest(sqlc.arg(bytes_down)::bigint[]) AS bytes_down,
                unnest(sqlc.arg(addresses)::text[]) AS addresses) x
  WHERE s.id=sqlc.arg(session_id)::text::uuid AND s.lease_token=sqlc.arg(lease_token)::text
 ON CONFLICT (sandbox_id, minute, host, port, protocol, result) DO UPDATE
-   SET connections = sandbox_traffic.connections + EXCLUDED.connections, bytes_up = sandbox_traffic.bytes_up + EXCLUDED.bytes_up,
+   SET connections = sandbox_traffic.connections + EXCLUDED.connections, not_allowed = sandbox_traffic.not_allowed + EXCLUDED.not_allowed,
+       bytes_up = sandbox_traffic.bytes_up + EXCLUDED.bytes_up,
        bytes_down = sandbox_traffic.bytes_down + EXCLUDED.bytes_down,
        addresses = ARRAY(SELECT DISTINCT a FROM unnest(sandbox_traffic.addresses || EXCLUDED.addresses) AS a
                           ORDER BY a LIMIT sqlc.arg(max_addresses)::integer);
@@ -3727,13 +3729,13 @@ SELECT count(*)::integer FROM sandbox_traffic_refusals WHERE sandbox_id=sqlc.arg
 -- ADR-20270101090000 §5: publishes sandbox.connections_refused, through the
 -- trigger on refusals_alerted_at, once a session was refused the account's
 -- number of connections since window_start, and at most once after
--- quiet_since. Refusals past the log's cap are in sandbox_traffic.
+-- quiet_since. Those past the log's cap are sandbox_traffic.not_allowed.
 WITH recent AS (
   SELECT r.host, r.port, r.reason, count(*) AS n FROM sandbox_traffic_refusals r
    WHERE r.sandbox_id=sqlc.arg(session_id)::text::uuid AND r.refused_at > sqlc.arg(window_start)::timestamptz AND r.reason = ANY (sqlc.arg(reasons)::text[])
    GROUP BY r.host, r.port, r.reason
 ), total AS (
-  SELECT (coalesce((SELECT sum(n) FROM recent), 0) + coalesce((SELECT sum(t.connections) FROM sandbox_traffic t
+  SELECT (coalesce((SELECT sum(n) FROM recent), 0) + coalesce((SELECT sum(t.not_allowed) FROM sandbox_traffic t
     WHERE t.sandbox_id=sqlc.arg(session_id)::text::uuid AND t.minute > sqlc.arg(window_start)::timestamptz AND t.result='refused'), 0))::bigint AS refusals,
     (SELECT coalesce(jsonb_agg(jsonb_build_object('host', h.host, 'port', h.port, 'reason', h.reason, 'refusals', h.n) ORDER BY h.n DESC, h.host, h.port, h.reason), '[]'::jsonb)
       FROM (SELECT * FROM recent ORDER BY n DESC, host, port, reason LIMIT sqlc.arg(max_hosts)::integer) h) AS hosts
@@ -3755,10 +3757,13 @@ ON CONFLICT (account_id) DO UPDATE SET refusals=EXCLUDED.refusals, updated_at=no
 
 -- name: RecordSandboxUpload :execrows
 -- ADR-20270101090000 §3: what the node counted the session sending to the
--- internet, which only grows, and since when its limit refuses more. Raising
--- the limit clears that, and reaching the new one publishes again.
+-- internet, which only grows, and since when its limit refuses more. Only a
+-- raised or lifted limit clears that (UpdateSandboxSessionNetwork): a resumed
+-- VM's count starts just under a limit already reached. While a network change
+-- is not applied, the node speaks of the limit before it.
 UPDATE sandbox_sessions SET upload_sent_bytes=greatest(upload_sent_bytes, sqlc.arg(sent_bytes)::bigint),
-  upload_limit_reached_at=CASE WHEN sqlc.arg(reached)::boolean THEN coalesce(upload_limit_reached_at, sqlc.arg(now)::timestamptz) END
+  upload_limit_reached_at=CASE WHEN sqlc.arg(reached)::boolean AND network_applied_revision >= network_revision
+    THEN coalesce(upload_limit_reached_at, sqlc.arg(now)::timestamptz) ELSE upload_limit_reached_at END
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
 
 -- name: ListSandboxTraffic :many
@@ -6270,6 +6275,7 @@ UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress
   own_egress_allow=sqlc.narg(own_egress_allow)::text[], own_egress_deny=sqlc.narg(own_egress_deny)::text[],
   own_egress_report=sqlc.arg(own_egress_report)::boolean,
   upload_limit_mb=sqlc.narg(upload_limit_mb)::integer, own_upload_limit_mb=sqlc.narg(own_upload_limit_mb)::integer,
+  upload_limit_reached_at=CASE WHEN sqlc.narg(upload_limit_mb)::integer <= upload_limit_mb THEN upload_limit_reached_at END,
   credentials_sealed=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_sealed)::bytea ELSE credentials_sealed END,
   credentials_set=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_set)::text::uuid ELSE credentials_set END,
   credentials=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials)::jsonb ELSE credentials END,

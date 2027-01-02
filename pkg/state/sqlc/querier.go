@@ -1316,7 +1316,7 @@ type Querier interface {
 	CountAccountFailedJobRuns(ctx context.Context, db DBTX, arg CountAccountFailedJobRunsParams) (int64, error)
 	// The sandbox_refused_connections alert metric (ADR-20270101090000 §5): the
 	// refusals in the traffic logs of the account's sessions that were open in
-	// the window. Refusals past a log's cap are in sandbox_traffic.
+	// the window. Those past a log's cap are sandbox_traffic.not_allowed.
 	CountAccountSandboxRefusals(ctx context.Context, db DBTX, arg CountAccountSandboxRefusalsParams) (int64, error)
 	CountActiveAppForks(ctx context.Context, db DBTX, arg CountActiveAppForksParams) (CountActiveAppForksRow, error)
 	CountActiveBindingVerificationRuns(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)

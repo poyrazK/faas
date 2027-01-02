@@ -13,6 +13,11 @@ ALTER TABLE sandbox_sessions
     ADD COLUMN IF NOT EXISTS upload_limit_reached_at timestamptz;
 COMMENT ON COLUMN sandbox_sessions.upload_limit_mb IS
     'ADR-20270101090000 the most the session may send to the internet, in MiB; null is no limit.';
+-- Refusals past a session's log are counted by minute. not_allowed is how many
+-- of them were connections the session may not make, which alerts count, and
+-- not ones refused because it was only busy.
+ALTER TABLE sandbox_traffic
+    ADD COLUMN IF NOT EXISTS not_allowed bigint NOT NULL DEFAULT 0;
 ALTER TABLE sandbox_network_policies
     ADD COLUMN IF NOT EXISTS upload_limit_mb integer;
 -- The next but one migration validates it.
@@ -77,6 +82,7 @@ DROP FUNCTION IF EXISTS publish_sandbox_refusals_event();
 DROP FUNCTION IF EXISTS publish_sandbox_upload_limit_event();
 DROP TABLE IF EXISTS sandbox_network_alerts;
 ALTER TABLE sandbox_network_policies DROP COLUMN IF EXISTS upload_limit_mb;
+ALTER TABLE sandbox_traffic DROP COLUMN IF EXISTS not_allowed;
 ALTER TABLE sandbox_sessions
     DROP COLUMN IF EXISTS refusals_alert,
     DROP COLUMN IF EXISTS refusals_alerted_at,

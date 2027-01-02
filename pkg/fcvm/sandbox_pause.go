@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -55,6 +56,9 @@ type SandboxPaused struct {
 	MemDeltaBase string
 	// DiskOnly: the capture holds the private drive alone.
 	DiskOnly bool
+	// Upload is what the session had sent when its guest stopped, or nil
+	// when that is not counted (ADR-20270101090000 §3).
+	Upload *netns.SandboxUpload
 }
 
 // PauseSandbox captures sandboxID's VM and destroys it. kept reports whether
@@ -96,6 +100,16 @@ func (m *Manager) PauseSandbox(ctx context.Context, p SandboxPause) (paused Sand
 	if !p.DiskOnly && validMemDeltaBase(p.DeltaBaseKey, memKey, p.AccountID) {
 		spec.memDeltaBase, spec.memDeltaUsed = p.DeltaBaseKey, &deltaBase
 	}
+	// The network is up until the guest stops, so only now is the count final.
+	var upload *netns.SandboxUpload
+	spec.captured = func(ctx context.Context) {
+		u, ok, err := m.SandboxUpload(ctx, p.Instance)
+		if err != nil {
+			m.log.Warn("fcvm: final upload of a paused session not read", "instance", p.Instance, "err", err)
+		} else if ok {
+			upload = &u
+		}
+	}
 	info, err := m.Park(ctx, p.Instance, spec)
 	if err != nil {
 		return SandboxPaused{}, m.sandboxLive(p.Instance, p.SandboxID), fmt.Errorf("fcvm: pause sandbox %s: %w", p.Instance, err)
@@ -103,10 +117,10 @@ func (m *Manager) PauseSandbox(ctx context.Context, p SandboxPause) (paused Sand
 	snap := &Snapshot{StorageKey: memKey, VMStateStorageKey: spec.VMStateStorageKey, FCVersion: m.fcVersion,
 		MemBytes: info.MemBytes, Networkless: networkless}
 	if p.DiskOnly {
-		return SandboxPaused{Snapshot: snap, Info: info, DiskOnly: true}, false, nil
+		return SandboxPaused{Snapshot: snap, Info: info, DiskOnly: true, Upload: upload}, false, nil
 	}
 	backing := state.SnapshotBackingKey(state.Snapshot{StorageKey: memKey})
-	return SandboxPaused{Snapshot: snap, Info: info, HasBacking: m.holdsObject(ctx, backing), MemDeltaBase: deltaBase}, false, nil
+	return SandboxPaused{Snapshot: snap, Info: info, HasBacking: m.holdsObject(ctx, backing), MemDeltaBase: deltaBase, Upload: upload}, false, nil
 }
 
 // holdsObject reports whether this node's store holds key, in its cache or

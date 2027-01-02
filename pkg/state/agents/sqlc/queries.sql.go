@@ -921,21 +921,23 @@ func (q *Queries) AddSandboxToolCharge(ctx context.Context, db DBTX, callID stri
 }
 
 const addSandboxTraffic = `-- name: AddSandboxTraffic :execrows
-INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, bytes_up, bytes_down, addresses, expires_at)
-SELECT s.id, x.minute, x.host, x.port, x.protocol, x.result, x.connections, x.bytes_up, x.bytes_down, string_to_array(x.addresses, ','),
+INSERT INTO sandbox_traffic (sandbox_id, minute, host, port, protocol, result, connections, not_allowed, bytes_up, bytes_down, addresses, expires_at)
+SELECT s.id, x.minute, x.host, x.port, x.protocol, x.result, x.connections, x.not_allowed, x.bytes_up, x.bytes_down, string_to_array(x.addresses, ','),
        x.minute + make_interval(days => $1::integer)
   FROM sandbox_sessions s,
        (SELECT unnest($2::timestamptz[]) AS minute, unnest($3::text[]) AS host,
                unnest($4::integer[]) AS port, unnest($5::text[]) AS protocol,
                unnest($6::text[]) AS result, unnest($7::bigint[]) AS connections,
-               unnest($8::bigint[]) AS bytes_up, unnest($9::bigint[]) AS bytes_down,
-               unnest($10::text[]) AS addresses) x
- WHERE s.id=$11::text::uuid AND s.lease_token=$12::text
+               unnest($8::bigint[]) AS not_allowed,
+               unnest($9::bigint[]) AS bytes_up, unnest($10::bigint[]) AS bytes_down,
+               unnest($11::text[]) AS addresses) x
+ WHERE s.id=$12::text::uuid AND s.lease_token=$13::text
 ON CONFLICT (sandbox_id, minute, host, port, protocol, result) DO UPDATE
-   SET connections = sandbox_traffic.connections + EXCLUDED.connections, bytes_up = sandbox_traffic.bytes_up + EXCLUDED.bytes_up,
+   SET connections = sandbox_traffic.connections + EXCLUDED.connections, not_allowed = sandbox_traffic.not_allowed + EXCLUDED.not_allowed,
+       bytes_up = sandbox_traffic.bytes_up + EXCLUDED.bytes_up,
        bytes_down = sandbox_traffic.bytes_down + EXCLUDED.bytes_down,
        addresses = ARRAY(SELECT DISTINCT a FROM unnest(sandbox_traffic.addresses || EXCLUDED.addresses) AS a
-                          ORDER BY a LIMIT $13::integer)
+                          ORDER BY a LIMIT $14::integer)
 `
 
 type AddSandboxTrafficParams struct {
@@ -946,6 +948,7 @@ type AddSandboxTrafficParams struct {
 	Protocols     []string
 	Results       []string
 	Connections   []int64
+	NotAllowed    []int64
 	BytesUp       []int64
 	BytesDown     []int64
 	Addresses     []string
@@ -965,6 +968,7 @@ func (q *Queries) AddSandboxTraffic(ctx context.Context, db DBTX, arg AddSandbox
 		arg.Protocols,
 		arg.Results,
 		arg.Connections,
+		arg.NotAllowed,
 		arg.BytesUp,
 		arg.BytesDown,
 		arg.Addresses,
@@ -6626,7 +6630,7 @@ WITH recent AS (
    WHERE r.sandbox_id=$3::text::uuid AND r.refused_at > $7::timestamptz AND r.reason = ANY ($8::text[])
    GROUP BY r.host, r.port, r.reason
 ), total AS (
-  SELECT (coalesce((SELECT sum(n) FROM recent), 0) + coalesce((SELECT sum(t.connections) FROM sandbox_traffic t
+  SELECT (coalesce((SELECT sum(n) FROM recent), 0) + coalesce((SELECT sum(t.not_allowed) FROM sandbox_traffic t
     WHERE t.sandbox_id=$3::text::uuid AND t.minute > $7::timestamptz AND t.result='refused'), 0))::bigint AS refusals,
     (SELECT coalesce(jsonb_agg(jsonb_build_object('host', h.host, 'port', h.port, 'reason', h.reason, 'refusals', h.n) ORDER BY h.n DESC, h.host, h.port, h.reason), '[]'::jsonb)
       FROM (SELECT host, port, reason, n FROM recent ORDER BY n DESC, host, port, reason LIMIT $9::integer) h) AS hosts
@@ -6655,7 +6659,7 @@ type AlertSandboxRefusalsParams struct {
 // ADR-20270101090000 §5: publishes sandbox.connections_refused, through the
 // trigger on refusals_alerted_at, once a session was refused the account's
 // number of connections since window_start, and at most once after
-// quiet_since. Refusals past the log's cap are in sandbox_traffic.
+// quiet_since. Those past the log's cap are sandbox_traffic.not_allowed.
 func (q *Queries) AlertSandboxRefusals(ctx context.Context, db DBTX, arg AlertSandboxRefusalsParams) (int64, error) {
 	result, err := db.Exec(ctx, alertSandboxRefusals,
 		arg.Now,
@@ -42048,7 +42052,8 @@ func (q *Queries) RecordSandboxTelemetryReading(ctx context.Context, db DBTX, ar
 
 const recordSandboxUpload = `-- name: RecordSandboxUpload :execrows
 UPDATE sandbox_sessions SET upload_sent_bytes=greatest(upload_sent_bytes, $1::bigint),
-  upload_limit_reached_at=CASE WHEN $2::boolean THEN coalesce(upload_limit_reached_at, $3::timestamptz) END
+  upload_limit_reached_at=CASE WHEN $2::boolean AND network_applied_revision >= network_revision
+    THEN coalesce(upload_limit_reached_at, $3::timestamptz) ELSE upload_limit_reached_at END
  WHERE id=$4::text::uuid AND lease_token=$5::text
 `
 
@@ -42061,8 +42066,10 @@ type RecordSandboxUploadParams struct {
 }
 
 // ADR-20270101090000 §3: what the node counted the session sending to the
-// internet, which only grows, and since when its limit refuses more. Raising
-// the limit clears that, and reaching the new one publishes again.
+// internet, which only grows, and since when its limit refuses more. Only a
+// raised or lifted limit clears that (UpdateSandboxSessionNetwork): a resumed
+// VM's count starts just under a limit already reached. While a network change
+// is not applied, the node speaks of the limit before it.
 func (q *Queries) RecordSandboxUpload(ctx context.Context, db DBTX, arg RecordSandboxUploadParams) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxUpload,
 		arg.SentBytes,
@@ -50915,6 +50922,7 @@ UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
   own_egress_allow=$7::text[], own_egress_deny=$8::text[],
   own_egress_report=$9::boolean,
   upload_limit_mb=$10::integer, own_upload_limit_mb=$11::integer,
+  upload_limit_reached_at=CASE WHEN $10::integer <= upload_limit_mb THEN upload_limit_reached_at END,
   credentials_sealed=CASE WHEN $12::boolean THEN $13::bytea ELSE credentials_sealed END,
   credentials_set=CASE WHEN $12::boolean THEN $14::text::uuid ELSE credentials_set END,
   credentials=CASE WHEN $12::boolean THEN $15::jsonb ELSE credentials END,

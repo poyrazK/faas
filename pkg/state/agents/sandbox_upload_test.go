@@ -62,16 +62,37 @@ func TestSandboxUploadAndRefusalEvents(t *testing.T) {
 		check(step.want, step.reached, step.events)
 	}
 	// Raised, the session sends again, and the new limit publishes again.
-	if err := s.MarkSandboxReady(ctx, sb.ID, "tok-a", "node-a", "sandbox-vm"); err != nil {
+	if err := s.MarkSandboxReadyWithNetwork(ctx, sb.ID, "tok-a", "node-a", "sandbox-vm", agents.SandboxNetworkBoot{Live: true, UploadLimit: true}, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := record("tok-a", 6<<20, false); err != nil {
+	reports := func(sent int64, reached bool) {
+		t.Helper()
+		if err := record("tok-a", sent, reached); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A resumed VM starts just under a limit already reached.
+	reports(5<<20, false)
+	check(5<<20, true, 1)
+	reports(5<<20, true)
+	check(5<<20, true, 1)
+	change := func(revision int64, mb int) {
+		t.Helper()
+		if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: revision, UploadLimitMB: mb,
+			OwnEgress: agents.SandboxOwnEgress{UploadLimitMB: mb}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(0, 5) // other rules, same limit
+	check(5<<20, true, 1)
+	change(1, 8)
+	check(5<<20, false, 1)
+	reports(5<<20, true) // still of the old limit
+	check(5<<20, false, 1)
+	if err := s.MarkSandboxNetworkApplied(ctx, sb.ID, "tok-a", 2); err != nil {
 		t.Fatal(err)
 	}
-	check(6<<20, false, 1)
-	if err := record("tok-a", 8<<20, true); err != nil {
-		t.Fatal(err)
-	}
+	reports(8<<20, true) // filled before any report said it was not
 	check(8<<20, true, 2)
 
 	refuse := func(n int, reason string, at time.Time) {
@@ -117,6 +138,21 @@ func TestSandboxUploadAndRefusalEvents(t *testing.T) {
 	}
 	refuse(1, "policy", later)
 	wantAlerts("past the account's own number", 2)
+
+	// Past the log's cap, only refusals the rules made count.
+	if err := s.PutSandboxNetworkAlerts(ctx, account, 20); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO sandbox_traffic_refusals (sandbox_id, refused_at, host, port, protocol, reason, expires_at)
+		SELECT $1, $2, 'old.example', 443, 'tcp', 'policy', $2::timestamptz + interval '7 days' FROM generate_series(1, $3::int)`, sb.ID, now, api.SandboxTrafficRefusalsMax)
+	busy := later.Add(2 * time.Hour)
+	refuse(30, "connection_limit", busy)
+	if err := s.RecordSandboxTraffic(ctx, sb.ID, "tok-a", api.PlanHobby, agents.SandboxTrafficReport{RefusalsDropped: 30}, busy); err != nil {
+		t.Fatal(err)
+	}
+	wantAlerts("busy past the cap", 2)
+	refuse(20, "policy", busy)
+	wantAlerts("refused past the cap", 3)
 }
 
 // A policy may hold only a limit, a change of it is a new revision, and a

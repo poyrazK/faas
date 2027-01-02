@@ -369,14 +369,14 @@ WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = sqlc.arg(state)::text AND 
 -- name: CountAccountSandboxRefusals :one
 -- The sandbox_refused_connections alert metric (ADR-20270101090000 §5): the
 -- refusals in the traffic logs of the account's sessions that were open in
--- the window. Refusals past a log's cap are in sandbox_traffic.
+-- the window. Those past a log's cap are sandbox_traffic.not_allowed.
 WITH open AS MATERIALIZED (
   SELECT s.id FROM sandbox_sessions s WHERE s.account_id = sqlc.arg(account_id)::text::uuid
    AND (s.state IN ('queued','starting','ready','frozen','pausing','paused','resuming') OR s.updated_at >= sqlc.arg(since)::timestamptz)
 )
 SELECT ((SELECT count(*) FROM open o JOIN sandbox_traffic_refusals r ON r.sandbox_id = o.id
           WHERE r.refused_at > sqlc.arg(since)::timestamptz AND r.reason = ANY (sqlc.arg(reasons)::text[]))
-      + coalesce((SELECT sum(t.connections) FROM open o JOIN sandbox_traffic t ON t.sandbox_id = o.id
+      + coalesce((SELECT sum(t.not_allowed) FROM open o JOIN sandbox_traffic t ON t.sandbox_id = o.id
           WHERE t.minute > sqlc.arg(since)::timestamptz AND t.result = 'refused'), 0))::bigint AS total;
 
 -- name: ListAccountSandboxRefusals :many

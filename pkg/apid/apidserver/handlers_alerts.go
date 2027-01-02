@@ -194,6 +194,10 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := api.ValidateSandboxRefusalAlert(req.Metric, req.Comparison, req.WindowSpec, req.Threshold); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := s.managedCacheAlertProblem(r.Context(), app.ID, app.Slug, req.Metric); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -1215,6 +1219,9 @@ func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
 		return p
 	}
 	if p := api.ValidateRouteAlert(string(merged.Metric), string(merged.WindowSpec), merged.AppID); p != nil {
+		return p
+	}
+	if p := api.ValidateSandboxRefusalAlert(string(merged.Metric), string(merged.Comparison), string(merged.WindowSpec), merged.Threshold); p != nil {
 		return p
 	}
 	if p := api.ValidateCronMissedRunsAlert(string(merged.Metric), string(merged.Comparison), merged.Threshold, merged.AppID, merged.EnvironmentID); p != nil {

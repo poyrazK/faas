@@ -21668,6 +21668,7 @@
       "expires_at",
       "host",
       "minute",
+      "not_allowed",
       "port",
       "protocol",
       "result",

@@ -794,9 +794,6 @@ func ValidateRouteAlert(metric, windowSpec, appID string) *Problem {
 	if metric == AlertMetricNegativeMarginCustomers {
 		return ValidateNegativeMarginAlert(windowSpec)
 	}
-	if metric == AlertMetricSandboxRefusedConnections {
-		return ValidateSandboxRefusalAlert(windowSpec)
-	}
 	if !IsRouteAlertMetric(metric) && !IsCacheAlertMetric(metric) {
 		return nil
 	}
@@ -891,12 +888,20 @@ func ValidateNegativeMarginAlert(windowSpec string) *Problem {
 // Webhook action only.
 const AlertMetricSandboxRefusedConnections = "sandbox_refused_connections"
 
-// ValidateSandboxRefusalAlert checks a sandbox_refused_connections rule's
-// window: the shortest traffic log is kept for a day. Mirrors
-// alert_rules_sandbox_refusals_chk.
-func ValidateSandboxRefusalAlert(windowSpec string) *Problem {
-	if !containsString(RouteAlertWindowSpecs, windowSpec) {
-		return ErrAlertRuleInvalid(AlertMetricSandboxRefusedConnections + " alerts use window_spec " + strings.Join(RouteAlertWindowSpecs, ", "))
+// ValidateSandboxRefusalAlert checks a sandbox_refused_connections rule: a
+// count above a threshold, over a window no longer than the
+// shortest traffic log, a day. Mirrors alert_rules_sandbox_refusals_chk.
+func ValidateSandboxRefusalAlert(metric, comparison, windowSpec string, threshold float64) *Problem {
+	if metric != AlertMetricSandboxRefusedConnections {
+		return nil
+	}
+	switch {
+	case !containsString(RouteAlertWindowSpecs, windowSpec):
+		return ErrAlertRuleInvalid(metric + " alerts use window_spec " + strings.Join(RouteAlertWindowSpecs, ", "))
+	case comparison != "gt" && comparison != "gte":
+		return ErrAlertRuleInvalid(metric + " alerts use comparison gt or gte")
+	case threshold < 0:
+		return ErrAlertRuleInvalid(metric + " threshold is a number of connections, 0 or more")
 	}
 	return nil
 }
