@@ -289,7 +289,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261231205127100_sandbox_network_policies.sql",
 		"20270101071451593_sandbox_mcp.sql",
 		// ADR-20270101150000: package rules.
-		"20270101212221100_sandbox_package_policies.sql",
+		"20270102073539100_sandbox_package_policies.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
