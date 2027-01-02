@@ -365,6 +365,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR 20261117084505: product analytics; `analytics` is request analytics.
 	{"insight event list", "insights events"},
 	{"insight funnel get", "insights funnel"},
+	{"insight funnel explain", "insights drop-off"},
+	{"insight path get", "insights paths"},
+	{"insight account list", "insights accounts list"},
+	{"insight account get", "insights accounts get"},
 	{"insight retention get", "insights retention"},
 	{"insight request list", "insights requests"},
 	{"insight cohort list", "insights cohorts list"},

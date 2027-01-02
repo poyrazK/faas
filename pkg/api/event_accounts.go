@@ -2,6 +2,9 @@ package api
 
 import "time"
 
+// InsightEventAccountsMaxRange bounds the period whose accounts are listed.
+const InsightEventAccountsMaxRange = 7 * 24 * time.Hour
+
 // InsightEventAccountsRequest identifies one rendered trend bucket.
 type InsightEventAccountsRequest struct {
 	Event             string            `json:"event"`

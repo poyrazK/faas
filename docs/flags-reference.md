@@ -38,6 +38,9 @@ Flag commands run in a linked checkout take the project from it; elsewhere add
 | `gregale flag experiment holdout get` / `set` / `report` | Manage the environment holdout |
 | `gregale insight event list EVENT` | Count an event per day or hour |
 | `gregale insight funnel get STEP...` | Count units that complete steps in order within a window |
+| `gregale insight funnel explain STEP...` | Show what customers did instead of a funnel's next step |
+| `gregale insight path get EVENT` | Show what customers do in the 30 minutes after an event |
+| `gregale insight account list EVENT` / `get CUSTOMER_ID` | List who sent an event, or one customer's events |
 | `gregale insight retention get START RETURN` | Show how many units come back after their first start event |
 | `gregale insight request list --flag KEY` | Requests, server errors and p95 latency per value of a flag |
 | `gregale insight cohort list` / `get` / `create` / `delete` / `refresh` | Manage cohorts that flag rules can target |
@@ -293,6 +296,7 @@ with the read or deploy-write scopes and the account's MFA policy.
 | `GET`, `POST /experiment-layers`; `DELETE /experiment-layers/{key}` | Layers |
 | `GET`, `PUT /experiment-holdout`; `GET /experiment-holdout/report` | Holdout |
 | `GET /insights/events`, `POST /insights/funnel`, `POST /insights/retention`, `GET /insights/requests` | Queries (read-only) |
+| `POST /insights/funnel/drop-off`, `POST /insights/paths`, `POST /insights/paths/accounts`, `POST /insights/events/accounts`, `GET /insights/accounts/{customer}/activity` | The customers behind a number (read-only) |
 | `GET`, `POST /cohorts`; `GET`, `PATCH`, `DELETE /cohorts/{key}`; `POST /cohorts/{key}/refresh` | Cohorts (`PATCH` sets `events`) |
 | `GET`, `POST /insights/saved`; `GET`, `PUT`, `DELETE /insights/saved/{key}`; `GET /insights/saved/{key}/run` | Saved insights (`?format=csv` exports) |
 | `GET`, `POST /insights/keys`; `DELETE /insights/keys/{id}` | Ingest keys |
@@ -316,6 +320,7 @@ Runtime and ingest routes:
 | `gregale_list_flags`, `gregale_plan_flag_change`, `gregale_plan_flag_rollback`, `gregale_apply_flag_change`, `gregale_kill_flag` | `release` |
 | `gregale_list_flag_experiments`, `gregale_get_flag_experiment_results`, `gregale_plan_experiment_change` | `release` |
 | `gregale_get_insight_events`, `gregale_get_insight_funnel`, `gregale_get_insight_retention`, `gregale_get_insight_requests` | `diagnose` |
+| `gregale_get_insight_drop_off`, `gregale_get_insight_paths`, `gregale_list_insight_accounts`, `gregale_get_insight_account` | `diagnose` |
 | `gregale_list_insight_cohorts`, `gregale_list_saved_insights`, `gregale_run_saved_insight` | `diagnose` |
 
 See [MCP](mcp.md#change-feature-flags) for their arguments and approvals.

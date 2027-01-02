@@ -16,27 +16,14 @@ type FunnelDropOffStore interface {
 	AnalyticsFirstCustomerEventsAfter(context.Context, string, []state.AnalyticsAccountEventAnchor, time.Time) (map[string]state.AnalyticsFollowingEvent, error)
 }
 
-type FunnelDropOffRequest struct {
-	Funnel      api.InsightFunnelRequest `json:"funnel"`
-	Step        int                      `json:"step"`
-	AccountsFor *string                  `json:"accounts_for,omitempty"`
-	After       string                   `json:"after,omitempty"`
-}
-
-type FunnelDropOffPath struct {
-	Event    string `json:"event"`
-	Accounts int64  `json:"accounts"`
-}
+type (
+	FunnelDropOffRequest = api.InsightFunnelDropOffRequest
+	FunnelDropOffPath    = api.InsightFunnelDropOffPath
+)
 
 type FunnelDropOffResult struct {
-	From        time.Time           `json:"from"`
-	Until       time.Time           `json:"until"`
-	Total       int                 `json:"total"`
-	OpenWindows int                 `json:"open_windows"`
-	Truncated   bool                `json:"truncated"`
-	Paths       []FunnelDropOffPath `json:"paths"`
-	AccountPage *FunnelAccountsPage `json:"account_page,omitempty"`
-	members     []string
+	api.InsightFunnelDropOffResult
+	members []string
 }
 
 // FunnelDropOff uses the report's end as the observation cutoff for both
@@ -83,7 +70,8 @@ func funnelDropOff(ctx context.Context, store FunnelDropOffStore, environmentID 
 		return FunnelDropOffResult{}, err
 	}
 	if capture && run.report.Truncated {
-		return FunnelDropOffResult{From: run.report.From, Until: run.report.Until, Truncated: true}, nil
+		return FunnelDropOffResult{InsightFunnelDropOffResult: api.InsightFunnelDropOffResult{
+			From: run.report.From, Until: run.report.Until, Truncated: true}}, nil
 	}
 	sample, err := readFunnelDropOff(ctx, store, query, run, req.Step, r.Until)
 	if err != nil {
@@ -162,10 +150,10 @@ func (sample funnelDropOffSample) weighEvents(weight map[string]int64) {
 
 func (sample funnelDropOffSample) result(req FunnelDropOffRequest, top map[string]string, after string, capture bool) FunnelDropOffResult {
 	run := sample.run
-	out := FunnelDropOffResult{
+	out := FunnelDropOffResult{InsightFunnelDropOffResult: api.InsightFunnelDropOffResult{
 		From: run.report.From, Until: run.report.Until, Truncated: run.report.Truncated,
 		Total: len(sample.dropped), OpenWindows: sample.openWindows,
-	}
+	}}
 	pathCounts := make(map[string]int64)
 	if req.AccountsFor != nil && !capture {
 		out.AccountPage = &FunnelAccountsPage{
