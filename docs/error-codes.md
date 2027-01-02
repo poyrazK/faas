@@ -2604,7 +2604,7 @@ See [How scaling to zero works](cold-wake.md#opting-out-keep-n-instances-warm-pr
 
 ### `method_not_allowed`
 
-HTTP 405 Method Not Allowed · MCP instance probe failed; Method not allowed; Routes read failed
+HTTP 405 Method Not Allowed · Method not allowed; MCP instance probe failed; Routes read failed
 
 ### `mfa_disable_cooldown`
 
@@ -4092,6 +4092,24 @@ HTTP 409 Conflict · Browser workflow is ineligible for retry
 
 HTTP 409 Conflict · Browser access unavailable; Preview browser access unavailable
 
+### `preview_comment_link_invalid`
+
+HTTP 403 Forbidden · This comment link does not work
+
+See [Comment on preview pages](preview-comments.md).
+
+### `preview_comments_closed`
+
+HTTP 409 Conflict · Reviewers cannot open this preview
+
+See [Comment on preview pages](preview-comments.md).
+
+### `preview_comments_full`
+
+HTTP 409 Conflict · Too many comments
+
+See [Comment on preview pages](preview-comments.md).
+
 ### `preview_configuration_retry_conflict`
 
 HTTP 409 Conflict · Preview configuration retry unavailable
@@ -4142,7 +4160,7 @@ HTTP 409 Conflict · No preview to test
 
 Wait until its preview is ready: `gregale preview list`.
 
-See [Have an agent test your previews](preview-tester.md).
+See [Have an agent test your previews](preview-tester.md), [Comment on preview pages](preview-comments.md).
 
 ### `preview_org_unsupported`
 

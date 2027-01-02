@@ -334,6 +334,7 @@ import "embed"
 //go:embed pr-preview-service-calls.md
 //go:embed pr-preview-settings.md
 //go:embed pr-preview-verify.md
+//go:embed preview-comments.md
 //go:embed preview-databases.md
 //go:embed preview-environments.md
 //go:embed preview-tester.md
@@ -796,6 +797,7 @@ var Shipped = []ShippedPage{
 	{Slug: "pr-preview-service-calls", File: "pr-preview-service-calls.md"},
 	{Slug: "pr-preview-settings", File: "pr-preview-settings.md"},
 	{Slug: "pr-preview-verify", File: "pr-preview-verify.md"},
+	{Slug: "preview-comments", File: "preview-comments.md"},
 	{Slug: "preview-databases", File: "preview-databases.md", Capabilities: []string{"preview-databases"}},
 	{Slug: "preview-environments", File: "preview-environments.md"},
 	{Slug: "preview-tester", File: "preview-tester.md"},

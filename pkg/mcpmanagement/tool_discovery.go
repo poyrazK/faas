@@ -24,6 +24,8 @@ var discoveryTasks = map[string]string{
 	releaseDiffTool:                      "Compare two releases for code, package, runtime and configuration changes.",
 	startPreviewTestTool:                 "Have a browser agent test a pull request preview like a customer.",
 	getPreviewTestTool:                   "Read what an agent found when it tested a pull request preview.",
+	listPreviewCommentsTool:              "Read what reviewers commented on the pages of a pull request preview.",
+	updatePreviewCommentsTool:            "Resolve a reviewer's comment on a preview page, or open it again.",
 	"gregale_preflight":                  "Check whether an image or commit is ready to deploy before creating a plan.",
 	"gregale_watch_rollout":              "Follow deployment progress through build and rollout.",
 	"gregale_get_postgres_schema":        "Inspect tables, views, columns and keys in a PostgreSQL schema. Can wake a suspended database and incur charges.",

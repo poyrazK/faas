@@ -3228,6 +3228,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		handler = handler.WithAppPlanResolver(newAppPlanResolver(deps.pgStore))
 		handler.WithOldTabReleases(deps.pgStore.OldTabReleases)
 		handler.WithPreviewBrowserAccess(deps.pgStore.AuthorizePreviewBrowserGrant)
+		handler.WithPreviewComments(deps.pgStore)
 		handler.WithPreviewBrowserFailureRecorder(deps.pgStore.RecordPreviewBrowserRequestFailure)
 	}
 	// Scheduled and queued deliveries record like service calls.

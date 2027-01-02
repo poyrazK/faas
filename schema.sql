@@ -74384,6 +74384,68 @@ CREATE TABLE public.preview_browser_retries (
 
 
 --
+-- Name: preview_comment_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.preview_comment_links (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    preview_app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    pr_number integer NOT NULL,
+    token_digest text NOT NULL,
+    external boolean NOT NULL,
+    author text DEFAULT ''::text NOT NULL,
+    created_by text NOT NULL,
+    created_by_account_id uuid NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT preview_comment_links_author_check CHECK (((external = (author = ''::text)) AND (length(author) <= 320) AND ((length(created_by) >= 1) AND (length(created_by) <= 320)))),
+    CONSTRAINT preview_comment_links_digest_check CHECK ((length(token_digest) = 64)),
+    CONSTRAINT preview_comment_links_pr_check CHECK ((pr_number > 0))
+);
+
+
+--
+-- Name: preview_comments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.preview_comments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    deployment_id uuid,
+    link_id uuid,
+    pr_number integer NOT NULL,
+    commit_sha text DEFAULT ''::text NOT NULL,
+    page text NOT NULL,
+    selector text DEFAULT ''::text NOT NULL,
+    element_text text DEFAULT ''::text NOT NULL,
+    x integer NOT NULL,
+    y integer NOT NULL,
+    viewport_width integer NOT NULL,
+    body text NOT NULL,
+    author text NOT NULL,
+    external boolean NOT NULL,
+    state text DEFAULT 'open'::text NOT NULL,
+    resolved_by text DEFAULT ''::text NOT NULL,
+    resolved_at timestamp with time zone,
+    github_due boolean DEFAULT true NOT NULL,
+    github_url text DEFAULT ''::text NOT NULL,
+    attempts bigint DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    changed_at timestamp with time zone NOT NULL,
+    CONSTRAINT preview_comments_place_check CHECK ((((x >= 0) AND (x <= 10000)) AND ((y >= 0) AND (y <= 10000)) AND ((viewport_width >= 1) AND (viewport_width <= 20000)))),
+    CONSTRAINT preview_comments_pr_check CHECK ((pr_number > 0)),
+    CONSTRAINT preview_comments_resolved_check CHECK (((state = 'resolved'::text) = (resolved_at IS NOT NULL))),
+    CONSTRAINT preview_comments_state_check CHECK ((state = ANY (ARRAY['open'::text, 'resolved'::text]))),
+    CONSTRAINT preview_comments_text_check CHECK ((((length(body) >= 1) AND (length(body) <= 4000)) AND ((length(page) >= 1) AND (length(page) <= 2000)) AND (length(selector) <= 1000) AND (length(element_text) <= 400) AND ((length(author) >= 1) AND (length(author) <= 320))))
+);
+
+
+--
 -- Name: preview_tests; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -104474,6 +104536,30 @@ ALTER TABLE ONLY public.preview_browser_retries
 
 
 --
+-- Name: preview_comment_links preview_comment_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comment_links
+    ADD CONSTRAINT preview_comment_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: preview_comment_links preview_comment_links_token_digest_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comment_links
+    ADD CONSTRAINT preview_comment_links_token_digest_key UNIQUE (token_digest);
+
+
+--
+-- Name: preview_comments preview_comments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comments
+    ADD CONSTRAINT preview_comments_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: preview_tests preview_tests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123982,6 +124068,83 @@ CREATE INDEX pr_preview_sets_members_idx ON public.pr_preview_sets USING gin (me
 --
 
 CREATE INDEX pr_preview_sets_root_idx ON public.pr_preview_sets USING btree (root_app_id);
+
+
+--
+-- Name: preview_comment_links_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comment_links_account_idx ON public.preview_comment_links USING btree (account_id);
+
+
+--
+-- Name: preview_comment_links_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comment_links_app_idx ON public.preview_comment_links USING btree (app_id, pr_number);
+
+
+--
+-- Name: preview_comment_links_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comment_links_deployment_idx ON public.preview_comment_links USING btree (deployment_id);
+
+
+--
+-- Name: preview_comment_links_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comment_links_expires_idx ON public.preview_comment_links USING btree (expires_at);
+
+
+--
+-- Name: preview_comment_links_preview_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comment_links_preview_app_idx ON public.preview_comment_links USING btree (preview_app_id);
+
+
+--
+-- Name: preview_comments_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comments_account_idx ON public.preview_comments USING btree (account_id);
+
+
+--
+-- Name: preview_comments_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comments_app_idx ON public.preview_comments USING btree (app_id, pr_number, created_at DESC);
+
+
+--
+-- Name: preview_comments_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comments_created_idx ON public.preview_comments USING btree (created_at);
+
+
+--
+-- Name: preview_comments_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comments_deployment_idx ON public.preview_comments USING btree (deployment_id);
+
+
+--
+-- Name: preview_comments_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comments_due_idx ON public.preview_comments USING btree (next_attempt_at) WHERE github_due;
+
+
+--
+-- Name: preview_comments_link_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX preview_comments_link_idx ON public.preview_comments USING btree (link_id);
 
 
 --
@@ -156057,6 +156220,70 @@ ALTER TABLE ONLY public.preview_browser_retries
 
 ALTER TABLE ONLY public.preview_browser_retries
     ADD CONSTRAINT preview_browser_retries_root_app_id_fkey FOREIGN KEY (root_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_comment_links preview_comment_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comment_links
+    ADD CONSTRAINT preview_comment_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_comment_links preview_comment_links_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comment_links
+    ADD CONSTRAINT preview_comment_links_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_comment_links preview_comment_links_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comment_links
+    ADD CONSTRAINT preview_comment_links_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_comment_links preview_comment_links_preview_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comment_links
+    ADD CONSTRAINT preview_comment_links_preview_app_id_fkey FOREIGN KEY (preview_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_comments preview_comments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comments
+    ADD CONSTRAINT preview_comments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_comments preview_comments_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comments
+    ADD CONSTRAINT preview_comments_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: preview_comments preview_comments_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comments
+    ADD CONSTRAINT preview_comments_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: preview_comments preview_comments_link_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preview_comments
+    ADD CONSTRAINT preview_comments_link_id_fkey FOREIGN KEY (link_id) REFERENCES public.preview_comment_links(id) ON DELETE SET NULL;
 
 
 --

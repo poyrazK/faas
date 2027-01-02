@@ -144,6 +144,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 187 | Release report: releases, failed releases and time to recover | `release-report`, `gregale release report`, `/v1/release-report` | `release-report` preview | — | preview |
 | 192 | Visual checks: pictures of pages in each release next to the one before it, and an optional hold | `visual-checks`, `gregale release visual`, `gregale release visual-check`, `/v1/deployments/{id}/visual-check` | `visual-checks` preview | — | preview |
 | 195 | Preview tester: a browser agent uses a pull request preview like a customer and reports what breaks | `preview-tester`, `gregale preview tester`, `gregale preview test`, `/v1/apps/{slug}/preview-tests` | `preview-tester` preview | — | preview |
+| 196 | Preview comments: reviewers write notes on the pages of a pull request preview | `preview-comments`, `gregale preview comments`, `/v1/apps/{slug}/preview-comments`, `/v1/apps/{slug}/preview-comment-links` | `preview-comments` preview | — | preview |
 | 26 | Deployment aliases | `deployment-aliases`, `gregale alias` | **MISSING** | — | beta |
 | 27 | Pull-request previews | `previews` | `pr-previews` ga | — | GA |
 | 28 | Release gates on customer signals | `release-gates` | `release-gates` beta | — | beta |

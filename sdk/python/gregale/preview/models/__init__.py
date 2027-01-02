@@ -1499,6 +1499,7 @@ from .create_platform_tenant_webhook_request_event_filter_item import CreatePlat
 from .create_platform_tenant_webhook_request_retry_policy import CreatePlatformTenantWebhookRequestRetryPolicy
 from .create_postgres_database_task_request import CreatePostgresDatabaseTaskRequest
 from .create_postgres_database_task_request_mode import CreatePostgresDatabaseTaskRequestMode
+from .create_preview_comment_link_request import CreatePreviewCommentLinkRequest
 from .create_preview_request import CreatePreviewRequest
 from .create_preview_test_request import CreatePreviewTestRequest
 from .create_private_network_peering_request import CreatePrivateNetworkPeeringRequest
@@ -3862,6 +3863,7 @@ from .list_platform_tenant_self_workflow_readiness_queue_requirement import (
     ListPlatformTenantSelfWorkflowReadinessQueueRequirement,
 )
 from .list_platform_tenant_self_workflow_runs_status import ListPlatformTenantSelfWorkflowRunsStatus
+from .list_preview_comments_state import ListPreviewCommentsState
 from .list_production_rollout_outcomes_status import ListProductionRolloutOutcomesStatus
 from .list_profile_deployment_checks_response import ListProfileDeploymentChecksResponse
 from .list_profile_investigations_response import ListProfileInvestigationsResponse
@@ -6475,6 +6477,11 @@ from .preview_browser_workload import PreviewBrowserWorkload
 from .preview_build_log_line import PreviewBuildLogLine
 from .preview_build_log_page import PreviewBuildLogPage
 from .preview_build_log_page_status import PreviewBuildLogPageStatus
+from .preview_comment import PreviewComment
+from .preview_comment_link import PreviewCommentLink
+from .preview_comment_links_revoked import PreviewCommentLinksRevoked
+from .preview_comment_list import PreviewCommentList
+from .preview_comment_state import PreviewCommentState
 from .preview_configuration_report import PreviewConfigurationReport
 from .preview_configuration_report_status import PreviewConfigurationReportStatus
 from .preview_configuration_retry_request import PreviewConfigurationRetryRequest
@@ -9309,6 +9316,8 @@ from .update_outbound_binding_policy_request import UpdateOutboundBindingPolicyR
 from .update_platform_tenant_webhook_request import UpdatePlatformTenantWebhookRequest
 from .update_platform_tenant_webhook_request_delivery_format import UpdatePlatformTenantWebhookRequestDeliveryFormat
 from .update_platform_tenant_webhook_request_retry_policy import UpdatePlatformTenantWebhookRequestRetryPolicy
+from .update_preview_comment_request import UpdatePreviewCommentRequest
+from .update_preview_comment_request_state import UpdatePreviewCommentRequestState
 from .update_private_network_policy_request import UpdatePrivateNetworkPolicyRequest
 from .update_project_environment_config_request import UpdateProjectEnvironmentConfigRequest
 from .update_project_environment_config_request_values import UpdateProjectEnvironmentConfigRequestValues
@@ -11120,6 +11129,7 @@ __all__ = (
     "CreatePlatformTenantWebhookRequestRetryPolicy",
     "CreatePostgresDatabaseTaskRequest",
     "CreatePostgresDatabaseTaskRequestMode",
+    "CreatePreviewCommentLinkRequest",
     "CreatePreviewRequest",
     "CreatePreviewTestRequest",
     "CreatePrivateNetworkPeeringRequest",
@@ -13378,6 +13388,7 @@ __all__ = (
     "ListPlatformTenantSelfWorkflowReadinessFollowUpsView",
     "ListPlatformTenantSelfWorkflowReadinessQueueRequirement",
     "ListPlatformTenantSelfWorkflowRunsStatus",
+    "ListPreviewCommentsState",
     "ListProductionRolloutOutcomesStatus",
     "ListProfileDeploymentChecksResponse",
     "ListProfileInvestigationsResponse",
@@ -15815,6 +15826,11 @@ __all__ = (
     "PreviewBuildLogLine",
     "PreviewBuildLogPage",
     "PreviewBuildLogPageStatus",
+    "PreviewComment",
+    "PreviewCommentLink",
+    "PreviewCommentLinksRevoked",
+    "PreviewCommentList",
+    "PreviewCommentState",
     "PreviewConfigurationReport",
     "PreviewConfigurationReportStatus",
     "PreviewConfigurationRetryRequest",
@@ -18517,6 +18533,8 @@ __all__ = (
     "UpdatePlatformTenantWebhookRequest",
     "UpdatePlatformTenantWebhookRequestDeliveryFormat",
     "UpdatePlatformTenantWebhookRequestRetryPolicy",
+    "UpdatePreviewCommentRequest",
+    "UpdatePreviewCommentRequestState",
     "UpdatePrivateNetworkPolicyRequest",
     "UpdateProjectEnvironmentConfigRequest",
     "UpdateProjectEnvironmentConfigRequestValues",

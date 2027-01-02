@@ -1479,6 +1479,7 @@ var dtoExclude = map[string]bool{
 	"GitHubPushRunSelection":            true, // Client-side query options.
 	"PreviewBrowserFixRequest":          true, // Path and query parameters of the browser comparison.
 	"PreviewBuildLogCursor":             true, // Client-side query options.
+	"PreviewCommentDraft":               true, // What the comment page on a preview sends to the edge.
 	"PreviewReleaseSelector":            true, // Client-side query options.
 	"PreviewRequestURLLookup":           true, // Client-side query options.
 	"PreviewRouteComparisonLookup":      true, // Embedded request selectors.
@@ -2372,6 +2373,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser_source_maps.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
+		filepath.Join(root, "pkg/apid/apidserver", "preview_comments.go"),        // ADR-20270101170000
 		filepath.Join(root, "pkg/apid/apidserver", "preview_tester.go"),          // ADR-20270101160000
 		filepath.Join(root, "pkg/apid/apidserver", "visual_check.go"),            // ADR-20261229210000
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes_delivery.go"),  // ADR-20261225190000
@@ -3184,6 +3186,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
 		filepath.Join(root, "pkg", "api", "release_notes.go"),
+		filepath.Join(root, "pkg", "api", "preview_comments.go"),
 		filepath.Join(root, "pkg", "api", "preview_tester.go"),
 		filepath.Join(root, "pkg", "api", "visual_check.go"),
 		filepath.Join(root, "pkg", "api", "release_notes_delivery.go"),

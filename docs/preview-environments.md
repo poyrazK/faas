@@ -23,6 +23,7 @@ triggered by the GitHub App the customer installed via
 - [Find where a preview check began failing](pr-preview-regressions.md)
 - [Run Playwright browser checks on PR previews](pr-preview-browser-checks.md)
 - [Have an agent test your previews](preview-tester.md)
+- [Comment on preview pages](preview-comments.md)
 - [Fix a failed preview browser check](pr-preview-browser-fix.md)
 - [Debug a PR preview request](pr-preview-debug.md)
 

@@ -437,6 +437,7 @@
     {"path": "postgres-changes", "source": "docs/postgres-changes.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "verification-contracts", "source": "docs/verification-contracts.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "preview-databases", "source": "docs/preview-databases.md", "unpublished": "preview capability; published when it reaches beta"},
+    {"path": "preview-comments", "source": "docs/preview-comments.md"},
     {"path": "preview-environments", "source": "docs/preview-environments.md", "required_text": ["pr-{N}-{slug}"]},
     {"path": "preview-tester", "source": "docs/preview-tester.md"},
     {"path": "github-staged-production", "source": "docs/github-staged-production.md"},

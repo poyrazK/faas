@@ -192,6 +192,56 @@
     "kind": "operational"
   },
   {
+    "table": "preview_comment_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "author",
+      "created_at",
+      "created_by",
+      "created_by_account_id",
+      "deployment_id",
+      "expires_at",
+      "external",
+      "id",
+      "pr_number",
+      "preview_app_id",
+      "token_digest"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "preview_comments",
+    "columns": [
+      "account_id",
+      "app_id",
+      "attempts",
+      "author",
+      "body",
+      "changed_at",
+      "commit_sha",
+      "created_at",
+      "deployment_id",
+      "element_text",
+      "external",
+      "github_due",
+      "github_url",
+      "id",
+      "link_id",
+      "next_attempt_at",
+      "page",
+      "pr_number",
+      "resolved_at",
+      "resolved_by",
+      "selector",
+      "state",
+      "viewport_width",
+      "x",
+      "y"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_visual_checks",
     "columns": [
       "account_id",

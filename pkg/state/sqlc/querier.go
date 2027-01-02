@@ -573,6 +573,9 @@ type Querier interface {
 	AuthorizeEnvironmentBindingRetirement(ctx context.Context, db DBTX, arg AuthorizeEnvironmentBindingRetirementParams) (bool, error)
 	AuthorizeEnvironmentBindingTraffic(ctx context.Context, db DBTX, arg AuthorizeEnvironmentBindingTrafficParams) (bool, error)
 	AuthorizeLifecycleTraffic(ctx context.Context, db DBTX, fences string) (string, error)
+	// The link works while its release serves, the preview is open and the person
+	// who made it may still use the app.
+	AuthorizePreviewCommentLink(ctx context.Context, db DBTX, arg AuthorizePreviewCommentLinkParams) (PreviewCommentLink, error)
 	AuthorizePromotionControlRollback(ctx context.Context, db DBTX, arg AuthorizePromotionControlRollbackParams) error
 	AuthorizePromotionQueueDispatch(ctx context.Context, db DBTX, arg AuthorizePromotionQueueDispatchParams) error
 	AuthorizePromotionWriterDispatch(ctx context.Context, db DBTX, arg AuthorizePromotionWriterDispatchParams) error
@@ -953,6 +956,8 @@ type Querier interface {
 	ClaimPostgresMigrationRehearsalCleanup(ctx context.Context, db DBTX) (ManagedPostgresMigrationRehearsal, error)
 	ClaimPostgresPromotionQueryAlert(ctx context.Context, db DBTX, availableAt pgtype.Timestamptz) (pgtype.UUID, error)
 	ClaimPostgresRehearsalPullRequest(ctx context.Context, db DBTX, leaseID pgtype.UUID) (ManagedPostgresRehearsalPullRequest, error)
+	// max_app keeps one app's notes from filling the batch.
+	ClaimPreviewComments(ctx context.Context, db DBTX, arg ClaimPreviewCommentsParams) ([]PreviewComment, error)
 	// Moving next_attempt_at forward is the lease; attempts tells a late worker
 	// that another one took over.
 	ClaimPreviewTests(ctx context.Context, db DBTX, arg ClaimPreviewTestsParams) ([]PreviewTest, error)
@@ -1624,6 +1629,10 @@ type Querier interface {
 	// sqlc surface cleanly and the existing precedent (CreateAppIfUnderQuota,
 	// ConsumeRecoveryCode, ApplyProjectPlan) renders those inline.
 	CreateOrg(ctx context.Context, db DBTX, arg CreateOrgParams) (CreateOrgRow, error)
+	// The counts keep one link, and one pull request, from filling the table.
+	CreatePreviewComment(ctx context.Context, db DBTX, arg CreatePreviewCommentParams) (PreviewComment, error)
+	// Comments on preview pages (ADR-20270101170000).
+	CreatePreviewCommentLink(ctx context.Context, db DBTX, arg CreatePreviewCommentLinkParams) (PreviewCommentLink, error)
 	CreatePreviewTest(ctx context.Context, db DBTX, arg CreatePreviewTestParams) (PreviewTest, error)
 	CreateProjectMigration(ctx context.Context, db DBTX, arg CreateProjectMigrationParams) error
 	CreateReleaseEventExecutionRecovery(ctx context.Context, db DBTX, arg CreateReleaseEventExecutionRecoveryParams) (pgtype.UUID, error)
@@ -2002,6 +2011,7 @@ type Querier interface {
 	DeleteExpiredBindingVerificationRunReceipts(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	DeleteExpiredMirrorSlotLeases(ctx context.Context, db DBTX, ruleID pgtype.UUID) (int64, error)
 	DeleteExpiredOperationWebhookReceipts(ctx context.Context, db DBTX, arg DeleteExpiredOperationWebhookReceiptsParams) (int64, error)
+	DeleteExpiredPreviewCommentLinks(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	// Expired captures, and every capture of a deleted app: nobody can read or
 	// delete those any more, and they would hold their pool's storage until they
 	// expired (ADR-1155).
@@ -2032,6 +2042,7 @@ type Querier interface {
 	DeleteObjectDeriveRule(ctx context.Context, db DBTX, arg DeleteObjectDeriveRuleParams) (int64, error)
 	// Drops one owner's rules that a replacement did not keep.
 	DeleteObjectDeriveRulesNotKept(ctx context.Context, db DBTX, arg DeleteObjectDeriveRulesNotKeptParams) error
+	DeleteOldPreviewComments(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	// The newest test of a pull request stays, so the pull request is not tested
 	// again by itself.
 	DeleteOldPreviewTests(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
@@ -2050,6 +2061,8 @@ type Querier interface {
 	DeletePlatformTenantRefusalsBefore(ctx context.Context, db DBTX, before pgtype.Date) (int64, error)
 	DeletePostgresPromotionCapturePolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionCapturePolicyParams) error
 	DeletePostgresPromotionQueryAlertPolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionQueryAlertPolicyParams) error
+	// pr_number 0 is every pull request.
+	DeletePreviewCommentLinks(ctx context.Context, db DBTX, arg DeletePreviewCommentLinksParams) (int64, error)
 	DeletePreviewTester(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	DeletePrivateNetworkPeeringForRevocation(ctx context.Context, db DBTX, arg DeletePrivateNetworkPeeringForRevocationParams) (DeletePrivateNetworkPeeringForRevocationRow, error)
 	DeleteProductionDeadLetterEvent(ctx context.Context, db DBTX, arg DeleteProductionDeadLetterEventParams) (int64, error)
@@ -3252,6 +3265,8 @@ type Querier interface {
 	FinishNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg FinishNativePostgresBackupScheduleParams) (int64, error)
 	FinishNodeLifecycleCompletion(ctx context.Context, db DBTX, arg FinishNodeLifecycleCompletionParams) (int64, error)
 	FinishObjectURLDownload(ctx context.Context, db DBTX, id pgtype.UUID) error
+	// attempts: a claim that was taken over, or a changed state, records nothing.
+	FinishPreviewCommentGitHub(ctx context.Context, db DBTX, arg FinishPreviewCommentGitHubParams) (int64, error)
 	FinishProductionQueueTriggerInvocations(ctx context.Context, db DBTX, arg FinishProductionQueueTriggerInvocationsParams) error
 	FinishProfileCanaryCheck(ctx context.Context, db DBTX, arg FinishProfileCanaryCheckParams) error
 	FinishProfileCapture(ctx context.Context, db DBTX, arg FinishProfileCaptureParams) (int64, error)
@@ -3705,6 +3720,7 @@ type Querier interface {
 	GetPostgresRehearsalPRLockRisks(ctx context.Context, db DBTX, arg GetPostgresRehearsalPRLockRisksParams) (GetPostgresRehearsalPRLockRisksRow, error)
 	GetPostgresRehearsalPRTrafficSetup(ctx context.Context, db DBTX, arg GetPostgresRehearsalPRTrafficSetupParams) ([]byte, error)
 	GetPostgresRehearsalPullRequest(ctx context.Context, db DBTX, arg GetPostgresRehearsalPullRequestParams) (ManagedPostgresRehearsalPullRequest, error)
+	GetPreviewComment(ctx context.Context, db DBTX, arg GetPreviewCommentParams) (PreviewComment, error)
 	GetPreviewTest(ctx context.Context, db DBTX, arg GetPreviewTestParams) (PreviewTest, error)
 	GetPreviewTester(ctx context.Context, db DBTX, appID pgtype.UUID) (AppPreviewTester, error)
 	GetPrivateNetworkTransportIdentity(ctx context.Context, db DBTX, arg GetPrivateNetworkTransportIdentityParams) (int32, error)
@@ -6041,6 +6057,8 @@ type Querier interface {
 	ListPostgresPromotionTimelineStarts(ctx context.Context, db DBTX, arg ListPostgresPromotionTimelineStartsParams) ([]ListPostgresPromotionTimelineStartsRow, error)
 	ListPreparedEventSubscriptionIntents(ctx context.Context, db DBTX) ([]string, error)
 	ListPreparingRollbackOutcomes(ctx context.Context, db DBTX, arg ListPreparingRollbackOutcomesParams) ([][]byte, error)
+	// Newest first. pr_number 0 is every pull request, an empty state is both.
+	ListPreviewComments(ctx context.Context, db DBTX, arg ListPreviewCommentsParams) ([]PreviewComment, error)
 	ListPreviewTests(ctx context.Context, db DBTX, arg ListPreviewTestsParams) ([]PreviewTest, error)
 	ListPrivateNetworkAttachmentPage(ctx context.Context, db DBTX, arg ListPrivateNetworkAttachmentPageParams) ([]ListPrivateNetworkAttachmentPageRow, error)
 	ListPrivateNetworkInstanceNetworks(ctx context.Context, db DBTX, arg ListPrivateNetworkInstanceNetworksParams) ([]string, error)
@@ -11310,6 +11328,9 @@ type Querier interface {
 	SetOrgRequireMFA(ctx context.Context, db DBTX, arg SetOrgRequireMFAParams) error
 	SetOutboundBindingProbePolicy(ctx context.Context, db DBTX, arg SetOutboundBindingProbePolicyParams) (pgtype.UUID, error)
 	SetPendingAgentApprovalComparisonAdvance(ctx context.Context, db DBTX, arg SetPendingAgentApprovalComparisonAdvanceParams) error
+	// A note already in the state keeps who changed it. github_due is claimed
+	// again because the pull request still shows the old state.
+	SetPreviewCommentState(ctx context.Context, db DBTX, arg SetPreviewCommentStateParams) (PreviewComment, error)
 	// Agent tests of pull request previews (ADR-20270101160000).
 	// Turning automatic tests on does not test what is already deployed.
 	SetPreviewTester(ctx context.Context, db DBTX, arg SetPreviewTesterParams) (AppPreviewTester, error)
