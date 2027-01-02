@@ -1504,7 +1504,7 @@ export class FlagsService {
      */
     propertyValue?: Array<string>,
     /**
-     * Breakdown: flag:KEY or property:KEY, or with unit subject profile:KEY.
+     * Breakdown: flag:KEY or property:KEY, or with unit subject profile:KEY. KEY/1 groups paths.
      */
     by?: string,
     /**

@@ -129,3 +129,37 @@ func TestPg_AnalyticsEventsAndPrimitives(t *testing.T) {
 		t.Fatalf("sweep at zero retention = %d, %v; want 4 in batches of 2", n, err)
 	}
 }
+
+// adr: 20261117084505 — the series query groups path values exactly as
+// AnalyticsValueGroup does, and counts a unit once in its group.
+func TestPg_AnalyticsSeriesGroupsPaths(t *testing.T) {
+	f := newFlagExperimentPgFixture(t, "insights-path-groups-pg")
+	a := f.tenant("a")
+	now := time.Now().UTC().Truncate(time.Second)
+	paths := []string{"/", "//", "", "/articles", "/articles/", "/articles/one", "/articles/two/", "/articles/2026/one", "docs/cli", "a//b", "/50%/x"}
+	events := []state.FlagConversionEvent{{CustomerID: a, Name: "page_viewed", At: now.Add(-time.Hour)}}
+	for _, path := range paths {
+		events = append(events, state.FlagConversionEvent{CustomerID: a, Name: "page_viewed", At: now.Add(-time.Hour), Properties: map[string]string{"path": path}})
+	}
+	res, err := f.s.IngestFlagEvents(f.ctx, state.FlagEventIngest{Scope: state.FeatureFlagScope{AccountID: f.acct, ProjectID: f.project, EnvironmentID: f.env},
+		Quota: 1000, MaxNames: 10, Now: now, Analytics: true, MaxPropertyKeys: 5, Events: events})
+	if err != nil || res.Accepted != len(events) {
+		t.Fatalf("ingest = %+v, %v", res, err)
+	}
+	for depth := range 4 {
+		want := map[string]int64{"(none)": 1}
+		for _, path := range paths {
+			want[state.AnalyticsValueGroup(path, depth)]++
+		}
+		rows, err := f.s.AnalyticsEventSeries(f.ctx, state.AnalyticsSeriesQuery{Bucket: 24 * time.Hour, ByKind: "property", ByKey: "path", ByDepth: depth,
+			Unit: state.AnalyticsUnitCustomer, AnalyticsMatch: state.AnalyticsMatch{EnvironmentID: f.env, Name: "page_viewed", From: now.Add(-24 * time.Hour), Until: now}})
+		if err != nil || len(rows) != len(want) {
+			t.Fatalf("depth %d = %+v, %v; want %v", depth, rows, err, want)
+		}
+		for _, row := range rows {
+			if row.Events != want[row.Breakdown] || row.Units != 1 {
+				t.Errorf("depth %d, %q = %d events, %d units; want %d events, 1 unit", depth, row.Breakdown, row.Events, row.Units, want[row.Breakdown])
+			}
+		}
+	}
+}

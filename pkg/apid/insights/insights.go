@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,8 +59,12 @@ var propertyKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 // ValidPropertyKey reports whether key names an event property.
 func ValidPropertyKey(key string) bool { return propertyKeyPattern.MatchString(key) }
 
-// Breakdown is a parsed "flag:KEY", "property:KEY" or "profile:KEY".
-type Breakdown struct{ Kind, Key string }
+// Breakdown is a parsed "flag:KEY", "property:KEY" or "profile:KEY". The
+// last two take "/N", which groups values by their first N path segments.
+type Breakdown struct {
+	Kind, Key string
+	Depth     int
+}
 
 // breakdownProfile breaks down by the current profile of the unit's user
 // (ADR-20261220100138 §4).
@@ -71,13 +76,19 @@ func ParseBreakdown(spec string) (Breakdown, error) {
 		return Breakdown{}, nil
 	}
 	kind, key, ok := strings.Cut(spec, ":")
-	switch {
-	case ok && kind == "property" && ValidPropertyKey(key):
+	if ok && kind == "flag" && flags.ValidKey(key) {
 		return Breakdown{Kind: kind, Key: key}, nil
-	case ok && kind == "flag" && flags.ValidKey(key):
-		return Breakdown{Kind: kind, Key: key}, nil
-	case ok && kind == breakdownProfile && ValidPropertyKey(key):
-		return Breakdown{Kind: kind, Key: key}, nil
+	}
+	key, segments, grouped := strings.Cut(key, "/")
+	depth := 0
+	if grouped {
+		var err error
+		if depth, err = strconv.Atoi(segments); err != nil || depth < 1 || depth > api.AnalyticsBreakdownMaxDepth {
+			return Breakdown{}, invalid("by %s:KEY/N groups values by their first 1 to %d path segments", kind, api.AnalyticsBreakdownMaxDepth)
+		}
+	}
+	if ok && (kind == "property" || kind == breakdownProfile) && ValidPropertyKey(key) {
+		return Breakdown{Kind: kind, Key: key, Depth: depth}, nil
 	}
 	return Breakdown{}, invalid("by is flag:KEY, property:KEY or profile:KEY")
 }
@@ -223,7 +234,7 @@ func unitBreakdowns(ctx context.Context, store Store, env, unit string, by Break
 			src = e.Flags
 		}
 		if v, ok := src[key]; ok {
-			out[e.Unit.Key()] = v
+			out[e.Unit.Key()] = state.AnalyticsValueGroup(v, by.Depth)
 			continue
 		}
 		out[e.Unit.Key()] = api.InsightsNone
@@ -247,6 +258,9 @@ func unitBreakdowns(ctx context.Context, store Store, env, unit string, by Break
 func byString(by Breakdown) string {
 	if by.Kind == "" {
 		return ""
+	}
+	if by.Depth > 0 {
+		return fmt.Sprintf("%s:%s/%d", by.Kind, by.Key, by.Depth)
 	}
 	return by.Kind + ":" + by.Key
 }
@@ -343,7 +357,7 @@ func Series(ctx context.Context, store Store, q SeriesQuery) (api.InsightEventSe
 	}
 	query := state.AnalyticsSeriesQuery{
 		AnalyticsMatch: state.AnalyticsMatch{EnvironmentID: q.EnvironmentID, Name: q.Event, From: q.Range.From, Until: q.Range.Until, Properties: q.Where},
-		Bucket:         bucket, Origin: origin, ByKind: by.Kind, ByKey: by.Key, Unit: unit,
+		Bucket:         bucket, Origin: origin, ByKind: by.Kind, ByKey: by.Key, ByDepth: by.Depth, Unit: unit,
 	}
 	out := api.InsightEventSeries{Event: q.Event, Unit: unit, Interval: q.Interval, By: byString(by), From: q.Range.From, Until: q.Range.Until,
 		Points: []api.InsightEventPoint{}}

@@ -27,7 +27,7 @@ class InsightFunnelRequest:
     """Go duration from the first step to the last, 1h to 720h; default 168h."""
     unit: InsightFunnelRequestUnit | Unset = "customer"
     by: str | Unset = UNSET
-    """flag:KEY or property:KEY, or with unit subject profile:KEY."""
+    """flag:KEY or property:KEY, or with unit subject profile:KEY. KEY/1 groups paths."""
     cohort: str | Unset = UNSET
     """Live cohort key for an account funnel without a breakdown."""
     comparison_cohort: str | Unset = UNSET

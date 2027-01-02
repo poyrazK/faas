@@ -94,6 +94,12 @@ Every query is read-only, bounded to the plan's retention and to
 returns at most `AnalyticsMaxBreakdownValues` (20) breakdown values plus
 `(other)`.
 
+A property or profile breakdown can group paths: `property:KEY/N` keeps the
+first N segments (1 to `AnalyticsBreakdownMaxDepth`, 5) and counts deeper
+values in `/first/*` (2027-01-02). On gregale.dev about 350 of 450 page views
+were in `(other)` without it. The database groups before it counts, so a unit
+counts once per group and bucket.
+
 - **Event series:** counts and unique units per day or hour, for one event
   name, optionally filtered by property values and broken down by a property
   or a flag.

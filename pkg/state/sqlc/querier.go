@@ -330,7 +330,8 @@ type Querier interface {
 	// value, or by the current profile of the event's user (subject units only,
 	// ADR-20261220100138 §4). profile_filter keeps events of users whose
 	// profile holds every given value. An anonymous visitor's event has no
-	// customer and counts only in subject series (§3).
+	// customer and counts only in subject series (§3). by_depth groups the values
+	// by their first by_depth path segments, as AnalyticsValueGroup does.
 	AnalyticsEventSeries(ctx context.Context, db DBTX, arg AnalyticsEventSeriesParams) ([]AnalyticsEventSeriesRow, error)
 	// At most one event per account. The arrays pair account IDs with their
 	// completed funnel step timestamps.

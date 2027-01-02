@@ -166,7 +166,7 @@ func (r *Runner) checkFunnelReleaseMonitor(ctx context.Context, store state.Funn
 
 	segment := report.AlertSegmentProperty
 	if property, ok := strings.CutPrefix(funnel.By, "property:"); ok {
-		segment = property
+		segment, _, _ = strings.Cut(property, "/") // a release check compares whole values
 	}
 	funnel.By, funnel.ComparisonCohort = "", ""
 	review, err := r.compareMonitoredChange(queryCtx, history, report, change,

@@ -15,7 +15,7 @@ export type InsightRetentionRequest = {
   periods?: number;
   unit?: 'customer' | 'subject';
   /**
-   * Split cohorts by flag:KEY or property:KEY, or with unit subject profile:KEY.
+   * Split cohorts by flag:KEY or property:KEY, or with unit subject profile:KEY. KEY/1 groups paths.
    */
   by?: string;
   /**
