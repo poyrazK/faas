@@ -145,6 +145,7 @@ var adoptionInstanceInventory = map[string]string{
 	"agentRunSecrets":                 "refused", // agent runs only; the values are never written down
 	"AgentRunRelay":                   "refused", // agent-run guests only
 	"AgentWaitPauseAfter":             "refused", // agent-run guests only
+	"privateDials":                    "refused", // agent-run guests only
 	"AgentRunDeadline":                "refused", // agent-run guests only
 	"QualificationOnly":               "refused", // qualification kind
 	"Paused":                          "rebuilt", // warm-pool restore, claimed or not

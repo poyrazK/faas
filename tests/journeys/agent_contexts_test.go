@@ -56,6 +56,7 @@ func TestAgentContexts(t *testing.T) {
 	s.check("run_inspected", j.inspectRun)
 	s.check("rule_joins_its_task", j.ruleJoinsItsTask)
 	s.check("outcome_recorded", j.recordOutcome)
+	s.check("usage_counts_the_files", j.usage)
 	s.check("unknown_package_refused", j.unknownRefused)
 	s.check("binding_needs_no_header", j.bind)
 	s.check("failing_canary_rolls_back", j.canary)
@@ -253,6 +254,23 @@ func (j *agentContextJourney) recordOutcome(t *testing.T) {
 	j.setOutcome(t, j.firstRun(), "success")
 	if run := j.showRun(t, j.firstRun()); str(run, "outcome.result") != "success" {
 		t.Errorf("the run should end in success: %s", compact(run))
+	}
+}
+
+// usage checks the usage report of version 1: its rules were injected, its
+// knowledge file read by the first run, which succeeded.
+func (j *agentContextJourney) usage(t *testing.T) {
+	report := object(t, j.gw.tg.ok(t, time.Minute, "agent", "package", "usage", j.name, "--version", "1", "--days", "1").stdout)
+	files := map[string]any{}
+	for _, f := range asList(field(report, "files")) {
+		files[str(f, "path")] = f
+	}
+	rules, refunds := files["instructions/rules.md"], files["knowledge/refunds.md"]
+	if rules == nil || refunds == nil {
+		t.Fatalf("the report should list both files: %s", compact(report))
+	}
+	if str(rules, "runs_injected") == "0" || str(rules, "tokens_sent") == "0" || str(refunds, "runs_read") != "1" || str(refunds, "success_rate_used") != "1" {
+		t.Errorf("the rules should be injected and the refunds file read by one successful run: %s", compact(report))
 	}
 }
 

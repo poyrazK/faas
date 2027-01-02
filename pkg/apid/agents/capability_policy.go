@@ -57,7 +57,7 @@ func PresetDefaultPolicy(tools []string) *api.AgentCapabilityPolicy {
 // step has not shipped are refused, not ignored: a seller must never believe
 // a rule is enforced that is not. A policy that allows nothing and sets no
 // budget is dropped.
-func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchEnabled, connectionsEnabled, callerToolsEnabled bool) (*api.AgentCapabilityPolicy, *api.Problem) {
+func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchEnabled, connectionsEnabled, callerToolsEnabled, privateEnabled bool) (*api.AgentCapabilityPolicy, *api.Problem) {
 	if in == nil {
 		return nil, nil
 	}
@@ -71,6 +71,8 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		return nil, api.ErrValidation("capability_policy.data is not available yet")
 	case !callerToolsEnabled && len(in.CallerTools) > 0:
 		return nil, api.ErrValidation("capability_policy.caller_tools is not available yet")
+	case !privateEnabled && in.Private != nil:
+		return nil, api.ErrValidation("capability_policy.private is not available yet")
 	case len(in.Tools) > api.AgentCapabilityPolicyToolsMax:
 		return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools has %d entries; at most %d are allowed",
 			len(in.Tools), api.AgentCapabilityPolicyToolsMax))
@@ -104,6 +106,9 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 	}
 	out.Data = data
 	if out.CallerTools, problem = validCallerTools(in.CallerTools); problem != nil {
+		return nil, problem
+	}
+	if out.Private, problem = api.NormalizeAgentPrivate(in.Private); problem != nil {
 		return nil, problem
 	}
 	for i, name := range in.Sensitive {
@@ -144,7 +149,7 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		return nil, api.ErrValidation("capability_policy: " + err.Error())
 	}
 	out.Rules, out.Limits = in.Rules, in.Limits
-	if len(out.Tools) == 0 && out.Data == nil && len(out.CallerTools) == 0 && out.Budgets == nil {
+	if len(out.Tools) == 0 && out.Data == nil && len(out.CallerTools) == 0 && out.Private == nil && out.Budgets == nil {
 		return nil, nil
 	}
 	return out, nil

@@ -46,6 +46,12 @@ export interface GregaleDesktopRun {
   answer?: string;
   /** The answer of a succeeded run with a schema. */
   data?: unknown;
+  /**
+   * Whether the model said it reached the goal; absent when it did not say.
+   * A `succeeded` run may have `false`, with the reason in goalProblem.
+   */
+  goalReached?: boolean;
+  goalProblem?: string;
   error?: { code: string; detail: string };
   /** What a waiting run asks a person, and how to open the desktop. */
   help?: { reason: string; askedAt: string; watch: string };
@@ -92,6 +98,8 @@ export type RunView = {
   max_steps: number;
   answer?: string;
   data?: unknown;
+  goal_reached?: boolean;
+  goal_problem?: string;
   error?: { code: string; detail: string };
   help?: { reason: string; asked_at: string; watch: string };
   usage: { calls: number; input_tokens: number; output_tokens: number; cache_read_tokens: number };
@@ -123,6 +131,8 @@ export function runOf(v: RunView): GregaleDesktopRun {
     maxSteps: v.max_steps,
     ...(v.answer !== undefined ? { answer: v.answer } : {}),
     ...(v.data !== undefined ? { data: v.data } : {}),
+    ...(v.goal_reached !== undefined ? { goalReached: v.goal_reached } : {}),
+    ...(v.goal_problem ? { goalProblem: v.goal_problem } : {}),
     ...(v.error ? { error: v.error } : {}),
     ...(v.help ? { help: { reason: v.help.reason, askedAt: v.help.asked_at, watch: v.help.watch } } : {}),
     usage: {

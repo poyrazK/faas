@@ -14171,7 +14171,9 @@ var (
 	SandboxDesktopRunWaitMaxSec      = 30
 	SandboxDesktopRunHelpPollSec     = 15
 	SandboxDesktopRunNoteMaxChars    = 2_000
-	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
+	// The reason a run gives for a goal it did not reach.
+	SandboxDesktopRunGoalProblemMaxChars = 500
+	SandboxDesktopRunAnswerMaxBytes      = 64 << 10
 	// ADR-20261215080439 amendment 8: a one-call run keeps at most
 	// SandboxDesktopRunFilesMax files of its output folder, with paths of at
 	// most SandboxDesktopRunFileNameMaxBytes, for
@@ -16080,6 +16082,16 @@ const (
 	AgentContextRunSweepBatch     = 500
 	AgentContextTurnBodyMaxBytes  = 8 << 20
 	AgentContextRunTurnsMax       = 10_000
+
+	// The usage report (amendment 14): the newest runs it covers, the open
+	// topics it names, and when it calls a file unused, worth pinning (the
+	// share of runs that read it) or large.
+	AgentContextUsageRunsMax           = 1000
+	AgentContextUsageNeedsMax          = 10
+	AgentContextUsageFindingRunsMin    = 20
+	AgentContextUsagePinReadPercent    = 80
+	AgentContextUsageLargePinnedTokens = 2000
+
 	// Opt-in injection (ADR-20261218233807 §3): the most pinned text a call
 	// may inject (about 32,000 tokens), and how long outboundd reuses a
 	// rendered resolution of name@live before resolving it again.
@@ -21011,6 +21023,21 @@ const (
 	// Batches one key may send to one apid.
 	IssueBrowserKeyRequestsPerSecond = 5
 	IssueBrowserKeyBurst             = 20
+)
+
+// Browser source maps (ADR-20261230093736). Measured without source text on a
+// React and a Next.js app with large libraries: 1.8 MiB and 332,000 mappings
+// for the largest script, 3.7 MiB for all of an app's scripts, 1 MiB stored.
+const (
+	IssueBrowserSourceMapSegmentsMax     = 1 << 20
+	IssueBrowserSourceMapMaxBytes        = 8 << 20
+	IssueBrowserSourceMapsUploadMaxBytes = 16 << 20
+	IssueBrowserSourceMapsPerUpload      = 100
+	IssueBrowserSourceMapsPerDeployment  = 1000
+	IssueBrowserSourceMapDeploymentsMax  = 20
+	IssueBrowserSourceMapsStoredMaxBytes = 64 << 20 // compressed, per app
+	IssueBrowserSourceMapsPerEvent       = 8
+	IssueBrowserSourceMapsCacheMaxBytes  = 64 << 20 // decoded, per apid
 )
 
 // BrowserShare is the part of the limits browser events may use.
@@ -26144,6 +26171,11 @@ const (
 	SandboxPrivateLookupsPerNode    = 3
 	SandboxPrivateConnectTimeoutSec = 10
 )
+
+// AgentPrivateRecheckSec is how often a gateway checks again that a hosted
+// agent run may keep an open connection that can change something
+// (ADR-20261230130000 §3). Runs share the sandbox sessions' other limits.
+const AgentPrivateRecheckSec = 5
 
 // SandboxConnectorsMax bounds the connectors an account registers to let its
 // sandbox sessions reach services of its own network (ADR-20261226073706).

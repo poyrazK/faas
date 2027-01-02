@@ -59,6 +59,9 @@ type AgentConfig struct {
 	CodeTools []api.AgentCodeTool `yaml:"-"`
 	// Egress is the network and the secrets of an agent in code.
 	Egress *api.AgentEgress `yaml:"-"`
+	// Private is what runs call directly, outside the tools: internal apps
+	// and services behind a connector (ADR-20261230130000).
+	Private *AgentPrivateConfig `yaml:"private,omitempty"`
 	// ToolRules decide a call from its arguments, and ToolLimits bound a
 	// tool's use in one run (ADR-20261228090000).
 	ToolRules  []AgentToolRuleConfig  `yaml:"tool_rules,omitempty"`

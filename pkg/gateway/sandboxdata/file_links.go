@@ -53,7 +53,7 @@ func (h *Handler) linkDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	h.streamFile(w, r, c, p, mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(p)}))
+	h.streamFile(w, r, c, sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: p}, mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(p)}))
 }
 
 // linkUpload writes a write link's file from the request body: raw bytes

@@ -586,8 +586,8 @@ const (
 	CodeImageSecretDetected = "image_secret_detected"
 	// CodeImageAbuseDetected (ADR-368) marks a deploy whose built image
 	// carries abuse tooling matched by a blocking rule: a cryptominer,
-	// mass port scanner or flood tool. The deployment's error detail names
-	// the rules and files.
+	// mass port scanner, flood tool or phishing kit. The deployment's error
+	// detail names the rules and files.
 	CodeImageAbuseDetected = "image_abuse_detected"
 	// CodeInvalidRef is the DEPLOY-PROV-4 / ADR-092 (issue #739)
 	// 400 sentinel for POST /v1/apps/{slug}/deployments/source-ref

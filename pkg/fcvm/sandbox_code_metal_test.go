@@ -152,4 +152,51 @@ func TestMetalSandboxCodeInterpreter(t *testing.T) {
 			t.Fatal("a removed context still runs code")
 		}
 	})
+
+	// adr: 20270101094500 — JavaScript, TypeScript and Bash, and a run's
+	// own environment.
+	t.Run("other languages", func(t *testing.T) {
+		started := time.Now()
+		if _, res := run(t, "defaultjs", "const greet = (n: string): string => `hi ${n}`; let n = 41", 60_000); res.Error != nil {
+			t.Fatalf("first TypeScript run: %+v", res.Error)
+		}
+		t.Logf("first TypeScript run, kernel start included: %s", time.Since(started))
+		frames, res := run(t, "defaultjs", "console.log(greet('js')); n + 1", 10_000)
+		if got := mainResultText(t, res); got != "42" || !strings.Contains(frames, "hi js\n") {
+			t.Fatalf("value %q, output %q", got, frames)
+		}
+		if _, res := run(t, "defaultjs", "while (true) {}", 1_000); !res.TimedOut || res.Error == nil || res.Error.Name != "ContextReset" {
+			t.Fatalf("an endless run: %+v", res)
+		}
+		if _, res := run(t, "defaultjs", "1 + 1", 10_000); mainResultText(t, res) != "2" {
+			t.Fatalf("after the reset: %+v", res)
+		}
+		if _, res := run(t, "defaultbash", "cd /tmp; word=kept", 60_000); res.Error != nil {
+			t.Fatalf("first Bash run: %+v", res.Error)
+		}
+		if frames, _ := run(t, "defaultbash", `echo "$word $PWD $(id -u)"`, 10_000); !strings.Contains(frames, "kept /tmp 1000\n") {
+			t.Fatalf("bash output %q", frames)
+		}
+		if _, res := run(t, "defaultbash", "exit_with() { return 3; }; exit_with", 10_000); res.Error == nil || res.Error.Name != "ExitCode" || res.Error.Value != "3" {
+			t.Fatalf("a failed command: %+v", res.Error)
+		}
+	})
+
+	t.Run("a run's own environment", func(t *testing.T) {
+		for codeContext, code := range map[string]string{
+			"":            "import os\nprint(os.environ.get('GREGALE_RUN', 'unset'))",
+			"defaultjs":   "console.log(Deno.env.get('GREGALE_RUN') ?? 'unset')",
+			"defaultbash": "echo ${GREGALE_RUN-unset}",
+		} {
+			req := sandboxproto.Request{Op: sandboxproto.OpCodeRun, Context: codeContext, Code: code, TimeoutMillis: 30_000, MaxOutputBytes: 1 << 20,
+				CodeEnv: map[string]string{"GREGALE_RUN": "mine"}}
+			for _, want := range []string{"mine\n", "unset\n"} {
+				var res sandboxproto.CodeRunResult
+				if frames, err := sandboxDo(t, m, instance, sandboxID, req, &res); err != nil || !strings.Contains(frames, want) {
+					t.Errorf("context %q: output %q, %v; want %q", codeContext, frames, err, want)
+				}
+				req.CodeEnv = nil
+			}
+		}
+	})
 }

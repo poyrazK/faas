@@ -12283,6 +12283,22 @@ type IssueBrowserKey struct {
 	RevokedAt      pgtype.Timestamptz
 }
 
+type IssueBrowserSourceMap struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	Path         string
+	BundleSha256 string
+	MapSha256    string
+	CreatedAt    pgtype.Timestamptz
+}
+
+type IssueBrowserSourceMapFile struct {
+	AppID     pgtype.UUID
+	MapSha256 string
+	Content   []byte
+	SizeBytes int32
+}
+
 type IssueCompoundAlertReceipt struct {
 	AppID       pgtype.UUID
 	RuleKey     string
@@ -23552,6 +23568,7 @@ type SandboxConnectorDial struct {
 	SandboxID    pgtype.UUID
 	Service      string
 	ExpiresAt    pgtype.Timestamptz
+	AgentRunID   pgtype.UUID
 }
 
 type SandboxCredentialSealAudit struct {
@@ -23629,6 +23646,8 @@ type SandboxDesktopRun struct {
 	FilesError       pgtype.Text
 	FilesDeletedAt   pgtype.Timestamptz
 	InputFiles       []byte
+	GoalReached      pgtype.Bool
+	GoalProblem      pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {
