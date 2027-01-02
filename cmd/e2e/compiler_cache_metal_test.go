@@ -2,11 +2,10 @@
 
 // compiler_cache_metal_test.go — ADR-20270102110000 on a real Firecracker
 // stack, with builderd's FAAS_BUILD_COMPILER_CACHE on and the cache export
-// deferred, as in production. Two deploys of one Rust app whose source files
-// all carry the same date, as the CLI uploads them:
+// deferred, as in production. Two deploys of one Go app:
 //
-//	deploy #1  → the export VM packs Cargo's output beside the dependency cache
-//	deploy #2  → the build unpacks it, reuses the compiled dependency, and
+//	deploy #1  → the export VM packs Go's build cache beside the dependency cache
+//	deploy #2  → the build unpacks it, reuses the compiled packages, and
 //	             still serves the edited source
 package e2e_test
 
@@ -20,26 +19,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/cmd/gregale/templates"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/builderd"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
 )
 
-func rustFixture(t *testing.T, body string) []byte {
+// goFixture needs no module, so the standard library is all its compiler
+// output. `-v` makes Go name every package it compiles, not those it reuses.
+func goFixture(t *testing.T, body string) []byte {
 	t.Helper()
 	return buildTarGz(t, map[string]string{
-		"Cargo.toml": "[package]\nname = \"web\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"=1.0.15\"\n",
-		"src/main.rs": `use std::io::{BufRead, BufReader, Write};
-fn main() {
-    let port = std::env::var("PORT").unwrap_or("8080".into());
-    for stream in std::net::TcpListener::bind(format!("0.0.0.0:{port}")).unwrap().incoming().flatten() {
-        let mut reader = BufReader::new(&stream);
-        let mut line = String::new();
-        while reader.read_line(&mut line).unwrap_or(0) > 2 { line.clear(); }
-        let body = "` + body + `";
-        let _ = write!(&stream, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", itoa::Buffer::new().format(body.len()));
-    }
+		"go.mod":        "module web\n\ngo " + templates.GoToolchainVersion + "\n",
+		"railpack.json": `{"steps":{"build":{"variables":{"GOFLAGS":"-v"}}}}`,
+		"main.go": `package main
+
+import (
+	"io"
+	"log"
+	"net/http"
+	"os"
+)
+
+func main() {
+	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "` + body + `") })
+	log.Fatal(http.ListenAndServe(":"+os.Getenv("PORT"), nil))
 }
 `,
 	})
@@ -68,7 +73,7 @@ func TestCompilerCacheMetal(t *testing.T) {
 	key := h.SeedAccount(context.Background(), api.PlanPro)
 	driveDir := filepath.Join(h.TmpDir, "drive")
 
-	const slug = "rustkept"
+	const slug = "gokept"
 	public := false
 	if got := postOK(t, h, key, "/v1/apps", api.CreateAppRequest{Slug: slug, Type: "app", RequireAuthn: &public}); got != http.StatusCreated {
 		t.Fatalf("create app %s: status=%d", slug, got)
@@ -77,7 +82,10 @@ func TestCompilerCacheMetal(t *testing.T) {
 		PublicAuth: &api.PublicAuthBlock{Mode: api.AppPublicAuthModeOpen}}); status != http.StatusOK {
 		t.Fatalf("open app auth %s: status=%d", slug, status)
 	}
-	first := deploySourceAndWait(t, h, pool, key, slug, rustFixture(t, "first"))
+	first := deploySourceAndWait(t, h, pool, key, slug, goFixture(t, "first"))
+	if log := deploymentBuildLog(t, pool, first.deploymentID); !strings.Contains(log, "net/http") {
+		t.Fatalf("first build names no compiled package, so reuse cannot be seen; build log:\n%s", log)
+	}
 	waitForNoBuildDrives(t, driveDir)
 	archives, err := filepath.Glob(filepath.Join(driveDir, "dev-dependency-cache", "*", api.BuildCompilerCachePrefix+"*"))
 	if err != nil || len(archives) != 1 {
@@ -87,10 +95,10 @@ func TestCompilerCacheMetal(t *testing.T) {
 		t.Fatalf("archive is empty: %v, %v", info, err)
 	}
 
-	second := deploySourceAndWait(t, h, pool, key, slug, rustFixture(t, "second"))
+	second := deploySourceAndWait(t, h, pool, key, slug, goFixture(t, "second"))
 	log := deploymentBuildLog(t, pool, second.deploymentID)
-	if !strings.Contains(log, "Restored compiler output of the last build") || strings.Contains(log, "Compiling itoa") {
-		t.Errorf("second build did not reuse the compiled dependency; build log:\n%s", log)
+	if !strings.Contains(log, "Restored compiler output of the last build") || strings.Contains(log, "net/http") {
+		t.Errorf("second build did not reuse the compiled packages; build log:\n%s", log)
 	}
 	url := gatewayAppURL(h, slug)
 	if body, status := doGetWithHost(t, h.HTTPClient(), url, slug+".apps.test.example", sourceDeployCtxTimeout()); status != http.StatusOK || string(body) != "second" {

@@ -63,6 +63,11 @@ from 43 s to 7 s and unpacking took 2 s. Packing took 4 s.
    and the build compiles everything. If packing fails, an empty archive keeps
    later builds from exporting their cache again only to retry.
 
+Rust apps deploy with a Dockerfile today: source detection accepts Node, Python,
+Go and Dockerfile projects only. So the Rust rows above show the mechanism, not
+a gain a customer gets, and decision 6 protects the one Cargo case that can
+arrive here, a `Cargo.toml` next to another language's files.
+
 Dockerfile builds keep nothing: their cache mounts have names and contents only
 the customer knows.
 
@@ -77,6 +82,6 @@ the customer knows.
 ## Rollout
 
 1. Release the guest and builderd everywhere; nothing changes.
-2. Turn it on for one node's builderd with a drop-in and compare a Go, a Rust
+2. Turn it on for one node's builderd with a drop-in and compare a Go
    and a Next.js app on both nodes, as for ADR-20261029171525.
 3. Then set `builderd_compiler_cache` in `perf_switches.yml`.
