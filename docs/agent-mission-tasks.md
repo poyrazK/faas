@@ -309,15 +309,15 @@ gregale agent team run release-notes --app docs --input '{"tag":"v2"}'
   ```sh
   gregale agent team invite release-notes --app docs --role tester --key KEY-ID   # an agent with an API key
   gregale agent team join release-notes --app docs --role tester                  # an agent with your own login
-  gregale agent team roles release-notes --app docs
+  gregale agent team role list release-notes --app docs
   gregale agent team revoke release-notes --app docs --role tester
   ```
 
-  Where the agent runs, `work` waits for its tasks in all the team's missions.
+  Where the agent runs, `serve` waits for its tasks in all the team's missions.
   The command gets each task on stdin, as with `task run`:
 
   ```sh
-  gregale agent team work release-notes --app docs --as tester -- claude -p   # leave out --as with an API key
+  gregale agent team serve release-notes --app docs --as tester -- claude -p   # leave out --as with an API key
   ```
 
   If nobody takes a task for an hour, a person is told. An outside agent's work

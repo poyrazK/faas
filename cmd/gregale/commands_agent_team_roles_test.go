@@ -49,14 +49,14 @@ func TestAgentTeamRoleCommands(t *testing.T) {
 		want []string
 		fill api.FillAgentTeamRoleRequest
 	}{
-		{"roles notes --app docs", true, []string{"Fix Bot", "ready", "open", "no longer works", "not in the released team"}, api.FillAgentTeamRoleRequest{}},
-		{"invite notes --app docs --role tester --key k1", true, []string{"Fix Bot fills the role tester", "agent team work notes --app docs -- "}, api.FillAgentTeamRoleRequest{KeyID: "k1"}},
+		{"role list notes --app docs", true, []string{"Fix Bot", "ready", "open", "no longer works", "not in the released team"}, api.FillAgentTeamRoleRequest{}},
+		{"invite notes --app docs --role tester --key k1", true, []string{"Fix Bot fills the role tester", "agent team serve notes --app docs -- "}, api.FillAgentTeamRoleRequest{KeyID: "k1"}},
 		{"join notes --app docs --role tester", true, []string{"--as tester"}, api.FillAgentTeamRoleRequest{Self: true}},
 		{"revoke notes --app docs --role tester", true, []string{"tester is open"}, api.FillAgentTeamRoleRequest{}},
 		{"invite notes --app docs --role tester", false, nil, api.FillAgentTeamRoleRequest{}},
 		{"join notes --app docs", false, nil, api.FillAgentTeamRoleRequest{}},
-		{"work notes --app docs", false, nil, api.FillAgentTeamRoleRequest{}},
-		{"work notes --app docs --as second -- true", false, nil, api.FillAgentTeamRoleRequest{}},
+		{"serve notes --app docs", false, nil, api.FillAgentTeamRoleRequest{}},
+		{"serve notes --app docs --as second -- true", false, nil, api.FillAgentTeamRoleRequest{}},
 	} {
 		fill = api.FillAgentTeamRoleRequest{}
 		var out bytes.Buffer
@@ -77,7 +77,7 @@ func TestAgentTeamRoleCommands(t *testing.T) {
 
 // The worker looks only at its team's missions, oldest first, goes on after a
 // mission that refuses it, and stops when it is told to.
-func TestAgentTeamWork(t *testing.T) {
+func TestAgentTeamServe(t *testing.T) {
 	const older, newer = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	team := &api.AgentMissionTeam{App: "docs", Name: "notes"}
 	var claims []string
@@ -122,7 +122,7 @@ func TestAgentTeamWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := teamWork(ctx, client, teamWorker{app: "docs", team: "notes", command: []string{"true"}, poll: time.Millisecond,
+	code := serveTeam(ctx, client, teamWorker{app: "docs", team: "notes", command: []string{"true"}, poll: time.Millisecond,
 		flags: missionTaskFlags{lease: time.Minute}})
 	if code != 0 || settled != "complete" || strings.Join(claims, " ") != "older newer" {
 		t.Fatalf("exit %d, settled %q, claims %v", code, settled, claims)

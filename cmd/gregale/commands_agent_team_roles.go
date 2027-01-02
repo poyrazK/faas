@@ -16,18 +16,20 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// teamWorkPoll is how often `agent team work` looks for a task in the team's
+// teamServePoll is how often `agent team serve` looks for a task in the team's
 // open missions.
-const teamWorkPoll = 10 * time.Second
+const teamServePoll = 10 * time.Second
 
-var agentTeamRoleVerbs = []string{"roles", "invite", "join", "revoke"}
+const teamRoleList = "role list"
+
+var agentTeamRoleVerbs = []string{"invite", "join", "revoke"}
 
 // cmdAgentTeamRoles shows and changes who fills a team's outside roles.
 func cmdAgentTeamRoles(verb string, args []string) int {
 	fs := newFlagSet("agent team "+verb, flag.ContinueOnError)
 	app := fs.String("app", "", "app whose gregale.yaml declares the team")
 	var role, key string
-	if verb != "roles" {
+	if verb != teamRoleList {
 		fs.StringVar(&role, "role", "", "role that the team names with outside")
 	}
 	if verb == "invite" {
@@ -36,7 +38,7 @@ func cmdAgentTeamRoles(verb string, args []string) int {
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 || *app == "" || verb != "roles" && role == "" || verb == "invite" && key == "" {
+	if fs.NArg() != 1 || *app == "" || verb != teamRoleList && role == "" || verb == "invite" && key == "" {
 		PrintUsage(os.Stderr, agentTeamUsage, "agents")
 		return 1
 	}
@@ -46,7 +48,7 @@ func cmdAgentTeamRoles(verb string, args []string) int {
 	}
 	ctx, team := context.Background(), fs.Arg(0)
 	switch verb {
-	case "roles":
+	case teamRoleList:
 		out, err := client.ListAgentTeamRoles(ctx, *app, team)
 		if err != nil {
 			return printErr("Could not list the team's roles", err)
@@ -74,7 +76,7 @@ func cmdAgentTeamRoles(verb string, args []string) int {
 		as = " --as " + role
 	}
 	_, _ = fmt.Fprintf(osStdout, "%s fills the role %s in every later mission of the team.\n", terminalSafe(out.Name), terminalSafe(role))
-	_, _ = fmt.Fprintf(osStdout, "Where the agent runs: gregale agent team work %s --app %s%s -- <command>\n", team, *app, as)
+	_, _ = fmt.Fprintf(osStdout, "Where the agent runs: gregale agent team serve %s --app %s%s -- <command>\n", team, *app, as)
 	return 0
 }
 
@@ -104,15 +106,15 @@ func printTeamRoles(out api.AgentTeamRoleList) int {
 	return 0
 }
 
-// cmdAgentTeamWork runs a command for each task the caller gets in the team's
+// cmdAgentTeamServe runs a command for each task the caller gets in the team's
 // missions, until it is stopped.
-func cmdAgentTeamWork(args []string) int {
+func cmdAgentTeamServe(args []string) int {
 	split := slices.Index(args, "--")
 	if split < 0 || split == len(args)-1 {
 		PrintUsage(os.Stderr, agentTeamUsage, "agents")
 		return 1
 	}
-	fs := newFlagSet("agent team work", flag.ContinueOnError)
+	fs := newFlagSet("agent team serve", flag.ContinueOnError)
 	app := fs.String("app", "", "app whose gregale.yaml declares the team")
 	f := missionTaskFlags{}
 	fs.StringVar(&f.as, "as", "", "role you joined with your own login")
@@ -133,7 +135,7 @@ func cmdAgentTeamWork(args []string) int {
 	if err := joinedAs(ctx, client, *app, fs.Arg(0), f.as); err != nil {
 		return printErr("Could not wait for the team's tasks", err)
 	}
-	return teamWork(ctx, client, teamWorker{app: *app, team: fs.Arg(0), flags: f, command: args[split+1:], poll: teamWorkPoll})
+	return serveTeam(ctx, client, teamWorker{app: *app, team: fs.Arg(0), flags: f, command: args[split+1:], poll: teamServePoll})
 }
 
 // joinedAs checks the role before the wait, in which a wrong name would only
@@ -161,14 +163,14 @@ type teamWorker struct {
 	poll      time.Duration
 }
 
-func teamWork(ctx context.Context, client *api.Client, w teamWorker) int {
+func serveTeam(ctx context.Context, client *api.Client, w teamWorker) int {
 	_, _ = fmt.Fprintf(osStderr, "Waiting for tasks of team %s. Stop with Ctrl-C.\n", terminalSafe(w.team))
 	for {
 		mission, hold, err := w.next(ctx, client)
 		switch {
 		case ctx.Err() != nil:
 			return 0 // stopped while it waited: no task was held
-		case err != nil && !teamWorkRetries(err):
+		case err != nil && !teamServeRetries(err):
 			return printErr("Could not look for a task", err)
 		case err != nil:
 			_, _ = fmt.Fprintf(osStderr, "Could not look for a task, trying again: %s\n", terminalSafe(err.Error()))
@@ -218,9 +220,9 @@ func (w teamWorker) next(ctx context.Context, client *api.Client) (string, *api.
 	return "", nil, nil
 }
 
-// teamWorkRetries reports whether waiting may help: the network, a rate
+// teamServeRetries reports whether waiting may help: the network, a rate
 // limit or the server failed, not the request.
-func teamWorkRetries(err error) bool {
+func teamServeRetries(err error) bool {
 	var p *api.APIError
 	if !errors.As(err, &p) {
 		var local *os.PathError // the claim's token could not be kept

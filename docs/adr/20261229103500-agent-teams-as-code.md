@@ -326,7 +326,7 @@ it admits agent runs today. New tables are left out of environment clones.
   untrusted, so hosted runs that read it start tainted.
 - `deliver` is refused at validation when an outside role does the result task,
   because deliveries read a hosted run's files.
-- `gregale agent team work <team> -- <command>` runs a command for each task,
+- `gregale agent team serve <team> -- <command>` runs a command for each task,
   in every open mission of the team, until it is stopped. Listed missions now
   name their team, which is how it finds them.
 - The notice after an hour is sent once per time a task becomes ready.

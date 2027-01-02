@@ -16,15 +16,18 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentTeamUsage = "usage: gregale agent team list --app SLUG | run <team> --app SLUG [--input JSON|@FILE] [--title TEXT] [--budget USD] [--json] | roles <team> --app SLUG | invite <team> --app SLUG --role ROLE --key KEY-ID | join <team> --app SLUG --role ROLE | revoke <team> --app SLUG --role ROLE | work <team> --app SLUG [--as ROLE] -- <command>"
+const agentTeamUsage = "usage: gregale agent team list --app SLUG | run <team> --app SLUG [--input JSON|@FILE] [--title TEXT] [--budget USD] [--json] | role list <team> --app SLUG | invite <team> --app SLUG --role ROLE --key KEY-ID | join <team> --app SLUG --role ROLE | revoke <team> --app SLUG --role ROLE | serve <team> --app SLUG [--as ROLE] -- <command>"
 
 // cmdAgentTeam lists and starts the teams an app has released.
 func cmdAgentTeam(args []string) int {
 	if len(args) > 0 && slices.Contains(agentTeamRoleVerbs, args[0]) {
 		return cmdAgentTeamRoles(args[0], args[1:])
 	}
-	if len(args) > 0 && args[0] == "work" {
-		return cmdAgentTeamWork(args[1:])
+	if len(args) > 1 && args[0] == "role" && args[1] == subList {
+		return cmdAgentTeamRoles(teamRoleList, args[2:])
+	}
+	if len(args) > 0 && args[0] == "serve" {
+		return cmdAgentTeamServe(args[1:])
 	}
 	if len(args) == 0 || args[0] != subList && args[0] != "run" {
 		PrintUsage(os.Stderr, agentTeamUsage, "agents")

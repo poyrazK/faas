@@ -719,11 +719,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent pull", "agents pull"},
 	{"agent team list", "agents team list"}, // ADR-20261229103500
 	{"agent team run", "agents team run"},
-	{"agent team roles", "agents team roles"},
+	{"agent team role list", "agents team role list"},
 	{"agent team invite", "agents team invite"},
 	{"agent team join", "agents team join"},
 	{"agent team revoke", "agents team revoke"},
-	{"agent team work", "agents team work"},
+	{"agent team serve", "agents team serve"},
 	{"agent adopt", "agents adopt"},
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},
