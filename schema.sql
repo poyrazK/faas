@@ -44934,6 +44934,7 @@ CREATE TABLE public.agent_run_memories (
     confirmed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     search tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, body)) STORED,
+    superseded jsonb,
     CONSTRAINT agent_run_memories_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 500))),
     CONSTRAINT agent_run_memories_decided_by_check CHECK (((char_length(decided_by) >= 1) AND (char_length(decided_by) <= 128))),
     CONSTRAINT agent_run_memories_state_check CHECK ((state = ANY (ARRAY['active'::text, 'pending'::text])))

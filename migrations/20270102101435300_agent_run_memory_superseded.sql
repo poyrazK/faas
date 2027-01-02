@@ -1,4 +1,4 @@
--- filename: 20270101131616300_agent_run_memory_superseded.sql
+-- filename: 20270102101435300_agent_run_memory_superseded.sql
 -- migration-compat: expand
 
 -- +goose Up
