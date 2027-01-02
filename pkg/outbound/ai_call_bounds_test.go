@@ -110,6 +110,10 @@ func TestAICallHeaderWaitTimesOutAndSettlesReservation(t *testing.T) {
 	if totals.OutputTokens < 100 {
 		t.Fatalf("unanswered call settled at %+v; want its reservation", totals)
 	}
+	estimates := backend.AIUsageEstimates("integration-1", "app-1", "gpt-4o")
+	if got := estimates[api.OutboundAIEstimateNoAnswer]; len(estimates) != 1 || got.Requests != 1 || got.CostMillicents != totals.CostMillicents {
+		t.Fatalf("estimates = %+v; want one unanswered call at the day's cost", estimates)
+	}
 }
 
 func TestAICallSilentStreamEndsAtIdleBound(t *testing.T) {
