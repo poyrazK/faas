@@ -33,7 +33,15 @@ func TestSuggest(t *testing.T) {
 	for _, id := range []string{"2", "3", "4", "5", "6"} {
 		loop = append(loop, `model_call{"step":`+id+`,"tool_results":[{"id":"a"}],"tool_calls":[{"id":"b`+id+`","name":"Bash"}]}`)
 	}
-	marked := append(loop[:len(loop):len(loop)], `loop_detected{"tool":"Bash","calls":1,"repeats":5}`)
+	with := func(events []string, more ...string) []string {
+		return append(events[:len(events):len(events)], more...)
+	}
+	marked := with(loop, `loop_detected{"tool":"Bash","calls":1,"repeats":5}`, `model_call{"step":7,"loop":{"repeats":5,"calls":1},"tool_calls":[{"id":"b7","name":"Bash"}]}`)
+	sub := []string{`model_call{"step":1,"thread":"main","tool_calls":[{"id":"t","name":"Task"}]}`}
+	for _, id := range []string{"2", "4", "6", "8", "10"} {
+		sub = append(sub, `model_call{"step":`+id+`,"thread":"sub","tool_calls":[{"name":"Grep"}]}`, `model_call{"step":`+id+`1,"thread":"other","tool_calls":[{"name":"Read"}]}`)
+	}
+	sub = append(sub, `model_call{"step":12,"thread":"sub","loop":{"repeats":5,"calls":1}}`)
 	for _, tc := range []struct {
 		name, state, checks string
 		steps               []int
@@ -58,18 +66,32 @@ func TestSuggest(t *testing.T) {
 		{name: "the step was not kept", state: "failed", steps: []int{0, 1, 3}, events: []string{
 			`model_call{"step":1}`, `model_call{"step":2}`, `tool_finished{"tool":"x","status":"error"}`, `model_call{"step":3}`},
 			want: &Suggestion{Step: 1, Reason: ReasonToolFailed, Tool: "x"}, detail: "step 2, and step 1 is the last one kept"},
-		{name: "a loop", state: "timed_out", steps: []int{0, 1, 2, 3, 4, 5, 6}, events: marked, want: &Suggestion{Step: 2, Reason: ReasonLoop, Tool: "Bash"}, detail: "5 times in a row"},
-		{name: "a loop it left", state: "failed", steps: []int{0, 1, 6, 7}, events: append(marked[:len(marked):len(marked)], `model_call{"step":7,"tool_calls":[{"id":"z","name":"Edit"}]}`),
-			want: &Suggestion{Step: 7, Reason: ReasonLastStep}},
-		{name: "stopped for a loop", state: "failed", steps: []int{0, 1, 2, 3}, events: append(loop[:len(loop):len(loop)],
+		{name: "a loop", state: "timed_out", steps: []int{0, 1, 2, 3, 4, 5, 6, 7}, events: marked, want: &Suggestion{Step: 2, Reason: ReasonLoop, Tool: "Bash"}, detail: "5 times in a row"},
+		{name: "a loop it left", state: "failed", steps: []int{0, 1, 6, 8}, events: with(marked, `model_call{"step":8,"tool_calls":[{"id":"z","name":"Bash"}]}`),
+			want: &Suggestion{Step: 8, Reason: ReasonLastStep}},
+		{name: "a loop it came back to", state: "failed", steps: []int{0, 1, 8, 9}, events: with(marked, `model_call{"step":8,"tool_calls":[{"id":"z","name":"Bash"}]}`,
+			`model_call{"step":9,"tool_calls":[{"name":"Bash"},{"name":"Bash"},{"name":"Bash"},{"name":"Bash"},{"name":"Bash"}]}`, `model_call{"step":10,"loop":{"repeats":5,"calls":1}}`),
+			want: &Suggestion{Step: 9, Reason: ReasonLoop, Tool: "Bash"}},
+		{name: "a subagent's loop", state: "timed_out", steps: []int{0, 1}, events: sub, want: &Suggestion{Step: 1, Reason: ReasonLoop, Tool: "Grep"}, detail: "That was step 2"},
+		{name: "a subagent's loop the main agent left", state: "failed", steps: []int{0, 1, 13}, events: with(sub, `model_call{"step":13,"thread":"main"}`),
+			want: &Suggestion{Step: 13, Reason: ReasonLastStep}},
+		{name: "calls that ended in another order", state: "failed", steps: []int{0, 1, 2, 3}, events: []string{`model_call{"step":1}`, `model_call{"step":3,"thread":"b"}`,
+			`model_call{"step":2,"tool_calls":[{"id":"a","name":"Bash"}]}`, `model_call{"step":4,"tool_results":[{"id":"a","error":true}]}`},
+			want: &Suggestion{Step: 2, Reason: ReasonToolFailed, Tool: "Bash"}},
+		{name: "steps were no longer kept", state: "failed", steps: []int{0, 1, 2}, events: []string{`model_call{"step":2}`, `model_call{"step":9}`},
+			want: &Suggestion{Step: 2, Reason: ReasonLastStep}, detail: "That was step 9, and step 2 is the last one kept"},
+		{name: "stopped for a loop", state: "failed", steps: []int{0, 1, 2, 3}, events: with(loop,
 			`loop_detected{"tool":"Bash","calls":1,"repeats":5,"stopped":true}`, `model_call_refused{"reason":"agent_run_loop","step":7}`),
 			want: &Suggestion{Step: 2, Reason: ReasonLoop, Tool: "Bash", Refusal: "agent_run_loop"}},
 		{name: "a daily limit", state: "failed", steps: []int{0, 1, 2}, events: []string{`model_call{"step":1}`, `tool_finished{"tool":"x","status":"error"}`,
 			`model_call_refused{"reason":"daily_cost_limit","step":2}`},
 			want: &Suggestion{Step: 2, Reason: ReasonCallRefused, Refusal: "daily_cost_limit"}, detail: "Raise that limit"},
+		{name: "a call that no limit refused", state: "failed", steps: []int{0, 1}, events: []string{`model_call_refused{"reason":"circuit_breaker_open","step":1}`},
+			want: &Suggestion{Step: 1, Reason: ReasonCallRefused, Refusal: "circuit_breaker_open"}, detail: "unless that changes"},
 		{name: "a limit it waited out", state: "failed", steps: []int{0, 1, 2}, events: []string{`model_call_refused{"reason":"daily_cost_limit","step":1}`, `model_call{"step":2}`},
 			want: &Suggestion{Step: 2, Reason: ReasonLastStep}},
-		{name: "failed its checks", state: "succeeded", checks: "failed", steps: []int{0, 1}, want: &Suggestion{Step: 1, Reason: ReasonLastStep}},
+		{name: "failed its checks", state: "succeeded", checks: "failed", steps: []int{0, 1}, events: []string{`model_call{"step":1}`}, want: &Suggestion{Step: 1, Reason: ReasonLastStep}},
+		{name: "the timeline is gone", state: "failed", steps: []int{0, 1}},
 		{name: "a broken event", state: "failed", steps: []int{0}, events: []string{`model_call{"step":`}, want: &Suggestion{Step: 0, Reason: ReasonLastStep}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,6 +110,40 @@ func TestSuggest(t *testing.T) {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A full timeline lacks the run's end, where it went wrong.
+func TestSuggestNeedsTheWholeTimeline(t *testing.T) {
+	h := History{Run: api.AgentRun{State: "failed", FinishedAt: &start, Checkpoints: &api.AgentRunCheckpoints{Steps: []int{1}}}, Events: timeline(`model_call{"step":1}`), Dropped: true}
+	if got := h.Suggest(); got != nil {
+		t.Errorf("suggested %+v", got)
+	}
+}
+
+func TestRest(t *testing.T) {
+	end := start.Add(10 * time.Minute)
+	run := api.AgentRun{StartedAt: &start, FinishedAt: &end, Usage: &api.AgentRunUsage{ModelSpendMillicents: 70, ModelCalls: 4}}
+	timed := []string{`model_call{"step":1,"step_ms":1,"cost_millicents":1}`, `model_call{"step":4,"step_ms":1,"cost_millicents":2}`,
+		`model_call{"step":3,"step_ms":1,"cost_millicents":4}`, `model_call{"step":2,"step_ms":1,"cost_millicents":8}`, `model_call{"cost_millicents":16}`}
+	for _, tc := range []struct {
+		name   string
+		step   int
+		events []string
+		want   *Rest // Took is not compared
+	}{
+		{"calls that ended in another order", 3, timed, &Rest{ModelSpendMillicents: 22, ModelCalls: 3}},
+		{"the whole run without a timeline", 0, nil, &Rest{ModelSpendMillicents: 70, ModelCalls: 4}},
+		{"a step without its time", 1, []string{`model_call{"step":1,"cost_millicents":1}`}, nil},
+		{"no timeline", 1, nil, nil},
+	} {
+		got := History{Run: run, Events: timeline(tc.events...)}.rest(tc.step)
+		if got != nil {
+			got.Took = ""
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -67,6 +67,16 @@ type modelCallEvent struct {
 	// this call sent back, by the same IDs.
 	ToolCalls   []runToolCall   `json:"tool_calls,omitempty"`
 	ToolResults []runToolResult `json:"tool_results,omitempty"`
+	// Loop is the loop the conversation ended in when it asked. The run is
+	// out of it once a later call of the thread has none.
+	Loop *modelCallLoop `json:"loop,omitempty"`
+}
+
+// modelCallLoop is a runLoop in a model_call event, whose thread's tool_calls
+// already name its tools.
+type modelCallLoop struct {
+	Repeats int `json:"repeats"`
+	Calls   int `json:"calls"`
 }
 
 // How a tool call ended, as tool_finished reports it.
@@ -188,6 +198,9 @@ func (h *Handler) noteModelCall(ctx context.Context, integration Integration, st
 		event.DurationMillis = max(time.Since(started).Milliseconds(), 0)
 	}
 	event.Thread, event.ToolResults = runRequestSteps(run.RunID, settled.runRequest)
+	if loop, found := findRunLoop(settled.runRequest); found {
+		event.Loop = &modelCallLoop{Repeats: loop.Repeats, Calls: loop.Calls}
+	}
 	appendRunEvent(ctx, h.AgentRunSpend, run, api.AgentRunEventModelCall, event, settled.runCapture.content())
 }
 

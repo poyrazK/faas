@@ -22,8 +22,9 @@ const (
 	listAgentRunStepsTool = "gregale_list_agent_run_steps"
 	compareAgentRunsTool  = "gregale_compare_agent_runs"
 
-	// agentRunStepTools bounds the tool names of one step, and
-	// agentRunNotUndone the tool calls listed as not undone.
+	// agentRunStepTools bounds the tool names of one step, and shrinks until
+	// all steps fit agentRunTriesBytes. agentRunNotUndone bounds the tool
+	// calls listed as not undone.
 	agentRunStepTools = 20
 	agentRunNotUndone = 50
 	// agentRunsValueBytes bounds a compared value, and agentRunsNames the
@@ -60,10 +61,12 @@ type agentRunNotUndoneCalls struct {
 }
 
 type agentRunSteps struct {
-	Run       string                  `json:"run"`
-	Agent     string                  `json:"agent"`
-	State     string                  `json:"state"`
-	Steps     []agentrewind.Step      `json:"steps"`
+	Run   string             `json:"run"`
+	Agent string             `json:"agent"`
+	State string             `json:"state"`
+	Steps []agentrewind.Step `json:"steps"`
+	// ToolsCut: some steps called more tools than are listed.
+	ToolsCut  bool                    `json:"tools_cut,omitempty"`
 	Stopped   string                  `json:"stopped,omitempty"`
 	ExpiresAt *time.Time              `json:"expires_at,omitempty"`
 	Suggested *agentrewind.Suggestion `json:"suggested,omitempty"`
@@ -85,13 +88,22 @@ func (m *management) listAgentRunSteps(ctx context.Context, a listAgentRunStepsA
 	if c := history.Run.Checkpoints; c != nil {
 		out.Stopped, out.ExpiresAt = c.Stopped, c.ExpiresAt
 	}
-	for i, s := range out.Steps {
-		out.Steps[i].Tools = s.Tools[:min(len(s.Tools), agentRunStepTools)]
-	}
 	if a.Step != nil {
 		out.NotUndone = notUndone(history, *a.Step)
 	}
-	return out, nil
+	for tools := agentRunStepTools; ; tools /= 2 {
+		for i, s := range out.Steps {
+			out.ToolsCut = out.ToolsCut || len(s.Tools) > tools
+			out.Steps[i].Tools = s.Tools[:min(len(s.Tools), tools)]
+		}
+		data, err := json.Marshal(out)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) <= agentRunTriesBytes || tools == 0 {
+			return out, nil
+		}
+	}
 }
 
 func notUndone(history agentrewind.History, step int) *agentRunNotUndoneCalls {

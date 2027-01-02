@@ -323,6 +323,7 @@ the `model_call` events instead:
 | `tool_calls` | `id` and `name` of each tool the model called |
 | `tool_results` | `id` of each result the harness sent back, with `error` when it marked the tool as failed |
 | `thread` | calls with the same value belong to one conversation, so a subagent's calls stand apart |
+| `loop` | the conversation ended in a [loop](#runs-that-loop) when it made this call: its `repeats` and `calls` |
 
 A result has the ID of the call it answers. The tool ran between the two model
 calls, which gives the longest it can have taken. At most 16 tools of each are
@@ -331,9 +332,9 @@ formats mark failures. A harness that shortens its history starts a new `thread`
 
 ### Model calls Gregale refused
 
-A model call over a limit never reaches the provider. The timeline has a
-`model_call_refused` event for it, with the `provider`, the `model` when the call
-named one, and the `reason`, such as `daily_cost_limit` for the integration's
+A model call that Gregale refuses, mostly over a limit, never reaches the
+provider. The timeline has a `model_call_refused` event for it, with the
+`provider`, the `model` when it is known, and the `reason`, such as `daily_cost_limit` for the integration's
 daily cost limit or `agent_run_budget` for the run's own cap. Most harnesses try
 again and wait, so a run over a daily limit looks slow until it times out.
 `gregale agent run get` shows how many calls were refused, and the API has
@@ -799,12 +800,13 @@ one and puts it in the command:
 | It suggests | When |
 |---|---|
 | the step where a loop began | the run ended in a [loop](#runs-that-loop) |
-| the last step | Gregale refused the run's last model calls. Raise that limit first, or the new run stops there too |
+| the last step | Gregale refused the run's last model calls. Raise the limit or fix the reason first, or the new run stops there too |
 | the step that called a tool which failed | the tool did not work again before the run ended |
 | the last step | nothing stands out |
 
 It reads the timeline, not what the agent thought, so a wrong decision whose
-tools all worked is not found. Only the Anthropic and Bedrock formats mark
+tools all worked is not found. It suggests nothing once the timeline is gone or
+has reached its 50,000 events, because the run's end is not in it. Only the Anthropic and Bedrock formats mark
 failures of tools inside the run's own machine.
 
 Afterwards, see whether the second run did better:

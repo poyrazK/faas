@@ -62,6 +62,26 @@ func TestRefusedModelCallsAreInTheTimeline(t *testing.T) {
 		t.Errorf("stopped for a loop: %v", got)
 	}
 
+	// A refusal without a rejection header is known by its code, and only
+	// calls that ask a model for work are calls.
+	authorizer.grant.LoopStopped = false
+	stub.spent = 0
+	handler.CredentialResolver = &changingCredential{}
+	agentRunCallWith(handler, "", `{"model":"gpt-5"}`)
+	if got, want := ledger.take(), []string{`{"provider":"openai","model":"gpt-5","reason":"outbound_provider_credential_unavailable"}`}; !slices.Equal(got, want) {
+		t.Errorf("without a credential: %v, want %v", got, want)
+	}
+	run := AgentRunIdentity{AccountID: "account-1", RunID: "run-1", LeaseToken: "lease-1", AgentID: "agent-1", AgentVersion: 1}
+	for _, target := range []string{"GET /v1/models", "POST /v1/files", "GET /v1/chat/completions"} {
+		method, path, _ := strings.Cut(target, " /")
+		r := httptest.NewRequest(method, Prefix+"granted/"+path, strings.NewReader(`{}`))
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, r.WithContext(withRelayPrincipal(t.Context(), relayPrincipal{agentRun: &run})))
+		if got := ledger.take(); resp.Code < http.StatusBadRequest || len(got) != 0 {
+			t.Errorf("%s: answered %d, noted %v", target, resp.Code, got)
+		}
+	}
+
 	unpriced, _, _, stub := agentRunHandler(t, false)
 	ledger = &refusalLedger{agentRunLedgerStub: stub}
 	unpriced.AgentRunSpend = ledger
@@ -81,7 +101,7 @@ func TestNoteRefusal(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
 	r.Header.Set(api.AgentRunStepHeader, "4;1500")
 	r = takeAgentRunStep(r)
-	h.noteRefusal(r.Context(), refused, &runModelCall{run: run, provider: "openai", model: "m\x00\"" + strings.Repeat("x", 500)})
+	h.noteRefusal(r.Context(), &runModelCall{ResponseWriter: refused, run: run, provider: "openai", model: "m\x00\"" + strings.Repeat("x", 500)})
 	got := ledger.take()
 	var event refusedModelCallEvent
 	if len(got) != 1 || json.Unmarshal([]byte(got[0]), &event) != nil || event.Step != 4 || event.StepMillis < 1500 ||
@@ -90,8 +110,12 @@ func TestNoteRefusal(t *testing.T) {
 	}
 
 	// Headers of a provider's answer are not the gateway's.
-	h.noteRefusal(t.Context(), refused, &runModelCall{run: run, answered: true})
-	h.noteRefusal(t.Context(), httptest.NewRecorder(), &runModelCall{run: run})
+	h.noteRefusal(t.Context(), &runModelCall{ResponseWriter: refused, run: run, answered: true})
+	h.noteRefusal(t.Context(), &runModelCall{ResponseWriter: httptest.NewRecorder(), run: run})
+	// Nor is a provider that fails a refusal.
+	failed := &runModelCall{ResponseWriter: httptest.NewRecorder(), run: run}
+	writeProblem(failed, http.StatusBadGateway, "outbound_upstream_unavailable", "down", "1")
+	h.noteRefusal(t.Context(), failed)
 	if got := ledger.take(); len(got) != 0 {
 		t.Errorf("noted %v", got)
 	}
@@ -99,7 +123,7 @@ func TestNoteRefusal(t *testing.T) {
 	// A route's target that refuses is noted only when no other target answers.
 	for _, fellBack := range []bool{true, false} {
 		attempt, done := h.holdRunRefusal(r.WithContext(withRelayPrincipal(r.Context(), relayPrincipal{agentRun: &run})))
-		h.noteRefusal(attempt.Context(), refused, &runModelCall{run: run, provider: "openai"})
+		h.noteRefusal(attempt.Context(), &runModelCall{ResponseWriter: refused, run: run, provider: "openai"})
 		if got := ledger.take(); len(got) != 0 {
 			t.Errorf("noted before the route ended: %v", got)
 		}

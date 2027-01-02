@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -46,29 +47,30 @@ type toolUse struct {
 	failed bool
 }
 
-// loop is the last loop the timeline marked.
+// loop is a loop that a conversation of the run ended in.
 type loop struct {
-	tool            string
+	tool, thread    string
 	repeats, length int
 	start           int
-	cycle           []string
-	stopped, over   bool
 }
 
 // Suggest picks a step of a run that did not succeed, or failed its checks. It
-// returns nil for any other run, and for one without steps.
+// returns nil for any other run, and for one without steps or whose timeline
+// is gone or lacks the run's end.
 func (h History) Suggest() *Suggestion {
 	if h.Run.FinishedAt == nil || h.Run.Checkpoints == nil || len(h.Run.Checkpoints.Steps) == 0 ||
-		h.Run.State == "succeeded" && h.Run.OutcomeCheckStatus != "failed" {
+		h.Run.State == "succeeded" && h.Run.OutcomeCheckStatus != "failed" || h.Dropped || len(h.Events) == 0 {
 		return nil
 	}
 	uses, lp, refusal := h.read()
-	last := slices.Max(h.Run.Checkpoints.Steps)
-	out := Suggestion{Step: last, Reason: ReasonLastStep, Detail: "No step stands out in the run's timeline, so this is its last one."}
-	target := last
+	target := slices.Max(h.Run.Checkpoints.Steps)
+	for _, c := range h.modelCalls() {
+		target = max(target, c.step) // the run went on after it took its last checkpoint
+	}
+	out := Suggestion{Reason: ReasonLastStep, Detail: "No step stands out in the run's timeline, so this is its last one."}
 	failed, found := unresolved(uses)
 	switch {
-	case lp != nil && !lp.over:
+	case lp != nil:
 		target, out.Reason, out.Tool = lp.start, ReasonLoop, lp.tool
 		out.Detail = fmt.Sprintf("From here the run called %s %d times in a row with the same result.", lp.tool, lp.repeats)
 		if lp.length > 1 {
@@ -76,7 +78,10 @@ func (h History) Suggest() *Suggestion {
 		}
 	case refusal != "" && !slices.Contains(refusalsOfOneRun, refusal):
 		out.Reason = ReasonCallRefused
-		out.Detail = fmt.Sprintf("Gregale refused the run's last model calls (%s). Raise that limit or wait until it resets, or the new run stops there too.", refusal)
+		out.Detail = fmt.Sprintf("Gregale refused the run's last model calls (%s). The new run stops there too unless that changes.", refusal)
+		if limitRefusal(refusal) {
+			out.Detail = fmt.Sprintf("Gregale refused the run's last model calls (%s). Raise that limit or wait until it resets, or the new run stops there too.", refusal)
+		}
 	case found:
 		target, out.Reason, out.Tool = failed.step, ReasonToolFailed, failed.name
 		out.Detail = fmt.Sprintf("%s failed after this step and did not work again before the run ended.", failed.name)
@@ -92,6 +97,12 @@ func (h History) Suggest() *Suggestion {
 	return &out
 }
 
+// limitRefusal reports whether a refusal is for a rate or a budget, which can
+// be raised or waited out. The gateway's names for those all say so.
+func limitRefusal(reason string) bool {
+	return strings.Contains(reason, "_limit") || reason == "gregale_model_credit"
+}
+
 // kept is the last step at or before target that the run can go back to.
 func (h History) kept(target int) (step int, ok bool) {
 	for _, s := range h.Run.Checkpoints.Steps {
@@ -102,13 +113,12 @@ func (h History) kept(target int) (step int, ok bool) {
 	return step, ok
 }
 
-// read walks the timeline once. refusal is the reason of the last model call
-// when the gateway refused it.
+// read walks the timeline once. lp is the loop the run ended in, if it did, and
+// refusal the reason of the last model call when the gateway refused it.
 func (h History) read() (uses []toolUse, lp *loop, refusal string) {
-	step := 0                    // of the last main model call
-	asked := map[string]int{}    // the step whose answer asked for a call, by the call's ID
-	names := map[string]string{} // and the tool's name
-	var calls []toolUse          // every call the model asked for, in order
+	step := 0                       // the last numbered model call so far
+	asked := map[string]toolUse{}   // the call that an answer asked for, by its ID
+	calls := map[string][]toolUse{} // every call the model asked for, by thread, in order
 	for _, e := range h.Events {
 		var d eventData
 		if json.Unmarshal(e.Data, &d) != nil {
@@ -118,19 +128,30 @@ func (h History) read() (uses []toolUse, lp *loop, refusal string) {
 		case api.AgentRunEventModelCall:
 			refusal = ""
 			for _, r := range d.ToolResults {
-				if at, ok := asked[r.ID]; ok {
-					uses = append(uses, toolUse{step: at, name: names[r.ID], failed: r.Error})
+				if use, ok := asked[r.ID]; ok {
+					use.failed = r.Error
+					uses = append(uses, use)
 				}
 			}
+			switch {
+			case d.Loop != nil:
+				lp = loopAt(calls[d.Thread], d.Thread, d.Loop.Repeats, d.Loop.Calls)
+			case lp != nil && (d.Thread == lp.thread || slices.Contains(h.Run.Checkpoints.Steps, d.Step)):
+				// The conversation went on to something else, or the main one
+				// did after a subagent's had looped.
+				lp = nil
+			}
 			step = max(step, d.Step)
+			at := d.Step // parallel calls may end in another order
+			if at <= 0 {
+				at = step
+			}
 			for _, c := range d.ToolCalls {
+				use := toolUse{step: at, name: c.Name}
 				if c.ID != "" {
-					asked[c.ID], names[c.ID] = step, c.Name
+					asked[c.ID] = use
 				}
-				calls = append(calls, toolUse{step: step, name: c.Name})
-				if lp != nil && !slices.Contains(lp.cycle, c.Name) {
-					lp.over = lp.over || !lp.stopped // the run went on to something else
-				}
+				calls[d.Thread] = append(calls[d.Thread], use)
 			}
 		case api.AgentRunEventModelCallRefused:
 			refusal = d.Reason
@@ -139,24 +160,24 @@ func (h History) read() (uses []toolUse, lp *loop, refusal string) {
 		case api.AgentRunEventToolRefused:
 			uses = append(uses, toolUse{step: step, name: d.Tool, failed: true})
 		case api.AgentRunEventLoopDetected:
-			lp = loopAt(calls, d)
+			// The call that the loop's limit refused has no model_call event.
+			if d.Stopped {
+				lp = loopAt(calls[d.Thread], d.Thread, d.Repeats, d.Calls)
+			}
 		}
 	}
 	return uses, lp, refusal
 }
 
-// loopAt finds where the loop that d marks began among the calls so far.
-func loopAt(calls []toolUse, d eventData) *loop {
-	length := max(d.Calls, 1)
-	out := &loop{tool: d.Tool, repeats: d.Repeats, length: length, stopped: d.Stopped, cycle: []string{d.Tool}}
+// loopAt finds where the loop that a thread's calls so far end in began. It is
+// nil when the timeline does not say what the thread called.
+func loopAt(calls []toolUse, thread string, repeats, length int) *loop {
 	if len(calls) == 0 {
-		return out
+		return nil
 	}
-	out.start = calls[max(len(calls)-length*d.Repeats, 0)].step
-	for _, c := range calls[max(len(calls)-length, 0):] {
-		out.cycle = append(out.cycle, c.name)
-	}
-	return out
+	length = max(length, 1)
+	return &loop{tool: calls[len(calls)-1].name, thread: thread, repeats: repeats, length: length,
+		start: calls[max(len(calls)-length*repeats, 0)].step}
 }
 
 // unresolved finds the tool that failed last and never worked again, and the

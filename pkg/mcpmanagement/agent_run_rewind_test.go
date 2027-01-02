@@ -105,3 +105,36 @@ func TestCompareAgentRuns(t *testing.T) {
 	callTool(t, ctx, cs, compareAgentRunsTool, map[string]any{"run": "run-1"}, true)
 	callTool(t, ctx, cs, compareAgentRunsTool, map[string]any{"run": "run-2", "with": "../apps"}, true)
 }
+
+// A long run's steps still fit a result.
+func TestListAgentRunStepsFits(t *testing.T) {
+	at := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	run := api.AgentRun{ID: "run-1", State: "succeeded", FinishedAt: &at, Checkpoints: &api.AgentRunCheckpoints{}}
+	var events []api.AgentRunEvent
+	for i := range api.AgentRunCheckpointsMax {
+		run.Checkpoints.Steps = append(run.Checkpoints.Steps, i+1)
+		events = append(events, api.AgentRunEvent{Type: "model_call", At: at, Data: json.RawMessage(fmt.Sprintf(`{"step":%d,"step_ms":1,"model":"claude-sonnet"}`, i+1))})
+		for range agentRunStepTools {
+			events = append(events, api.AgentRunEvent{Type: "tool_finished", At: at.Add(time.Second), Data: json.RawMessage(`{"tool":"github.create_or_update_file_contents"}`)})
+		}
+	}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var reply any = run
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			list := api.AgentRunEventList{NextAfter: 1, Finished: true}
+			if r.URL.Query().Get("after") == "0" {
+				list.Items = events
+			}
+			reply = list
+		}
+		_ = json.NewEncoder(w).Encode(reply)
+	}))
+	t.Cleanup(backend.Close)
+	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken}, "2026-07-28")
+	out := callTool(t, ctx, cs, listAgentRunStepsTool, map[string]any{"run": "run-1"}, false)
+	var steps []struct{ Tools []string }
+	if err := json.Unmarshal(out["steps"], &steps); err != nil || len(steps) != api.AgentRunCheckpointsMax || string(out["tools_cut"]) != "true" {
+		t.Errorf("%d steps, tools_cut %s: %v", len(steps), out["tools_cut"], err)
+	}
+}

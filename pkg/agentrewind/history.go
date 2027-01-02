@@ -47,7 +47,13 @@ type eventData struct {
 	Repeats        int    `json:"repeats"`
 	Calls          int    `json:"calls"`
 	Stopped        bool   `json:"stopped"`
-	ToolCalls      []struct {
+	Thread         string `json:"thread"`
+	// Loop: the call's conversation ended in one when it asked.
+	Loop *struct {
+		Repeats int `json:"repeats"`
+		Calls   int `json:"calls"`
+	} `json:"loop"`
+	ToolCalls []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"tool_calls"`

@@ -125,22 +125,29 @@ func side(run api.AgentRun) Side {
 func took(from, to time.Time) string { return to.Sub(from).Round(100 * time.Millisecond).String() }
 
 // rest sums what the run used from step on, or is nil when its timeline lacks
-// the step or left events out.
+// the step or its time, or left events out.
 func (h History) rest(step int) *Rest {
-	from, ok := h.from(step)
-	if !ok || h.Dropped || h.Run.FinishedAt == nil || from.step != max(step, 0) {
+	if h.Run.FinishedAt == nil {
 		return nil
 	}
-	if from.index < 0 {
-		if h.Run.StartedAt == nil {
+	if step <= 0 { // the whole run, which the run itself sums
+		if h.Run.StartedAt == nil || h.Run.Usage == nil {
 			return nil
 		}
-		from.began = *h.Run.StartedAt
+		return &Rest{Took: took(*h.Run.StartedAt, *h.Run.FinishedAt), ModelSpendMillicents: h.Run.Usage.ModelSpendMillicents, ModelCalls: h.Run.Usage.ModelCalls}
+	}
+	from, ok := h.from(step)
+	if !ok || h.Dropped || !from.timed || from.step != step {
+		return nil
 	}
 	out := &Rest{Took: took(from.began, *h.Run.FinishedAt)}
-	for _, e := range h.Events[max(from.index, 0):] {
+	for n, e := range h.Events {
 		var d eventData
-		if e.Type == api.AgentRunEventModelCall && json.Unmarshal(e.Data, &d) == nil {
+		if e.Type != api.AgentRunEventModelCall || json.Unmarshal(e.Data, &d) != nil {
+			continue
+		}
+		// Calls may end in another order than they were numbered in.
+		if d.Step >= step || d.Step <= 0 && from.before(n, e) {
 			out.ModelCalls++
 			out.ModelSpendMillicents += d.CostMillicents
 		}

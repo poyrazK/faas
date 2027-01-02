@@ -401,8 +401,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		principalID = AgentRunPrincipalPrefix + agentRun.RunID
-		runCall = &runModelCall{run: agentRun, provider: integration.AIProvider}
-		defer h.noteRefusal(r.Context(), w, runCall)
+		if runCallsModel(r, integration, path) {
+			runCall = &runModelCall{ResponseWriter: w, run: agentRun, provider: integration.AIProvider}
+			w = runCall
+			defer h.noteRefusal(r.Context(), runCall)
+		}
 		if agentRunGrant.CustomerKey {
 			if !h.guardCustomerKeyOrigin(w, integration, metricIntegrationID) {
 				return
@@ -1556,6 +1559,9 @@ func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter str
 	// The gateway's own refusal: no provider answered under a ceiling it
 	// wrote (ADR-20261128190000).
 	w.Header().Del(AIOutputCappedHeader)
+	if call, ok := w.(*runModelCall); ok {
+		call.refusedWith(status, code)
+	}
 	p := api.NewProblem(status, code, title, title)
 	p.Type = "https://gregale.dev/docs/errors/" + code
 	setRetryAfter(w, retryAfter)

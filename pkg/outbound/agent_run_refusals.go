@@ -33,19 +33,43 @@ type heldRunRefusalKey struct{}
 // whether the run gets it or the route's next target answers.
 type heldRunRefusal struct{ event *refusedModelCallEvent }
 
-// runModelCall is what a refusal's event says of an agent run's call. answered
-// is set once the provider answered: the headers are then the provider's.
+// runModelCall is what a refusal's event says of an agent run's model call. It
+// stands in for the call's response writer, so that writeProblem can tell it
+// the code of a refusal that sets no rejection header. answered is set once the
+// provider answered: the headers are then the provider's.
 type runModelCall struct {
+	http.ResponseWriter
 	run      AgentRunIdentity
 	provider string
 	model    string
+	code     string
 	answered bool
 }
 
+// Unwrap lets http.ResponseController reach the writer's deadlines and flush.
+func (c *runModelCall) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+// refusedWith keeps the code of a problem that the gateway answers with. A 502
+// is no refusal: the gateway let the call through and the provider failed.
+func (c *runModelCall) refusedWith(status int, code string) {
+	if status != http.StatusBadGateway {
+		c.code = code
+	}
+}
+
+// runCallsModel reports whether a run's request asks a model for work. Listing
+// models and counting tokens do not, and refusing them holds no run up.
+func runCallsModel(r *http.Request, integration Integration, path string) bool {
+	return r.Method == http.MethodPost && classifyAIEndpoint(integration.AIProvider, path).metered()
+}
+
 // noteRefusal records that the gateway refused the call, by the reason its
-// response carries.
-func (h *Handler) noteRefusal(ctx context.Context, w http.ResponseWriter, call *runModelCall) {
-	reason := w.Header().Get(outboundRejectionHeader)
+// response carries or else by its problem's code.
+func (h *Handler) noteRefusal(ctx context.Context, call *runModelCall) {
+	reason := call.Header().Get(outboundRejectionHeader)
+	if reason == "" {
+		reason = call.code
+	}
 	if call.answered || reason == "" {
 		return
 	}

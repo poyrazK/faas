@@ -396,7 +396,14 @@ integration's daily cost limit, and their timelines only showed gaps.
   the call names one, and the reason that the response's
   `X-Gregale-Outbound-Rejection` header carries. Refusals of the AI plan checks,
   of a call without a price and of the account's call rate now carry that header
-  too. It has the call's `step`, like `model_call`.
+  too; for the few without it the reason is the problem's code. It has the
+  call's `step`, like `model_call`.
+- **Only calls that ask a model for work count**: generation, embeddings, media
+  and batches. Listing models or counting tokens is not one, and a provider that
+  cannot be reached (502) is not a refusal.
+- **`model_call` says when its conversation ended in a loop** (`loop`, with
+  `repeats` and `calls`). `loop_detected` is written once per tool, so it cannot
+  say that the run left a loop or came back to it.
 - **Once per refused call, and only then.** A call that the provider answered is
   a `model_call`. On a route, the refusal of one target is left out when the
   route goes on to the next.
