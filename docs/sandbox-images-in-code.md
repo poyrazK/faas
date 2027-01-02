@@ -63,7 +63,9 @@ change to the content makes a new one. At the limit, `Sandbox.create` first
 removes images whose build failed. It never removes one that works: delete
 old ones with `gregale sandbox template delete <name>` or `Template.delete(name)`.
 Use `Template.build(image, "my-image")` to publish under your own name, then
-start sessions with `Sandbox.create("my-image")`.
+start sessions with `Sandbox.create("my-image")`. Add a tag, as in
+`"my-image:v2"`, to
+[keep a build or go back to it](sandbox-migration.md#name-and-roll-back-template-builds).
 
 ## Related
 

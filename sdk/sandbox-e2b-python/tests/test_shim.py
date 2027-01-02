@@ -851,7 +851,7 @@ class ShimTest(unittest.TestCase):
         self.assertFalse(page.has_next)
         self.assertEqual(items[0].end_at, datetime(2026, 11, 5, 4, 0, 0, 123456, tzinfo=timezone.utc))
         self.assertEqual(Sandbox.get_info(ID, **self.opts).template_id, "codex")
-        self.assertEqual(again.create_snapshot().snapshot_id, "snap-1")
+        self.assertEqual(again.create_snapshot(workspace_only=True).snapshot_id, "snap-1")
         again.set_timeout(60)
         self.assertEqual(self.fake.patched, {"idle_timeout_s": 60})
         Sandbox.set_timeout(ID, 90, **self.opts)

@@ -14867,6 +14867,11 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
+	// SandboxTemplateTagsMax caps one template's tags besides default
+	// (ADR-20270102090000 §1): each keeps a build's image stored.
+	// SandboxTemplateBuildsListMax is how many builds a listing shows.
+	SandboxTemplateTagsMax       = [4]int{0, 5, 20, 50}
+	SandboxTemplateBuildsListMax = 100
 	// SandboxJobTriggersMax caps the saved job definitions an account runs
 	// on pull requests, pushes and schedules (ADR-20261223224611). Free runs no jobs.
 	SandboxJobTriggersMax = [4]int{0, 32, 32, 32}

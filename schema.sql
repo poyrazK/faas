@@ -33777,6 +33777,29 @@ $$;
 
 
 --
+-- Name: record_sandbox_template_commands(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_sandbox_template_commands() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND (OLD.start_cmd, OLD.ready_cmd, OLD.ready_timeout_s) IS NOT DISTINCT FROM (NEW.start_cmd, NEW.ready_cmd, NEW.ready_timeout_s) THEN
+        RETURN NULL;
+    END IF;
+    DELETE FROM sandbox_template_commands c
+     WHERE c.template_id = NEW.id AND c.created_at < now() - interval '1 hour'
+       AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = NEW.app_id AND d.created_at >= c.created_at
+         AND d.created_at < coalesce((SELECT min(n.created_at) FROM sandbox_template_commands n
+           WHERE n.template_id = c.template_id AND n.created_at > c.created_at), 'infinity'));
+    INSERT INTO sandbox_template_commands (template_id, start_cmd, ready_cmd, ready_timeout_s)
+    VALUES (NEW.id, NEW.start_cmd, NEW.ready_cmd, NEW.ready_timeout_s);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: record_secret_group_release_presence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -85012,6 +85035,34 @@ ALTER TABLE public.sandbox_telemetry_outbox ALTER COLUMN id ADD GENERATED ALWAYS
 
 
 --
+-- Name: sandbox_template_commands; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_template_commands (
+    template_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    start_cmd text,
+    ready_cmd text,
+    ready_timeout_s integer NOT NULL,
+    CONSTRAINT sandbox_template_commands_ready_timeout_s_check CHECK (((ready_timeout_s >= 1) AND (ready_timeout_s <= 600)))
+);
+
+
+--
+-- Name: sandbox_template_tags; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_template_tags (
+    template_id uuid NOT NULL,
+    tag text NOT NULL,
+    build_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_template_tags_tag_check CHECK ((tag ~ '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'::text))
+);
+
+
+--
 -- Name: sandbox_templates; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -108889,6 +108940,22 @@ ALTER TABLE ONLY public.sandbox_telemetry_outbox
 
 
 --
+-- Name: sandbox_template_commands sandbox_template_commands_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_template_commands
+    ADD CONSTRAINT sandbox_template_commands_pkey PRIMARY KEY (template_id, created_at);
+
+
+--
+-- Name: sandbox_template_tags sandbox_template_tags_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_template_tags
+    ADD CONSTRAINT sandbox_template_tags_pkey PRIMARY KEY (template_id, tag);
+
+
+--
 -- Name: sandbox_templates sandbox_templates_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -127216,6 +127283,13 @@ CREATE INDEX sandbox_telemetry_outbox_destination_idx ON public.sandbox_telemetr
 
 
 --
+-- Name: sandbox_template_tags_build_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_template_tags_build_idx ON public.sandbox_template_tags USING btree (build_id);
+
+
+--
 -- Name: sandbox_tool_calls_finished; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -137461,6 +137535,13 @@ CREATE TRIGGER sandbox_sessions_expiring_event AFTER UPDATE OF expiring_at ON pu
 --
 
 CREATE TRIGGER sandbox_sessions_platform_events AFTER UPDATE OF state ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_session_events();
+
+
+--
+-- Name: sandbox_templates sandbox_template_commands_record; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_template_commands_record AFTER INSERT OR UPDATE OF start_cmd, ready_cmd, ready_timeout_s ON public.sandbox_templates FOR EACH ROW EXECUTE FUNCTION public.record_sandbox_template_commands();
 
 
 --
@@ -161503,6 +161584,22 @@ ALTER TABLE ONLY public.sandbox_telemetry_destinations
 
 ALTER TABLE ONLY public.sandbox_telemetry_outbox
     ADD CONSTRAINT sandbox_telemetry_outbox_destination_id_fkey FOREIGN KEY (destination_id) REFERENCES public.sandbox_telemetry_destinations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_template_commands sandbox_template_commands_template_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_template_commands
+    ADD CONSTRAINT sandbox_template_commands_template_id_fkey FOREIGN KEY (template_id) REFERENCES public.sandbox_templates(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_template_tags sandbox_template_tags_template_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_template_tags
+    ADD CONSTRAINT sandbox_template_tags_template_id_fkey FOREIGN KEY (template_id) REFERENCES public.sandbox_templates(id) ON DELETE CASCADE;
 
 
 --

@@ -206,6 +206,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox workflow retry", "runs workflow rerun"},
 	{"sandbox run", "run"},
 	{"sandbox template publish", "sandbox-templates build"},
+	// ADR-20270102090000 §1: a template's versions.
+	{"sandbox template version list", "sandbox-templates versions"},
+	{"sandbox template tag set", "sandbox-templates tag"},
+	{"sandbox template tag delete", "sandbox-templates untag"},
 	{"sandbox template", "sandbox-templates"},
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).

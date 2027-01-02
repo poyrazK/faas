@@ -24534,6 +24534,22 @@ type SandboxTemplate struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type SandboxTemplateCommand struct {
+	TemplateID    pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	StartCmd      pgtype.Text
+	ReadyCmd      pgtype.Text
+	ReadyTimeoutS int32
+}
+
+type SandboxTemplateTag struct {
+	TemplateID pgtype.UUID
+	Tag        string
+	BuildID    pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 // ADR-20261218142233 §1: an account-owned tool name whose versions are frozen sandbox sessions.
 type SandboxTool struct {
 	ID        pgtype.UUID

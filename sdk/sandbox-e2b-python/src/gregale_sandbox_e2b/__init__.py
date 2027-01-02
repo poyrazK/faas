@@ -4,8 +4,22 @@ Written from E2B's public documentation; it copies no E2B code and is not
 affiliated with E2B. Not published until sandbox sessions launch.
 """
 
-from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncTemplate, AsyncVolume, AsyncWatchHandle
+from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncSnapshotPaginator, AsyncTemplate, AsyncVolume, AsyncWatchHandle
 from .api import DEFAULT_API_BASE, ApiError
+from .charts import (
+    BarChart,
+    BarData,
+    BoxAndWhiskerChart,
+    BoxAndWhiskerData,
+    Chart,
+    ChartType,
+    LineChart,
+    PieChart,
+    PieData,
+    PointData,
+    ScatterChart,
+    SuperChart,
+)
 from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
 from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
 from .desktop import DESKTOP_VIEW_ONLY_PORT, DESKTOP_VIEW_PORT, Desktop, DesktopStream
@@ -47,7 +61,7 @@ from .wsync import BulkDelete as SyncBulkDelete
 from .wsync import Conflict as SyncConflict
 from .wsync import Selected as SyncSelected
 from .wsync import Skipped as SyncSkipped
-from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
+from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, SnapshotPaginator, VolumeAttach
 
 __all__ = [
     "DEFAULT_API_BASE",
@@ -62,11 +76,18 @@ __all__ = [
     "AsyncPty",
     "AsyncSandbox",
     "AsyncSandboxPaginator",
+    "AsyncSnapshotPaginator",
     "AsyncTemplate",
     "AsyncVolume",
     "AsyncWatchHandle",
     "AuthenticationException",
+    "BarChart",
+    "BarData",
+    "BoxAndWhiskerChart",
+    "BoxAndWhiskerData",
     "BrowserEndpoint",
+    "Chart",
+    "ChartType",
     "CommandExitException",
     "CommandHandle",
     "CommandResult",
@@ -78,6 +99,13 @@ __all__ = [
     "Filesystem",
     "FilesystemEvent",
     "FilesystemEventType",
+    "LineChart",
+    "PieChart",
+    "PieData",
+    "PointData",
+    "ScatterChart",
+    "SnapshotPaginator",
+    "SuperChart",
     "WatchHandle",
     "InvalidArgumentException",
     "NotEnoughSpaceException",

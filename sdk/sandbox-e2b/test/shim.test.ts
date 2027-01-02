@@ -604,7 +604,7 @@ test('connect, list, setTimeout and kill', async () => {
     page.map((i) => [i.sandboxId, i.state, i.memoryMB, i.metadata.team]),
     [[ID, 'running', 2048, 'evals']],
   );
-  assert.equal((await again.createSnapshot()).snapshotId, 'snap-1');
+  assert.equal((await again.createSnapshot({ workspaceOnly: true })).snapshotId, 'snap-1');
   await again.setTimeout(60_000);
   assert.deepEqual(fake.patched, { idle_timeout_s: 60 });
   assert.equal(await again.isRunning(), true);

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,102 @@ class DriverTest(DriverBase):
         pngs = [e for e in events if e["type"] == "result" and "image/png" in e["data"]]
         self.assertEqual(len(pngs), 1, events)
         self.assertFalse(pngs[0]["is_main_result"])
+
+    def chart(self, code: str, **extra: Any) -> Any:
+        events = self.run_code(f"import matplotlib.pyplot as plt\n{code}\nplt.show()", **extra)
+        self.assertFalse([e for e in events if e["type"] == "error"], events)
+        figures = [e["data"] for e in events if e["type"] == "result"]
+        self.assertEqual(len(figures), 1, events)
+        self.assertIn("image/png", figures[0])
+        return figures[0].get(driver.CHART_MIME)
+
+    # adr: 20270102090000 — a figure comes with its data beside the PNG.
+    def test_a_bar_chart_has_its_data(self) -> None:
+        self.assertEqual(self.chart("""
+plt.bar(["A", "B"], [100, 200], label="Sold")
+plt.xlabel("Author"); plt.ylabel("Price (USD)"); plt.title("Sales")
+"""), {
+            "type": "bar", "title": "Sales", "x_label": "Author", "y_label": "Price (USD)", "x_unit": None, "y_unit": "USD",
+            "elements": [{"label": "A", "group": "Sold", "value": 100.0}, {"label": "B", "group": "Sold", "value": 200.0}],
+        })
+
+    def test_grouped_bars_take_their_ticks_names(self) -> None:
+        chart = self.chart("""
+plt.bar([-0.2, 0.8], [1, 2], 0.4, label="m"); plt.bar([0.2, 1.2], [3, 4], 0.4, label="w")
+plt.xticks([0, 1], ["G1", "G2"])
+""")
+        self.assertEqual([(e["label"], e["group"], e["value"]) for e in chart["elements"]],
+                         [("G1", "m", 1.0), ("G2", "m", 2.0), ("G1", "w", 3.0), ("G2", "w", 4.0)])
+
+    def test_line_points_keep_gaps_dates_and_names(self) -> None:
+        chart = self.chart("plt.plot([1, 2], [3, float('nan')], label='s'); plt.axhline(3)")
+        self.assertEqual((chart["type"], chart["x_scale"]), ("line", "linear"))
+        self.assertEqual(chart["elements"], [{"label": "s", "points": [[1.0, 3.0], [2.0, None]]}])
+        chart = self.chart("import datetime as d; plt.plot([d.date(2026, 1, 1), d.date(2026, 1, 2)], [1, 2])")
+        self.assertEqual(chart["x_scale"], "datetime")
+        self.assertEqual(chart["elements"][0]["points"][0], ["2026-01-01T00:00:00+00:00", 1.0])
+        chart = self.chart("plt.plot(['mon', 'tue'], [1, 2])")
+        self.assertEqual(chart["elements"][0]["points"], [["mon", 1.0], ["tue", 2.0]])
+        chart = self.chart("plt.errorbar([1, 2], [3, 4], yerr=[.1, .2], label='e', capsize=3)")
+        self.assertEqual(chart["elements"], [{"label": "e", "points": [[1.0, 3.0], [2.0, 4.0]]}])
+
+    def test_scatter_pie_and_box_charts(self) -> None:
+        chart = self.chart("plt.scatter([1, 2], [3, 4], label='p')")
+        self.assertEqual((chart["type"], chart["elements"]), ("scatter", [{"label": "p", "points": [[1.0, 3.0], [2.0, 4.0]]}]))
+        chart = self.chart("plt.pie([1, 3], labels=['x', 'y'])")
+        self.assertEqual([(e["label"], round(e["angle"])) for e in chart["elements"]], [("x", 90), ("y", 270)])
+        want = [{"label": "a", "min": 1.0, "first_quartile": 2.0, "median": 3.0, "third_quartile": 4.0, "max": 4.0, "outliers": [20.0]}]
+        for options in ("", ", showmeans=True", ", showmeans=True, meanline=True", ", patch_artist=True", ", orientation='horizontal'"):
+            chart = self.chart(f"plt.boxplot([[1, 2, 3, 4, 20]], tick_labels=['a']{options})")
+            self.assertEqual((chart["type"], chart["elements"]), ("box_and_whisker", want), options)
+        # A mean is no outlier, also where outliers are not drawn, and a
+        # single outlier is one in any style.
+        for options, outliers in ((", showmeans=True, showfliers=False", []), (", showfliers=False", []),
+                                  (", showmeans=True, showfliers=False, meanprops={'marker': 'D'}, whis=10", []), (", sym='+'", [20.0])):
+            chart = self.chart(f"plt.boxplot([[1, 2, 3, 4, 20]]{options})")
+            self.assertEqual(chart["elements"][0]["outliers"], outliers, options)
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_a_pandas_time_series_has_dates(self) -> None:
+        series = "import pandas as pd; s = pd.Series([1., 2.], index=pd.date_range('2026-01-01', periods=2, freq='%s')); s.plot%s()"
+        for freq, second in (("D", "2026-01-02T00:00:00+00:00"), ("h", "2026-01-01T01:00:00+00:00"), ("MS", "2026-02-01T00:00:00+00:00")):
+            chart = self.chart(series % (freq, ""))
+            self.assertEqual((chart["type"], chart["x_scale"]), ("line", "datetime"), freq)
+            self.assertEqual(chart["elements"][0]["points"], [["2026-01-01T00:00:00+00:00", 1.0], [second, 2.0]], freq)
+        chart = self.chart(series % ("D", ".bar"))
+        self.assertTrue(all(e["label"].startswith("2026-01-0") for e in chart["elements"]), chart)
+
+    def test_large_lines_are_not_read(self) -> None:
+        started = time.monotonic()
+        self.assertIsNone(self.chart("""
+import numpy as np
+f, a = plt.subplots(figsize=(1, 1))
+for _ in range(20): a.plot(np.arange(200_000.), np.zeros(200_000))
+"""))
+        self.assertLess(time.monotonic() - started, 60)
+
+    def test_several_plots_are_a_superchart(self) -> None:
+        chart = self.chart("f, a = plt.subplots(1, 2); a[0].plot([1, 2]); a[1].bar([1], [2])")
+        self.assertEqual((chart["type"], [c["type"] for c in chart["elements"]]), ("superchart", ["line", "bar"]))
+
+    def test_a_figure_without_chart_data_still_shows(self) -> None:
+        self.assertIsNone(self.chart("plt.imshow([[1, 2], [3, 4]])"))
+        self.assertIsNone(self.chart("plt.plot(range(6000))"))
+        self.assertIsNone(self.chart("a = plt.figure().add_subplot(projection='3d'); a.plot([1], [2], [3])"))
+
+    def test_over_the_budget_the_data_goes_before_the_picture(self) -> None:
+        code = "import matplotlib.pyplot as plt\nplt.figure(figsize=(1, 1)); plt.plot(range(4000)); plt.show()"
+        whole = [e for e in self.run_code(code) if e["type"] == "result"][0]
+        picture = {**whole, "data": {k: v for k, v in whole["data"].items() if k != driver.CHART_MIME}}
+        limit = len(json.dumps(picture)) + 100
+        events = self.run_code(code, max_output_bytes=limit)
+        self.assertEqual([sorted(e["data"]) for e in events if e["type"] == "result"], [sorted(picture["data"])])
+        self.assertTrue(events[-1]["output_truncated"])
+
+    def test_the_kernel_shows_no_trace_of_the_chart_code(self) -> None:
+        events = self.run_code("import sys\n[n for n in dir() if 'gregale' in n] + [m for m in ('matplotlib.pyplot',) if m in sys.modules]",
+                               context=self.call({"op": "create", "cwd": self.dir})[0]["id"])
+        self.assertEqual([e for e in events if e["type"] == "result"][0]["data"]["text/plain"], "[]")
 
     def test_excel_input_produces_png_and_pdf(self) -> None:
         from openpyxl import Workbook

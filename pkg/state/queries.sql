@@ -442,6 +442,10 @@ SELECT key FROM (
     UNION SELECT l.storage_key::text FROM deployment_sidecar_layers l WHERE l.deployment_id = sqlc.arg(deployment_id)::uuid
 ) keys WHERE coalesce(key, '') <> '' ORDER BY key;
 
+-- name: SandboxTemplateBuildTagged :one
+-- A tag names this sandbox template build (ADR-20270102090000).
+SELECT EXISTS (SELECT 1 FROM sandbox_template_tags WHERE build_id = sqlc.arg(deployment_id)::text::uuid) AS tagged;
+
 -- name: LayerArtifactHasReferences :one
 -- A superseded deployment among the newest rollback_generations live or
 -- superseded deployments of its app and scope is a rollback target, whose
@@ -461,6 +465,7 @@ SELECT EXISTS (
            OR EXISTS (SELECT 1 FROM snapshots sn WHERE sn.deployment_id = d.id AND NOT sn.stale)
            OR EXISTS (SELECT 1 FROM instances i WHERE i.deployment_id = d.id AND i.state IN ('pending', 'waking', 'cold_booting', 'running', 'snapshotting', 'migrating', 'warm', 'frozen', 'draining'))
            OR EXISTS (SELECT 1 FROM deployment_aliases al WHERE al.deployment_id = d.id)
+           OR EXISTS (SELECT 1 FROM sandbox_template_tags tt WHERE tt.build_id = d.id)
            OR EXISTS (SELECT 1 FROM workflow_retained_deployment_refs w WHERE w.deployment_id = d.id)
            OR EXISTS (SELECT 1 FROM environment_workload_retirements r WHERE d.id=ANY(r.deployment_ids) AND r.phase IN ('planned','retiring','retired','recovering'))
            OR EXISTS (SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
@@ -499,6 +504,7 @@ WITH retained_deployments AS (
            OR EXISTS (SELECT 1 FROM snapshots sn WHERE sn.deployment_id = d.id AND NOT sn.stale)
            OR EXISTS (SELECT 1 FROM instances i WHERE i.deployment_id = d.id AND i.state IN ('pending', 'waking', 'cold_booting', 'running', 'snapshotting', 'migrating', 'warm', 'frozen', 'draining'))
            OR EXISTS (SELECT 1 FROM deployment_aliases al WHERE al.deployment_id = d.id)
+           OR EXISTS (SELECT 1 FROM sandbox_template_tags tt WHERE tt.build_id = d.id)
            OR EXISTS (SELECT 1 FROM workflow_retained_deployment_refs w WHERE w.deployment_id = d.id)
            OR EXISTS (SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
                       WHERE rm.deployment_id = d.id AND (rs.active OR rs.expires_at > clock_timestamp())))
@@ -33079,6 +33085,8 @@ WHERE app_id=sqlc.arg(app_id)::uuid AND status IN ('superseded','failed','cancel
  AND created_at<sqlc.arg(older_than)::timestamptz AND deleted_at IS NULL
  AND NOT EXISTS(SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=deployments.id)
  AND NOT EXISTS(SELECT 1 FROM app_rollback_protections p WHERE p.deployment_id=deployments.id AND greatest(p.automatic_until,p.manual_until,p.undo_until)>clock_timestamp())
+ -- A tagged sandbox template build is a version sessions start from.
+ AND NOT EXISTS(SELECT 1 FROM sandbox_template_tags t WHERE t.build_id=deployments.id)
  AND id NOT IN (SELECT id FROM (SELECT id,row_number() OVER(PARTITION BY app_id ORDER BY created_at DESC,id) rn FROM deployments WHERE app_id=sqlc.arg(app_id)::uuid) recent WHERE rn<=2)
  -- A superseded deployment in its scope's rollback window (the newest
  -- rollback_generations live or superseded deployments, as

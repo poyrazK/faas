@@ -4725,6 +4725,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTemplate)))))
 	mux.HandleFunc("PUT /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutTemplate)))))))
 	mux.HandleFunc("DELETE /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteTemplate)))))
+	// adr: 20270102090000 §1 — a template's builds and the tags that name them.
+	mux.HandleFunc("GET /v1/sandbox-templates/{name}/builds", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListTemplateBuilds)))))
+	mux.HandleFunc("PUT /v1/sandbox-templates/{name}/tags/{tag}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutTemplateTag)))))))
+	mux.HandleFunc("DELETE /v1/sandbox-templates/{name}/tags/{tag}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteTemplateTag)))))
 	// ADR-20261027090017: OAuth clients and what tenants connect with them.
 	// A start answers with a single-use link, so its response is not kept
 	// for an idempotent replay; a repeated start only leaves a link to lapse.

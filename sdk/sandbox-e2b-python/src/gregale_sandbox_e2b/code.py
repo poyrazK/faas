@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from .charts import MIME as CHART_MIME, Chart, chart_from
 from .connection import Connection
 from .errors import InvalidArgumentException, SandboxException
 
@@ -32,7 +33,8 @@ _FIELDS = {
 class Result:
     """A rich output of a run: a display, or the run's value (is_main_result).
 
-    png, jpeg and pdf are base64 text.
+    png, jpeg and pdf are base64 text. chart is a matplotlib figure's type,
+    labels and values, beside its png; None for a figure it cannot describe.
     """
 
     def __init__(self, data: Dict[str, Any], is_main_result: bool = False) -> None:
@@ -40,6 +42,8 @@ class Result:
         self.is_main_result = is_main_result
         for mime, name in _FIELDS.items():
             setattr(self, name, data.get(mime))
+        chart = data.get(CHART_MIME)
+        self.chart = chart_from(chart) if isinstance(chart, dict) else None
 
     text: Optional[str]
     html: Optional[str]
@@ -51,10 +55,11 @@ class Result:
     latex: Optional[str]
     json: Any
     javascript: Optional[str]
+    chart: Optional[Chart]
 
     def formats(self) -> List[str]:
         """The formats this result is available in."""
-        return [name for name in _FIELDS.values() if getattr(self, name) is not None]
+        return [name for name in (*_FIELDS.values(), "chart") if getattr(self, name) is not None]
 
     def __repr__(self) -> str:
         return f"Result(formats={self.formats()}, is_main_result={self.is_main_result})"

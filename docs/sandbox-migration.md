@@ -50,7 +50,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 
 | E2B call | On Gregale |
 |---|---|
-| `Sandbox.create({ template, timeoutMs, envs, metadata })` | `template` is a preset (`base` means the default preset) or the name of a template you built with `gregale sandbox template publish`; `timeoutMs` is the idle time before the session freezes; `envs` are set in the session once it runs, so `Sandbox.connect` from another process sees them too, and a command's own `envs` win over them; `metadata` become labels. `sandbox.setEnvs(envs)` (Gregale only) replaces them later |
+| `Sandbox.create({ template, timeoutMs, envs, metadata })` | `template` is a preset (`base` means the default preset) or a template you built with `gregale sandbox template publish`, as `name` or `name:tag`; `timeoutMs` is the idle time before the session freezes; `envs` are set in the session once it runs, so `Sandbox.connect` from another process sees them too, and a command's own `envs` win over them; `metadata` become labels. `sandbox.setEnvs(envs)` (Gregale only) replaces them later |
 | `Sandbox.connect(id)`, `Sandbox.list()`, `Sandbox.kill(id)` | The same. `connect` mints a fresh session token with your API key |
 | `sandbox.setTimeout(ms)`, `sandbox.kill()`, `sandbox.isRunning()`, `sandbox.getInfo()` | The same |
 | `commands.run(cmd, { background, cwd, envs, user, timeoutMs, onStdout, onStderr })` | The same. `user: 'root'` runs as root; with callbacks the output streams; a non-zero exit throws `CommandExitError` |
@@ -58,12 +58,12 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | `files.read/write/list/exists/getInfo/makeDir/rename/remove` | The same, anywhere in the sandbox and with files of up to 1 GB. Relative paths are relative to `/workspace`; `/home/user` works as in E2B. Outside `/workspace`, `user: 'root'` acts as root, and other calls have the permissions of the session's user. In a session started before this shipped, reads and writes outside `/workspace` are capped at 256 KB, and `list`, `getInfo` and `rename` work inside it only |
 | `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser. A request to a private port of a paused persistent session resumes it (up to 30 s); a public port does not |
 | `downloadUrl(path)`, `uploadUrl(path)` | The same inside `/workspace`: a short-lived link with no key or token (`useSignatureExpiration` in seconds, default 900, at most 86,400). GET a download link; PUT the bytes or POST them raw or as a form's file to an upload link. A link stops working when the session ends, and a request on it resumes a paused persistent session |
-| `createSnapshot()` | **Keeps less than E2B's.** It saves the files in `/workspace` only. Packages installed elsewhere, other files, memory and running processes are not in it, and it takes no `mode`. Create with `snapshotId` to start from it. For what E2B's snapshot keeps, use `createCheckpoint(name)` and `Sandbox.create({ checkpoint: name })`; see [Snapshots and checkpoints](#snapshots-and-checkpoints) |
+| `createSnapshot()`, `Sandbox.listSnapshots()`, `Sandbox.deleteSnapshot(id)` | The same: the whole sandbox, with its memory, processes, packages and files. `Sandbox.create(snapshotId)` starts from it. A snapshot is a [checkpoint](#snapshots-and-checkpoints): it counts toward your plan's checkpoints, and checkpoints are switched on per account during the beta. Until yours has them the call throws. `mode: 'filesystem'` is not supported |
 | `pause`, `betaPause` | On a session created with `kind: 'persistent'`: pauses it with its memory and `/workspace` kept; `Sandbox.connect(id)` resumes it. `pause({ mode: 'filesystem' })` (or `keepMemory: false`) keeps the files alone and is off until it is switched on. An ephemeral session cannot pause (it throws `UnsupportedError`): it freezes on its own when idle and resumes on the next call |
 | `sandbox.fork()` | `sandbox.fork(n)` starts `n` sessions from this one's memory and `/workspace`. It takes a count, answers a list of sandboxes, and throws if one does not start. Forks are ephemeral unless `kind` says otherwise; see [Pause, resume and fork](#pause-resume-and-fork) |
 | `pty.create({ cols, rows, onData })`, `pty.sendInput`, `pty.resize`, `pty.kill` | The same. The terminal is a background command; `onData` receives its output as it is written. Its timeout defaults to 60 s within the plan's cap, and `timeoutMs: 0` means that default, not no limit |
 | `commands.run(cmd, { background: true, stdin: true })`, `commands.sendStdin(pid, data)`, `commands.closeStdin(pid)` | The same for background commands, which always take input. A foreground command takes none |
-| Code Interpreter: `Sandbox.create('code-interpreter')`, `runCode(code, { language, context, envs, onStdout, onStderr, onResult, onError, timeoutMs })`, `createCodeContext`, `listCodeContexts`, `restartCodeContext`, `removeCodeContext` | The same, from the one `@gregale/sandbox-e2b` package. `language` is `python`, `javascript`, `typescript` or `bash` (no R or Java); each context is a Jupyter kernel, and `envs` apply to one run. JavaScript and TypeScript share a default context and run on Deno, with `require` for Node modules; a run that passes its timeout loses that context's variables. Results (`text`, `html`, `png`, `json`, …) reach `onResult` as the kernel sends each one, as in E2B; `Execution.results` lists them all once the run ends. A session started before streamed results hands them over when the run ends |
+| Code Interpreter: `Sandbox.create('code-interpreter')`, `runCode(code, { language, context, envs, onStdout, onStderr, onResult, onError, timeoutMs })`, `createCodeContext`, `listCodeContexts`, `restartCodeContext`, `removeCodeContext` | The same, from the one `@gregale/sandbox-e2b` package. `language` is `python`, `javascript`, `typescript` or `bash` (no R or Java); each context is a Jupyter kernel, and `envs` apply to one run. JavaScript and TypeScript share a default context and run on Deno, with `require` for Node modules; a run that passes its timeout loses that context's variables. A matplotlib figure comes as `png` and as `chart`, its type, labels and values (line, scatter, bar, pie, box and whisker, or `superchart` for several). Results (`text`, `html`, `png`, `chart`, `json`, …) reach `onResult` as the kernel sends each one, as in E2B; `Execution.results` lists them all once the run ends. A session started before streamed results hands them over when the run ends |
 | E2B Desktop: `Sandbox.create({ resolution })`, `screenshot`, `leftClick`, `rightClick`, `middleClick`, `doubleClick`, `moveMouse`, `mousePress`, `mouseRelease`, `drag`, `scroll`, `write`, `press`, `getCursorPosition`, `getScreenSize`, `launch`, `open`, `getApplicationWindows`, `getCurrentWindowId`, `getWindowTitle`, `wait`, `stream.start`, `stream.getUrl({ viewOnly })`, `stream.stop` | `Desktop` from the same package (`Desktop.create({ resolution: [1280, 800] })`), on Pro and Scale with at least 1536 MB. `stream.getUrl()` is the noVNC page of a private preview port with its token in the URL; `viewOnly: true` is a separate port whose server takes no input, safe to share. `stream.start` and `stop` expose and unexpose both views. A screenshot is a PNG |
 | `files.watchDir` | Supported inside `/workspace` (ADR-20261212122259). A session started before files watch shipped answers `sandbox_unsupported`; start a new one |
 | `Sandbox.create({ mcp })`, `getMcpUrl`, `getMcpToken` | **Works differently, and is off until it is switched on.** `mcp: { servers: [{ name, integration, path, tools }] }` offers tools of your own MCP servers. Each one names an [outbound integration](outbound-integrations.md), whose credential never enters the sandbox. `getMcpUrl()` answers inside the sandbox only and needs no token, so there is no `getMcpToken`. E2B's ready-made servers are not available and throw `UnsupportedError` |
@@ -309,16 +309,18 @@ The API is `GET` and `POST /v1/sandbox-preview-domains`, `GET` and `DELETE /v1/s
 
 ## Snapshots and checkpoints
 
-E2B's `createSnapshot()` captures the whole sandbox. The Gregale call with that name saves less, and does not fail when your code expects more:
+`createSnapshot()` captures the whole sandbox, as in E2B. It makes a checkpoint under a generated name; `createCheckpoint(name)` makes one under a name you choose.
 
-| | Gregale `createSnapshot()` | Gregale `createCheckpoint(name)` | E2B `createSnapshot()` |
-|---|---|---|---|
-| Files in `/workspace` | Kept | Kept | Kept |
-| Packages and files elsewhere | **Not kept** | Kept | Kept |
-| Memory and running processes | **Not kept** | Kept | Kept, or not with `mode: 'filesystem'` |
-| Start from it | `Sandbox.create({ snapshotId })` | `Sandbox.create({ checkpoint: name })` | `Sandbox.create(snapshotId)` |
+| | `createSnapshot()` | `createSnapshot({ workspaceOnly: true })` |
+|---|---|---|
+| Files in `/workspace` | Kept | Kept |
+| Packages and files elsewhere | Kept | Not kept |
+| Memory and running processes | Kept | Not kept |
+| Start from it | `Sandbox.create(snapshotId)` | `Sandbox.create({ snapshotId })` |
+| How long it lives | Until `Sandbox.deleteSnapshot(id)` | Your plan's snapshot retention |
+| Counts toward | Your plan's checkpoints and sandbox storage | Your plan's snapshot storage |
 
-If your E2B code installs packages, snapshots, and starts sandboxes from the snapshot, move it to checkpoints, or build the packages into a template. A session with session environment variables set cannot be checkpointed. Checkpoints are switched on per account during the beta; until yours has them, the call throws. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md).
+A session with session environment variables set (`envs` on `create`) cannot be captured. Checkpoints are switched on per account during the beta; until yours has them, `createSnapshot()` throws instead of saving less, and `workspaceOnly` works. A session from a snapshot has its source's size and network, so give `create` only a name, `kind`, `metadata`, `timeoutMs` and `lifetimeMs` with it. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md).
 
 ## Pause, resume and fork
 
@@ -514,9 +516,29 @@ gregale sandbox template publish ./my-template
 - From `e2b.toml` Gregale reads `template_name`, `dockerfile`, `start_cmd` and `ready_cmd`; flags of the same names override them. `cpu_count` and `memory_mb` are ignored: pick memory per session with `ram_mb`.
 - `start_cmd` runs in the background, as `app`, each time a session boots; its output goes to `/tmp/gregale-start.log`. The session is ready once `ready_cmd` exits 0, polled each second for up to `--ready-timeout` seconds (60 by default, at most 600). If it never passes, the session fails.
 - E2B snapshots a running start command into the template. Gregale restores the booted template from a warm snapshot and then runs the start command in each session, so no two sessions share a process's memory or random state. A session starts as fast as your start command gets ready.
-- Start a session with `{ "template": "my-template" }`, or `Sandbox.create('my-template')`. Sessions boot the newest finished build; a rebuild leaves running sessions alone.
+- Start a session with `{ "template": "my-template" }`, or `Sandbox.create('my-template')`. Sessions boot the newest finished build; a rebuild leaves running sessions alone. To keep a build, or go back to one, [tag it](#name-and-roll-back-template-builds).
 - The image needs a shell (`/bin/sh`) for commands and for `start_cmd` and `ready_cmd`.
 - Each plan has a template limit (`SandboxTemplatesMax`): Free 0, Hobby 3, Pro 20, Scale 100. Template builds do not count as apps.
+
+### Name and roll back template builds
+
+A tag names one build of a template. Publish with one to try a build while everyone else stays on the last:
+
+```bash
+gregale sandbox template publish ./my-template --tag v2   # my-template:v2
+gregale sandbox template version list my-template         # every build, and its tags
+gregale sandbox template tag set my-template:v2 production
+```
+
+Start the build with `{ "template": "my-template:production" }` or `Sandbox.create('my-template:production')`. `my-template:<build id>` works too.
+
+- **The plain name** starts the newest build. Publishing with `--tag` leaves what it starts unchanged; publishing without a tag moves it to the new build.
+- **Roll back** with the tag `default`, which decides what the plain name starts: `gregale sandbox template tag set my-template:v1 default`. Delete it (`tag delete my-template default`) to follow the newest build again.
+- **A tagged build is kept** until no tag names it. Without a tag, the newest three are kept. A session keeps the build it started from.
+- **Start and ready commands** are the ones the template had when that build was made.
+- Each template has a tag limit (`SandboxTemplateTagsMax`): Hobby 5, Pro 20, Scale 50. `default` does not count.
+
+In the SDKs, `Template.build(image, 'my-template:v2')` builds and tags, and `Template.assignTags('my-template:v2', 'production')`, `removeTags` and `getTags` work as in E2B. `Template.listBuilds('my-template')` lists the builds (Gregale only). In the API: `GET /v1/sandbox-templates/{name}/builds`, and `PUT` or `DELETE /v1/sandbox-templates/{name}/tags/{tag}` with `{ "build_id": "…" }`.
 
 ## Drive the sandbox browser
 

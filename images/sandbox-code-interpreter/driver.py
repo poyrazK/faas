@@ -70,6 +70,8 @@ DEFAULT_CONTEXTS = {"defaultjs": "javascript", "defaultbash": "bash"}
 # (about 1 run in 20, within 1 ms): how long a run that has shown neither a
 # value nor an error waits for one.
 DENO_LATE_RESULT_S = 0.1
+CHART_MIME = "application/vnd.gregale.chart+json"
+CHARTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charts.py")
 # Rich outputs a client can use; others (widgets, application/vnd.*) are dropped.
 KEPT_MIME = (
     "text/plain",
@@ -82,6 +84,8 @@ KEPT_MIME = (
     "application/json",
     "application/javascript",
     "application/pdf",
+    # A matplotlib figure's data (charts.py).
+    CHART_MIME,
 )
 
 Emit = Callable[[Dict[str, Any]], None]
@@ -167,6 +171,18 @@ class Context:
         if self.deno:
             # Code written for Node expects require.
             self._silent("globalThis.require = (await import('node:module')).createRequire(Deno.cwd() + '/'); undefined")
+        if self.language == "python":
+            # Without it a figure is its PNG alone, as before: not a failure.
+            self._silent(
+                "def _gregale_charts():\n"
+                "    import importlib.util\n"
+                f"    spec = importlib.util.spec_from_file_location('_gregale_charts', {CHARTS_FILE!r})\n"
+                "    module = importlib.util.module_from_spec(spec)\n"
+                "    spec.loader.exec_module(module)\n"
+                "    module.register(get_ipython())\n"
+                "_gregale_charts()\n"
+                "del _gregale_charts\n"
+            )
 
     def _silent(self, code: str) -> bool:
         """Run the driver's own code: nothing is echoed or kept in history."""
@@ -381,6 +397,11 @@ class Budget:
 
     def emit(self, emit: Emit, event: Dict[str, Any]) -> None:
         size = len(json.dumps(event))
+        if size > self.left and CHART_MIME in event.get("data", {}):
+            # The picture matters more than its data.
+            event = {**event, "data": {k: v for k, v in event["data"].items() if k != CHART_MIME}}
+            self.dropped = True
+            size = len(json.dumps(event))
         if size > self.left:
             self.dropped = True
             return

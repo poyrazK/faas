@@ -24,6 +24,7 @@ type TemplateStore interface {
 	DeleteSandboxTemplate(ctx context.Context, accountID, name string) (string, error)
 	SandboxTemplates(ctx context.Context, accountID string) ([]agentstore.SandboxTemplate, error)
 	SandboxTemplate(ctx context.Context, accountID, name string) (agentstore.SandboxTemplate, error)
+	TemplateVersionStore
 }
 
 // TemplateApps creates and deletes a template's build app. apid owns apps,
@@ -201,6 +202,9 @@ func templateSpec(body api.SandboxTemplateRequest) (agentstore.SandboxTemplateSp
 func templateView(t agentstore.SandboxTemplate) api.SandboxTemplate {
 	out := api.SandboxTemplate{Name: t.Name, App: t.AppSlug, StartCmd: t.StartCmd, ReadyCmd: t.ReadyCmd,
 		ReadyTimeoutS: t.ReadyTimeoutSec, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Ready: t.Ready(), BuiltAt: t.LiveBuiltAt}
+	for _, g := range t.Tags {
+		out.Tags = append(out.Tags, templateTagView(g))
+	}
 	if t.BuildID != "" {
 		out.Build = &api.SandboxTemplateBuild{ID: t.BuildID, Status: t.BuildStatus, Error: t.BuildError}
 	}

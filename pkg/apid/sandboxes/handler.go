@@ -712,19 +712,25 @@ func protectedSandboxPullAlways() *api.Problem {
 	return api.ErrSandboxUnsupported("pull", "refresh the registry image separately, then create the protected sandbox with the default pull policy")
 }
 
-// template boots the session from the newest build of the account's template.
-func (h *Handler) template(ctx context.Context, acct state.Account, name string, a *agentstore.SandboxAdmission) *api.Problem {
-	t, prob := h.readyTemplate(ctx, acct, name)
+// template boots the session from the build of the account's template ref
+// names.
+func (h *Handler) template(ctx context.Context, acct state.Account, ref string, a *agentstore.SandboxAdmission) *api.Problem {
+	t, prob := h.readyTemplate(ctx, acct, ref)
 	if prob != nil {
 		return prob
 	}
-	a.ImageRef, a.TemplateID = api.SandboxTemplateRefPrefix+name, t.ID
-	a.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
+	a.ImageRef, a.TemplateID = api.SandboxTemplateRefPrefix+ref, t.ID
+	a.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, Version: t.Pinned, SandboxTemplateSpec: t.SandboxTemplateSpec}
 	return nil
 }
 
-// readyTemplate resolves the account's newest available build.
-func (h *Handler) readyTemplate(ctx context.Context, acct state.Account, name string) (agentstore.SandboxTemplate, *api.Problem) {
+// readyTemplate resolves a template reference to the build it boots: the
+// version it names, the default tag's, or the newest available build.
+func (h *Handler) readyTemplate(ctx context.Context, acct state.Account, ref string) (agentstore.SandboxTemplate, *api.Problem) {
+	name, version := api.SplitSandboxTemplateRef(ref)
+	if name != ref && !api.ValidSandboxTemplateRef(ref) {
+		return agentstore.SandboxTemplate{}, api.ErrValidation("template must be a template's name, alone or as name:tag or name:<build id>")
+	}
 	store, ok := h.Store.(TemplateStore)
 	if !ok {
 		return agentstore.SandboxTemplate{}, api.ErrSandboxUnsupported("template", "sandbox templates are unavailable on this control-plane host; name a preset")
@@ -735,6 +741,13 @@ func (h *Handler) readyTemplate(ctx context.Context, acct state.Account, name st
 	}
 	if err != nil {
 		return t, h.problem(acct, "sandbox.template.read", err)
+	}
+	if version == "" {
+		version = api.SandboxTemplateDefaultTag
+	}
+	// Without a default tag the default version is the newest build.
+	if version != api.SandboxTemplateDefaultTag || t.Tag(version) != "" {
+		return h.templateVersion(ctx, acct, t, version)
 	}
 	if !t.Ready() {
 		return t, api.ErrSandboxTemplateNotReady(name)

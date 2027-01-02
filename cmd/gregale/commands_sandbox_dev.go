@@ -92,7 +92,7 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	fs := newFlagSet("sandbox dev", flag.ContinueOnError)
 	session := fs.String("session", "", "use this session instead of starting one; it is left running")
 	fs.StringVar(&o.create.Preset, "preset", "", "the new session's preset (default ubuntu)")
-	fs.StringVar(&o.create.Template, "template", "", "start the new session from this sandbox template's newest build")
+	fs.StringVar(&o.create.Template, "template", "", "start the new session from this sandbox template, or from a version as NAME:TAG")
 	fs.IntVar(&o.create.RAMMB, "ram-mb", 0, "the new session's memory in MB, within the plan")
 	network := fs.String("network", "", "the new session's egress: none, registries (default) or web")
 	fs.BoolVar(&o.create.Docker, "docker", false, "start a Docker Engine in the new session")
