@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -80,12 +81,11 @@ func TestBuildBrowserSourceMapsHandoff(t *testing.T) {
 	if err := writeBuildBrowserSourceMaps(m, root); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(filepath.Join(out, api.BuildIssueBrowserSourceMapsFile))
+	handoff, err := os.ReadFile(filepath.Join(out, api.BuildIssueBrowserSourceMapsFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = f.Close() }()
-	maps, summary, err := issues.ReadBrowserMapHandoff(f, issues.BrowserMapBuild{BuildID: m.BuildID, DeploymentID: m.DeploymentID, SourceSHA256: m.SourceSHA256})
+	maps, summary, err := issues.ReadBrowserMapHandoff(bytes.NewReader(handoff), issues.BrowserMapBuild{BuildID: m.BuildID, DeploymentID: m.DeploymentID, SourceSHA256: m.SourceSHA256})
 	if err != nil || len(maps) != 1 || maps[0].Path != "/assets/a.js" || len(summary.Problems) != 0 {
 		t.Fatalf("maps = %+v, summary = %+v, err = %v", maps, summary, err)
 	}
