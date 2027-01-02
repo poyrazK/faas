@@ -302,6 +302,10 @@ func authorizeShared(r *http.Request, store Store, audit authz.AuditEmitter, act
 	}
 	if !owner.Active() && !authmw.InactiveAccountMayReach(owner, r.Method, r.URL.Path) {
 		if p := authmw.QuotaStopProblemFor(r.Context(), store, owner); p != nil {
+			if owner.ID != actor.ID {
+				// The caller cannot change the owner's plan.
+				p = authmw.OwnerQuotaStoppedProblem()
+			}
 			return state.Account{}, p
 		}
 		return state.Account{}, api.ErrAccountSuspended()

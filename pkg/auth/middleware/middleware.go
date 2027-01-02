@@ -1452,6 +1452,13 @@ func QuotaStoppedProblem() *api.Problem {
 		"This account used up what its plan includes for this month. It starts again next month, or now on a larger plan: "+wire.DashboardBillingURL)
 }
 
+// OwnerQuotaStoppedProblem is QuotaStoppedProblem for a caller who is not the
+// account it is about: a member reaching an app whose owner is stopped.
+func OwnerQuotaStoppedProblem() *api.Problem {
+	return api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue, "Plan allowance used up",
+		"The account that owns this app used up what its plan includes for this month. It starts again next month, or now if its owner moves to a larger plan.")
+}
+
 // QuotaStopProblemFor is QuotaStoppedProblem when acct is held by the month's
 // quota stop and nothing else, and nil otherwise: an abuse hold, a payment or
 // operator suspension, or a store that cannot say which stop it is.

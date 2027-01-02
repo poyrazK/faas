@@ -213,6 +213,7 @@
         "/v1/agent-traces",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",
+        "/v1/apps/{}/sandbox-calls",
         "/v1/browser-profiles",
         "/v1/browser-recordings",
         "/v1/desktop-profiles",
@@ -265,6 +266,7 @@
         "sandbox-preview-policy",
         "sandbox-sdk",
         "sandbox-sessions",
+        "sandbox-telemetry",
         "sandbox-templates"
       ],
       "consumers": [

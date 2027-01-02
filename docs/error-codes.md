@@ -462,7 +462,7 @@ See [Billing](billing.md#billing-email).
 
 ### `billing_past_due`
 
-HTTP 402 Payment Required · Account suspended; Account scheduled for deletion; Deploys blocked
+HTTP 402 Payment Required · Account suspended; Plan allowance used up; Account scheduled for deletion
 
 See [Billing](billing.md).
 
