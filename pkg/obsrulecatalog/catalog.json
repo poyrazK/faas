@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "1cac30c6d37e5eca4193ef47800aa3839d8dcc2915e622f8cee1c00d0fe09187",
+      "revision": "d0dcb231dc6c7d9a90359a3d260cbd2875a686fd85c73c5e2c0910386ecf2a71",
       "files": [
         "faas.rules.yml"
       ],
@@ -2295,6 +2295,19 @@
             "for_seconds": 1800,
             "keep_firing_for_seconds": 0,
             "fingerprint": "a0bb189adf3b90ae9b38ec8246fcff2e8bb89aab9e15b828f452047ccf05e40e"
+          }
+        },
+        {
+          "id": "4500c6252cca584dc3d649074f949e71eeeec52252e70e7e8ada514cf62e6b20",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentEgressMalwareListMissing",
+          "definition": {
+            "expression_hash": "cbbf2b7a38f264884dbd7f8a77b163bef382bf22deb9767aa0d555f54bbd1e3c",
+            "labels_hash": "a02112033a654ee4c5704b509c6846ba6046e906d3c603e35d25e25c7d23d164",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "d78a08de72deea39a9965be5b6b07beaeeab69314c0e948398971d88b0f44c5c"
           }
         },
         {
@@ -8190,7 +8203,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "9d73db40fa80e8334d4dba8e7d783212c108bd1cf7fff41ca98870279de9e045",
+      "revision": "ae65218913b218e5a93c07f993cad1f604362b61f29929df43a047838f60e304",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -10576,6 +10589,19 @@
             "for_seconds": 1800,
             "keep_firing_for_seconds": 0,
             "fingerprint": "a0bb189adf3b90ae9b38ec8246fcff2e8bb89aab9e15b828f452047ccf05e40e"
+          }
+        },
+        {
+          "id": "4500c6252cca584dc3d649074f949e71eeeec52252e70e7e8ada514cf62e6b20",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_egress_gateways",
+          "rule_name": "FaasAgentEgressMalwareListMissing",
+          "definition": {
+            "expression_hash": "cbbf2b7a38f264884dbd7f8a77b163bef382bf22deb9767aa0d555f54bbd1e3c",
+            "labels_hash": "a02112033a654ee4c5704b509c6846ba6046e906d3c603e35d25e25c7d23d164",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "d78a08de72deea39a9965be5b6b07beaeeab69314c0e948398971d88b0f44c5c"
           }
         },
         {
