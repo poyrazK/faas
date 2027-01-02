@@ -28,6 +28,7 @@ type versioningStub struct {
 	mu      sync.Mutex
 	status  map[string]string
 	puts    int
+	lists   int
 	lagging bool
 }
 
@@ -47,6 +48,10 @@ func (s *versioningStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !s.lagging && strings.Contains(string(body), "<Status>Enabled</Status>") {
 			s.status[bucket] = "Enabled"
 		}
+	case r.Method == http.MethodGet && r.URL.Query().Has("versions"):
+		s.lists++
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>`)
 	case r.Method == http.MethodGet && versioning:
 		w.Header().Set("Content-Type", "application/xml")
 		status := ""

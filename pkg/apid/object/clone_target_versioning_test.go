@@ -125,3 +125,30 @@ func TestVersioningSweepHandlesCloneTargetAndOtherBuckets(t *testing.T) {
 		}
 	}
 }
+
+// A versioned target's storage count is refreshed by the capacity sweep. If
+// the sweep could not read an unfinished clone's bucket, the count would go
+// stale during a long clone and hold up the whole account's uploads.
+//
+// adr: 20261103160000
+func TestCapacitySweepCountsCloneTarget(t *testing.T) {
+	st, svc, stub := cloneVersioningService(t, objectstorage.BackendVersioningUnsupported)
+	ctx := t.Context()
+	app, _, target := cloneTargetFixture(t, st, svc, "ovh-versioned")
+	target, err := svc.ProvisionBucket(ctx, st, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.RequestObjectCapacityReconciliation(ctx, target.AccountID, app.ID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes := []string{}
+	if err = svc.ReconcileObjectCapacity(ctx, func(_, outcome string) { outcomes = append(outcomes, outcome) }); err != nil {
+		t.Fatal(err)
+	}
+	done, err := st.GetObjectCapacityReconciliation(ctx, target.AccountID, target.ID, job.ID)
+	if err != nil || done.State != "completed" || stub.lists != 1 {
+		t.Fatalf("capacity job = %+v, %v after %d listings, outcomes %v", done, err, stub.lists, outcomes)
+	}
+}
