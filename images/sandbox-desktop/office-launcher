@@ -1,0 +1,6 @@
+#!/bin/sh
+# ADR-20261124075005 amendment 28: LibreOffice's commands in the sandbox
+# desktop, ahead of /usr/bin on PATH. A run ends, and a desktop profile is
+# saved, with programs still open; LibreOffice would then open its recovery
+# window at the next start instead of the file it was given.
+exec "/usr/bin/${0##*/}" --norestore --nologo "$@"

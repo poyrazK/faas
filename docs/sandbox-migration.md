@@ -448,7 +448,7 @@ Each group has `gb_hours`, `sessions` and `value_millicents`, most use first, an
 
 ## Desktops and computer use
 
-`preset: "desktop"` (Pro and Scale) boots a Linux desktop (Xfce) on a virtual screen, with Chromium, a terminal and a text editor. Computer-use agents drive it with screenshots, clicks and keys; people watch it, or take it over, in a browser. Desktops are off until the operator publishes the desktop image.
+`preset: "desktop"` (Pro and Scale) boots a Linux desktop (Xfce) on a virtual screen, with Chromium, LibreOffice, a terminal and a text editor. Computer-use agents drive it with screenshots, clicks and keys; people watch it, or take it over, in a browser. Desktops are off until the operator publishes the desktop image.
 
 ```ts
 import { Desktop } from '@gregale/sandbox-e2b';
