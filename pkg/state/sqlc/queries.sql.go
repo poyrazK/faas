@@ -43714,6 +43714,30 @@ func (q *Queries) IssueAttribution(ctx context.Context, db DBTX, arg IssueAttrib
 	return items, nil
 }
 
+const issueBrowserMapUsage = `-- name: IssueBrowserMapUsage :one
+SELECT (SELECT count(*) FROM issue_browser_source_maps m WHERE m.app_id=$1 AND m.deployment_id=$2)::bigint AS deployment_maps,
+(SELECT count(DISTINCT m.deployment_id) FROM issue_browser_source_maps m WHERE m.app_id=$1)::bigint AS deployments,
+(SELECT COALESCE(sum(f.size_bytes),0) FROM issue_browser_source_map_files f WHERE f.app_id=$1)::bigint AS stored_bytes
+`
+
+type IssueBrowserMapUsageParams struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+}
+
+type IssueBrowserMapUsageRow struct {
+	DeploymentMaps int64
+	Deployments    int64
+	StoredBytes    int64
+}
+
+func (q *Queries) IssueBrowserMapUsage(ctx context.Context, db DBTX, arg IssueBrowserMapUsageParams) (IssueBrowserMapUsageRow, error) {
+	row := db.QueryRow(ctx, issueBrowserMapUsage, arg.AppID, arg.DeploymentID)
+	var i IssueBrowserMapUsageRow
+	err := row.Scan(&i.DeploymentMaps, &i.Deployments, &i.StoredBytes)
+	return i, err
+}
+
 const issueCanonicalID = `-- name: IssueCanonicalID :one
 SELECT a.canonical_issue_id FROM issue_group_assignments a JOIN app_issues i ON i.id=a.original_issue_id
 WHERE i.app_id=$1 AND i.id=$2
@@ -44071,6 +44095,23 @@ func (q *Queries) IssueDebugRequest(ctx context.Context, db DBTX, arg IssueDebug
 	return items, nil
 }
 
+const issueDeleteBrowserMaps = `-- name: IssueDeleteBrowserMaps :execrows
+DELETE FROM issue_browser_source_maps WHERE app_id=$1 AND deployment_id=$2
+`
+
+type IssueDeleteBrowserMapsParams struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+}
+
+func (q *Queries) IssueDeleteBrowserMaps(ctx context.Context, db DBTX, arg IssueDeleteBrowserMapsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueDeleteBrowserMaps, arg.AppID, arg.DeploymentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issueDeleteImpactAlertPolicy = `-- name: IssueDeleteImpactAlertPolicy :exec
 DELETE FROM app_issue_impact_alert_policies WHERE app_id=$1
 `
@@ -44086,6 +44127,16 @@ DELETE FROM app_issue_ownership_rules WHERE app_id=$1
 
 func (q *Queries) IssueDeleteOwnershipRules(ctx context.Context, db DBTX, appID pgtype.UUID) error {
 	_, err := db.Exec(ctx, issueDeleteOwnershipRules, appID)
+	return err
+}
+
+const issueDeleteUnusedBrowserMapFiles = `-- name: IssueDeleteUnusedBrowserMapFiles :exec
+DELETE FROM issue_browser_source_map_files f WHERE f.app_id=$1
+AND NOT EXISTS (SELECT 1 FROM issue_browser_source_maps m WHERE m.app_id=f.app_id AND m.map_sha256=f.map_sha256)
+`
+
+func (q *Queries) IssueDeleteUnusedBrowserMapFiles(ctx context.Context, db DBTX, appID pgtype.UUID) error {
+	_, err := db.Exec(ctx, issueDeleteUnusedBrowserMapFiles, appID)
 	return err
 }
 
@@ -44342,6 +44393,45 @@ func (q *Queries) IssueFindBrowserKey(ctx context.Context, db DBTX, publicKey st
 		&i.RevokedAt,
 	)
 	return i, err
+}
+
+const issueFindBrowserMaps = `-- name: IssueFindBrowserMaps :many
+SELECT m.path,(array_agg(m.map_sha256 ORDER BY (m.deployment_id=$1) DESC,m.created_at DESC))[1]::text AS map_sha256
+FROM issue_browser_source_maps m WHERE m.app_id=$2 AND m.path=ANY($3::text[])
+GROUP BY m.path HAVING bool_or(m.deployment_id=$1) OR count(DISTINCT m.bundle_sha256)=1 ORDER BY m.path
+`
+
+type IssueFindBrowserMapsParams struct {
+	DeploymentID pgtype.UUID
+	AppID        pgtype.UUID
+	Paths        []string
+}
+
+type IssueFindBrowserMapsRow struct {
+	Path      string
+	MapSha256 string
+}
+
+// A page open since before a release runs older scripts. Another deployment's
+// map is used only when every deployment with the path served the same script.
+func (q *Queries) IssueFindBrowserMaps(ctx context.Context, db DBTX, arg IssueFindBrowserMapsParams) ([]IssueFindBrowserMapsRow, error) {
+	rows, err := db.Query(ctx, issueFindBrowserMaps, arg.DeploymentID, arg.AppID, arg.Paths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueFindBrowserMapsRow{}
+	for rows.Next() {
+		var i IssueFindBrowserMapsRow
+		if err := rows.Scan(&i.Path, &i.MapSha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const issueFindEvent = `-- name: IssueFindEvent :one
@@ -45258,6 +45348,49 @@ func (q *Queries) IssueListBrowserKeys(ctx context.Context, db DBTX, appID pgtyp
 	return items, nil
 }
 
+const issueListBrowserMaps = `-- name: IssueListBrowserMaps :many
+SELECT m.path,m.bundle_sha256,m.created_at,f.size_bytes FROM issue_browser_source_maps m
+JOIN issue_browser_source_map_files f ON f.app_id=m.app_id AND f.map_sha256=m.map_sha256
+WHERE m.app_id=$1 AND m.deployment_id=$2 ORDER BY m.path
+`
+
+type IssueListBrowserMapsParams struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+}
+
+type IssueListBrowserMapsRow struct {
+	Path         string
+	BundleSha256 string
+	CreatedAt    pgtype.Timestamptz
+	SizeBytes    int32
+}
+
+func (q *Queries) IssueListBrowserMaps(ctx context.Context, db DBTX, arg IssueListBrowserMapsParams) ([]IssueListBrowserMapsRow, error) {
+	rows, err := db.Query(ctx, issueListBrowserMaps, arg.AppID, arg.DeploymentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueListBrowserMapsRow{}
+	for rows.Next() {
+		var i IssueListBrowserMapsRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.BundleSha256,
+			&i.CreatedAt,
+			&i.SizeBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const issueListByImpact = `-- name: IssueListByImpact :many
 WITH candidate_issues AS MATERIALIZED (
     SELECT i.id,i.account_id,i.app_id,i.environment,i.fingerprint,i.grouping_version,i.title,i.state,i.assignee_account_id,i.first_seen_at::timestamptz AS first_seen_at,i.last_seen_at::timestamptz AS last_seen_at,i.event_count,i.regression_count,i.resolved_at,i.fixed_deployment_id,i.fixed_deployment_created_at,i.ignored_until,i.split_source_issue_id,i.assignee_team_id FROM issue_group_rollups i
@@ -45865,6 +45998,24 @@ func (q *Queries) IssueObserveRelease(ctx context.Context, db DBTX, arg IssueObs
 	return err
 }
 
+const issueOldestBrowserMapDeployment = `-- name: IssueOldestBrowserMapDeployment :one
+SELECT m.deployment_id FROM issue_browser_source_maps m JOIN deployments d ON d.id=m.deployment_id
+WHERE m.app_id=$1 AND m.deployment_id<>$2
+GROUP BY m.deployment_id,d.status ORDER BY (d.status='live'),max(m.created_at),m.deployment_id LIMIT 1
+`
+
+type IssueOldestBrowserMapDeploymentParams struct {
+	AppID            pgtype.UUID
+	KeepDeploymentID pgtype.UUID
+}
+
+func (q *Queries) IssueOldestBrowserMapDeployment(ctx context.Context, db DBTX, arg IssueOldestBrowserMapDeploymentParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, issueOldestBrowserMapDeployment, arg.AppID, arg.KeepDeploymentID)
+	var deployment_id pgtype.UUID
+	err := row.Scan(&deployment_id)
+	return deployment_id, err
+}
+
 const issuePolicyApp = `-- name: IssuePolicyApp :one
 SELECT account_id, org_id FROM apps WHERE id = $1
 `
@@ -46061,6 +46212,22 @@ func (q *Queries) IssuePurgePlanEvents(ctx context.Context, db DBTX, arg IssuePu
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const issueReadBrowserMapFile = `-- name: IssueReadBrowserMapFile :one
+SELECT content FROM issue_browser_source_map_files WHERE app_id=$1 AND map_sha256=$2
+`
+
+type IssueReadBrowserMapFileParams struct {
+	AppID     pgtype.UUID
+	MapSha256 string
+}
+
+func (q *Queries) IssueReadBrowserMapFile(ctx context.Context, db DBTX, arg IssueReadBrowserMapFileParams) ([]byte, error) {
+	row := db.QueryRow(ctx, issueReadBrowserMapFile, arg.AppID, arg.MapSha256)
+	var content []byte
+	err := row.Scan(&content)
+	return content, err
 }
 
 const issueReopenGroup = `-- name: IssueReopenGroup :exec
@@ -46746,6 +46913,47 @@ func (q *Queries) IssueUpdateAction(ctx context.Context, db DBTX, arg IssueUpdat
 		&i.AssigneeTeamID,
 	)
 	return i, err
+}
+
+const issueUpsertBrowserMap = `-- name: IssueUpsertBrowserMap :exec
+INSERT INTO issue_browser_source_maps(app_id,deployment_id,path,bundle_sha256,map_sha256)
+VALUES($1,$2,$3,$4,$5)
+ON CONFLICT(app_id,deployment_id,path) DO UPDATE SET bundle_sha256=EXCLUDED.bundle_sha256,map_sha256=EXCLUDED.map_sha256,created_at=now()
+`
+
+type IssueUpsertBrowserMapParams struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	Path         string
+	BundleSha256 string
+	MapSha256    string
+}
+
+func (q *Queries) IssueUpsertBrowserMap(ctx context.Context, db DBTX, arg IssueUpsertBrowserMapParams) error {
+	_, err := db.Exec(ctx, issueUpsertBrowserMap,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.Path,
+		arg.BundleSha256,
+		arg.MapSha256,
+	)
+	return err
+}
+
+const issueUpsertBrowserMapFile = `-- name: IssueUpsertBrowserMapFile :exec
+INSERT INTO issue_browser_source_map_files(app_id,map_sha256,content,size_bytes)
+VALUES($1,$2,$3::bytea,octet_length($3::bytea)) ON CONFLICT DO NOTHING
+`
+
+type IssueUpsertBrowserMapFileParams struct {
+	AppID     pgtype.UUID
+	MapSha256 string
+	Content   []byte
+}
+
+func (q *Queries) IssueUpsertBrowserMapFile(ctx context.Context, db DBTX, arg IssueUpsertBrowserMapFileParams) error {
+	_, err := db.Exec(ctx, issueUpsertBrowserMapFile, arg.AppID, arg.MapSha256, arg.Content)
+	return err
 }
 
 const issueUpsertImpactAlertPolicy = `-- name: IssueUpsertImpactAlertPolicy :exec
@@ -75225,6 +75433,48 @@ func (q *Queries) ObjectBucketGet(ctx context.Context, db DBTX, arg ObjectBucket
 	return i, err
 }
 
+const objectBucketGetForMaintenance = `-- name: ObjectBucketGetForMaintenance :one
+SELECT id, account_id, app_id, name, scope, region, backend_id, backend_fingerprint, physical_name, state, lease_token, lease_until, created_at, updated_at, attempt_count, retry_at, last_error_code, public_read, serve_at, environment_clone_source_bucket_id, environment_clone_operation_id, org_id FROM object_buckets WHERE account_id = $1 AND app_id = $2 AND id = $3 AND state <> 'deleted'
+`
+
+type ObjectBucketGetForMaintenanceParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	ID        pgtype.UUID
+}
+
+// Recovery only: unlike ObjectBucketGet this includes an environment clone's
+// target before the clone is ready.
+func (q *Queries) ObjectBucketGetForMaintenance(ctx context.Context, db DBTX, arg ObjectBucketGetForMaintenanceParams) (ObjectBucket, error) {
+	row := db.QueryRow(ctx, objectBucketGetForMaintenance, arg.AccountID, arg.AppID, arg.ID)
+	var i ObjectBucket
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AppID,
+		&i.Name,
+		&i.Scope,
+		&i.Region,
+		&i.BackendID,
+		&i.BackendFingerprint,
+		&i.PhysicalName,
+		&i.State,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AttemptCount,
+		&i.RetryAt,
+		&i.LastErrorCode,
+		&i.PublicRead,
+		&i.ServeAt,
+		&i.EnvironmentCloneSourceBucketID,
+		&i.EnvironmentCloneOperationID,
+		&i.OrgID,
+	)
+	return i, err
+}
+
 const objectBucketInsert = `-- name: ObjectBucketInsert :one
 INSERT INTO object_buckets (id, account_id, app_id, name, scope, region, backend_id, backend_fingerprint, physical_name, public_read, serve_at, environment_clone_source_bucket_id, environment_clone_operation_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, account_id, app_id, name, scope, region, backend_id, backend_fingerprint, physical_name, state, lease_token, lease_until, created_at, updated_at, attempt_count, retry_at, last_error_code, public_read, serve_at, environment_clone_source_bucket_id, environment_clone_operation_id, org_id
@@ -93611,6 +93861,7 @@ SELECT (jsonb_build_object(
     'github_deployments_deployment_id_fkey', (SELECT count(*) FROM github_deployments WHERE deployment_id = $1::uuid),
     'instances_deployment_id_fkey', (SELECT count(*) FROM instances WHERE deployment_id = $1::uuid),
     'invocation_environment_queue_admissions_deployment_id_fkey', (SELECT count(*) FROM invocation_environment_queue_admissions WHERE deployment_id = $1::uuid),
+    'issue_browser_source_maps_deployment_owner_fkey', (SELECT count(*) FROM issue_browser_source_maps WHERE deployment_id = $1::uuid),
     'issue_source_map_artifacts_deployment_owner_fkey', (SELECT count(*) FROM issue_source_map_artifacts WHERE deployment_id = $1::uuid),
     'issue_ingest_tokens_deployment_id_fkey', (SELECT count(*) FROM issue_ingest_tokens WHERE deployment_id = $1::uuid),
     'mirror_rules_mirror_deployment_id_fkey', (SELECT count(*) FROM mirror_rules WHERE mirror_deployment_id = $1::uuid),

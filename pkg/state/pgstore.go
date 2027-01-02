@@ -26309,7 +26309,9 @@ func (s *PgStore) UpsertAppSecretWithClassInScope(ctx context.Context, accountID
 // replacing the encrypted envelope. Callers must have obtained the row from
 // ListAppSecretsForRekey; this method never inserts a missing secret.
 func (s *PgStore) ResealAppSecretWithKidAndValueHashInScope(ctx context.Context, accountID, appID, scope, key, kid, valueHash string, ciphertext []byte) error {
-	_, err := retryConfigDeadlock(ctx, func() (struct{}, error) { return struct{}{}, s.resealAppSecretWithKidAndValueHashInScopeOnce(ctx, accountID, appID, scope, key, kid, valueHash, ciphertext) })
+	_, err := retryConfigDeadlock(ctx, func() (struct{}, error) {
+		return struct{}{}, s.resealAppSecretWithKidAndValueHashInScopeOnce(ctx, accountID, appID, scope, key, kid, valueHash, ciphertext)
+	})
 	return err
 }
 

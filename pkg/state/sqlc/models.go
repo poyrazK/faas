@@ -12262,6 +12262,22 @@ type IssueBrowserKey struct {
 	RevokedAt      pgtype.Timestamptz
 }
 
+type IssueBrowserSourceMap struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	Path         string
+	BundleSha256 string
+	MapSha256    string
+	CreatedAt    pgtype.Timestamptz
+}
+
+type IssueBrowserSourceMapFile struct {
+	AppID     pgtype.UUID
+	MapSha256 string
+	Content   []byte
+	SizeBytes int32
+}
+
 type IssueCompoundAlertReceipt struct {
 	AppID       pgtype.UUID
 	RuleKey     string
@@ -17829,6 +17845,18 @@ type OutboundAiUsageDaily struct {
 	EvaluationScoreSum         int64
 	EvaluationErrors           int64
 	CostFraction               int64
+	FreeRequests               int64
+}
+
+// ADR-20261231150000 amendment 3: the part of outbound_ai_usage_daily whose usage the provider did not report, by how it was estimated; outboundd only.
+type OutboundAiUsageEstimatesDaily struct {
+	IntegrationID  pgtype.UUID
+	UsageDate      pgtype.Date
+	Caller         string
+	Model          string
+	Reason         string
+	Requests       int64
+	CostMillicents int64
 }
 
 type OutboundAiUserUsageDaily struct {

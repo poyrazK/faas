@@ -51,20 +51,28 @@ Browser events use at most half of the plan's issues, retained events and events
 
 `browser-v1` (version 6) groups by error type and failure site:
 
-- With source maps, the first application frame's original file and function.
+- With source maps, the first application frame's original file and function, and the message when the function has no name.
 - Without them, minified names say nothing and change on every build. The group is then the message with its numbers and IDs removed, and the script's path without its content hash.
 
 Browser extension frames are not application frames, and an error made only of them is dropped. So is "Script error.", which is all a browser shows of an error in a script from another site.
 
 ## Source maps (slice 3)
 
-Browser maps attach to a deployment like server maps, with an address prefix in place of a directory. Frames match on path, so the host or CDN does not matter. A page that is still open after a release runs older bundles: if the deployment has no map for a path, a map from another of the app's deployments is used only when every deployment that has that path has the same bundle digest. Size limits are set in that slice, after measuring real bundles.
+Browser maps attach to a deployment by the path a script is served at. Frames match on path, so the host or CDN does not matter. A page that is still open after a release runs older bundles: if the deployment has no map for a path, a map from another of the app's deployments is used only when every deployment that has that path has the same bundle digest.
+
+- `PUT`, `GET` and `DELETE /v1/apps/{slug}/deployments/{deployment_id}/issue-browser-source-maps`; `gregale debug issue browser-map publish|list|delete`. The command reads a build output and sends no source text.
+- They have their own storage, because server maps' limits and format do not fit. A React and a Next.js app with large libraries had maps of up to 1.8 MiB without source text and 332,000 mappings; server maps stop at 512 KiB and 100,000. Next.js also writes maps in sections, which may overlap by a few columns.
+- One map: 8 MiB without source text and 1,048,576 mappings. One deployment: 1,000 maps. One app: 20 deployments and 64 MiB compressed. Over that, the maps of the oldest deployments go, those without traffic first. Releases share a map that did not change.
+- Mapping happens before the event is recorded, so reading a large map does not hold the app's lock. One map decodes at a time per apid, one error uses the maps of at most 8 scripts, and 64 MiB of decoded maps stay in memory. If maps cannot be read, the page gets a retryable `503`.
+- A map names what is at a position, not the function around it. A frame's function is the name its caller uses, when the caller is the app's own code and called it directly. Without that name, the issue's group also uses the message.
+- Maps published after an error arrived do not change it.
+- Publishing from Gregale's own builds is a later slice.
 
 ## Slices
 
 1. Keys, ingest, limits, grouping, API and CLI, dark.
 2. `@gregale/issues-browser` and the script tag.
-3. Browser source maps.
+3. Browser source maps: storage, mapping, API and CLI; then collecting them from Gregale's builds.
 4. Dashboard and customer page, journey, capability to beta, flag on.
 
 ## Rejected

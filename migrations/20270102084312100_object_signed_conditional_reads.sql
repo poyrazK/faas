@@ -1,4 +1,4 @@
--- filename: 20270101204959100_object_signed_conditional_reads.sql
+-- filename: 20270102084312100_object_signed_conditional_reads.sql
 -- migration-compat: expand
 -- A signed GET may name the ETag it expects without asking for a checksum:
 -- the API accepted that request and the grant's check then refused it

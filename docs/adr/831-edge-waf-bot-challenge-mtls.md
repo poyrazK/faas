@@ -2034,3 +2034,71 @@ Tests: `TestEvaluateFieldExclusions` (pkg/edgewaf),
 `TestEdgeWAFFieldExclusionsForPath`, `TestEdgeRuleWAFActionExcludeFields`
 (pkg/api), `TestWAFReviewFieldSuggestions`, `TestWAFFieldExclusionsUpdate`
 (pkg/apid/edgerules), `TestEdgeWAF` (tests/journeys).
+
+## Amendment 31 (2027-01-01): WAF rules on every plan, with a budget per plan
+
+**Context.** Step 1 kept WAF rules to Pro and above as a CPU decision, before
+checks had budgets. Every app then got the same budget, so opening the kind as
+it was would let a handful of busy Free apps crowd out paying ones: the node
+has two sampled-check workers and one queue for all of them.
+
+**Decision** (owner, 2026-12-31; the Hobby budget halved on 2027-01-01 after
+its load test).
+
+| | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| Rules per app | 1 | 2 | 5 | 20 |
+| In-path ms/s (burst) | 25 (250) | 50 (500) | 500 (1000) | 500 (1000) |
+| Sampled ms/s (burst) | 20 (250) | 40 (500) | 400 (2000) | 400 (2000) |
+| Paranoia level | 1 | 1 | 2 | 2 |
+
+- The budgets live in `Limits.EdgeWAF`. The gateway applies the app's current
+  plan to each check, so an upgrade or downgrade needs no rule change. A
+  level 2 rule kept through a downgrade runs at level 1 and keeps its stored
+  level on updates, so its exclusions stay editable.
+- A small sampled budget keeps the full budget's debt. One 64 KiB body can cost a
+  second of worker time; with a debt of one Free burst most of that would be
+  forgiven, and a few Free apps with large bodies could hold both workers. In-path debt
+  stays one burst of the plan: those checks are bounded to 2 KiB, and while in
+  debt a `block` rule lets requests through (10 s at most on Free).
+- Rules stay opt-in, and no plan gets one by default. The offer to switch to
+  `block` reads seven days of detections on every plan that gets suggestions,
+  though Hobby can list only three.
+- The `edge_waf_detections` alert preset stays on Pro and above.
+
+**Evidence.** Four paying apps beside 130 quiet apps and a flood of 50
+requests a second from each of 10 or 40 more, on the 4-vCPU test host, 8 s per
+setup. The 50 / 40 row is from 2026-12-31 and an earlier version of
+`TestMixedPlanLoad`; the others are from 2027-01-01. Both runs had the host to
+themselves (the paid apps alone measured 1.4-2.0 ms p95):
+
+| Budget of the quiet and flooding apps | Flooding | Paid in-path checks skipped | Paid sampled checks dropped | Paid in-path p95 |
+|---|---|---|---|---|
+| Full, 500 / 400 ms/s | 40 | 11.8% | 83.9% | 7.5 ms |
+| 100 / 80 ms/s | 40 | 31.8% | 58.7% | 16.3 ms |
+| 100 / 80 ms/s | 10 | 2.4% | 0% | 6.8 ms |
+| Hobby, 50 / 40 ms/s | 40 | 3.0% | 0% | 6.5 ms |
+| Free, 25 / 20 ms/s | 40 | 3.1% | 0% | 5.1 ms |
+
+The Free and Hobby budgets protect paying apps against 40 flooding apps. Twice
+the Hobby budget, the first choice, protected them against 10, not 40. Two more runs, which other work on
+the host disturbed, gave the same order. Without a flood nothing was skipped
+or dropped. Production gateways have 16 processors and were not measured.
+
+**Rejected.** Holding Free checks to a quarter of the in-path slots: paying
+apps skipped almost nothing, but quiet Free apps skipped 38-64% of theirs during the
+flood. Budgets alone protected both.
+
+**Consequences.** On Free, `block` is best effort: past roughly 25 requests a
+second, fewer with bodies, requests pass unchecked and are counted as skipped.
+More Free apps flooding at once than measured can still fill the sampled-check
+workers; `gateway_waf_inspections_total{outcome="dropped"}` shows it.
+
+Release: no schema change, usual deploy order. Between the control plane's
+release and the gateways', an N-1 gateway gives a new Free or Hobby rule the
+full budget; rolling the gateways back brings that back for as long as it
+lasts.
+Tests: `TestPlanBudgets`, `TestSmallPlanPaysForCostlyCheck`,
+`TestDecodeUsesPlanBudget`, `TestInlineDebtIsOneBurst` (pkg/edgewaf), `TestEdgeWAFPlanLimits` (pkg/api),
+`TestWAFSamplePlan` (pkg/gateway),
+`TestEdgeWAFLevelTwoRuleAfterDowngrade` (pkg/apid/apidserver).

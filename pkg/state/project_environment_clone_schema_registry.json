@@ -11156,6 +11156,28 @@
     }
   },
   {
+    "table": "issue_browser_source_map_files",
+    "columns": [
+      "app_id",
+      "content",
+      "map_sha256",
+      "size_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "issue_browser_source_maps",
+    "columns": [
+      "app_id",
+      "bundle_sha256",
+      "created_at",
+      "deployment_id",
+      "map_sha256",
+      "path"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "issue_compound_alert_receipts",
     "columns": [
       "app_id",
@@ -17620,6 +17642,7 @@
       "evaluation_errors",
       "evaluation_score_sum",
       "file_searches",
+      "free_requests",
       "good_feedback",
       "images",
       "input_audio_tokens",
@@ -17639,6 +17662,19 @@
       "usage_unknown_requests",
       "video_seconds",
       "web_searches"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_usage_estimates_daily",
+    "columns": [
+      "caller",
+      "cost_millicents",
+      "integration_id",
+      "model",
+      "reason",
+      "requests",
+      "usage_date"
     ],
     "kind": "operational"
   },

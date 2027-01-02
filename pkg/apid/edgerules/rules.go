@@ -345,8 +345,8 @@ func ValidateEdgeRuleAction(kind string, raw json.RawMessage, matchPath string, 
 		}
 		return a.Validate()
 	case state.EdgeRuleKindWAF:
-		// Per-plan availability (Free/Hobby 0) is enforced in
-		// CreateEdgeRuleIfUnderQuota via Limits.EdgeRulesWAFPerApp.
+		// The per-app rule count is enforced in CreateEdgeRuleIfUnderQuota
+		// via Limits.EdgeRulesWAFPerApp.
 		var a api.EdgeRuleWAFAction
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return api.ErrValidation(fmt.Sprintf("waf action: %v", err))
@@ -362,6 +362,24 @@ func ValidateEdgeRuleAction(kind string, raw json.RawMessage, matchPath string, 
 		return a.Validate()
 	}
 	return api.ErrValidation("edge rule action validation fell through — internal bug")
+}
+
+// wafPlanProblem refuses a kind=waf action with settings plan does not
+// include. stored is the rule's current action, nil for a new rule. raw has
+// passed ValidateEdgeRuleAction.
+func wafPlanProblem(kind string, raw json.RawMessage, plan api.Plan, stored *state.EdgeRuleWAFAction) *api.Problem {
+	if kind != string(state.EdgeRuleKindWAF) {
+		return nil
+	}
+	var a api.EdgeRuleWAFAction
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return api.ErrValidation(fmt.Sprintf("waf action: %v", err))
+	}
+	level := 0
+	if stored != nil {
+		level = stored.ParanoiaLevel
+	}
+	return a.ValidateForPlan(plan, level)
 }
 
 // RouteTargetProblem refuses a kind=route rule whose target is an internal
@@ -654,6 +672,9 @@ func ValidateEdgeRuleBody(req *api.CreateEdgeRuleRequest, plan api.Plan) *api.Pr
 		return api.ErrValidation("action is required")
 	}
 	if prob := ValidateEdgeRuleAction(req.Kind, req.Action, req.MatchPath, plan); prob != nil {
+		return prob
+	}
+	if prob := wafPlanProblem(req.Kind, req.Action, plan, nil); prob != nil {
 		return prob
 	}
 	if req.Penalty != nil {

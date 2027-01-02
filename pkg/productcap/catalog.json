@@ -2623,6 +2623,8 @@
       "description": "Check every matched request's headers and URL against the OWASP Core Rule Set in-path and block a detection with 403 before the app wakes, or tag the response in warn mode, at paranoia level 1; paranoia level 2 stays observe-only preview.",
       "maturity": "ga",
       "plans": [
+        "free",
+        "hobby",
         "pro",
         "scale"
       ],
@@ -3727,11 +3729,13 @@
       "acceptance_test": "pkg/apid/apidserver/issue_browser_test.go::TestIssueBrowserErrors",
       "parent": "issue-ingest",
       "routes": [
+        "/v1/apps/{}/deployments/{}/issue-browser-source-maps",
         "/v1/apps/{}/issue-browser-keys",
         "/v1/issue-events/browser"
       ],
       "cli": [
-        "issues browser-key"
+        "issues browser-key",
+        "issues browser-map"
       ]
     },
     {
