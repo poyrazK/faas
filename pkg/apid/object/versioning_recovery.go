@@ -7,6 +7,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 func (s *Service) ReconcileObjectBucketVersioning(ctx context.Context, observe func(string, string)) error {
@@ -26,7 +27,11 @@ func (s *Service) ReconcileObjectBucketVersioning(ctx context.Context, observe f
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		b, e := buckets.GetObjectBucket(ctx, row.AccountID, row.AppID, row.BucketID)
+		b, e := s.maintenanceBucket(ctx, buckets, row.AccountID, row.AppID, row.BucketID)
+		// One bucket that is gone must not hold up every other bucket.
+		if errors.Is(e, state.ErrNotFound) {
+			continue
+		}
 		if e != nil {
 			return e
 		}
@@ -62,4 +67,13 @@ func (s *Service) ReconcileObjectBucketVersioning(ctx context.Context, observe f
 		}
 	}
 	return nil
+}
+
+// maintenanceBucket reads a bucket for a background job, including an
+// environment clone's target the customer cannot see yet.
+func (s *Service) maintenanceBucket(ctx context.Context, buckets state.ObjectBucketStore, accountID, appID, id string) (state.ObjectBucket, error) {
+	if st, ok := optional.As[state.ObjectBucketMaintenanceStore](s.Host.Store()); ok {
+		return st.GetObjectBucketForMaintenance(ctx, accountID, appID, id)
+	}
+	return buckets.GetObjectBucket(ctx, accountID, appID, id)
 }
