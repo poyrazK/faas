@@ -10716,12 +10716,14 @@ gregale flag stale list --project exports
 
 Create a first flag and print the code that checks it
 
-`gregale flag init [--project <slug>] [--env <slug>] [--lang <LANG>] [--no-create] [<key>]`
+`gregale flag init [--project <slug>] [--app <APP>] [--env <slug>] [--yes] [--lang <LANG>] [--no-create] [<key>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--app <APP>` | app to add the flag to, when it has no project yet (default: the linked app) |  |
 | `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--yes` | move an app without a project into one without asking |  |
 | `--lang <LANG>` | node, python or go (default: detected from package.json, go.mod, pyproject.toml or requirements.txt) |  |
 | `--no-create` | only print the code; create no flag |  |
 
@@ -10730,7 +10732,10 @@ Examples:
 ```sh
 gregale flag init
 gregale flag init new-export --lang python
+gregale flag init new-export --app my-api --yes
 ```
+
+An app that is in no project is first moved into one with the app&#39;s name, or the one gregale.yaml names, after asking. It keeps its URL, domains, secrets and deployments and is not deployed again. A move cannot be undone yet.
 
 ### flag enable
 
