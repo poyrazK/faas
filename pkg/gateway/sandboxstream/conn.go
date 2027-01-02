@@ -6,7 +6,6 @@ package sandboxstream
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -35,28 +34,21 @@ var ErrGuest = errors.New("sandboxstream: the guest refused the connection")
 // when set, runs once then. A refusal by the guest (a closed port) comes
 // from the first Read or Write, not from Dial.
 func Dial(ctx context.Context, client vmmdpb.VmmdClient, instance, sandboxID string, port int, onClose func()) (*Conn, error) {
-	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	stream, err := client.SandboxCall(callCtx)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
+	return (*Calls)(nil).Dial(ctx, client, instance, sandboxID, port, onClose)
+}
+
+// Dial is the package's Dial for a connection that outlives a move of the
+// session.
+func (r *Calls) Dial(ctx context.Context, client vmmdpb.VmmdClient, instance, sandboxID string, port int, onClose func()) (*Conn, error) {
 	req := sandboxproto.Request{Op: sandboxproto.OpPortConnect, Port: port}
 	if err := req.Validate(); err != nil {
-		cancel()
 		return nil, err
 	}
-	body, err := json.Marshal(req)
+	stream, err := r.Open(context.WithoutCancel(ctx), client, instance, sandboxID, req)
 	if err != nil {
-		cancel()
 		return nil, err
 	}
-	start := &vmmdpb.SandboxCallStart{Instance: instance, SandboxId: sandboxID, Request: body}
-	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: start}}); err != nil {
-		cancel()
-		return nil, err
-	}
-	return &Conn{stream: stream, cancel: cancel, ended: make(chan struct{}), onClose: onClose}, nil
+	return &Conn{stream: stream, ended: make(chan struct{}), onClose: onClose}, nil
 }
 
 // Conn is one TCP connection to a guest port, carried by a SandboxCall
@@ -64,8 +56,7 @@ func Dial(ctx context.Context, client vmmdpb.VmmdClient, instance, sandboxID str
 // port sends comes back as data frames, and the call's result is the end of
 // the connection.
 type Conn struct {
-	stream  vmmdpb.Vmmd_SandboxCallClient
-	cancel  context.CancelFunc
+	stream  Stream
 	onClose func()
 
 	rbuf   []byte
@@ -193,7 +184,7 @@ func (c *Conn) CloseWrite() error {
 // Close ends the call, which closes the guest's TCP connection.
 func (c *Conn) Close() error {
 	c.closeOnce.Do(func() {
-		c.cancel()
+		c.stream.Close()
 		if c.onClose != nil {
 			c.onClose()
 		}

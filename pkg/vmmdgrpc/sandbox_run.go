@@ -103,6 +103,11 @@ type sandboxActivity struct {
 	// lastCheck runs the last check of a guest that stopped answering
 	// (sandbox_stats.go).
 	lastCheck sync.WaitGroup
+	// round is set while a move's round is taken, and closes after it: calls
+	// and holds wait for it (ADR-20270101161500 §5).
+	round chan struct{}
+	// guestResumes caches whether the guest keeps resumable calls.
+	guestResumes atomic.Int32
 	// awakeCancel is set while a keep_awake command holds the session awake
 	// (sandbox_awake.go): activity, but no fence for a pause. hasAwake: the
 	// guest runs such a command, counting now or not.
@@ -258,11 +263,12 @@ func (a *sandboxActivity) begin() {
 	a.mu.Unlock()
 }
 
-// tryBegin begins a call unless a pause is capturing the VM.
-func (a *sandboxActivity) tryBegin() bool {
-	a.mu.Lock()
+// tryBegin begins a call unless a pause is capturing the VM, or ctx ended
+// while a move's round was.
+func (a *sandboxActivity) tryBegin(ctx context.Context) bool {
+	a.lockBetweenRounds(ctx)
 	defer a.mu.Unlock()
-	if a.pausing {
+	if a.pausing || a.round != nil {
 		return false
 	}
 	a.inFlight++
@@ -273,19 +279,34 @@ func (a *sandboxActivity) tryBegin() bool {
 // errSandboxCallCut ends a call's context when a pause cuts it.
 var errSandboxCallCut = errors.New("the sandbox is pausing: its account may run nothing")
 
-// sandboxCall is one call a cutting pause can end.
-type sandboxCall struct{ cancel context.CancelCauseFunc }
+// errSandboxCallMoves ends a resumable call's connection: the VM is being
+// captured for a move, or moves now.
+var errSandboxCallMoves = errors.New("the sandbox is moving")
+
+// sandboxCall is one call a cutting pause can end. resumable, under the
+// activity's mu, is set once its caller can continue it on the next
+// connection (ADR-20270101161500 §5).
+type sandboxCall struct {
+	cancel    context.CancelCauseFunc
+	resumable bool
+}
 
 // beginCall is tryBegin for a call that ends when a pause cuts its context.
 // The caller calls end once the call is over.
 func (a *sandboxActivity) beginCall(ctx context.Context) (callCtx context.Context, end func(), ok bool) {
+	callCtx, _, end, ok = a.beginTrackedCall(ctx)
+	return callCtx, end, ok
+}
+
+// beginTrackedCall is beginCall for a call that may turn out resumable.
+func (a *sandboxActivity) beginTrackedCall(ctx context.Context) (callCtx context.Context, call *sandboxCall, end func(), ok bool) {
 	callCtx, cancel := context.WithCancelCause(ctx)
-	call := &sandboxCall{cancel: cancel}
-	a.mu.Lock()
+	call = &sandboxCall{cancel: cancel}
+	a.lockBetweenRounds(ctx)
 	defer a.mu.Unlock()
-	if a.pausing {
+	if a.pausing || ctx.Err() != nil {
 		cancel(nil)
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	if a.calls == nil {
 		a.calls = map[*sandboxCall]struct{}{}
@@ -293,7 +314,7 @@ func (a *sandboxActivity) beginCall(ctx context.Context) (callCtx context.Contex
 	a.calls[call] = struct{}{}
 	a.inFlight++
 	a.dirty = true
-	return callCtx, func() {
+	return callCtx, call, func() {
 		a.mu.Lock()
 		delete(a.calls, call)
 		a.mu.Unlock()
@@ -313,7 +334,7 @@ func (a *sandboxActivity) acceptsPassive() bool {
 // tryHold fences a pause while vmmd reads the guest itself, unless one is
 // under way; it marks no activity. release ends the hold.
 func (a *sandboxActivity) tryHold() bool {
-	a.mu.Lock()
+	a.lockBetweenRounds(context.Background())
 	defer a.mu.Unlock()
 	if a.pausing || a.handingOff || a.handedOff.Load() {
 		return false
@@ -366,10 +387,122 @@ func (a *sandboxActivity) beginCuttingPause(ctx context.Context, wait time.Durat
 	}
 	a.pausing = true
 	a.cutAwakeLocked()
-	for call := range a.calls {
-		call.cancel(errSandboxCallCut)
-	}
+	a.cutCallsLocked(errSandboxCallCut)
 	a.mu.Unlock()
+	return a.awaitQuiet(ctx, wait, func() { a.pausing = false })
+}
+
+// beginMovingPause is beginPause for a session that moves to another node:
+// it cuts the calls in flight when their callers can continue them all
+// there, and is refused while any other runs.
+func (a *sandboxActivity) beginMovingPause(ctx context.Context, wait time.Duration) bool {
+	a.mu.Lock()
+	if a.pausing || a.handingOff || a.handedOff.Load() || !a.onlyResumableLocked() {
+		a.mu.Unlock()
+		return false
+	}
+	a.pausing = true
+	a.cutAwakeLocked()
+	a.cutCallsLocked(errSandboxCallMoves)
+	a.mu.Unlock()
+	return a.awaitQuiet(ctx, wait, func() { a.pausing = false })
+}
+
+// beginRound keeps the guest free of calls while a move's round is taken:
+// Firecracker closes every vsock connection of a VM it snapshots. Calls that
+// can be resumed are cut, and they and new ones wait until end; any other
+// call in flight refuses the round.
+func (a *sandboxActivity) beginRound(ctx context.Context, wait time.Duration) (end func(), ok bool) {
+	a.mu.Lock()
+	if a.round != nil || a.pausing || a.handingOff || a.handedOff.Load() || !a.onlyResumableLocked() {
+		a.mu.Unlock()
+		return nil, false
+	}
+	round := make(chan struct{})
+	a.round = round
+	a.cutCallsLocked(errSandboxCallMoves)
+	a.mu.Unlock()
+	over := func() {
+		a.round = nil
+		close(round)
+	}
+	if !a.awaitQuiet(ctx, wait, over) {
+		return nil, false
+	}
+	return func() {
+		a.mu.Lock()
+		over()
+		a.mu.Unlock()
+	}, true
+}
+
+// sandboxRoundWait is how long a round waits for short calls to end. Tests
+// shorten it.
+var sandboxRoundWait = 20 * time.Second
+
+// awaitRound is beginRound for a guest whose short calls end by themselves:
+// it tries between them for up to wait, and stops nobody meanwhile.
+func (a *sandboxActivity) awaitRound(ctx context.Context, wait time.Duration) (end func(), ok bool) {
+	deadline := time.Now().Add(wait)
+	poll := time.NewTicker(sandboxCutPoll)
+	defer poll.Stop()
+	for {
+		if end, ok := a.beginRound(ctx, sandboxCutWait); ok {
+			return end, true
+		}
+		if a.leaving() || time.Now().After(deadline) {
+			return nil, false
+		}
+		select {
+		case <-poll.C:
+		case <-ctx.Done():
+			return nil, false
+		}
+	}
+}
+
+// lockBetweenRounds takes mu once no round is being taken, ctx ends or the
+// VM is gone.
+func (a *sandboxActivity) lockBetweenRounds(ctx context.Context) {
+	a.mu.Lock()
+	for a.round != nil && ctx.Err() == nil {
+		round := a.round
+		a.mu.Unlock()
+		gone := false
+		select {
+		case <-round:
+		case <-ctx.Done():
+		case <-a.done:
+			gone = true
+		}
+		a.mu.Lock()
+		if gone {
+			return
+		}
+	}
+}
+
+// onlyResumableLocked reports whether every call in flight can be resumed.
+func (a *sandboxActivity) onlyResumableLocked() bool {
+	n := 0
+	for call := range a.calls {
+		if !call.resumable {
+			return false
+		}
+		n++
+	}
+	return n == a.inFlight
+}
+
+func (a *sandboxActivity) cutCallsLocked(cause error) {
+	for call := range a.calls {
+		call.cancel(cause)
+	}
+}
+
+// awaitQuiet waits up to wait for the calls it cut and vmmd's own guest
+// reads to end. When they do not, it runs undo under mu and reports false.
+func (a *sandboxActivity) awaitQuiet(ctx context.Context, wait time.Duration, undo func()) bool {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	poll := time.NewTicker(sandboxCutPoll)
@@ -378,7 +511,7 @@ func (a *sandboxActivity) beginCuttingPause(ctx context.Context, wait time.Durat
 		a.mu.Lock()
 		quiet := a.holds == 0 && (a.inFlight == 0 || expired && a.inFlight == len(a.calls))
 		if !quiet && expired {
-			a.pausing = false
+			undo()
 		}
 		a.mu.Unlock()
 		if quiet || expired {
@@ -725,7 +858,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 // capturing it skips them.
 func (s *Server) saveOnClose(ctx context.Context, instance string, act *sandboxActivity, saved chan<- struct{}) {
 	defer close(saved)
-	if !act.tryBegin() {
+	if !act.tryBegin(ctx) {
 		s.log.Warn("sandbox: browser profile and recording not saved at close: the session is pausing", "instance", instance)
 		return
 	}
@@ -1286,8 +1419,11 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 		return refuse("invalid")
 	}
 	begin := act.beginPause
-	if p.GetCutCalls() {
+	switch {
+	case p.GetCutCalls():
 		begin = func() bool { return act.beginCuttingPause(ctx, sandboxCutWait) }
+	case p.GetCutResumableCalls():
+		begin = func() bool { return act.beginMovingPause(ctx, sandboxCutWait) }
 	}
 	if act.forking.Load() || !begin() {
 		return refuse("busy")
@@ -1322,6 +1458,9 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 	s.publishSandboxCapture(ctx, snap.StorageKey)
 	// The VM is gone, so the volume is as the capture left it.
 	volumeBackup := s.prepareSandboxPauseBackup(ctx, act)
+	if act.volume && volumeBackup == "" {
+		s.moves.refuse(snap.StorageKey)
+	}
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Paused{Paused: &vmmdpb.RunSandboxPaused{
 		Snapshot: &vmmdpb.AgentRunSnapshot{StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey,
 			FcVersion: snap.FCVersion, MemBytes: snap.MemBytes},

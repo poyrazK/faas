@@ -113,6 +113,11 @@ func TestCallerPolicyCoversEveryMethod(t *testing.T) {
 		if gatewayOnly[m] {
 			want = callerGateway
 		}
+		// Only another node's vmmd reads a moving sandbox's memory
+		// (ADR-20270101161500); the handler matches it to the offer.
+		if m == vmmdpb.Vmmd_ReadSandboxMove_FullMethodName {
+			want = callerNodePeer
+		}
 		if vmmdCallerPolicy[m]&want == 0 {
 			t.Errorf("%s has no caller policy, or schedd may not call it", m)
 		}
@@ -153,6 +158,9 @@ func TestCallerPolicyAllowList(t *testing.T) {
 		{"gateway cannot open a replica-only session", "gatewayd.faas", vmmdpb.Vmmd_DatabaseReplicaSession_FullMethodName, nil, codes.PermissionDenied},
 		{"pgproxyd controls a database", "pgproxyd.faas", vmmdpb.Vmmd_DatabaseControl_FullMethodName, nil, codes.PermissionDenied},
 		{"database peer replicates", "vmmd.faas", vmmdpb.Vmmd_DatabaseReplication_FullMethodName, nil, codes.OK},
+		{"schedd moves a sandbox", "schedd.faas", vmmdpb.Vmmd_PullSandboxMove_FullMethodName, nil, codes.OK},
+		{"gateway cannot offer a sandbox move", "gatewayd.faas", vmmdpb.Vmmd_OfferSandboxMove_FullMethodName, nil, codes.PermissionDenied},
+		{"node peer reads a sandbox move", "vmmd.faas", vmmdpb.Vmmd_ReadSandboxMove_FullMethodName, nil, codes.OK},
 		{"unknown daemon pings", "meterd.faas", vmmdpb.Vmmd_Ping_FullMethodName, nil, codes.PermissionDenied},
 		{"unknown method", "schedd.faas", "/onebox.faas.vmmd.v1.Vmmd/NotARealMethod", nil, codes.PermissionDenied},
 	} {

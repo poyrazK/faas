@@ -2260,6 +2260,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	scheddClientRotator.Set(scheddClientTLS)
 	deps.scheddClientTLS = scheddClientTLS
+	// The same leaf toward other compute nodes' vmmds, which the registry
+	// names (live sandbox moves, ADR-20270101161500).
+	var peerTLS *tls.Config
+	if nodeVerifier != nil {
+		if peerTLS, err = cfg.LoadScheddClientTLSWithPrefixAndVerifierAndReload(nodeVerifier, scheddClientRotator.Reload(scheddClientTLS)); err != nil {
+			return fmt.Errorf("vmmd: load compute peer TLS: %w", err)
+		}
+	}
 	failureReportTLS.Store(scheddClientTLS)
 	// Framework-ready replies are read through each VM's Firecracker bridge.
 	mgr.WithFrameworkReadyStamper(&frameworkReadyReporter{target: deps.scheddTarget, tlsConfig: deps.scheddClientTLS})
@@ -2338,6 +2346,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithSandboxVolumes(sandboxVolumes).
 		// ADR-20261227150000 §2: how often a named volume writer is backed up.
 		WithSandboxVolumeBackupEvery(cfg.SandboxVolumeBackupEvery)
+	enableSandboxMoves(cfg, impl, sandboxVolumes, peerTLS, log)
 	// ADR-20261122132055 §2, §4: pause captures and volume backups a restart
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)

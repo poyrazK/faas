@@ -23,8 +23,9 @@ import (
 // locally: the parent image is cloned (FICLONE) to the capture's destination
 // and the dirtied pages are written over it. What is published is an
 // ordinary full memory image, so restore, upload, storage and retention see
-// no chain and no new format. A session that was cold booted, or whose
-// parent is unknown, takes a Full capture as before; any failure after a
+// no chain and no new format. A cold-booted session tracks from its boot
+// (ADR-20270101161500): its first capture is Full, the next ones Diffs. One
+// whose parent is unknown takes a Full capture as before; any failure after a
 // Diff falls back to a Full capture of the still-paused guest, which never
 // depends on the dirty bitmap.
 //
@@ -54,7 +55,7 @@ type sandboxDiffSnapshots struct {
 	mu sync.Mutex
 	// loadKey is DirtyTrackingLoadKey's answer, or "" when disabled.
 	loadKey string
-	// tracked holds every instance loaded with dirty tracking. Its parent is
+	// tracked holds every instance loaded or booted with dirty tracking. Its parent is
 	// nil until a capture produces one (the restored image is used then);
 	// an instance whose bitmap no longer matches any known image is removed.
 	tracked map[string]*sandboxDiffParent
@@ -62,6 +63,8 @@ type sandboxDiffSnapshots struct {
 
 type sandboxDiffParent struct {
 	file *os.File // nil: the restored image in the jail
+	// none: cold booted and not captured yet, so the next capture is Full.
+	none bool
 }
 
 // WithSandboxDiffSnapshots turns on diff captures for persistent sandbox
@@ -102,6 +105,31 @@ func (s *sandboxDiffSnapshots) loaded(instance string) {
 	s.tracked[instance] = &sandboxDiffParent{}
 }
 
+// booted records that instance cold booted with dirty tracking.
+func (s *sandboxDiffSnapshots) booted(instance string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tracked == nil {
+		s.tracked = map[string]*sandboxDiffParent{}
+	}
+	s.dropLocked(instance)
+	s.tracked[instance] = &sandboxDiffParent{none: true}
+}
+
+// withSandboxDirtyTracking returns cfg with dirty page tracking on for a
+// sandbox session VM when diff captures are (ADR-20270101161500): the second
+// capture of a cold-booted session, a live move's next round or its pause,
+// then takes only what changed.
+func (v *JailerVMM) withSandboxDirtyTracking(l Lease, cfg VMConfig) VMConfig {
+	if v.nativeRecovery != nil || !IsSandboxSessionInstance(l.Instance) {
+		return cfg
+	}
+	v.sandboxDiff.mu.Lock()
+	defer v.sandboxDiff.mu.Unlock()
+	cfg.MachineConfig.TrackDirtyPages = v.sandboxDiff.loadKey != ""
+	return cfg
+}
+
 // beginCapture returns the parent image for a Diff capture of instance, or
 // nil for a Full one. The caller owns the returned file. root is the
 // instance's jail root.
@@ -109,7 +137,7 @@ func (s *sandboxDiffSnapshots) beginCapture(instance, root string) (*os.File, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.tracked[instance]
-	if !ok {
+	if !ok || p.none {
 		return nil, nil
 	}
 	if p.file != nil {
@@ -217,7 +245,7 @@ func openDiffParent(path string) *os.File {
 	return f
 }
 
-// tracking reports whether instance was loaded with dirty tracking.
+// tracking reports whether instance was loaded or booted with dirty tracking.
 func (s *sandboxDiffSnapshots) tracking(instance string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

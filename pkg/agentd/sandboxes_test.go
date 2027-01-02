@@ -50,7 +50,9 @@ type fakeSandboxSchedd struct {
 	pauseBases []string
 	// pauseCuts is whether each pause may end the calls in flight.
 	pauseCuts []bool
-	lateBy    time.Duration
+	// pauseMoves is whether each may cut the calls that continue elsewhere.
+	pauseMoves []bool
+	lateBy     time.Duration
 	// volumeBackups are the backups the fake vmmd reported, in order (a
 	// running session's one, then each pause's); volumeDeletes the volume
 	// deletions agentd asked for, as node/session.
@@ -176,7 +178,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		return status.Error(codes.Internal, "schedd booted a session agentd asked to reattach")
 	}
 	node := "agents-1"
-	if script == "elsewhere" {
+	if script == "elsewhere" || start.GetResume() != nil && (script == "move" || script == "move-cold") {
 		node = "agents-2"
 	}
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Placed{Placed: &scheddpb.AgentRunPlaced{
@@ -199,7 +201,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		}
 	}
 	method := "WAKE_COLD_BOOT"
-	if r := start.GetResume(); r != nil && !r.GetDiskOnly() && script != "restore-fails" {
+	if r := start.GetResume(); r != nil && !r.GetDiskOnly() && script != "restore-fails" && script != "move-cold" {
 		method = "WAKE_RESTORE"
 	}
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: 700,
@@ -244,10 +246,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	if err := f.sendNamedVersions(stream, start, false, false, false); err != nil {
 		return err
 	}
-	if script == "evacuate" && start.GetResume() == nil {
+	if (script == "evacuate" || script == "move" || script == "move-cold") && start.GetResume() == nil {
 		// The node drains (ADR-20261122132055 §7).
 		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{
-			Reason: "node_draining"}}}); err != nil {
+			Reason: "node_draining", LiveMove: script != "evacuate"}}}); err != nil {
 			return err
 		}
 	}
@@ -328,6 +330,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.pauses = append(f.pauses, id)
 			f.pauseBases = append(f.pauseBases, frame.GetPause().GetDeltaBaseKey())
 			f.pauseCuts = append(f.pauseCuts, frame.GetPause().GetCutCalls())
+			f.pauseMoves = append(f.pauseMoves, frame.GetPause().GetCutResumableCalls())
 			// "pause-calls": a call never ends, so only a cutting pause is taken.
 			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused" ||
 				script == "pause-calls" && !frame.GetPause().GetCutCalls()
@@ -353,7 +356,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			if err := f.sendNamedVersions(stream, start, false, false, true); err != nil {
 				return err
 			}
-			var volumeBackup string
+			var volumeBackup, heldNode string
+			if script == "move" || script == "move-cold" {
+				// schedd carried the capture to the next node (ADR-20270101161500).
+				heldNode = "agents-2"
+			}
 			if start.GetVolumeGb() > 0 {
 				volumeBackup = uuid.NewString()
 				f.mu.Lock()
@@ -369,7 +376,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
-				MemBytes: 2 << 30, VmstateBytes: 40_000, PauseMs: 900, VolumeBackupId: volumeBackup,
+				MemBytes: 2 << 30, VmstateBytes: 40_000, PauseMs: 900, VolumeBackupId: volumeBackup, HeldNodeId: heldNode,
 				DeltaBaseKey: frame.GetPause().GetDeltaBaseKey()}}})
 		case frame.GetVolumeVersion() != nil:
 			// vmmd stores a version of each volume the session writes now

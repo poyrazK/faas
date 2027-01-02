@@ -419,6 +419,12 @@ type Request struct {
 	// for each host in Docker's certs.d. A guest-init from before them
 	// refuses the field, and the session does not run half logged in.
 	DockerAuths []DockerAuth `json:"docker_auths,omitempty"`
+
+	// CallID makes the operation a resumable call, or names the one
+	// call_resume continues; Received goes with call_resume (resumable.go).
+	// vmmd sets them only for a guest that knows them.
+	CallID   string `json:"call_id,omitempty"`
+	Received int64  `json:"received,omitempty"`
 }
 
 // DockerAuth is one registry login egress_trust writes.
@@ -635,14 +641,14 @@ func (r Request) Validate() error {
 		if !validPrivateDomains(r.PrivateDomains) {
 			err = errors.New("private_domains must be private names")
 		}
-	case OpSessionState, OpFsUsage:
+	case OpSessionState, OpFsUsage, OpCallResume:
 	case OpAwakeWait:
 		err = positive("wait_ms", r.WaitMillis, MaxAwakeWaitMillis)
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}
 	if err == nil {
-		err = r.validateArea()
+		err = firstError(r.validateArea(), r.validateResumable())
 	}
 	if err == nil {
 		err = r.validateFilesystem()
@@ -798,7 +804,9 @@ func (r Request) validateFilesystem() error {
 }
 
 // HostOnlyFields reports whether r sets a field only vmmd may set.
-func (r Request) HostOnlyFields() bool { return r.Area != "" || r.IncludeUnpackedBytes }
+func (r Request) HostOnlyFields() bool {
+	return r.Area != "" || r.IncludeUnpackedBytes || r.CallID != "" && r.Op != OpCallResume
+}
 
 // Code context actions (code_context).
 const (

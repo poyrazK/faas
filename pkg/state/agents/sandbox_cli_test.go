@@ -187,7 +187,7 @@ func TestSandboxCLIPersistentPauseRetry(t *testing.T) {
 			if err != nil || app.ID != appID {
 				t.Fatalf("persistent binding while waiting to pause = %+v, %v", app, err)
 			}
-			if err := s.BeginSandboxPause(ctx, sb.ID, "test"); err != nil {
+			if err := s.BeginSandboxPause(ctx, sb.ID, "test", false); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.SandboxCLIBinding(ctx, account, sb.ID, "node", "instance"); !errors.Is(err, agents.ErrNotFound) {

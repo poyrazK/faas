@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 )
 
 // Frame is one frame the host sent after its request.
@@ -23,14 +24,27 @@ type Handler func(ctx context.Context, req Request, call *Call) (any, error)
 // Call is the guest's side of one operation: the streams it writes and the
 // frames the host sends while it runs.
 type Call struct {
-	conn    *Conn
+	conn    callConn
 	ctx     context.Context
 	inbound chan Frame
+}
+
+// callConn is what a Call runs over: one connection, or a resumable Link.
+type callConn interface {
+	FrameConn
+	WriteJSON(ctx context.Context, frameType uint32, v any) error
 }
 
 // Serve reads one request from conn, runs handler and answers it. It closes
 // conn when it returns.
 func Serve(ctx context.Context, conn net.Conn, handler Handler) error {
+	return ServeCalls(ctx, conn, nil, handler)
+}
+
+// ServeCalls is Serve for a guest that keeps resumable calls: a request with
+// a call_id runs over as many connections as its caller needs, and
+// call_resume hands conn to the call it names. nil calls keeps none.
+func ServeCalls(ctx context.Context, conn net.Conn, calls *Calls, handler Handler) error {
 	if handler == nil {
 		return errors.New("sandbox protocol: nil handler")
 	}
@@ -55,17 +69,81 @@ func Serve(ctx context.Context, conn net.Conn, handler Handler) error {
 		_ = c.WriteJSON(ctx, FrameError, ErrorFrame{Code: CodeInvalidRequest, Message: err.Error()})
 		return err
 	}
+	if calls == nil && (req.CallID != "" || req.Op == OpCallResume) {
+		return c.WriteJSON(ctx, FrameError, ErrorFrame{Code: CodeInvalidRequest, Message: "this guest keeps no resumable calls"})
+	}
+	if req.Op == OpCallResume {
+		return serveResume(ctx, calls, req, c, stop)
+	}
+	if calls != nil && calls.Admit != nil {
+		release, err := calls.Admit()
+		if err != nil {
+			return writeError(ctx, c, err)
+		}
+		defer release()
+	}
+	if req.CallID == "" {
+		return run(ctx, req, c, handler)
+	}
+	link, err := calls.open(ctx, req.CallID, c)
+	if link == nil {
+		return writeError(ctx, c, err)
+	}
+	defer calls.forget(req.CallID)
+	defer func() { _ = link.Close() }()
+	if err == nil {
+		err = run(ctx, req, link, handler)
+		link.Drain(ctx)
+	}
+	return err
+}
+
+// serveResume hands c to the call req continues and waits until that
+// connection, or the call, ends.
+func serveResume(ctx context.Context, calls *Calls, req Request, c *Conn, stop func() bool) error {
+	owned := &ownedConn{Conn: c, closed: make(chan struct{})}
+	if err := calls.resume(ctx, req, owned); err != nil {
+		return writeError(ctx, c, err)
+	}
+	_ = stop()
+	select {
+	case <-owned.closed:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+// ownedConn tells when its new owner closed it.
+type ownedConn struct {
+	*Conn
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (o *ownedConn) Close() error {
+	err := o.Conn.Close()
+	o.once.Do(func() { close(o.closed) })
+	return err
+}
+
+// run runs handler over conn and writes its answer.
+func run(ctx context.Context, req Request, c callConn, handler Handler) error {
 	call := &Call{conn: c, ctx: ctx, inbound: make(chan Frame, 16)}
 	go call.readInbound()
 	result, err := handler(ctx, req, call)
 	if err != nil {
-		var ge *GuestError
-		if !errors.As(err, &ge) {
-			ge = &GuestError{Code: CodeInternal}
-		}
-		return c.WriteJSON(ctx, FrameError, ErrorFrame{Code: ge.Code, Message: ge.Message})
+		return writeError(ctx, c, err)
 	}
 	return c.WriteJSON(ctx, FrameResult, result)
+}
+
+// writeError answers err as its error frame.
+func writeError(ctx context.Context, c callConn, err error) error {
+	var ge *GuestError
+	if !errors.As(err, &ge) {
+		ge = &GuestError{Code: CodeInternal}
+	}
+	return c.WriteJSON(ctx, FrameError, ErrorFrame{Code: ge.Code, Message: ge.Message})
 }
 
 // readInbound queues the host's frames until the connection closes.

@@ -87,6 +87,15 @@ func TestLocalPathWithoutTouch(t *testing.T) {
 	if err := local.Put(ctx, "base/b.ext4", bytes.NewReader([]byte("base"))); err != nil {
 		t.Fatal(err)
 	}
+	// Over a local parent, whose path for it holds nothing yet.
+	nodeFirst, err := NewLocalCacheBackend(local, t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nodeFirst.PutLocal(ctx, "snap/a/vmstate", bytes.NewReader([]byte("state"))); err != nil {
+		t.Fatal(err)
+	}
+	nodeFirstPath, _ := nodeFirst.cacheFileFor("snap/a/vmstate")
 	cachedPath, _ := cache.cacheFileFor("base/releases/b.ext4")
 	localPath, _, _ := local.LocalPath("base/b.ext4")
 	for _, tc := range []struct {
@@ -97,6 +106,7 @@ func TestLocalPathWithoutTouch(t *testing.T) {
 		wantLocal bool
 	}{
 		{name: "cached entry", root: cache, key: "base/releases/b.ext4", wantPath: cachedPath, wantLocal: true},
+		{name: "entry not uploaded yet", root: nodeFirst, key: "snap/a/vmstate", wantPath: nodeFirstPath, wantLocal: true},
 		{name: "missing entry", root: cache, key: "base/releases/other.ext4"},
 		{name: "local backend", root: local, key: "base/b.ext4", wantPath: localPath, wantLocal: true},
 		{name: "remote-only backend", root: parent, key: "base/releases/b.ext4"},

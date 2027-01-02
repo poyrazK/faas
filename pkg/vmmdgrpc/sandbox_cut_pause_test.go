@@ -25,7 +25,7 @@ func TestBeginCuttingPause(t *testing.T) {
 		if !a.beginCuttingPause(ctx, time.Minute) {
 			t.Fatal("refused after its only call ended")
 		}
-		if _, _, ok := a.beginCall(ctx); ok || a.tryBegin() {
+		if _, _, ok := a.beginCall(ctx); ok || a.tryBegin(ctx) {
 			t.Fatal("a call began during the pause")
 		}
 	})
@@ -43,15 +43,31 @@ func TestBeginCuttingPause(t *testing.T) {
 			t.Fatalf("%d in flight, %d calls left", a.inFlight, len(a.calls))
 		}
 	})
+	t.Run("a caller that leaves during a move's round", func(t *testing.T) {
+		a := newSandboxActivity("sbx", api.PlanPro)
+		endRound, ok := a.beginRound(ctx, wait)
+		if !ok {
+			t.Fatal("round refused on an idle session")
+		}
+		gone, leave := context.WithCancel(ctx)
+		leave()
+		if a.tryBegin(gone) {
+			t.Fatal("a call began during the round")
+		}
+		endRound()
+		if !a.tryBegin(ctx) {
+			t.Fatal("refused after the round")
+		}
+	})
 	t.Run("vmmd's own use of the guest", func(t *testing.T) {
 		a := newSandboxActivity("sbx", api.PlanPro)
-		if !a.tryBegin() {
+		if !a.tryBegin(ctx) {
 			t.Fatal("refused")
 		}
 		if a.beginCuttingPause(ctx, wait) {
 			t.Fatal("paused under vmmd's own call")
 		}
-		if !a.tryBegin() {
+		if !a.tryBegin(ctx) {
 			t.Fatal("a refused pause left the session closed to calls")
 		}
 	})

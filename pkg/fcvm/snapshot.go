@@ -345,6 +345,9 @@ type SnapshotSpec struct {
 	// resumes (a sandbox fork clones the session's volume there,
 	// ADR-20261122132055 §3). Its error fails the capture.
 	whilePaused func() error
+	// whenResumed runs once a ResumeBeforePublish capture's guest runs again,
+	// before its files are published (ADR-20270101161500).
+	whenResumed func()
 	// memDeltaBase is a sandbox pause capture's delta base, the mem key of
 	// the session's previous capture (ADR-20261122132055 memory delta
 	// amendment); memDeltaUsed, when set, receives the base the memory

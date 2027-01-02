@@ -143,7 +143,7 @@ func (h *Handler) dialPort(ctx context.Context, c sandboxtoken.Claims, port int)
 		release()
 		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable")
 	}
-	conn, err := sandboxstream.Dial(ctx, client, c.InstanceID, c.SandboxID, port, func() { _ = closer.Close(); release() })
+	conn, err := h.Calls.Dial(ctx, client, c.InstanceID, c.SandboxID, port, func() { _ = closer.Close(); release() })
 	if err != nil {
 		_ = closer.Close()
 		release()

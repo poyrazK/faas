@@ -77,6 +77,8 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr erro
 	ctx := stream.Context()
 	instance := start.GetInstance()
 	sent := false // The guest may have the request.
+	call := &resumableCall{stream: stream, off: s.moves == nil}
+	defer func() { call.ended(callErr) }()
 	dial := dialSessionGuest
 	if req.Passive {
 		// One short try: nothing keeps the VM awake for a longer one.
@@ -104,11 +106,12 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr erro
 				return errSandboxVMEnded
 			}
 			defer func() { callErr = act.callErr(stream.Context(), callErr, sent) }()
-			callCtx, end, ok := act.beginCall(ctx)
+			callCtx, tracked, end, ok := act.beginTrackedCall(ctx)
 			if !ok {
 				return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
 			}
 			defer end()
+			call.act, call.tracked = act, tracked
 			// Before the call ends, so the session is never without a hold.
 			defer func() {
 				if req.KeepAwake {
@@ -132,25 +135,34 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr erro
 	if errors.Is(err, fcvm.ErrSandboxNotFound) {
 		return status.Error(codes.NotFound, "no such sandbox session")
 	}
-	if errors.Is(context.Cause(ctx), errSandboxCallCut) {
+	if cause := context.Cause(ctx); errors.Is(cause, errSandboxCallCut) || errors.Is(cause, errSandboxCallMoves) {
 		if err == nil {
 			_ = conn.Close()
 		}
-		return status.Error(codes.Unavailable, errSandboxCallCut.Error())
+		return status.Error(codes.Unavailable, cause.Error())
 	}
 	if err != nil {
 		return status.Error(codes.Unavailable, "the sandbox session is unreachable")
 	}
+	if err := call.negotiate(ctx, start, &req, func(ctx context.Context) (net.Conn, error) {
+		return dial(ctx, sessions, instance, start.GetSandboxId())
+	}); err != nil {
+		_ = conn.Close()
+		return err
+	}
 	guest := sandboxproto.NewConn(conn)
 	defer func() { _ = guest.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = guest.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		call.abandon(ctx, conn, guest)
+		_ = guest.Close()
+	})
 	defer stop()
 	sent = true
 	if err := guest.WriteJSON(ctx, sandboxproto.FrameRequest, req); err != nil {
 		return status.Error(codes.Unavailable, "the sandbox session closed")
 	}
-	go relayToGuest(ctx, stream, guest)
-	return relayFromGuest(ctx, stream, guest)
+	go relayToGuest(ctx, stream, guest, call.resumable)
+	return relayFromGuest(ctx, stream, guest, call.resumable)
 }
 
 // admitPassive refuses a passive call to a VM that is frozen, quiet-paused
@@ -176,7 +188,7 @@ func (s *Server) admitPassive(ctx context.Context, instance string) error {
 }
 
 // relayToGuest forwards the caller's input frames until its stream ends.
-func relayToGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, guest *sandboxproto.Conn) {
+func relayToGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, guest *sandboxproto.Conn, resumable bool) {
 	for {
 		msg, err := stream.Recv()
 		if err != nil {
@@ -186,7 +198,7 @@ func relayToGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, gue
 			return
 		}
 		f := msg.GetFrame()
-		if f == nil || !hostSandboxFrames[f.GetType()] {
+		if f == nil || !hostSandboxFrames[f.GetType()] && (!resumable || f.GetType() != sandboxproto.FrameAck) {
 			continue
 		}
 		if err := guest.Write(ctx, f.GetType(), f.GetBody()); err != nil {
@@ -196,12 +208,15 @@ func relayToGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, gue
 }
 
 // relayFromGuest forwards the guest's frames until its result or error.
-func relayFromGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, guest *sandboxproto.Conn) error {
+func relayFromGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, guest *sandboxproto.Conn, resumable bool) error {
 	for {
 		frameType, body, err := guest.Read(ctx)
 		if err != nil {
 			if errors.Is(context.Cause(ctx), errSandboxCallCut) {
 				return status.Error(codes.Unavailable, errSandboxCallCut.Error())
+			}
+			if errors.Is(context.Cause(ctx), errSandboxCallMoves) {
+				return errSandboxCallMovesStatus
 			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return status.FromContextError(ctxErr).Err()
@@ -212,6 +227,9 @@ func relayFromGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, g
 			return err
 		}
 		if frameType == sandboxproto.FrameResult || frameType == sandboxproto.FrameError {
+			if resumable {
+				awaitLastAck(ctx, guest)
+			}
 			return nil
 		}
 	}

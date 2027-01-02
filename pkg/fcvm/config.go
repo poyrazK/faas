@@ -127,6 +127,10 @@ type Machine struct {
 	// (ADR-20261024225612). Empty omits the field: the guest sees the
 	// host's CPUID. JailerVMM.WithCPUTemplate sets it at boot.
 	CPUTemplate string `json:"cpu_template,omitempty"`
+	// TrackDirtyPages records the pages the guest writes from its first
+	// instruction, so a later capture can be a Diff.
+	// JailerVMM.withSandboxDirtyTracking sets it at boot.
+	TrackDirtyPages bool `json:"track_dirty_pages,omitempty"`
 }
 
 type NetIface struct {

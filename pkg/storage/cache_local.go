@@ -43,6 +43,11 @@ func LocalPathWithoutTouch(root StorageBackend, key string) (string, bool, error
 
 // localPathWithoutTouch is LocalPathWithSource without the LRU touch.
 func (c *LocalCacheBackend) localPathWithoutTouch(key string) (string, bool) {
+	// A local-only entry has no parent copy yet, and a local parent would name
+	// the path it will have.
+	if cacheFile, _ := c.cacheFileFor(key); c.LocalOnly(key) && regularFileExists(cacheFile) {
+		return cacheFile, true
+	}
 	if resolver, ok := c.parent.(LocalPathResolver); ok {
 		if path, local, err := resolver.LocalPath(key); err == nil && local && !isDriveDeltaPayload(key, path) {
 			return path, true

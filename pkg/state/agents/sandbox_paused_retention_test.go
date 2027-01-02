@@ -43,7 +43,7 @@ func TestPausedRetention(t *testing.T) {
 	if got := set(id, int64(180*day/time.Second)); got.PausedRetentionSec != int64(180*day/time.Second) || !got.ExpiresAt.Equal(before.ExpiresAt) {
 		t.Fatalf("a running session's retention = %+v, want its expires_at %s kept", got, before.ExpiresAt)
 	}
-	if err := s.BeginSandboxPause(ctx, id, "tok-own"); err != nil {
+	if err := s.BeginSandboxPause(ctx, id, "tok-own", false); err != nil {
 		t.Fatal(err)
 	}
 	const captureID = "55555555-5555-5555-5555-555555555555"

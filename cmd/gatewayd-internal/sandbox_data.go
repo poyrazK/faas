@@ -13,6 +13,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxdata"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxpreview"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -26,7 +28,7 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 		return nil
 	}
 	mux := http.NewServeMux()
-	h := &sandboxdata.Handler{Tokens: tokens, Nodes: deps.nodeCache.cache, Log: log}
+	h := &sandboxdata.Handler{Tokens: tokens, Nodes: deps.nodeCache.cache, Calls: sandboxCalls(deps), Log: log}
 	if deps.metrics != nil {
 		h.Sync = sandboxdata.NewSyncMetrics(deps.metrics.Registry())
 	}
@@ -43,6 +45,15 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 	}
 	h.Routes(mux)
 	return mux
+}
+
+// sandboxCalls keeps calls into sessions through a move
+// (ADR-20270101161500 §5), or nil for plain calls.
+func sandboxCalls(deps runDeps) *sandboxstream.Calls {
+	if !deps.sandboxResumableCalls || deps.pool == nil || deps.nodeCache == nil {
+		return nil
+	}
+	return sandboxtcp.NewCalls(deps.nodeCache.cache, agentstore.New(deps.pool))
 }
 
 // mountSandboxArchiveControl keeps durable archives on the control network.
@@ -149,7 +160,7 @@ func newSandboxPreviewHandler(deps runDeps, log *slog.Logger) *sandboxpreview.Ha
 	log.Info("gatewayd-internal: sandbox previews on", "domain", deps.sandboxPreviewDomain)
 	routes := previewRoutes{store: agentstore.New(deps.pool)}
 	h := &sandboxpreview.Handler{Domain: deps.sandboxPreviewDomain, Routes: routes, Names: routes,
-		Tokens: deps.sandboxTokens, Nodes: deps.nodeCache.cache, Log: log}
+		Tokens: deps.sandboxTokens, Nodes: deps.nodeCache.cache, Calls: sandboxCalls(deps), Log: log}
 	// ADR-570: like the data plane, every preview request is enrolled under
 	// its session's account so the public hop accepts the answer.
 	if registry := deps.trafficRevocations; registry != nil {

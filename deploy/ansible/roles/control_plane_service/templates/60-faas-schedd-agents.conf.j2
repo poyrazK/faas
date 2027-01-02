@@ -5,6 +5,10 @@ Environment=FAAS_SCHEDD_AGENT_RUN_NODES={{ faas_schedd_agent_run_nodes_here | jo
 Environment=FAAS_SCHEDD_SANDBOXES={{ '1' if (faas_schedd_sandboxes | bool) else '0' }}
 Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE={{ '1' if (faas_schedd_sandbox_measured_charge | bool) else '0' }}
 Environment=FAAS_SANDBOX_EPHEMERAL_DETACH={{ '1' if (faas_schedd_sandbox_ephemeral_detach | bool) else '0' }}
+{% if faas_schedd_sandbox_live_move | bool %}
+# ADR-20270101161500: a draining node's sessions move while they run.
+Environment=FAAS_SCHEDD_SANDBOX_LIVE_MOVE=1
+{% endif %}
 {% if faas_schedd_sandboxes | bool and faas_schedd_sandbox_snapshots | bool %}
 # ADR-20261027090013 §12, ADR-20261128180407 amendment 2 §5: warm session
 # snapshots, and the shapes captured ahead of their first session.

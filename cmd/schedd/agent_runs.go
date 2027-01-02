@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/onebox-faas/faas/pkg/sched"
 )
 
@@ -16,12 +18,15 @@ const agentRunArch = "amd64"
 // agent_runs switch is on. Off (the default) returns nil; on with an
 // incomplete configuration is a startup error, so a half-configured node
 // never admits runs it cannot boot.
-func agentRunnerFromEnv(engine *sched.Engine, router *sched.VMMRouter, snapshots sched.SandboxSnapshotStore, getenv func(string) string) (*sched.AgentRunner, error) {
+func agentRunnerFromEnv(engine *sched.Engine, router *sched.VMMRouter, snapshots sched.SandboxSnapshotStore, reg prometheus.Registerer, getenv func(string) string) (*sched.AgentRunner, error) {
 	if strings.TrimSpace(getenv("FAAS_SCHEDD_AGENT_RUNS")) != "1" {
 		return nil, nil
 	}
 	cfg := agentRunConfigFromEnv(getenv)
 	cfg.SandboxSnapshotStore = snapshots
+	if cfg.SandboxLiveMove && reg != nil {
+		cfg.SandboxMoveMetrics = sched.NewSandboxMoveMetrics(reg)
+	}
 	runner, err := sched.NewAgentRunner(engine, router, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("schedd: FAAS_SCHEDD_AGENT_RUNS=1 needs FAAS_SCHEDD_AGENT_RUN_NODES: %w", err)
@@ -57,6 +62,9 @@ func agentRunConfigFromEnv(getenv func(string) string) sched.AgentRunConfig {
 		// ADR-20261122132055 amendment "adoption across a vmmd restart",
 		// step 3: ephemeral sessions survive a lost stream, off unless asked.
 		cfg.SandboxEphemeralDetach = strings.TrimSpace(getenv("FAAS_SANDBOX_EPHEMERAL_DETACH")) == "1"
+		// ADR-20270101161500: sessions leave a draining node while they run,
+		// off unless asked.
+		cfg.SandboxLiveMove = strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_LIVE_MOVE")) == "1"
 		// ADR-20261027090013 §12: warm session snapshots, off unless asked.
 		cfg.SandboxSnapshots = strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_SNAPSHOTS")) == "1"
 		// ADR-20261122132055 §5: the agent-pool nodes that take large shapes.

@@ -84,6 +84,44 @@ func TestSandboxDiffParentLifecycle(t *testing.T) {
 	}
 }
 
+// adr: 20270101161500 — a cold-booted session's first capture is Full and its
+// next ones Diffs over it; only sandbox sessions on an enabled VMM track.
+func TestSandboxDiffParentAfterAColdBoot(t *testing.T) {
+	var s sandboxDiffSnapshots
+	s.booted("i1")
+	if f, err := s.beginCapture("i1", t.TempDir()); err != nil || f != nil || !s.tracking("i1") {
+		t.Fatalf("first capture: parent %v, err %v, tracked %v; want Full and tracked", f, err, s.tracking("i1"))
+	}
+	image := filepath.Join(t.TempDir(), "first")
+	if err := os.WriteFile(image, []byte("first"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.captured("i1", f)
+	assertParent(t, &s, t.TempDir(), "first")
+	s.forget("i1")
+
+	session := Lease{Instance: "sandbox-7e0c2a53-0f0d-4f3b-9f2e-3f1f4b7f9a10"}
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		lease   Lease
+		want    bool
+	}{
+		{"session", true, session, true},
+		{"switch off", false, session, false},
+		{"app", true, Lease{Instance: "app-1"}, false},
+	} {
+		v := (&JailerVMM{}).WithSandboxDiffSnapshots(tc.enabled, "1.17.0")
+		if got := v.withSandboxDirtyTracking(tc.lease, VMConfig{}).MachineConfig.TrackDirtyPages; got != tc.want {
+			t.Errorf("%s: tracking %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func assertParent(t *testing.T, s *sandboxDiffSnapshots, root, want string) {
 	t.Helper()
 	f, err := s.beginCapture("i1", root)

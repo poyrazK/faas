@@ -328,6 +328,9 @@ type Server struct {
 	// volumeWrite holds a token while uploaded files are written into a
 	// volume: one at a time on a node.
 	volumeWrite chan struct{}
+	// moves is this vmmd's part in live moves (sandbox_move.go); nil takes
+	// part in none.
+	moves *sandboxMoves
 	// captureCopies holds a token per CopySandboxCapture that runs.
 	captureCopies        chan struct{}
 	executionFileStorage storage.StorageBackend

@@ -187,6 +187,9 @@ type SandboxCapture struct {
 	DeltaBase      string
 	DeltaDepth     int
 	DeltaChainKeys []string
+	// Moved: a live move carried the capture to NodeID, so that node and the
+	// one that took it may each still upload it (ADR-20270101161500).
+	Moved bool
 }
 
 // SandboxLease is what a renewal reports: the fields apid may change while
@@ -459,9 +462,10 @@ func (s *Store) WarnSandboxExpiring(ctx context.Context, id, token, reason strin
 	return nil
 }
 
-// BeginSandboxPause moves a running persistent session to pausing.
-func (s *Store) BeginSandboxPause(ctx context.Context, id, token string) error {
-	n, err := s.q.BeginSandboxSessionPause(ctx, s.pool, sqlc.BeginSandboxSessionPauseParams{SessionID: id, LeaseToken: token})
+// BeginSandboxPause moves a running persistent session to pausing. moving
+// pauses any kind: the session goes to another node (ADR-20270101161500).
+func (s *Store) BeginSandboxPause(ctx context.Context, id, token string, moving bool) error {
+	n, err := s.q.BeginSandboxSessionPause(ctx, s.pool, sqlc.BeginSandboxSessionPauseParams{SessionID: id, LeaseToken: token, Moving: moving})
 	return fenced(n, err, "begin session pause")
 }
 
@@ -525,7 +529,7 @@ func (s *Store) RecordAbandonedSandboxCapture(ctx context.Context, sessionID str
 func (s *Store) MarkSandboxPaused(ctx context.Context, id, token string, c SandboxCapture, retention time.Duration, resume bool) error {
 	n, err := s.q.MarkSandboxSessionPaused(ctx, s.pool, sqlc.MarkSandboxSessionPausedParams{SessionID: id, LeaseToken: token, ResumeAfter: resume,
 		CaptureID: c.ID, NodeID: c.NodeID, StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey, FcVersion: c.FCVersion,
-		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID, DeltaBase: c.DeltaBase, DiskOnly: c.DiskOnly,
+		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID, DeltaBase: c.DeltaBase, DiskOnly: c.DiskOnly, Moved: c.Moved,
 		RetentionSeconds: retention.Seconds()})
 	return fenced(n, err, "mark session paused")
 }
@@ -540,7 +544,7 @@ func (s *Store) ConsumedSandboxCaptures(ctx context.Context, limit int) ([]Sandb
 	out := make([]SandboxCapture, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxCapture{ID: r.ID, StorageKey: r.StorageKey, VMStateStorageKey: r.VmstateStorageKey,
-			HasBacking: r.HasBacking, DiskOnly: r.DiskOnly, CreatedAt: r.CreatedAt.Time.UTC()})
+			HasBacking: r.HasBacking, DiskOnly: r.DiskOnly, Moved: r.Moved, CreatedAt: r.CreatedAt.Time.UTC()})
 	}
 	return out, nil
 }

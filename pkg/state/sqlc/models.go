@@ -24385,6 +24385,7 @@ type SandboxSessionCapture struct {
 	DeltaDepth        int16
 	// ADR-20261224185300: the capture holds the private drive alone; a resume boots it cold.
 	DiskOnly bool
+	Moved    bool
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.

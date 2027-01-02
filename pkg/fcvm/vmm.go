@@ -1528,6 +1528,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 
 	cfg = v.withBalloon(cfg)
 	cfg = v.withSandboxBalloonStats(l, cfg)
+	cfg = v.withSandboxDirtyTracking(l, cfg)
 	cfg = v.withCPUTemplate(cfg)
 	cfg = v.withPmemBase(l, cfg)
 	cfg = v.withRestoreReseedMode(l, cfg)
@@ -1663,6 +1664,9 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 		return fmt.Errorf("vmm: write config: %w", err)
 	}
 	configWrittenAt := time.Now()
+	if cfg.MachineConfig.TrackDirtyPages {
+		v.sandboxDiff.booted(l.Instance)
+	}
 	// Vsock is configured via the config-file (top-level `vsock:` field,
 	// see VMConfig). Firecracker attaches it pre-start; the UDS at
 	// vsockUDSSock is created by the time startJailer returns. No
@@ -4210,6 +4214,9 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 			return SnapshotInfo{}, fmt.Errorf("vmm: resume before snapshot publish: %w", err)
 		}
 		timer.mark("resume")
+		if spec.whenResumed != nil {
+			spec.whenResumed()
+		}
 	}
 
 	// #96 / ADR-025 axis 2 — after slice 3 the mem destination is

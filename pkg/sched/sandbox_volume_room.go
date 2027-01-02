@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,7 +35,7 @@ type sandboxVolumeRoomClient interface {
 func (r *AgentRunner) admitWithVolumes(ctx context.Context, a SandboxAdmission, req Request) (AgentRunPlacement, func(), error) {
 	if full := r.nodesWithoutVolumeRoom(ctx, a, req); len(full) > 0 {
 		elsewhere := req
-		elsewhere.ExcludeNodeIDs = full
+		elsewhere.ExcludeNodeIDs = append(slices.Clone(req.ExcludeNodeIDs), full...)
 		placement, release, err := r.admit(ctx, elsewhere)
 		if err == nil {
 			slog.Default().Info("sched: sandbox placed past nodes without disk for its volumes",

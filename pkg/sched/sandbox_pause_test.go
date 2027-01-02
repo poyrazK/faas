@@ -67,7 +67,7 @@ func TestSandboxRunnerPersistentShapesAndResumeRefusals(t *testing.T) {
 		"a persistent session on hobby above its RAM": func(a *sched.SandboxAdmission) {
 			a.Persistent, a.Plan, a.RAMMB = true, api.PlanHobby, api.SandboxPersistentRAMMBMax[api.PlanHobby.PlanIndex()]+512
 		},
-		"a resume of an ephemeral session":  func(a *sched.SandboxAdmission) { a.Resume = resume },
+		"an ephemeral resume with a task":   func(a *sched.SandboxAdmission) { a.Resume, a.Task = resume, &sched.SandboxTask{} },
 		"a resume with a workspace archive": func(a *sched.SandboxAdmission) { a.Persistent, a.Resume, a.WorkspaceKey = true, resume, "w" },
 		"a resume without its capture": func(a *sched.SandboxAdmission) {
 			a.Persistent, a.Resume = true, &sched.SandboxResume{NodeID: "n"}
@@ -79,6 +79,22 @@ func TestSandboxRunnerPersistentShapesAndResumeRefusals(t *testing.T) {
 		if err := runner.RunSandbox(context.Background(), a, nil, sched.SandboxHooks{}, nil); !errors.As(err, &invalid) {
 			t.Errorf("%s: %v, want AgentRunInvalidError", name, err)
 		}
+	}
+}
+
+// An ephemeral session resumes too: a live move pauses it on one node and
+// resumes it on another (ADR-20270101161500).
+func TestSandboxRunnerResumesAnEphemeralSession(t *testing.T) {
+	runner, router, _, _ := sandboxRunnerFixture(t, "base/sandbox-layer-v1-amd64.ext4")
+	a := sandboxAdmission()
+	a.Resume = &sched.SandboxResume{Snapshot: sched.AgentRunSnapshot{StorageKey: sessionCapture}}
+	control := make(chan sched.SandboxControl, 1)
+	control <- sched.SandboxClose
+	if err := runner.RunSandbox(t.Context(), a, nil, sched.SandboxHooks{}, control); err != nil {
+		t.Fatal(err)
+	}
+	if router.spec.Snapshot == nil || router.spec.Snapshot.StorageKey != sessionCapture {
+		t.Fatalf("resumed from %+v, want the session's capture", router.spec.Snapshot)
 	}
 }
 

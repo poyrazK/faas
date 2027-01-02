@@ -115,6 +115,9 @@ type Handler struct {
 	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
 	Log     *slog.Logger
 	Now     func() time.Time
+	// Calls keeps connections through a move of their session; nil opens
+	// plain ones.
+	Calls *sandboxstream.Calls
 	// AnswerTimeout is how long the guest's server has to send its response
 	// headers; zero means answerTimeout. Tests shorten it.
 	AnswerTimeout time.Duration
@@ -524,7 +527,7 @@ func (h *Handler) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		return nil, errNodeUnreachable
 	}
 	// The call outlives the dial: it ends when the connection closes.
-	conn, err := sandboxstream.Dial(ctx, client, t.instanceID, t.sandboxID, t.port, func() { _ = closer.Close(); release() })
+	conn, err := h.Calls.Dial(ctx, client, t.instanceID, t.sandboxID, t.port, func() { _ = closer.Close(); release() })
 	if err != nil {
 		_ = closer.Close()
 		release()

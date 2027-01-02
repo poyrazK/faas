@@ -22,6 +22,10 @@ const (
 	callerBuilder
 	callerImaged
 	callerPgproxy
+	// callerNodePeer is any verified daemon certificate too: the handler
+	// matches the peer to the node schedd named for the capture
+	// (ReadSandboxMove).
+	callerNodePeer
 	// callerDatabasePeer is any verified daemon certificate: the method's
 	// handler checks the peer itself (DatabaseReplication matches it to the
 	// standby the replication op recorded).
@@ -68,6 +72,11 @@ var vmmdCallerPolicy = map[string]vmmdCaller{
 	vmmdpb.Vmmd_CancelLiveMigration_FullMethodName:                     callerSchedd,
 	vmmdpb.Vmmd_CaptureAdmittedRuntime_FullMethodName:                  callerSchedd,
 	vmmdpb.Vmmd_CaptureAgentSnapshot_FullMethodName:                    callerSchedd,
+	vmmdpb.Vmmd_CaptureSandboxMove_FullMethodName:                      callerSchedd,
+	vmmdpb.Vmmd_OfferSandboxMove_FullMethodName:                        callerSchedd,
+	vmmdpb.Vmmd_PullSandboxMove_FullMethodName:                         callerSchedd,
+	vmmdpb.Vmmd_ReadSandboxMove_FullMethodName:                         callerNodePeer,
+	vmmdpb.Vmmd_DropSandboxMove_FullMethodName:                         callerSchedd,
 	vmmdpb.Vmmd_CaptureSandboxSnapshot_FullMethodName:                  callerSchedd,
 	vmmdpb.Vmmd_CaptureEnvironmentQualification_FullMethodName:         callerSchedd,
 	vmmdpb.Vmmd_CaptureProfile_FullMethodName:                          callerSchedd,
@@ -248,7 +257,7 @@ func authorizeCaller(ctx context.Context, method string, req any) error {
 		return nil
 	case class == callerBuilder && allowed&callerBuilder != 0 && builderMayCall(method, req):
 		return nil
-	case allowed&callerDatabasePeer != 0:
+	case allowed&(callerDatabasePeer|callerNodePeer) != 0:
 		return nil
 	}
 	return status.Error(codes.PermissionDenied, cn+" may not call "+method)

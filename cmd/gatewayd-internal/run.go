@@ -1583,7 +1583,10 @@ type runDeps struct {
 	// sandboxPreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN (ADR-20261027090013
 	// §11); "" keeps sandbox previews off.
 	sandboxPreviewDomain string
-	trafficRevocations   *trafficrevocation.Registry
+	// sandboxResumableCalls is FAAS_SANDBOX_RESUMABLE_CALLS
+	// (ADR-20270101161500 §5): calls into sessions outlive a move.
+	sandboxResumableCalls bool
+	trafficRevocations    *trafficrevocation.Registry
 	// publicRoutingView admits ordinary public requests (ADR-20261027085556);
 	// runWithDeps builds it when nil.
 	publicRoutingView *publicrouting.Registry
@@ -1919,6 +1922,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	if deps.sandboxPreviewDomain, err = api.NormalizeSandboxPreviewDomain(osGetenv("FAAS_SANDBOX_PREVIEW_DOMAIN")); err != nil {
 		return fmt.Errorf("gatewayd-internal: %w", err)
 	}
+	deps.sandboxResumableCalls = strings.TrimSpace(osGetenv("FAAS_SANDBOX_RESUMABLE_CALLS")) == "1"
 	// Operation capabilities and dev-bridge tokens are keyed under rings this
 	// node never holds; apid matches them (amendment 1, decision 2).
 	credhash.SetRemote(credhash.FamilyScheduler, credentialMatcher.Remote())

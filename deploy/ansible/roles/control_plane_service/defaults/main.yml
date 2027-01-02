@@ -294,6 +294,8 @@ faas_schedd_sandbox_measured_charge: false
 # ephemeral sessions survive a lost stream. Turn on together with agentd's
 # faas_agentd_sandbox_ephemeral_detach, after a release with both binaries.
 faas_schedd_sandbox_ephemeral_detach: false
+# ADR-20270101161500: needs vmmd_sandbox_live_move on every agent-pool node.
+faas_schedd_sandbox_live_move: false
 # ADR-20261027090013 §12: new sandbox sessions restore from a warm snapshot of
 # their shape instead of cold-booting. faas_schedd_sandbox_prewarm lists the
 # shapes captured ahead of their first session, as base:ram_mb:vcpu:network

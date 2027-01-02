@@ -274,7 +274,7 @@ func (s *Server) SaveSandboxBrowserProfile(ctx context.Context, req *vmmdpb.Save
 	}
 	ctx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
 	defer cancel()
-	if !act.tryBegin() {
+	if !act.tryBegin(ctx) {
 		return nil, status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
 	}
 	defer func() { act.end(time.Now()) }()
@@ -372,7 +372,7 @@ func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wa
 			continue
 		}
 		pending = true
-		if !act.tryBegin() {
+		if !act.tryBegin(ctx) {
 			continue
 		}
 		pending = false

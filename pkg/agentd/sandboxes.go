@@ -74,7 +74,7 @@ type SandboxStore interface {
 	// (ADR-20261224200000 §2).
 	WarnSandboxExpiring(ctx context.Context, id, token, reason string, at time.Time) error
 	// Persistent sessions (ADR-20261122132055).
-	BeginSandboxPause(ctx context.Context, id, token string) error
+	BeginSandboxPause(ctx context.Context, id, token string, moving bool) error
 	CancelSandboxPause(ctx context.Context, id, token string, frozen bool) error
 	ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration, refused *agentstore.SandboxRefusal) error
 	TouchSandboxCaptures(ctx context.Context, ids []string) error
@@ -547,6 +547,9 @@ type session struct {
 	// evacuate is why the session must leave its node (ADR-20261122132055
 	// §7), once asked: a persistent session pauses and resumes after.
 	evacuate string
+	// liveMove: another node stands ready to take the session over
+	// (ADR-20270101161500), so its pause may cut calls that continue there.
+	liveMove bool
 	// A fork capture of the running session (ADR-20261122132055 §3):
 	// forking while vmmd takes it, its ID and when it was asked, and the
 	// earliest next try after a refusal.
@@ -601,7 +604,7 @@ var errSandboxPlanNoPersistent = status.Error(codes.FailedPrecondition, "the acc
 // drive holds one claimed session to its end.
 func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	plan := api.Plan(claim.Plan)
-	if !plan.Valid() || api.SandboxMaxLifetimeSec[plan.PlanIndex()] == 0 || claim.Resuming && api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
+	if !plan.Valid() || api.SandboxMaxLifetimeSec[plan.PlanIndex()] == 0 || claim.Resuming && claim.Kind == agentstore.SandboxPersistent && api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
 		// A paused session asked to resume after a downgrade stays paused
 		// with its capture and volume: failing it would let the sweeps delete
 		// both. apid refuses such a resume; this covers one asked before.
@@ -1134,7 +1137,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 		case ev.GetForkRefused() != nil:
 			s.forkRefused(ctx, ss, ev.GetForkRefused().GetReason())
 		case ev.GetEvacuate() != nil:
-			s.evacuate(ss, ev.GetEvacuate().GetReason(), send)
+			s.evacuate(ss, ev.GetEvacuate(), send)
 		case ev.GetVolumeBackup() != nil:
 			s.recordVolumeBackup(ctx, ss, ev.GetVolumeBackup())
 		case ev.GetNetworkApplied() != nil:
@@ -1228,6 +1231,9 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 			ss.freezing = true
 			ss.mu.Unlock()
 			_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Freeze{Freeze: &scheddpb.SandboxRunFreeze{}}})
+		}
+		if ss.ephemeral() && s.moveTick(ctx, ss, now, pausing, send) {
+			continue
 		}
 		if ss.claim.Kind == agentstore.SandboxPersistent {
 			if pausing {
@@ -1371,7 +1377,7 @@ func (s *Sandboxes) pauseDue(ss *session, now time.Time, idle time.Duration) str
 
 // pause moves the session to pausing and asks vmmd to capture it.
 func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send func(*scheddpb.SandboxRunRequest) error) {
-	if err := s.store.BeginSandboxPause(ctx, ss.claim.ID, ss.claim.LeaseToken); err != nil {
+	if err := s.store.BeginSandboxPause(ctx, ss.claim.ID, ss.claim.LeaseToken, ss.ephemeral()); err != nil {
 		s.log.Warn("agentd: begin sandbox pause failed", "sandbox_id", ss.claim.ID, "err", err)
 		ss.mu.Lock()
 		ss.pauseRetryAt = s.now().Add(sandboxPauseRetry)
@@ -1384,10 +1390,11 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	base, cut := deltaBaseKey(ss.restoredFrom), ss.lease.PauseCutsCalls
 	// A fork waiting for this capture asked for the session's memory, so the
 	// pause keeps it (ADR-20261224185300).
+	moving := ss.liveMove
 	diskOnly := ss.lease.PauseRequested && ss.lease.PauseDiskOnly && !ss.lease.ForkRequested
 	ss.mu.Unlock()
 	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "cut_calls", cut, "capture_id", captureID, "disk_only", diskOnly)
-	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base, CutCalls: cut, DiskOnly: diskOnly}
+	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base, CutCalls: cut, DiskOnly: diskOnly, CutResumableCalls: moving}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: pause}}); err != nil {
 		s.pauseRefused(ctx, ss, "send failed")
 	}
@@ -1409,6 +1416,12 @@ func deltaBaseKey(restored *agentstore.SandboxCapture) string {
 func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.SandboxRunPaused) error {
 	ss.mu.Lock()
 	captureID, node, asked, evacuated := ss.captureID, ss.placedNode, ss.pauseAsked, ss.evacuate != ""
+	held := p.GetHeldNodeId()
+	if held != "" {
+		// A live move: another node holds the capture and the volume backup
+		// it names, and resumes the session (ADR-20270101161500).
+		node = held
+	}
 	restored := ss.restoredFrom
 	late := captureID == "" && ss.lateCaptureID != ""
 	if late {
@@ -1421,7 +1434,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	if late {
 		// The pause agentd stopped waiting for landed after all: the row went
 		// back to ready, so it pauses again to take the capture.
-		if err := s.store.BeginSandboxPause(context.WithoutCancel(ctx), ss.claim.ID, ss.claim.LeaseToken); err != nil {
+		if err := s.store.BeginSandboxPause(context.WithoutCancel(ctx), ss.claim.ID, ss.claim.LeaseToken, ss.ephemeral()); err != nil {
 			return err
 		}
 	}
@@ -1429,7 +1442,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	retention := time.Duration(api.SandboxPausedRetentionDays[plan.PlanIndex()]) * 24 * time.Hour
 	capture := agentstore.SandboxCapture{ID: captureID, NodeID: node, StorageKey: p.GetStorageKey(), VMStateStorageKey: p.GetVmstateStorageKey(),
 		FCVersion: p.GetFcVersion(), MemBytes: p.GetMemBytes(), VMStateBytes: p.GetVmstateBytes(), HasBacking: p.GetHasBacking(),
-		VolumeBackupID: p.GetVolumeBackupId(), DiskOnly: p.GetDiskOnly()}
+		VolumeBackupID: p.GetVolumeBackupId(), DiskOnly: p.GetDiskOnly(), Moved: held != ""}
 	if b := p.GetDeltaBaseKey(); b != "" {
 		// vmmd uploads the memory as a delta only against the base this
 		// replica named; anything else is a broken vmmd.
@@ -1446,6 +1459,16 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 			return err
 		}
 	}
+	// The hand-over put the volume on the next node too: its row names that
+	// copy from now on, and the one left behind goes once the pause is
+	// recorded.
+	var leftNode string
+	if held != "" && p.GetVolumeBackupId() != "" && ss.claim.VolumeGB > 0 {
+		var err error
+		if leftNode, err = s.store.MarkSandboxVolumeNode(context.WithoutCancel(ctx), ss.claim.ID, ss.claim.LeaseToken, held, ss.claim.VolumeGB); err != nil {
+			return err
+		}
+	}
 	// A written named volume the pause stored no version of stays only on
 	// this node: the resume runs here (ADR-20261209094558 §2.5).
 	ss.mu.Lock()
@@ -1459,10 +1482,17 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	if err := s.store.MarkSandboxPaused(context.WithoutCancel(ctx), ss.claim.ID, ss.claim.LeaseToken, capture, retention, evacuated); err != nil {
 		return err
 	}
+	if leftNode != "" {
+		go s.deleteNodeVolume(context.WithoutCancel(ctx), leftNode, ss.claim.AccountID, ss.claim.ID)
+	}
 	s.actions.remove(ss.claim.ID)
 	ss.mu.Lock()
 	ss.paused, ss.pausing, ss.lateCaptureID = true, false, ""
 	ss.mu.Unlock()
+	if evacuated && held != "" {
+		// Its room on that node is kept for it: claim it now, not at the poll.
+		s.claimWake()
+	}
 	s.metrics.sandboxPausedIn(s.now().Sub(asked))
 	s.metrics.sandboxCaptureDepth(capture.DeltaDepth)
 	s.log.Info("agentd: sandbox paused", "sandbox_id", ss.claim.ID, "node", node, "capture_id", captureID,
@@ -1540,6 +1570,11 @@ func (s *Sandboxes) markResumed(ctx context.Context, ss *session, placed *schedd
 	plan := api.Plan(ss.claim.Plan)
 	run := time.Duration(api.SandboxPersistentRunMaxSec[plan.PlanIndex()]) * time.Second
 	restored := ss.claim.Resume != nil && method == vmmdWakeRestore
+	if ss.ephemeral() && !restored {
+		// Booted without what it held it is another session, not this one.
+		ss.decide(agentstore.SandboxFailed, sandboxOutcomeEvacuated, "the session's node stopped serving sessions and the session could not be moved")
+		return status.Error(codes.Aborted, "a moved session booted without its capture")
+	}
 	if err := s.store.MarkSandboxResumed(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId(), placed.GetInstance(), !restored, run); err != nil {
 		return err
 	}
@@ -1551,7 +1586,9 @@ func (s *Sandboxes) markResumed(ctx context.Context, ss *session, placed *schedd
 		}
 	}
 	ss.mu.Lock()
-	ss.lease.ExpiresAt = s.now().Add(run)
+	if !ss.ephemeral() {
+		ss.lease.ExpiresAt = s.now().Add(run)
+	}
 	if restored && ss.claim.ForkOf == "" {
 		ss.restoredFrom = ss.claim.Resume
 	}
@@ -1629,7 +1666,9 @@ func sandboxStartMethod(method string) string {
 // sweepCaptures deletes the objects of consumed pause captures, then their
 // rows (ADR-20261122132055 §2: a capture restores once). A capture whose
 // node may still be uploading it waits: an upload that landed after the
-// delete would leave objects no row names.
+// delete would leave objects no row names. A moved capture has two nodes that
+// may upload it, so finding it stored does not end its wait
+// (ADR-20270101161500).
 func (s *Sandboxes) sweepCaptures(ctx context.Context) error {
 	if s.scfg.Workspaces == nil {
 		return nil
@@ -1649,6 +1688,10 @@ func (s *Sandboxes) sweepCaptures(ctx context.Context) error {
 	for _, c := range captures {
 		snap := state.Snapshot{StorageKey: c.StorageKey}
 		if s.now().Sub(c.CreatedAt) < sandboxCaptureUploadWindow {
+			if c.Moved {
+				waiting = append(waiting, c.ID)
+				continue
+			}
 			held, err := s.storeHoldsAll(ctx, captureObjectKeys(c))
 			if err != nil {
 				errs = append(errs, fmt.Errorf("check capture %s: %w", c.ID, err))
@@ -1939,6 +1982,11 @@ func (s *Sandboxes) requeueForkElsewhere(ctx context.Context, claim agentstore.S
 
 // returnResume puts a resume that never booted back to paused.
 func (s *Sandboxes) returnResume(ctx context.Context, claim agentstore.SandboxClaim, retry bool, cause error, refused *agentstore.SandboxRefusal) {
+	if !retry && claim.Kind != agentstore.SandboxPersistent {
+		// An ephemeral session is never left paused (ADR-20270101161500).
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEvacuated, "the session's node stopped serving sessions and the session could not be moved"})
+		return
+	}
 	if err := s.store.ReturnSandboxResume(context.WithoutCancel(ctx), claim.ID, claim.LeaseToken, retry, time.Duration(api.SandboxResumeRetrySec)*time.Second, refused); err != nil {
 		s.log.Warn("agentd: return sandbox resume failed", "sandbox_id", claim.ID, "err", err)
 		return

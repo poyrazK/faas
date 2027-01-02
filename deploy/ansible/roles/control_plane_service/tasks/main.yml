@@ -1127,7 +1127,7 @@
     that:
       - faas_schedd_agent_run_nodes | select('match', '^[a-z0-9][a-z0-9.-]*$') | list | length == faas_schedd_agent_run_nodes | length
       - faas_schedd_agent_runs | bool or not (faas_schedd_sandboxes | bool)
-      - faas_schedd_sandboxes | bool or not (faas_schedd_sandbox_measured_charge | bool or faas_schedd_sandbox_ephemeral_detach | bool or faas_schedd_sandbox_snapshots | bool)
+      - faas_schedd_sandboxes | bool or not (faas_schedd_sandbox_measured_charge | bool or faas_schedd_sandbox_ephemeral_detach | bool or faas_schedd_sandbox_snapshots | bool or faas_schedd_sandbox_live_move | bool)
       - faas_schedd_sandbox_snapshots | bool or faas_schedd_sandbox_prewarm | length == 0
       - faas_schedd_sandbox_prewarm | select('match', '^[a-z0-9-]+:[0-9]+:[0-9]+:(none|registries|web)$') | list | length == faas_schedd_sandbox_prewarm | length
     fail_msg: >-
