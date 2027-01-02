@@ -106,6 +106,9 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   `pr-reviewer` starter when `GREGALE_E2E_AGENT_STARTER_INTEGRATION` names an
   OpenAI integration of the account with a real key. The provider bills two
   short runs. Without the variable the journey skips.
+  `TestAgentTypeScriptStarter` deploys the `agent-node` starter with the
+  Anthropic integration of `GREGALE_E2E_AGENT_RUN_INTEGRATION`, for three short
+  runs, each capped at $0.10. It also needs Node 22.18 or later with npm.
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).

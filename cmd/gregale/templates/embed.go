@@ -45,6 +45,7 @@ import (
 //go:embed web-watch
 //go:embed web-agent
 //go:embed pr-reviewer
+//go:embed agent-node
 var FS embed.FS
 
 // agentsGuide is the AGENTS.md every materialized project receives, so a
@@ -148,6 +149,7 @@ var Names = []string{
 	"web-watch",
 	"web-agent",
 	"pr-reviewer",
+	"agent-node",
 }
 
 // unlisted templates stay embedded and materializable by name but are left
@@ -162,7 +164,8 @@ var Names = []string{
 // agent-chat-node is a chat page for one (ADR-20261224213000).
 // coding-agent needs the internal sandbox capability to run its checks.
 // pr-reviewer declares agents in gregale.yaml, behind the internal
-// agents-as-code capability (ADR-20261223120000).
+// agents-as-code capability (ADR-20261223120000), and agent-node one in
+// TypeScript, behind agent-sdk (ADR-20261226200000).
 // The customer-operation-* starters install @gregale/sdk-node from npm. They
 // were unlisted while the SDK was unpublished (prod hunt r47); they stay
 // unlisted while Operations is in preview and are listed again when it reaches
@@ -170,6 +173,7 @@ var Names = []string{
 var unlisted = map[string]bool{
 	"coding-agent":        true,
 	"pr-reviewer":         true,
+	"agent-node":          true,
 	"durable-entity-node": true, "auth": true, "agent-stateless-node": true, "agent-team-node": true, "agent-seller-node": true, "agent-chat-node": true, "agent-infinity-rust": true,
 	"customer-operation-export": true, "customer-operation-job-export": true, "customer-operation-workflow-export": true,
 }
@@ -191,6 +195,9 @@ func ListedNames() []string {
 var generatedDotfiles = map[string]map[string]string{
 	"pr-reviewer": {
 		".gitignore": ".gregale/\n.env\n.env.*\n*.secrets\n",
+	},
+	"agent-node": {
+		".gitignore": "node_modules/\n.gregale/\n.env\n.env.*\n*.secrets\n",
 	},
 	"coding-agent": {
 		".gitignore":     "node_modules/\n.gregale/\n.env\n.env.*\n*.secrets\n",
@@ -714,7 +721,7 @@ func CategoryFor(name string) string {
 		return "event-driven"
 	case "s3-uploader", "object-storage-node", "object-storage-python", "slack-bot", "rest-api-postgres", "rest-api-postgres-python", "cron-worker", "webhook-receiver", "secret-reload-node", "customer-platform", "data-api", "data-api-starter", "data-api-teams", "data-api-support-console", "auth":
 		return "stateless-contract"
-	case "ai-chat", "web-agent", "coding-agent", "agent-stateless-node", "agent-team-node", "agent-seller-node", "agent-chat-node", "agent-infinity-rust", "pr-reviewer":
+	case "ai-chat", "web-agent", "coding-agent", "agent-stateless-node", "agent-team-node", "agent-seller-node", "agent-chat-node", "agent-infinity-rust", "pr-reviewer", "agent-node":
 		return "ai"
 	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks", "web-watch":
 		return "mcp"

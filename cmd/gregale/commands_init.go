@@ -514,6 +514,8 @@ func docsURLForTemplate(name string) string {
 		return "https://gregale.dev/docs/deploy-ai-agent#put-an-agent-on-your-website"
 	case "pr-reviewer":
 		return "https://gregale.dev/docs/agents-as-code"
+	case "agent-node":
+		return "https://gregale.dev/docs/agents-typescript"
 	case "agent-seller-node":
 		return "https://gregale.dev/docs/sell-agents"
 	case "agent-chat-node":
@@ -879,6 +881,15 @@ func nextStepsFor(tpl string) []string {
 			"Deploy; the test cases run first, and each is a run you pay for:",
 			"  gregale deploy --name <slug>",
 			"See README.md to review your repository's pull requests.",
+		}
+	case "agent-node":
+		return []string{
+			"cd <dest> && npm install && npm test   # writes the lockfile the deploy needs; no model key",
+			"Reserve the app and give your account an Anthropic key:",
+			"  gregale deploy --create-only --name <slug>",
+			"  ANTHROPIC_API_KEY=sk-ant-... gregale add ai --app <slug> --provider anthropic --name anthropic --no-env",
+			"Deploy; the test cases run first, and each is a run you pay for:",
+			"  gregale deploy --name <slug>",
 		}
 	case "web-agent":
 		return []string{

@@ -1,0 +1,7 @@
+# One hosted agent, written in TypeScript. There is no app to serve, so the
+# project has no URL. Guide: https://gregale.dev/docs/agents-typescript
+agents_only: true
+
+agents:
+  - name: support
+    code: agents/support.ts     # every other setting is in the code

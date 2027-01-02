@@ -113,6 +113,8 @@ var internalRoutes = map[string]string{
 	"agent-contexts": "/v1/agent-context-packages",
 	"agent-offers":   "/v1/agent-offers",
 	"agents-as-code": "/v1/agents/none/rollout",
+	// agent-sdk adds no route: this one is of the capability it builds on.
+	"agent-sdk": "/v1/agents/none/rollout",
 }
 
 // released skips the test unless the capability is on for the account. The
