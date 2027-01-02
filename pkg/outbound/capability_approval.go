@@ -135,10 +135,6 @@ func forwardedArguments(args []byte) []byte {
 // expires or the run goes away. It returns the approval's ID when the call
 // may run, for apid to check again, or the error result the agent sees.
 func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool string, why agenttools.CallDecision, args []byte) (*mcp.CallToolResult, string, error) {
-	store, ok := g.Store.(AgentApprovalStore)
-	if !ok {
-		return nil, "", errors.New("capability gateway: the store keeps no approvals")
-	}
 	req := approvalRequest(tool, args)
 	req.Reason, req.Detail, req.Approver = why.Reason, why.Detail, cr.caps.Policy.Approver(tool)
 	began := time.Now()
@@ -146,23 +142,53 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
 		req.ToolCallBudget = &budget
 	}
-	approval, err := store.RequestApproval(ctx, cr.run, req)
+	outcome, approval, err := g.hold(ctx, cr, req, nil)
 	if errors.Is(err, errApprovalBudget) && req.ToolCallBudget != nil {
 		return g.budgetExhausted(ctx, cr, tool, *req.ToolCallBudget, began), "", nil
 	}
+	if err != nil {
+		return nil, "", err
+	}
+	if outcome == ApprovalApproved {
+		return nil, approval.ID, nil
+	}
+	return errorResult(unapproved(tool, outcome, approval)), "", nil
+}
+
+// unapproved is what the agent reads when a person did not approve its call.
+func unapproved(tool, outcome string, approval ToolApproval) string {
+	switch outcome {
+	case ApprovalRefused:
+		return fmt.Sprintf("%s needs the seller's approval, and this run cannot ask now: it has %d calls waiting or too little time left",
+			tool, api.AgentRunApprovalsPendingMax)
+	case ApprovalDenied:
+		return fmt.Sprintf("the seller denied this %s call (approval %s)", tool, approval.ID)
+	default:
+		return fmt.Sprintf("no one approved this %s call before %s (approval %s)", tool, approval.ExpiresAt.UTC().Format(time.RFC3339), approval.ID)
+	}
+}
+
+// hold asks a person and waits for the answer: approved, denied, expired, or
+// refused when the run cannot ask. opened, if set, runs once the request
+// exists and before the wait; its error ends the wait.
+func (g *CapabilityGateway) hold(ctx context.Context, cr capabilityRun, req ToolApprovalRequest, opened func(ToolApproval) error) (string, ToolApproval, error) {
+	store, ok := g.Store.(AgentApprovalStore)
+	if !ok {
+		return "", ToolApproval{}, errors.New("capability gateway: the store keeps no approvals")
+	}
+	approval, err := store.RequestApproval(ctx, cr.run, req)
 	if errors.Is(err, ErrApprovalRefused) {
 		g.Metrics.approval(ApprovalRefused)
-		g.note(ctx, cr.run, api.AgentRunEventToolRefused, runEvent{Tool: tool, Reason: refusedApproval})
-		return errorResult(fmt.Sprintf("%s needs the seller's approval, and this run cannot ask now: it has %d calls waiting or too little time left",
-			tool, api.AgentRunApprovalsPendingMax)), "", nil
+		g.note(ctx, cr.run, api.AgentRunEventToolRefused, runEvent{Tool: req.Tool, Reason: refusedApproval})
+		return ApprovalRefused, approval, nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("capability gateway: request approval: %w", err)
+		return "", approval, fmt.Errorf("capability gateway: request approval: %w", err)
 	}
-	g.note(ctx, cr.run, api.AgentRunEventApprovalRequested, runEvent{Tool: tool, ApprovalID: approval.ID, Reason: why.Reason, Detail: why.Detail})
+	g.note(ctx, cr.run, api.AgentRunEventApprovalRequested, runEvent{Tool: req.Tool, ApprovalID: approval.ID, Reason: req.Reason, Detail: req.Detail})
 	closed := func(outcome string) {
 		g.Metrics.approval(outcome)
-		g.note(ctx, cr.run, api.AgentRunEventApprovalClosed, runEvent{Tool: tool, ApprovalID: approval.ID, Outcome: outcome})
+		g.note(ctx, cr.run, api.AgentRunEventApprovalClosed, runEvent{Tool: req.Tool, ApprovalID: approval.ID, Outcome: outcome})
 	}
 	defer func() {
 		// A failed write only lets the credit run on to the decision or the
@@ -171,6 +197,18 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 		defer cancel()
 		_ = store.ReleaseApproval(rctx, cr.run, approval.ID)
 	}()
+	if opened != nil {
+		if err := opened(approval); err != nil {
+			closed(ApprovalAbandoned)
+			return ApprovalAbandoned, approval, err
+		}
+	}
+	outcome, err := g.awaitDecision(ctx, store, cr.run, approval)
+	closed(outcome)
+	return outcome, approval, err
+}
+
+func (g *CapabilityGateway) awaitDecision(ctx context.Context, store AgentApprovalStore, run AgentRunIdentity, approval ToolApproval) (string, error) {
 	poll := g.ApprovalPoll
 	if poll <= 0 {
 		poll = time.Duration(api.AgentRunApprovalPollMillis) * time.Millisecond
@@ -178,29 +216,58 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	for {
-		decision, err := store.ApprovalDecision(ctx, cr.run, approval.ID)
+		decision, err := store.ApprovalDecision(ctx, run, approval.ID)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			closed(ApprovalAbandoned)
-			return nil, "", fmt.Errorf("capability gateway: read approval: %w", err)
+			return ApprovalAbandoned, fmt.Errorf("capability gateway: read approval: %w", err)
 		case decision == api.AgentRunApprovalDecisionApprove:
-			closed(ApprovalApproved)
-			return nil, approval.ID, nil
+			return ApprovalApproved, nil
 		case decision == api.AgentRunApprovalDecisionDeny:
-			closed(ApprovalDenied)
-			return errorResult(fmt.Sprintf("the seller denied this %s call (approval %s)", tool, approval.ID)), "", nil
+			return ApprovalDenied, nil
 		case g.now().After(approval.ExpiresAt.Add(approvalGrace)):
-			closed(ApprovalExpired)
-			return errorResult(fmt.Sprintf("no one approved this %s call before %s (approval %s)", tool,
-				approval.ExpiresAt.UTC().Format(time.RFC3339), approval.ID)), "", nil
+			return ApprovalExpired, nil
 		}
 		select {
 		case <-ctx.Done():
-			closed(ApprovalAbandoned)
-			return nil, "", ctx.Err()
+			return ApprovalAbandoned, ctx.Err()
 		case <-ticker.C:
 		}
 	}
+}
+
+// selfAskingTool is a tool that asks a person by its own rules, once it knows
+// what the person has to know, such as a price. The gateway does not hold its
+// calls first, unless a rule or a limit of the version does.
+type selfAskingTool interface {
+	CapabilityTool
+	asksItself()
+}
+
+// personAsker is what a selfAskingTool asks a person with.
+type personAsker struct {
+	// always: the agent's version has a person approve every call.
+	always bool
+	// ask is hold, for this call.
+	ask func(ctx context.Context, reason, detail string, opened func(ToolApproval) error) (string, ToolApproval, error)
+}
+
+type personAskerKey struct{}
+
+// withPersonAsker lets the call of a selfAskingTool ask, and reports whether
+// the gateway still has to hold it.
+func (g *CapabilityGateway) withPersonAsker(ctx context.Context, cr capabilityRun, tool CapabilityTool, decision agenttools.CallDecision, args []byte) (context.Context, bool) {
+	holds := decision.Mode == api.AgentCapabilityApprove
+	if _, ok := tool.(selfAskingTool); !ok {
+		return ctx, holds
+	}
+	always := holds && (decision.Reason == api.AgentRunApprovalReasonPolicy || decision.Reason == api.AgentRunApprovalReasonTaint)
+	asker := personAsker{always: always, ask: func(ctx context.Context, reason, detail string, opened func(ToolApproval) error) (string, ToolApproval, error) {
+		req := approvalRequest(tool.Name(), args)
+		// The account's money may be at stake, so its customers do not decide.
+		req.Reason, req.Detail, req.Approver = reason, detail, api.AgentApproverSeller
+		return g.hold(ctx, cr, req, opened)
+	}}
+	return context.WithValue(ctx, personAskerKey{}, asker), holds && !always
 }
 
 func (g *CapabilityGateway) now() time.Time {

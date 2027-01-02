@@ -56,6 +56,7 @@ func callerWrites(policy *api.AgentCapabilityPolicy, tool string) bool {
 // the policy names it, or it is a connection's or a caller tool that writes.
 func Sensitive(policy *api.AgentCapabilityPolicy, tool string) bool {
 	_, sensitive := taintReads[tool]
+	sensitive = sensitive || tool == api.AgentCapabilityPaidFetch
 	return sensitive || connectionWrites(policy, tool) || callerWrites(policy, tool) || policy != nil && slices.Contains(policy.Sensitive, tool)
 }
 
@@ -67,6 +68,9 @@ func acts(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) b
 		return false
 	}
 	if connectionWrites(policy, tool) || callerWrites(policy, tool) {
+		return true
+	}
+	if tool == api.AgentCapabilityPaidFetch {
 		return true
 	}
 	reads, sensitive := taintReads[tool]
@@ -145,10 +149,17 @@ func DecideCall(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMess
 	if policy.TaintMode == api.AgentCapabilityDeny {
 		return CallDecision{Mode: api.AgentCapabilityDeny, Reason: api.AgentRunApprovalReasonTaint}
 	}
-	if d.Mode == api.AgentCapabilityAllow {
+	if d.Mode == api.AgentCapabilityAllow && !decidesOwnTaint(policy, tool) {
 		return CallDecision{Mode: api.AgentCapabilityApprove, Reason: api.AgentRunApprovalReasonTaint}
 	}
 	return d
+}
+
+// decidesOwnTaint reports a tool that asks a person by its own rules once the
+// run has read outside content: paid_fetch, by the customer's purchase policy
+// (ADR-20261231203032 §7). A policy that names it sensitive holds it here too.
+func decidesOwnTaint(policy *api.AgentCapabilityPolicy, tool string) bool {
+	return tool == api.AgentCapabilityPaidFetch && (policy == nil || !slices.Contains(policy.Sensitive, tool))
 }
 
 // Taints reports whether the call's result may carry content an outsider
@@ -165,7 +176,7 @@ func Taints(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage)
 	}
 	a, ok := parseTaintArguments(raw)
 	switch tool {
-	case api.AgentCapabilityWebFetch, api.AgentCapabilityWebSearch, NameBrowse:
+	case api.AgentCapabilityWebFetch, api.AgentCapabilityWebSearch, api.AgentCapabilityPaidFetch, NameBrowse:
 		return true
 	case NameBrowser:
 		return !ok || a.Action != "close"
@@ -180,17 +191,17 @@ func Taints(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage)
 // MayHoldForTaint reports whether a call to the tool can wait for approval
 // once the run is tainted, although the policy allows the tool.
 func MayHoldForTaint(policy *api.AgentCapabilityPolicy, tool string) bool {
-	return policy.Mode(tool) == api.AgentCapabilityAllow && policy.TaintMode != api.AgentCapabilityDeny && Sensitive(policy, tool)
+	return policy.Mode(tool) == api.AgentCapabilityAllow && policy.TaintMode != api.AgentCapabilityDeny && Sensitive(policy, tool) && !decidesOwnTaint(policy, tool)
 }
 
 // HoldsApprovals reports whether any call under the policy can wait for the
-// seller: a tool in approve mode, or one that taint, a rule or a limit can
-// hold.
+// seller: a tool in approve mode, one that taint, a rule or a limit can hold,
+// or paid_fetch, which asks by the customer's purchase policy.
 func HoldsApprovals(policy *api.AgentCapabilityPolicy) bool {
 	if policy == nil {
 		return false
 	}
 	return slices.ContainsFunc(policy.ListedTools(), func(tool string) bool {
-		return policy.Mode(tool) == api.AgentCapabilityApprove || MayHoldForTaint(policy, tool) || ruleMayHold(policy, tool)
+		return policy.Mode(tool) == api.AgentCapabilityApprove || tool == api.AgentCapabilityPaidFetch || MayHoldForTaint(policy, tool) || ruleMayHold(policy, tool)
 	})
 }

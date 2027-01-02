@@ -402,6 +402,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err := startAgentScoringWorker(ctx, ops, backend, handler, log); err != nil {
 		return err
 	}
+	// ADR-20261231203032 §4: purchases that no run ends.
+	if err := startPurchaseWorker(ctx, ops, pool, log); err != nil {
+		return err
+	}
 	if sandboxDesktopRunEnabled(os.Getenv) {
 		startSandboxDesktopRunWorker(ctx, pool, handler, log)
 	}

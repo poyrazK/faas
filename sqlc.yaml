@@ -345,6 +345,26 @@ sql:
         emit_methods_with_db_argument: true
         emit_empty_slices: true
 
+  # ADR-20261231203032 agent purchases; projection mirrors its migration-owned tables.
+  - engine: "postgresql"
+    queries: "pkg/state/purchases/queries.sql"
+    schema: "pkg/state/purchases/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/purchases/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type: "github.com/google/uuid.UUID"
+          - db_type: "uuid"
+            nullable: true
+            go_type: "github.com/google/uuid.NullUUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+
   # ADR-20261223163000 web agents' live settings; projection mirrors its migration-owned tables.
   - engine: "postgresql"
     queries: "pkg/state/webagents/queries.sql"

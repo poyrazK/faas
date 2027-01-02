@@ -358,6 +358,11 @@ const (
 // (ADR-20261027090018 tier 1).
 const AgentCapabilityWebFetch = "web_fetch"
 
+// AgentCapabilityPaidFetch is the capability gateway's paid_fetch tool
+// (ADR-20261231203032 §6). No version policy can name it yet: it joins
+// AgentCapabilityTools with the first wallet provider.
+const AgentCapabilityPaidFetch = "paid_fetch"
+
 // AgentCapabilityWebSearch is opt-in on both apid and outboundd.
 const AgentCapabilityWebSearch = "web_search"
 
@@ -593,6 +598,9 @@ const (
 	// (ADR-20261228090000).
 	AgentRunApprovalReasonRule  = "rule"
 	AgentRunApprovalReasonLimit = "limit"
+	// A purchase that the customer's purchase policy does not allow without a
+	// person (ADR-20261231203032 §4). Detail has the seller and the price.
+	AgentRunApprovalReasonPurchase = "purchase"
 )
 
 // What taints a run before any tool does (amendment 5): input the seller
@@ -612,8 +620,8 @@ type AgentRunApproval struct {
 	ArgumentsSummary string `json:"arguments_summary"`
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
 	ArgumentsIncomplete bool `json:"arguments_incomplete,omitempty"`
-	// Reason is why the call waits: policy, taint, rule or limit. Detail is
-	// what the rule or the limit says.
+	// Reason is why the call waits: policy, taint, rule, limit or purchase.
+	// Detail is what the rule, the limit or the purchase says.
 	Reason    string     `json:"reason,omitempty"`
 	Detail    string     `json:"detail,omitempty"`
 	State     string     `json:"state"`

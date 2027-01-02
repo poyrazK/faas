@@ -32658,6 +32658,101 @@
     "kind": "operational"
   },
   {
+    "table": "agent_payment_connections",
+    "columns": [
+      "account_id",
+      "created_at",
+      "created_by",
+      "id",
+      "livemode",
+      "network",
+      "org_id",
+      "platform_tenant_id",
+      "provider",
+      "state",
+      "updated_at",
+      "wallet_address"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_purchase_policies",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "ask_above_microusd",
+      "cleared_at",
+      "created_at",
+      "expires_at",
+      "id",
+      "max_per_day_microusd",
+      "max_per_month_microusd",
+      "max_per_purchase_microusd",
+      "org_id",
+      "platform_tenant_id",
+      "sellers",
+      "set_by",
+      "trust_listed_sellers",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_purchase_totals",
+    "columns": [
+      "livemode",
+      "period",
+      "policy_id",
+      "reserved_microusd",
+      "spent_microusd",
+      "starts_on"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_purchases",
+    "columns": [
+      "account_id",
+      "again",
+      "agent_id",
+      "approval_id",
+      "asset",
+      "body_sha256",
+      "checked_at",
+      "connection_id",
+      "created_at",
+      "decided_at",
+      "decided_by",
+      "delivered",
+      "expires_at",
+      "fingerprint",
+      "id",
+      "lineage_id",
+      "livemode",
+      "method",
+      "network",
+      "nonce",
+      "org_id",
+      "outside_content",
+      "platform_tenant_id",
+      "policy_ids",
+      "price_microusd",
+      "purpose",
+      "reason",
+      "recipient",
+      "reserved_on",
+      "run_id",
+      "seller",
+      "settled_at",
+      "signed_payment",
+      "state",
+      "transaction",
+      "updated_at",
+      "url"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_task_charges",
     "columns": [
       "account_id",

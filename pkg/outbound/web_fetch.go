@@ -99,13 +99,18 @@ func (w *WebFetch) Call(ctx context.Context, run AgentRunIdentity, raw json.RawM
 		return "web_fetch: " + webFetchFailure(err), true, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return webFetchResult(resp)
+	return webResult(w.Name(), resp)
 }
+
+const (
+	webUserAgent = "GregaleAgent/1 (+https://gregale.dev/docs/agents)"
+	webAccept    = "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1"
+)
 
 func webFetchRequest(ctx context.Context, target *url.URL) *http.Request {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-	req.Header.Set("User-Agent", "GregaleAgent/1 (+https://gregale.dev/docs/agents)")
-	req.Header.Set("Accept", "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1")
+	req.Header.Set("User-Agent", webUserAgent)
+	req.Header.Set("Accept", webAccept)
 	return req
 }
 
@@ -124,14 +129,8 @@ func (w *WebFetch) trace(req *http.Request, run AgentRunIdentity) {
 }
 
 func (w *WebFetch) client(run AgentRunIdentity) *http.Client {
-	dial := w.Dial
-	if dial == nil {
-		dial = webFetchDialer()
-	}
 	return &http.Client{
-		Transport: &http.Transport{DialContext: dial, Proxy: nil, ForceAttemptHTTP2: true,
-			TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: api.AgentWebFetchTimeoutSec * time.Second,
-			MaxResponseHeaderBytes: 64 << 10, DisableKeepAlives: true},
+		Transport: webTransport(w.Dial, api.AgentWebFetchTimeoutSec*time.Second),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > api.AgentWebFetchRedirectsMax {
 				return fmt.Errorf("more than %d redirects", api.AgentWebFetchRedirectsMax)
@@ -143,6 +142,16 @@ func (w *WebFetch) client(run AgentRunIdentity) *http.Client {
 			return nil
 		},
 	}
+}
+
+// webTransport reaches only what webFetchDialer does, unless a test gives its
+// own dial.
+func webTransport(dial func(ctx context.Context, network, address string) (net.Conn, error), wait time.Duration) *http.Transport {
+	if dial == nil {
+		dial = webFetchDialer()
+	}
+	return &http.Transport{DialContext: dial, Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: wait, MaxResponseHeaderBytes: 64 << 10, DisableKeepAlives: true}
 }
 
 // webFetchURL accepts an absolute http or https URL without credentials, on
@@ -180,19 +189,19 @@ func webFetchFailure(err error) string {
 	return "the page could not be fetched"
 }
 
-// webFetchResult reads a bounded body and renders it as text.
-func webFetchResult(resp *http.Response) (string, bool, error) {
+// webResult reads a bounded body and renders it as text, for the named tool.
+func webResult(tool string, resp *http.Response) (string, bool, error) {
 	mediaType, params, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if !webFetchText(mediaType) {
-		return fmt.Sprintf("web_fetch: %s answered %d with %q, which is not text", resp.Request.URL, resp.StatusCode, mediaType), true, nil
+		return fmt.Sprintf("%s: %s answered %d with %q, which is not text", tool, resp.Request.URL, resp.StatusCode, mediaType), true, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, api.AgentWebFetchMaxBytes+1))
 	if err != nil {
-		return "web_fetch: the page could not be read", true, nil //nolint:nilerr // A failed read is the page's fault: the agent reads it as an error result.
+		return tool + ": the page could not be read", true, nil //nolint:nilerr // A failed read is the page's fault: the agent reads it as an error result.
 	}
 	truncated := len(body) > api.AgentWebFetchMaxBytes
 	if cs := strings.ToLower(params["charset"]); cs != "" && cs != "utf-8" && cs != "us-ascii" && !utf8.Valid(body) {
-		return fmt.Sprintf("web_fetch: %s is in %s, which web_fetch does not decode", resp.Request.URL, cs), true, nil
+		return fmt.Sprintf("%s: %s is in %s, which it does not decode", tool, resp.Request.URL, cs), true, nil
 	}
 	// Truncate cuts on a rune boundary and replaces invalid bytes and NUL.
 	text := safetext.Truncate(string(body), api.AgentWebFetchMaxBytes)

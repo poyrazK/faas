@@ -1999,6 +1999,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("apid live queries configuration: %w", err)
 	}
 	srv.configureAgents(deps.pool)
+	srv.configureAgentPurchases(deps.pool)
 	if deps.pool != nil {
 		srv.gregaleModels.Store = aimodels.New(deps.pool)
 		srv.outboundAI.Development = aidev.New(deps.pool)

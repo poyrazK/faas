@@ -1932,6 +1932,21 @@ type AgentPauseNotification struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentPaymentConnection struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	Provider         string
+	WalletAddress    string
+	Network          string
+	Livemode         bool
+	State            string
+	CreatedBy        pgtype.UUID
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type AgentPlanMandate struct {
 	KeyID     pgtype.UUID
 	MaxPlan   string
@@ -2057,6 +2072,74 @@ type AgentPublicPage struct {
 	AuthApp       pgtype.Text
 	UpdatedAt     pgtype.Timestamptz
 	ShowRatings   bool
+}
+
+type AgentPurchase struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	AgentID          pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	ConnectionID     pgtype.UUID
+	Livemode         bool
+	RunID            pgtype.UUID
+	LineageID        pgtype.UUID
+	Fingerprint      string
+	Again            bool
+	OutsideContent   bool
+	Seller           string
+	Method           string
+	Url              string
+	BodySha256       string
+	Recipient        string
+	Network          string
+	Asset            string
+	PriceMicrousd    int64
+	Purpose          string
+	State            string
+	Reason           string
+	DecidedBy        pgtype.UUID
+	DecidedAt        pgtype.Timestamptz
+	ExpiresAt        pgtype.Timestamptz
+	PolicyIds        []pgtype.UUID
+	ApprovalID       pgtype.UUID
+	CheckedAt        pgtype.Timestamptz
+	ReservedOn       pgtype.Date
+	SignedPayment    []byte
+	Nonce            pgtype.Text
+	Transaction      pgtype.Text
+	Delivered        pgtype.Bool
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	SettledAt        pgtype.Timestamptz
+}
+
+type AgentPurchasePolicy struct {
+	ID                     pgtype.UUID
+	AccountID              pgtype.UUID
+	OrgID                  pgtype.UUID
+	AgentID                pgtype.UUID
+	PlatformTenantID       pgtype.UUID
+	MaxPerPurchaseMicrousd int64
+	MaxPerDayMicrousd      int64
+	MaxPerMonthMicrousd    int64
+	AskAboveMicrousd       int64
+	Sellers                []string
+	TrustListedSellers     bool
+	ExpiresAt              pgtype.Timestamptz
+	SetBy                  pgtype.UUID
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	ClearedAt              pgtype.Timestamptz
+}
+
+type AgentPurchaseTotal struct {
+	PolicyID         pgtype.UUID
+	Period           string
+	StartsOn         pgtype.Date
+	Livemode         bool
+	ReservedMicrousd int64
+	SpentMicrousd    int64
 }
 
 type AgentQueueCall struct {

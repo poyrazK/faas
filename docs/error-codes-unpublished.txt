@@ -258,3 +258,7 @@ project_release_start_*
 
 # Free code runs, off until faas_code_runs_free is set (ADR-20261224120000).
 plan_limit_runs_per_day
+
+# What agents buy with the customer's own wallet (internal, ADR-20261231203032).
+payment_connection_not_found
+purchase_policy_*

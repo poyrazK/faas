@@ -52,6 +52,8 @@ func cmdAgents(args []string) int {
 		return cmdAgentListings(args[1:])
 	case "offers":
 		return cmdAgentOffers(args[1:])
+	case "purchases":
+		return cmdAgentPurchases(args[1:])
 	case "allowances":
 		return cmdAgentAllowances(args[1:])
 	case "remotes":

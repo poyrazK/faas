@@ -26579,6 +26579,59 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
 }
 
+// Purchases that agents make with the customer's own wallet
+// (ADR-20261231203032). Amounts are millionths of a US dollar: 1,000,000 is
+// $1.00.
+const (
+	// AgentPurchaseMaxMicroUSD bounds a policy's highest price of one
+	// purchase ($1,000), and AgentPurchaseTotalMaxMicroUSD its daily and
+	// monthly totals ($100,000).
+	AgentPurchaseMaxMicroUSD      = 1_000_000_000
+	AgentPurchaseTotalMaxMicroUSD = 100_000_000_000
+	// AgentPurchaseSellersMax bounds the sellers one policy lists.
+	AgentPurchaseSellersMax = 100
+	// AgentPurchasePolicyDefaultDays is how long a policy allows anything
+	// unless the person says otherwise, up to AgentPurchasePolicyMaxDays.
+	AgentPurchasePolicyDefaultDays = 90
+	AgentPurchasePolicyMaxDays     = 365
+	// AgentPurchaseApprovalWait is how long a purchase waits for a person,
+	// and AgentPurchaseReserveWait how long an allowed one waits to be
+	// reserved, or a reserved one to be signed.
+	AgentPurchaseApprovalWait = time.Hour
+	AgentPurchaseReserveWait  = 2 * time.Minute
+	// AgentPurchaseConnectionsMax and AgentPurchasePoliciesMax bound an
+	// organization's wallets and policies, and AgentPurchasesPageMax one page
+	// of its purchases.
+	AgentPurchaseConnectionsMax = 500
+	AgentPurchasePoliciesMax    = 500
+	AgentPurchasesPageDefault   = 50
+	AgentPurchasesPageMax       = 200
+	// AgentPurchaseSweepInterval is how often purchases whose step ran out
+	// move on, and AgentPurchaseRecheckAfter how long a payment that may have
+	// been settled waits between two looks at its network. One round handles
+	// AgentPurchaseSweepMax purchases.
+	AgentPurchaseSweepInterval = 30 * time.Second
+	AgentPurchaseRecheckAfter  = 5 * time.Minute
+	AgentPurchaseSweepMax      = 100
+	// AgentPurchaseValiditySeconds bounds how long a signed payment can be
+	// settled.
+	AgentPurchaseValiditySeconds = 60
+	// AgentPurchaseSignedMaxBytes bounds a stored signed payment.
+	AgentPurchaseSignedMaxBytes = 16 << 10
+	// AgentPurchaseURLMaxBytes, AgentPurchaseBodyMaxBytes and
+	// AgentPurchasePurposeMaxRunes bound what a run sends to buy something
+	// and the reason it gives.
+	AgentPurchaseURLMaxBytes     = 8192
+	AgentPurchaseBodyMaxBytes    = 64 << 10
+	AgentPurchasePurposeMaxRunes = 500
+	// AgentPurchaseAskTimeout bounds the request that learns the price,
+	// AgentPurchaseSignTimeout the wallet's signature, and
+	// AgentPurchasePayTimeout the request that carries the payment.
+	AgentPurchaseAskTimeout  = 15 * time.Second
+	AgentPurchaseSignTimeout = 10 * time.Second
+	AgentPurchasePayTimeout  = 30 * time.Second
+)
+
 // Service marketplace (ADR-20261224104108). Amounts are USD millicents:
 // 100,000 is $1.00.
 const (

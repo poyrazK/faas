@@ -3,6 +3,7 @@ package httpkit
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -60,6 +61,16 @@ func PrincipalFrom(r *http.Request) (Principal, bool) {
 // accountContextKey is the request-context key for the authenticated
 // account (under sessionAuth). Avoids stringly-typed context values.
 type accountContextKey struct{}
+
+// AgentKey returns the request's key if it is an agent connection's. What only
+// a person may decide is refused to it.
+func AgentKey(r *http.Request) (*state.APIKey, bool) {
+	p, ok := PrincipalFrom(r)
+	if !ok || p.Key == nil || !slices.Contains(p.Key.Scopes, api.ScopeAgent) && p.Key.Label != api.MCPLoginKeyLabel {
+		return nil, false
+	}
+	return p.Key, true
+}
 
 // WithAccount returns ctx with acct stashed under the sessionAuth key.
 func WithAccount(ctx context.Context, acct state.Account) context.Context {

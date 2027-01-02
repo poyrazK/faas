@@ -42,6 +42,10 @@ func (h *Handler) DecideRunApproval(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := h.personDecides(r, acct); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	approval, err := h.Store.DecideRunApproval(r.Context(), acct.ID, r.PathValue("id"), r.PathValue("approval_id"),
 		body.Decision, body.Note, decidedBy(r))
 	if errors.Is(err, agentstore.ErrApprovalClosed) {
@@ -57,6 +61,24 @@ func (h *Handler) DecideRunApproval(w http.ResponseWriter, r *http.Request, acct
 	h.Audit(r.Context(), "agent_run.approval_decided", acct.ID, map[string]any{"run_id": approval.RunID,
 		"approval_id": approval.ID, "tool": approval.Tool, "decision": body.Decision})
 	httpkit.WriteJSON(w, http.StatusOK, approvalJSON(approval, h.now()))
+}
+
+// personDecides refuses an agent's key for a purchase: whoever approves one
+// spends the customer's money (ADR-20261231203032 §4).
+func (h *Handler) personDecides(r *http.Request, acct state.Account) *api.Problem {
+	if _, agent := httpkit.AgentKey(r); !agent {
+		return nil
+	}
+	approvals, err := h.Store.RunApprovals(r.Context(), acct.ID, r.PathValue("id"))
+	if err != nil {
+		return h.problem(acct, "agent_run.get", err)
+	}
+	for _, a := range approvals {
+		if a.ID == r.PathValue("approval_id") && a.Reason == api.AgentRunApprovalReasonPurchase {
+			return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "A person decides purchases", "an agent's key cannot approve or deny a purchase")
+		}
+	}
+	return nil
 }
 
 func validDecision(body api.DecideAgentRunApprovalRequest) *api.Problem {

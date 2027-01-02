@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentapproval"
@@ -72,14 +71,7 @@ func decidableOrgs(ctx context.Context, store state.Store, accountID string) ([]
 
 // agentKey reports whether the request's key is an agent connection's.
 func agentKey(r *http.Request) (*state.APIKey, bool) {
-	p, ok := httpkit.PrincipalFrom(r)
-	if !ok || p.Key == nil {
-		return nil, false
-	}
-	if slices.Contains(p.Key.Scopes, api.ScopeAgent) || p.Key.Label == api.MCPLoginKeyLabel {
-		return p.Key, true
-	}
-	return nil, false
+	return httpkit.AgentKey(r)
 }
 
 // GetApproval is GET /v1/agent-approvals/{id}: an agent reads its own

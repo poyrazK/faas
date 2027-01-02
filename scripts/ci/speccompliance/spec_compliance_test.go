@@ -921,6 +921,16 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-runs/{id}/winner":                                     true,
 	"GET /v1/agent-runs/{id}/approvals":                                   true,
 	"POST /v1/agent-runs/{id}/approvals/{approval_id}":                    true,
+	"GET /v1/payment-connections":                                         true, // ADR-20261231203032, internal
+	"POST /v1/payment-connections":                                        true, // ADR-20261231203032, internal
+	"POST /v1/payment-connections/{id}/pause":                             true, // ADR-20261231203032, internal
+	"POST /v1/payment-connections/{id}/resume":                            true, // ADR-20261231203032, internal
+	"DELETE /v1/payment-connections/{id}":                                 true, // ADR-20261231203032, internal
+	"GET /v1/purchase-policies":                                           true, // ADR-20261231203032, internal
+	"PUT /v1/purchase-policies":                                           true, // ADR-20261231203032, internal
+	"DELETE /v1/purchase-policies/{id}":                                   true, // ADR-20261231203032, internal
+	"GET /v1/agent-purchases":                                             true, // ADR-20261231203032, internal
+	"GET /v1/agent-purchases/{id}":                                        true, // ADR-20261231203032, internal
 	"GET /v1/agent-runs/{id}/events":                                      true,
 	"GET /v1/agent-runs/{id}/events/{seq}/content":                        true,
 	"GET /v1/agent-runs/{id}/outputs":                                     true,

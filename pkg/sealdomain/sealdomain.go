@@ -181,6 +181,10 @@ var registry = []Spec{
 		cols("tenant_connections", "tokens_sealed"),
 		cols("tenant_connection_attempts", "exchange_sealed"),
 		cols("tenant_connection_revocations", "tokens_sealed"),
+		// ADR-20261231203032 §5: an agent's signed payment, until it is known
+		// whether the seller settled it. It is of no use a minute after it
+		// was signed, so a re-seal leaves it out.
+		cols("agent_purchases", "signed_payment"),
 	)},
 	// ADR-20261110210000 slice 3j: the control plane's secretd pulls from
 	// apps' private registries with it.
