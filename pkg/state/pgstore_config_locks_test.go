@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -23,6 +24,54 @@ func configLockApp(t *testing.T, s *state.PgStore, name string) state.App {
 		t.Fatal(err)
 	}
 	return app
+}
+
+func awaitAdvisoryWaiter(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for waiting := false; !waiting; {
+		if err := pool.QueryRow(t.Context(), `select exists(select 1 from pg_stat_activity
+			where datname = current_database() and wait_event_type = 'Lock' and wait_event = 'advisory')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the secret write never waited for the config scope")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A platform write of a secret (rekey, managed credentials) waits for the
+// config scope before it locks the secret's row, which a delivery receipt
+// locks under the apps row.
+func TestPgPlatformSecretWriteWaitsForConfigBeforeRow(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	app := configLockApp(t, s, "platform-secret-lock-order")
+	if err := s.UpsertAppSecretInScope(ctx, app.AccountID, app.ID, state.DefaultEnvScope, "TOKEN", []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	if _, err := holder.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('app_config:'||$1::text||':default',0))`, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- s.ResealAppSecretWithKidAndValueHashInScope(ctx, app.AccountID, app.ID, state.DefaultEnvScope, "TOKEN", "kid-2", "", []byte("resealed"))
+	}()
+	awaitAdvisoryWaiter(t, pool)
+	if _, err := holder.Exec(ctx, `select 1 from app_secrets where app_id = $1 for update nowait`, app.ID); err != nil {
+		t.Fatalf("the waiting reseal holds the secret row: %v", err)
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("reseal = %v", err)
+	}
 }
 
 // Prod hunt r199 and r209: a secret write locked the app row and then the
@@ -43,17 +92,7 @@ func TestPgSecretWriteWaitsForConfigBeforeApp(t *testing.T) {
 	go func() {
 		done <- s.UpsertAppSecretInScope(ctx, app.AccountID, app.ID, state.DefaultEnvScope, "TOKEN", []byte("sealed"))
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for waiting := false; !waiting; {
-		if err := pool.QueryRow(ctx, `select exists(select 1 from pg_stat_activity
-			where datname = current_database() and wait_event_type = 'Lock' and wait_event = 'advisory')`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the secret write never waited for the config scope")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	awaitAdvisoryWaiter(t, pool)
 	if _, err := holder.Exec(ctx, `select 1 from apps where id = $1 for update nowait`, app.ID); err != nil {
 		t.Fatalf("the waiting secret write holds the app row: %v", err)
 	}

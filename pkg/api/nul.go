@@ -1,6 +1,9 @@
 package api
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 // JSONHasNUL reports whether raw JSON carries a NUL character (\u0000) in a
 // string or key. PostgreSQL's jsonb cannot store one, so such a document is
@@ -24,4 +27,15 @@ func JSONHasNUL(raw []byte) bool {
 // customer.
 func ErrNULValue(field string) *Problem {
 	return ErrValidation(field + " must not contain a NUL (zero) byte")
+}
+
+// ValidateArgvNUL refuses an argument with a NUL byte: no process can be
+// given one.
+func ValidateArgvNUL(field string, argv []string) *Problem {
+	for _, arg := range argv {
+		if strings.IndexByte(arg, 0) >= 0 {
+			return ErrNULValue(field)
+		}
+	}
+	return nil
 }

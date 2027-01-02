@@ -1130,11 +1130,12 @@ func (e *CapEnforcer) readUnreportedUse(ctx context.Context, databases []Databas
 		used, err := providers[scope.resourceID].(ComputeUseReporter).ComputeUnitSecondsSince(ctx, scope.resourceID, from.Truncate(time.Hour))
 		if errors.Is(err, ErrUsageNotReported) {
 			// One database without a report must not lift the limit of its
-			// whole account: what the ledger collected still counts. The
-			// next sweep reads the report again (prod hunt r196).
+			// whole account: what the ledger collected and the provider did
+			// report still counts. The next sweep reads the report again
+			// (prod hunt r196).
 			e.logger.Info("managed postgres compute use is not reported yet; enforcing collected use",
 				"provider_resource_id", scope.resourceID, "since", from)
-			continue
+			err = nil
 		}
 		if err != nil {
 			return err

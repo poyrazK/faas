@@ -26309,12 +26309,17 @@ func (s *PgStore) UpsertAppSecretWithClassInScope(ctx context.Context, accountID
 // replacing the encrypted envelope. Callers must have obtained the row from
 // ListAppSecretsForRekey; this method never inserts a missing secret.
 func (s *PgStore) ResealAppSecretWithKidAndValueHashInScope(ctx context.Context, accountID, appID, scope, key, kid, valueHash string, ciphertext []byte) error {
+	_, err := retryConfigDeadlock(ctx, func() (struct{}, error) { return struct{}{}, s.resealAppSecretWithKidAndValueHashInScopeOnce(ctx, accountID, appID, scope, key, kid, valueHash, ciphertext) })
+	return err
+}
+
+func (s *PgStore) resealAppSecretWithKidAndValueHashInScopeOnce(ctx context.Context, accountID, appID, scope, key, kid, valueHash string, ciphertext []byte) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := lockAppSecretTarget(ctx, tx, appID, scope, key); err != nil {
+	if err := lockAppSecretWrite(ctx, tx, appID, scope, key); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx,
@@ -26340,6 +26345,11 @@ func (s *PgStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecret
 		secret.ManagedCredentialRef == "" || secret.ManagedCredentialGeneration < 1 {
 		return ErrInvalidArgument
 	}
+	_, err := retryConfigDeadlock(ctx, func() (struct{}, error) { return struct{}{}, s.putManagedPostgresSecretOnce(ctx, secret) })
+	return err
+}
+
+func (s *PgStore) putManagedPostgresSecretOnce(ctx context.Context, secret AppSecret) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -26355,7 +26365,7 @@ func (s *PgStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecret
 	if _, err := q.LockManagedPostgresCustomerDatabase(ctx, tx, sqlc.LockManagedPostgresCustomerDatabaseParams{ID: databaseID.DatabaseID, AccountID: databaseID.DatabaseAccountID}); err != nil {
 		return mapErr(err)
 	}
-	if err := lockAppSecretTarget(ctx, tx, secret.AppID, secret.Scope, secret.Key); err != nil {
+	if err := lockAppSecretWrite(ctx, tx, secret.AppID, secret.Scope, secret.Key); err != nil {
 		return err
 	}
 	var existingGeneration int64
@@ -26443,6 +26453,11 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 	if credentialRef == "" {
 		return ErrInvalidArgument
 	}
+	_, err := retryConfigDeadlock(ctx, func() (struct{}, error) { return struct{}{}, s.deleteManagedPostgresSecretOnce(ctx, credentialRef) })
+	return err
+}
+
+func (s *PgStore) deleteManagedPostgresSecretOnce(ctx context.Context, credentialRef string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -26459,7 +26474,7 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 	if err != nil {
 		return mapErr(err)
 	}
-	if err := lockAppSecretTarget(ctx, tx, appID, scope, key); err != nil {
+	if err := lockAppSecretWrite(ctx, tx, appID, scope, key); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx,
@@ -26532,12 +26547,17 @@ func (s *PgStore) PutManagedObjectStorageSecret(ctx context.Context, secret AppS
 		len(secret.Ciphertext) == 0 || secret.ManagedObjectStorageCredentialID == "" {
 		return ErrInvalidArgument
 	}
+	_, err := retryConfigDeadlock(ctx, func() (struct{}, error) { return struct{}{}, s.putManagedObjectStorageSecretOnce(ctx, secret) })
+	return err
+}
+
+func (s *PgStore) putManagedObjectStorageSecretOnce(ctx context.Context, secret AppSecret) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := lockAppSecretTarget(ctx, tx, secret.AppID, secret.Scope, secret.Key); err != nil {
+	if err := lockAppSecretWrite(ctx, tx, secret.AppID, secret.Scope, secret.Key); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx,

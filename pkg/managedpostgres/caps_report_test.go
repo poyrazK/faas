@@ -20,10 +20,7 @@ type capReportTestProvider struct {
 
 func (p *capReportTestProvider) ComputeUnitSecondsSince(_ context.Context, id string, from time.Time) (int64, error) {
 	p.from[id] = from
-	if p.err != nil {
-		return 0, p.err
-	}
-	return p.reported[id], nil
+	return p.reported[id], p.err
 }
 
 // capReportTestStore adds the ledger's coverage to capTestStore's snapshot
@@ -85,6 +82,9 @@ func TestCapEnforcerCountsReportedUse(t *testing.T) {
 		{name: "an absent report keeps the collected use", created: month, ledger: 2 * hour, counter: 600, reportErr: ErrUsageNotReported,
 			coverage: []UsageProgress{{DatabaseID: "db-a", CollectedUntil: collected}},
 			wantFrom: collected, wantQuota: 600 + 5*hour - 2*hour},
+		{name: "a partly absent report counts what it has", created: month, ledger: 2 * hour, counter: 600, reported: 1800, reportErr: ErrUsageNotReported,
+			coverage: []UsageProgress{{DatabaseID: "db-a", CollectedUntil: collected}},
+			wantFrom: collected, wantQuota: 600 + 5*hour - 2*hour - 1800},
 		{name: "a failed report changes nothing", created: month, reportErr: ErrUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

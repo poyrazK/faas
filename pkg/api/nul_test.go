@@ -30,6 +30,10 @@ func TestValuesRefuseNUL(t *testing.T) {
 		"secret": (api.PutAppSecretRequest{Value: "a\x00b"}).Validate(100),
 		"rotate": (api.RotateAppSecretRequest{Value: "a\x00b"}).Validate(100),
 		"env":    (api.PutAppEnvRequest{Value: "a\x00b"}).Validate(100),
+
+		"deploy entrypoint": (&api.CreateDeploymentOverrides{Entrypoint: []string{"a\x00b"}}).Validate(api.Limits{}),
+		"deploy cmd":        (&api.CreateDeploymentOverrides{Cmd: []string{"a\x00b"}}).Validate(api.Limits{}),
+		"deploy env":        (&api.CreateDeploymentOverrides{Env: map[string]string{"A": "a\x00b"}}).Validate(api.Limits{}),
 	} {
 		if problem == nil || problem.Status != http.StatusBadRequest {
 			t.Errorf("%s: problem = %+v, want a 400", name, problem)

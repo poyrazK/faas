@@ -23,6 +23,9 @@ func TestNULIsTheCallersMistake(t *testing.T) {
 	command, env := job, job
 	command.Command = []string{"echo", "a\x00b"}
 	env.EnvOverrides = map[string]string{"A": "a\x00b"}
+	if rec := e.Do(t, http.MethodPost, "/v1/jobs", job, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create job = %d %s", rec.Code, rec.Body)
+	}
 	payload := json.RawMessage(`{"a":"\u0000"}`)
 	for _, tc := range []struct {
 		name, method, path string
@@ -32,6 +35,7 @@ func TestNULIsTheCallersMistake(t *testing.T) {
 		{"path", http.MethodGet, "/v1/apps/a%00b", nil},
 		{"job command", http.MethodPost, "/v1/jobs", command},
 		{"job env", http.MethodPost, "/v1/jobs", env},
+		{"job command update", http.MethodPatch, "/v1/jobs/nul-job", map[string]any{"command": command.Command}},
 		{"secret", http.MethodPut, "/v1/apps/nul-worker/secrets/TOKEN", api.PutAppSecretRequest{Value: "a\x00b"}},
 		{"queue message", http.MethodPost, "/v1/apps/nul-worker/queues/send", api.QueueSendRequest{Payload: payload}},
 	} {

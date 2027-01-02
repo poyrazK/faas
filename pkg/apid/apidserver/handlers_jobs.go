@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -885,8 +884,8 @@ func (s *server) buildJob(acct state.Account, req api.CreateJobRequest) (state.J
 	if cap := api.JobMaxRetries[idx]; retryMax > cap {
 		return state.Job{}, api.ErrJobQuota(acct.Plan, "retry_max", cap, retryMax)
 	}
-	if slices.ContainsFunc(req.Command, func(arg string) bool { return strings.IndexByte(arg, 0) >= 0 }) {
-		return state.Job{}, api.ErrNULValue("command")
+	if prob := api.ValidateArgvNUL("command", req.Command); prob != nil {
+		return state.Job{}, prob
 	}
 	envOverrides, prob := encodeEnvOverrides(req.EnvOverrides)
 	if prob != nil {
@@ -1163,6 +1162,10 @@ func (s *server) updateJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 			return
 		}
 		timezonePatch = &normalizedTimezone
+	}
+	if prob := api.ValidateArgvNUL("command", req.Command); prob != nil {
+		api.WriteProblem(w, prob)
+		return
 	}
 	var envOverrides json.RawMessage
 	if req.EnvOverrides != nil {
