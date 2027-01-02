@@ -124,6 +124,7 @@ func TestStorageBillingDeliveryHoldsUnderTheCapAndShadowSendsNothing(t *testing.
 		mode     billing.MeterDeliveryMode
 		capCents int64
 		plan     api.Plan
+		free     bool // a complimentary grant
 		from     time.Time
 		wantSent int
 		want     int64 // delivered in the ledger, in the policy's mode
@@ -131,6 +132,7 @@ func TestStorageBillingDeliveryHoldsUnderTheCapAndShadowSendsNothing(t *testing.
 		{name: "the cap holds the step", mode: billing.MeterDeliveryLive, capCents: 20, plan: api.PlanPro, from: dec, wantSent: 1, want: 20_000},
 		{name: "shadow records without sending", mode: billing.MeterDeliveryShadow, capCents: 1000, plan: api.PlanPro, from: dec, want: 30_000},
 		{name: "an unpaid account is not stepped", mode: billing.MeterDeliveryLive, capCents: 1000, plan: api.PlanFree, from: dec},
+		{name: "a complimentary account is not charged", mode: billing.MeterDeliveryLive, capCents: 1000, plan: api.PlanPro, free: true, from: dec},
 		{name: "a month before activation is not stepped", mode: billing.MeterDeliveryLive, capCents: 1000, plan: api.PlanPro, from: dec.AddDate(0, 1, 0)},
 		{name: "off records nothing", capCents: 1000, plan: api.PlanPro, from: dec},
 	} {
@@ -141,6 +143,11 @@ func TestStorageBillingDeliveryHoldsUnderTheCapAndShadowSendsNothing(t *testing.
 				t.Fatal(err)
 			}
 			ledger.SetOverageCapCentsForTest(acct.ID, tc.capCents)
+			if tc.free {
+				if err := ledger.SetComplimentaryAccount(ctx, state.ComplimentaryAccount{AccountID: acct.ID, Plan: tc.plan, Reason: "test", GrantedAt: dec}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			store := &fakeStorageBilling{periods: map[string]agentstore.SandboxStorageBillingPeriod{},
 				months: []time.Time{dec}, byteHours: map[string]int64{acct.ID: 60 * gibMonth}}
 			sink := &recordingSink{mode: tc.mode, from: tc.from}
@@ -160,6 +167,38 @@ func TestStorageBillingDeliveryHoldsUnderTheCapAndShadowSendsNothing(t *testing.
 				t.Fatalf("delivered = %d (%v), want %d", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// A month stored under a complimentary grant stays free after the grant ends.
+func TestStorageBillingNeverChargesAComplimentaryMonthLater(t *testing.T) {
+	ctx := context.Background()
+	nov := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	dec := nov.AddDate(0, 1, 0)
+	ledger := state.NewMemStore()
+	acct, err := ledger.CreateAccount(ctx, "sbx-grant@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger.SetOverageCapCentsForTest(acct.ID, 1000)
+	if err := ledger.SetComplimentaryAccount(ctx, state.ComplimentaryAccount{AccountID: acct.ID, Plan: api.PlanPro, Reason: "test", GrantedAt: nov}); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStorageBilling{periods: map[string]agentstore.SandboxStorageBillingPeriod{},
+		months: []time.Time{nov}, byteHours: map[string]int64{acct.ID: 60 * gibMonth}}
+	sink := &recordingSink{mode: billing.MeterDeliveryLive, from: nov}
+	b := &sandboxes.StorageBilling{Store: deliveryStore{store, ledger}, Accounts: ledger, Sink: sink, Log: slog.New(slog.DiscardHandler)}
+	if err := b.CloseDue(ctx, dec.Add(sandboxes.StorageBillingCloseDelay)); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.periods) != 1 {
+		t.Fatalf("closed months = %d, want November recorded", len(store.periods))
+	}
+	if err := ledger.ClearComplimentaryAccount(ctx, acct.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CloseDue(ctx, dec.AddDate(0, 0, 10)); err != nil || len(sink.steps) != 0 {
+		t.Fatalf("charged %+v (%v) for a month under the grant", sink.steps, err)
 	}
 }
 

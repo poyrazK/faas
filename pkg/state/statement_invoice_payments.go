@@ -95,6 +95,13 @@ func InvoiceCursor(e StatementInvoiceExport) string {
 	return e.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + e.ID
 }
 
+// ValidInvoiceCursor reports whether cursor is empty or one InvoiceCursor
+// made. Any other value used to restart the list at its first page (r205).
+func ValidInvoiceCursor(cursor string) bool {
+	_, id, ok := parseInvoiceCursor(cursor)
+	return cursor == "" || ok && id != ""
+}
+
 func parseInvoiceCursor(cursor string) (time.Time, string, bool) {
 	at, id, ok := strings.Cut(cursor, "|")
 	if !ok {

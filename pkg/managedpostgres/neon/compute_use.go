@@ -2,6 +2,7 @@ package neon
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -21,7 +22,9 @@ const computeUseReadSpan = 168 * time.Hour
 // the project's compute_time_seconds counter can stay put for over an hour
 // (ADR-20261025094915 amendment 2026-11-05). Just after an hour opens the
 // report can lack it, which reads as nothing used in it yet. A restore is a
-// branch of its source's project, so it reports the project's use.
+// branch of its source's project, so it reports the project's use. When a
+// read has no report at all, the error is ErrUsageNotReported and the sum
+// holds what the other reads did report.
 func (p *Provider) ComputeUnitSecondsSince(ctx context.Context, providerResourceID string, from time.Time) (int64, error) {
 	ref, err := parseResourceRef(providerResourceID)
 	if err != nil {
@@ -34,12 +37,16 @@ func (p *Provider) ComputeUnitSecondsSince(ctx context.Context, providerResource
 	}
 	until := open.Add(time.Hour)
 	var total int64
+	var unreported error
 	for start := from; start.Before(until); {
 		end := start.Add(computeUseReadSpan)
 		if end.After(until) {
 			end = until
 		}
 		used, err := p.computeUnitSecondsBetween(ctx, ref.projectID, start, end, end.Equal(until))
+		if errors.Is(err, managedpostgres.ErrUsageNotReported) {
+			unreported, used, err = err, 0, nil
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -48,7 +55,7 @@ func (p *Provider) ComputeUnitSecondsSince(ctx context.Context, providerResource
 		}
 		start = end
 	}
-	return total, nil
+	return total, unreported
 }
 
 // computeUnitSecondsBetween reads one hourly window. With lastOpen, the
@@ -76,6 +83,10 @@ func (p *Provider) computeUnitSecondsBetween(ctx context.Context, projectID stri
 	}
 	if err := validateConsumptionCoverage(project, managedpostgres.UsageWindow{From: from, To: to}); err != nil {
 		closed := to.Add(-time.Hour)
+		if consumptionFrames(project) == 0 {
+			// The project exists and nothing at all is reported for it.
+			err = managedpostgres.ErrUsageNotReported
+		}
 		switch {
 		case !lastOpen:
 			return 0, err

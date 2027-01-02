@@ -5258,8 +5258,10 @@ func clientIPFromForwardedFor(r *http.Request) (net.IP, bool) {
 // instead of, or before, X-Forwarded-For (Go chi's RealIP checks
 // True-Client-IP first, then X-Real-IP). The gateway forwarded client-supplied
 // values unchanged, so a workload behind it could be handed a forged client
-// address (hunt #9 H9-67, production-us rc.252).
-var clientIPAliasHeaders = []string{"True-Client-Ip", "X-Real-Ip", "X-Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip"} // canonical spelling: http.Header would allocate a canonical copy per call
+// address (hunt #9 H9-67, production-us rc.252). CF-Connecting-IP is here
+// because app hosts have no Cloudflare in front: a visitor's own value reached
+// the app (prod hunt r194).
+var clientIPAliasHeaders = []string{"True-Client-Ip", "X-Real-Ip", "X-Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip", "Cf-Connecting-Ip", "Cf-Connecting-Ipv6"} // canonical spelling: http.Header would allocate a canonical copy per call
 
 // stampTrustedClientIP replaces the customer-controlled value of
 // x-faas-client-ip with the one address established by the public listener's
@@ -5275,6 +5277,7 @@ func stampTrustedClientIP(r *http.Request) {
 	if r == nil {
 		return
 	}
+	api.ClearUnderscoredTrustHeaders(r.Header)
 	r.Header.Del(canonicalClientIPHeader)
 	r.Header.Del("Forwarded")
 	for _, name := range clientIPAliasHeaders {

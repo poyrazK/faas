@@ -212,6 +212,11 @@ func TestProbeBackedLowTrafficEvidence(t *testing.T) {
 			o.Candidate.Requests, o.Candidate.ServerErrors = 1, 1
 			o.Stable.Requests, o.Stable.ServerErrors = 12, 0
 		}, wantAction: CircuitBreakerHold},
+		{name: "real errors of the open minute hold", mutate: func(o *CircuitBreakerObservation) {
+			probes(20, 0, 20, 0)(o)
+			o.Candidate.Requests, o.Stable.Requests = 2, 12
+			o.CandidateRecentServerErrors = 3
+		}, wantAction: CircuitBreakerHold},
 		{name: "requests failing equally on both sides do not hold", mutate: func(o *CircuitBreakerObservation) {
 			probes(20, 0, 20, 0)(o)
 			o.Candidate.Requests, o.Candidate.ServerErrors = 4, 1

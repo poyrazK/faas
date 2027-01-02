@@ -116,7 +116,7 @@ func (s *PgStore) applyConfigRestoreOnce(ctx context.Context, r ConfigRestore) (
 			return ConfigRevision{}, err
 		}
 	}
-	if err := q.LockAppConfigScope(ctx, tx, sqlc.LockAppConfigScopeParams{AppID: mustPgUUID(f.AppID), Scope: f.Scope}); err != nil {
+	if err := lockAppConfigWrite(ctx, tx, f.AppID, f.Scope); err != nil {
 		return ConfigRevision{}, err
 	}
 	if _, err := q.LockRuntimeSecretAppExclusive(ctx, tx, sqlc.LockRuntimeSecretAppExclusiveParams{AccountID: mustPgUUID(f.AccountID), AppID: mustPgUUID(f.AppID)}); err != nil {

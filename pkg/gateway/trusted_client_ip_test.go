@@ -62,3 +62,30 @@ func TestHeaderRulesCannotMoveTheTrustedClientIP(t *testing.T) {
 		})
 	}
 }
+
+// Prod hunt r193, r194: an app behind WSGI or Rack reads x_forwarded_for as
+// X-Forwarded-For, and no Cloudflare writes CF-Connecting-IP on app hosts.
+func TestForgedClientAddressSpellingsNeverReachTheApp(t *testing.T) {
+	b := &fakeBackend{app: App{ID: "app-1", AccountID: "acct-1", Plan: api.PlanPro}, host: "p.example.com", upstream: "127.0.0.1:0", running: true}
+	b.targets = append(b.targets, Target{NodeID: b.upstream, InstanceID: "i-fake"})
+	h := NewHandlerWith(b, NewMetrics(), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	h.SetWakeGateHook()
+	var got http.Header
+	h.WithForwarding(func(Target) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() })
+	})
+	req := httptest.NewRequest(http.MethodGet, "http://p.example.com/", nil)
+	req.Header.Set("X-Forwarded-For", "198.51.100.7")
+	for _, name := range []string{"X_Forwarded_For", "X_Real_IP", "Cf-Connecting-Ip", "X_Faas_Tenant_Id", "X_Customer"} {
+		req.Header[name] = []string{"9.9.9.9"}
+	}
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if got.Get(wire.ClientIPHeader) != "198.51.100.7" || got["X_Customer"] == nil {
+		t.Fatalf("headers = %v", got)
+	}
+	for _, name := range []string{"X_Forwarded_For", "X_Real_IP", "Cf-Connecting-Ip", "X_Faas_Tenant_Id"} {
+		if got[name] != nil {
+			t.Errorf("the caller's %s reached the app", name)
+		}
+	}
+}

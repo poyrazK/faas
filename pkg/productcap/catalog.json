@@ -280,6 +280,7 @@
         "sandbox-preview-policy",
         "sandbox-sdk",
         "sandbox-sessions",
+        "sandbox-telemetry",
         "sandbox-templates"
       ],
       "consumers": [

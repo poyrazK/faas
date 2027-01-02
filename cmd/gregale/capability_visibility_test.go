@@ -388,3 +388,34 @@ func TestDeliveryHealthDeadlineFlagsFollowDeliveryControls(t *testing.T) {
 		t.Errorf("help must keep --watch and leave out the deadline flags:\n%s", help)
 	}
 }
+
+// Prod hunt r164: `release rollback status --operation` follows an ordinary
+// rollback but was refused with the database switch form.
+func TestRollbackStatusRunsWithoutDatabaseRollbacks(t *testing.T) {
+	api := &capabilitiesAPI{}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	clearCapabilityReleaseAll(t)
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "test-token")
+	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
+	api.setHidden("database-rollbacks")
+	// A run is refused only on a cached account view; help reads it.
+	runCLI(t, "help", "--all")
+	const id = "6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41"
+	if _, _, stderr := runCLI(t, "release", "rollback", "status", "my-api", "--operation", id); strings.Contains(stderr, "unknown command") {
+		t.Fatalf("--operation was refused: %q", stderr)
+	}
+	if code, _, stderr := runCLI(t, "release", "rollback", "status", "my-api", id); code == 0 || !strings.Contains(stderr, "unknown command") {
+		t.Fatalf("switch form = %d %q, want unknown command", code, stderr)
+	}
+}
+
+// Prod hunt r206: a bad download printed the usage of upload.
+func TestBucketTransferUsageNamesItsOwnVerb(t *testing.T) {
+	for verb, other := range map[string]string{"upload": "download", "download": "upload"} {
+		if code, _, stderr := runCLI(t, "bucket", verb, "my-api"); code == 0 || !strings.Contains(stderr, "gregale bucket "+verb+" <app>") || strings.Contains(stderr, "gregale bucket "+other+" <app>") {
+			t.Errorf("bucket %s = %d %q", verb, code, stderr)
+		}
+	}
+}

@@ -129,6 +129,9 @@ func (a *canaryStoreAdapter) CircuitBreakerObservation(ctx context.Context, row 
 	if err != nil {
 		return canary.CircuitBreakerObservation{}, fmt.Errorf("canary health: read candidate telemetry: %w", err)
 	}
+	if out.CandidateRecentServerErrors, err = a.recentServerErrors(ctx, appID, candidateID, now); err != nil {
+		return canary.CircuitBreakerObservation{}, fmt.Errorf("canary health: read recent candidate errors: %w", err)
+	}
 	if err := a.addProbeEvidence(ctx, row, since, now, &out); err != nil {
 		return canary.CircuitBreakerObservation{}, fmt.Errorf("canary health: read synthetic probe totals: %w", err)
 	}
@@ -269,6 +272,13 @@ func (a *canaryStoreAdapter) dependencyCallSummary(ctx context.Context, appID, d
 	return int64(math.Round(math.Max(0, callValue))), int64(math.Round(math.Max(0, errorValue))), nil
 }
 
+// recentServerErrors counts the 5xx a deployment answered after the last
+// closed telemetry minute. Gateways ship those rows at once.
+func (a *canaryStoreAdapter) recentServerErrors(ctx context.Context, appID, deploymentID pgtype.UUID, now time.Time) (int64, error) {
+	window, err := a.healthWindowBetween(ctx, appID, deploymentID, canary.ClosedTelemetryUntil(now, now), now)
+	return window.ServerErrors, err
+}
+
 func (a *canaryStoreAdapter) deploymentHealthWindow(ctx context.Context, appID, deploymentID pgtype.UUID, since, now time.Time) (canary.HealthWindow, error) {
 	// Request telemetry is collapsed into minute buckets (received_at is the
 	// bucket's minute). A window that starts mid-minute, at the canary step's
@@ -279,9 +289,12 @@ func (a *canaryStoreAdapter) deploymentHealthWindow(ctx context.Context, appID, 
 	since = since.UTC().Truncate(time.Minute)
 	// Only closed minutes: an open minute holds the candidate's 5xx rows but
 	// not its folded 2xx yet (ADR-625 amendment 2026-11-10).
-	now = canary.ClosedTelemetryUntil(now, now)
+	return a.healthWindowBetween(ctx, appID, deploymentID, since, canary.ClosedTelemetryUntil(now, now))
+}
+
+func (a *canaryStoreAdapter) healthWindowBetween(ctx context.Context, appID, deploymentID pgtype.UUID, since, until time.Time) (canary.HealthWindow, error) {
 	if reader, ok := a.store.(canaryHealthTelemetrySummaryReader); ok {
-		requests, serverErrors, p95, coldBootRequests, coldBootP95, cpuUsec, cpuRequests, err := reader.RequestTelemetryCircuitBreakerSummary(ctx, uuid.UUID(appID.Bytes).String(), uuid.UUID(deploymentID.Bytes).String(), since, now)
+		requests, serverErrors, p95, coldBootRequests, coldBootP95, cpuUsec, cpuRequests, err := reader.RequestTelemetryCircuitBreakerSummary(ctx, uuid.UUID(appID.Bytes).String(), uuid.UUID(deploymentID.Bytes).String(), since, until)
 		if err != nil {
 			return canary.HealthWindow{}, err
 		}
@@ -299,7 +312,7 @@ func (a *canaryStoreAdapter) deploymentHealthWindow(ctx context.Context, appID, 
 		AppID:        appID,
 		DeploymentID: deploymentID,
 		ReceivedAt:   pgtype.Timestamptz{Time: since, Valid: true},
-		ReceivedAt_2: pgtype.Timestamptz{Time: now, Valid: true},
+		ReceivedAt_2: pgtype.Timestamptz{Time: until, Valid: true},
 		Limit:        canaryHealthTelemetryRowLimit,
 	})
 	if err != nil {

@@ -105,3 +105,17 @@ func TestComputeUnitSecondsSinceSplitsLongWindows(t *testing.T) {
 		t.Fatalf("queries %v; want two reads of at most %s, the last through the open hour", f.queries, computeUseReadSpan)
 	}
 }
+
+// A week without any report must not hide the use reported for another week.
+func TestComputeUnitSecondsSinceKeepsWhatOtherReadsReported(t *testing.T) {
+	month := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	now := month.Add(10*24*time.Hour + 5*time.Minute)
+	f := &consumptionFixture{hours: map[time.Time]int64{}}
+	for hour := month.Add(computeUseReadSpan); !hour.After(now); hour = hour.Add(time.Hour) {
+		f.hours[hour] = 10
+	}
+	got, err := f.provider(t, now).ComputeUnitSecondsSince(context.Background(), "quiet-river-12345678", month)
+	if want := int64(10 * (3*24 + 1)); !errors.Is(err, managedpostgres.ErrUsageNotReported) || got != want {
+		t.Fatalf("used %d, %v; want %d with ErrUsageNotReported", got, err, want)
+	}
+}

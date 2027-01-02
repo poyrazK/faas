@@ -272,6 +272,7 @@ func ClearGuestIdentityHeaders(h http.Header) {
 	if h == nil {
 		return
 	}
+	ClearUnderscoredTrustHeaders(h)
 	for name := range h {
 		// The exact-service selector is guest-authored on a managed service
 		// call, never inherited from a public client that an app might
@@ -280,6 +281,39 @@ func ClearGuestIdentityHeaders(h http.Header) {
 			// Delete the key as stored. h.Del canonicalizes its argument, so
 			// a key stored in another case (a direct map write) would survive
 			// it and sit beside the canonical value stamped later.
+			delete(h, name)
+		}
+	}
+}
+
+// trustHeaderPrefixes and trustHeaderNames are the headers an app believes
+// because only the platform can set them: identity, consumer credentials and
+// the client address, in lowercase with dashes.
+var (
+	trustHeaderPrefixes = [...]string{"x-faas-", "x-gregale-", "gregale-", "x-forwarded-"}
+	trustHeaderNames    = map[string]struct{}{
+		"forwarded": {}, "x-real-ip": {}, "true-client-ip": {}, "cf-connecting-ip": {}, "cf-connecting-ipv6": {},
+		"x-client-ip": {}, "x-cluster-client-ip": {}, "fastly-client-ip": {},
+	}
+)
+
+// ClearUnderscoredTrustHeaders removes every header that turns into a
+// platform-authored one when its underscores are read as dashes. CGI-style
+// servers (WSGI, Rack, PHP) give X-Faas-Tenant-Id and x_faas_tenant_id the
+// same variable, so a caller's underscored spelling was believed as the
+// platform's, or joined to it (prod hunt r193). Other underscored headers are
+// the app's own business and stay.
+func ClearUnderscoredTrustHeaders(h http.Header) {
+	for name := range h {
+		if strings.IndexByte(name, '_') < 0 {
+			continue
+		}
+		dashed := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+		_, trusted := trustHeaderNames[dashed]
+		for i := 0; !trusted && i < len(trustHeaderPrefixes); i++ {
+			trusted = strings.HasPrefix(dashed, trustHeaderPrefixes[i])
+		}
+		if trusted {
 			delete(h, name)
 		}
 	}

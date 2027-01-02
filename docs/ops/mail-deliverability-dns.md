@@ -145,10 +145,10 @@ both of which fail loudly on regression.
 
 Three dashboards surface when the deliverability story drifts:
 
-- **Prometheus** — `apid_mail_send_failures_total{reason}` (issue
-  #246 item 2; reason enum: `bad_signature`, `rate_limited`,
-  `unauthorized`, `server`, `unknown`). Sustained non-zero
-  rate over 5 minutes = operator paging.
+- **Prometheus** — `apid_mail_send_failures_total{reason}` and
+  `meterd_mail_send_failures_total{reason}` (issue #246 item 2; reasons:
+  `transient`, `permanent`, `suppressed`, `no_transport`). `transient` and
+  `permanent` are lost mails and raise the `FaasMailNotSent` alert.
 - **Prometheus, no transport** — `apid_mail_send_failures_total{reason="no_transport"}`
   counts every email dropped because `FAAS_MAIL_TRANSPORT=noop` on a
   production box (each drop is also a `mail.dropped` ERROR log record, and

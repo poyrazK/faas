@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "80b24f708566478890d679b010a743369c72bfdd3fd063687eb1599ea2483218",
+      "revision": "14ecc61d7c32123ea7ed4b4363ba5c391eb3f3b1d93563d9bdf8abee4cd2e0b5",
       "files": [
         "faas.rules.yml"
       ],
@@ -4950,6 +4950,19 @@
           }
         },
         {
+          "id": "9884e3f6b69bd84c3c0f8479928ed083b329f3105e1709144b8a9f0a50659033",
+          "file_name": "faas.rules.yml",
+          "group_name": "account_flow",
+          "rule_name": "FaasMailNotSent",
+          "definition": {
+            "expression_hash": "d37a349f315b02e28c5a16cc16671b19b86126be17765fea368b3b37c51980bc",
+            "labels_hash": "1cc4550516e668baf5c728417ebc66de89a177ae0f360d631fbcaca27b6c9ede",
+            "for_seconds": 0,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "d03ad553010302ff26661921862f305fec4bc0da0e5cf855909a5dd628778738"
+          }
+        },
+        {
           "id": "98f109bdc7365e1ff01cdbc14a1eff2c5e6c58ed3ac59183d74deddb7c19b1e3",
           "file_name": "faas.rules.yml",
           "group_name": "faas_event_routing",
@@ -8177,7 +8190,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "550f65085d245ef4b357efb01fa01f2802b81765dcc8d74956e944da82d44ad2",
+      "revision": "8523b03374de378ce0782f0fa454a8bffa14604bf2f9047df8dda3c75b6e4d46",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -13332,6 +13345,19 @@
             "for_seconds": 900,
             "keep_firing_for_seconds": 0,
             "fingerprint": "1b5a569e6d06bfcb52b251d004d57508c2911a5c5d3b13e7877ba141fdc67ac4"
+          }
+        },
+        {
+          "id": "9884e3f6b69bd84c3c0f8479928ed083b329f3105e1709144b8a9f0a50659033",
+          "file_name": "faas.rules.yml",
+          "group_name": "account_flow",
+          "rule_name": "FaasMailNotSent",
+          "definition": {
+            "expression_hash": "d37a349f315b02e28c5a16cc16671b19b86126be17765fea368b3b37c51980bc",
+            "labels_hash": "1cc4550516e668baf5c728417ebc66de89a177ae0f360d631fbcaca27b6c9ede",
+            "for_seconds": 0,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "d03ad553010302ff26661921862f305fec4bc0da0e5cf855909a5dd628778738"
           }
         },
         {

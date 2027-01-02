@@ -1614,6 +1614,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// the transport is unset. Both escapes are documented in the
 	// boot hint below so the message names every escape hatch.
 	m := deps.mailer
+	var mailMetrics mail.Metrics
 	if m == nil {
 		var err error
 		m, err = mail.SenderFromEnv(deps.getenv, log)
@@ -1624,14 +1625,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				"    - set FAAS_MAIL_TRANSPORT=log to keep mail in the journal\n"+
 				"    - set FAAS_DEV=1 on a dev/CI box where unset transport should resolve to log", err)
 		}
-		// noop on a production box drops every email; count each drop as
-		// apid_mail_send_failures_total{reason="no_transport"}.
-		if dropping, ok := m.(*mail.DroppingSender); ok {
-			if mailMetrics, merr := mail.NewPrometheusMetrics(ops.Registry(), ops.MetricPrefix()); merr != nil {
-				log.Warn("apid: mail metrics unavailable", "err", merr)
-			} else {
-				dropping.SetMetrics(mailMetrics)
-			}
+		// Every email that does not reach the provider counts in
+		// apid_mail_send_failures_total: refused or timed out sends below, and
+		// each drop (reason="no_transport") of noop on a production box.
+		if registered, merr := mail.NewPrometheusMetrics(ops.Registry(), ops.MetricPrefix()); merr != nil {
+			log.Warn("apid: mail metrics unavailable", "err", merr)
+		} else {
+			mailMetrics = registered
+		}
+		if dropping, ok := m.(*mail.DroppingSender); ok && mailMetrics != nil {
+			dropping.SetMetrics(mailMetrics)
 		}
 	}
 	// PR #1191 fixup: wrap the transport with the decorator stack so
@@ -1659,9 +1662,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				Inner:         m,
 				TransportName: transportLabel,
 				Log:           log,
+				Metrics:       mailMetrics,
 			},
-			Store: mailStoreCheckerAdapter{s: deps.store()},
-			Log:   log,
+			Store:   mailStoreCheckerAdapter{s: deps.store()},
+			Log:     log,
+			Metrics: mailMetrics,
 		}
 	}
 	mailer := newMailerAdapter(m)

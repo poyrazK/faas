@@ -289,7 +289,8 @@ func TestPreviewSlowServerAnswers504(t *testing.T) {
 func TestPreviewPassesTheTrueClientAddress(t *testing.T) {
 	f := newFixture(t)
 	rec := f.do(t, host(8080, sandboxID), "/", "X-Forwarded-For", "203.0.113.7", "X-Real-Ip", "9.9.9.9",
-		"True-Client-Ip", "9.9.9.9", "Forwarded", "for=9.9.9.9", "X-Client-Ip", "9.9.9.9")
+		"True-Client-Ip", "9.9.9.9", "Forwarded", "for=9.9.9.9", "X-Client-Ip", "9.9.9.9",
+		"Cf-Connecting-Ip", "9.9.9.9", "X_Forwarded_For", "9.9.9.9")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
 	}
@@ -297,7 +298,7 @@ func TestPreviewPassesTheTrueClientAddress(t *testing.T) {
 	if xff := got.Header.Values("X-Forwarded-For"); len(xff) != 1 || xff[0] != "203.0.113.7" || got.Header.Get("X-Real-Ip") != "203.0.113.7" {
 		t.Fatalf("client address headers = %v", got.Header)
 	}
-	for _, name := range []string{"True-Client-Ip", "Forwarded", "X-Client-Ip"} {
+	for _, name := range []string{"True-Client-Ip", "Forwarded", "X-Client-Ip", "Cf-Connecting-Ip", "X_forwarded_for"} {
 		if v := got.Header.Get(name); v != "" {
 			t.Errorf("the caller's %s reached the guest: %q", name, v)
 		}

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -383,3 +384,39 @@ func (r recorderMetrics) RecordRetry(transport string) {
 		r.onRetry(transport)
 	}
 }
+
+// Mail lost to a provider quota was never counted (prod hunt r200).
+func TestRetryingSender_RecordsLostMail(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		errs []error
+		want []string
+	}{
+		{name: "sent", errs: []error{nil}},
+		{name: "sent on a retry", errs: []error{&mail.TransientError{Status: 503}, nil}},
+		{name: "every attempt refused", errs: []error{&mail.TransientError{Status: 429}}, want: []string{mail.ReasonTransient}},
+		{name: "refused for good", errs: []error{errors.New("unverified domain")}, want: []string{mail.ReasonPermanent}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			calls := 0
+			sender := &mail.RetryingSender{
+				Inner: senderFunc(func() error {
+					err := tc.errs[min(calls, len(tc.errs)-1)]
+					calls++
+					return err
+				}),
+				Log: slog.New(slog.DiscardHandler), Sleep: func(context.Context, time.Duration) {},
+				Metrics: recorderMetrics{onFailure: func(reason string) { got = append(got, reason) }},
+			}
+			err := sender.Send(context.Background(), mail.Message{})
+			if (err != nil) != (tc.want != nil) || !slices.Equal(got, tc.want) {
+				t.Fatalf("err = %v, recorded %v, want %v", err, got, tc.want)
+			}
+		})
+	}
+}
+
+type senderFunc func() error
+
+func (f senderFunc) Send(context.Context, mail.Message) error { return f() }

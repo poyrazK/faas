@@ -402,6 +402,10 @@ func (s *server) queueSendBatch(w http.ResponseWriter, r *http.Request, acct sta
 			oversized = api.ErrPlanSourceBytes(limits.MaxSourceBytesPerInvocation, int64(len(message.Payload)))
 			break
 		}
+		if api.JSONHasNUL(message.Payload) {
+			oversized = api.ErrNULValue("payload")
+			break
+		}
 		work, problem := s.queueGroupKeyWork(acct, message.GroupKey, nil)
 		if problem != nil {
 			oversized = problem

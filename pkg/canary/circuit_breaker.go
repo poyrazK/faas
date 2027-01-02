@@ -107,6 +107,10 @@ type CircuitBreakerObservation struct {
 	LivenessSignalAvailable   bool
 	CPURequestSignalAvailable bool
 	DependencySignalAvailable bool
+	// CandidateRecentServerErrors counts the candidate's 5xx of the minutes
+	// after the closed window. Their 2xx have not shipped yet, so the count
+	// never aborts a rollout; it only keeps probes from advancing one.
+	CandidateRecentServerErrors int64
 }
 
 // CircuitBreakerDecision is a compact result used by the progression loop.
@@ -274,6 +278,8 @@ func NoTrafficStage(o CircuitBreakerObservation) bool {
 // fail more often on the candidate than on its predecessor: a release whose
 // checkout route answered every call with 500 went 1% -> 10% -> 50% on clean
 // probes of "/" (prod hunt r178). The stage holds and the next requests decide.
+// Real 5xx of the last, still open minutes count here too: a release that
+// broke 30 s before the stage boundary advanced on the clean window before it.
 func ProbeEvidenceAdvanceAllowed(d CircuitBreakerDecision, o CircuitBreakerObservation) bool {
 	if d.Action != CircuitBreakerHold || !strings.HasPrefix(d.Reason, "insufficient request samples") {
 		return false
@@ -281,7 +287,10 @@ func ProbeEvidenceAdvanceAllowed(d CircuitBreakerDecision, o CircuitBreakerObser
 	if o.Candidate.ProbeRequests == 0 || o.Stable.ProbeRequests == 0 {
 		return false
 	}
-	if organic5xxWorse(o.Candidate, o.Stable) {
+	recent := o.Candidate
+	recent.Requests += o.CandidateRecentServerErrors
+	recent.ServerErrors += o.CandidateRecentServerErrors
+	if organic5xxWorse(recent, o.Stable) {
 		return false
 	}
 	c, s := withProbes(o.Candidate), withProbes(o.Stable)

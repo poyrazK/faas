@@ -46,3 +46,27 @@ tests:
               summary: "apid dropped security mail because its mail pool was full"
               description: "3 password reset, sign-in link, verification or account notice mails were not sent in 15 minutes: every slot of apid's background mail pool was busy. Customers asked for mail and got none."
               runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSecurityMailDropped.md"
+
+  - name: mail the provider refused fires, suppressed mail does not
+    interval: 1m
+    input_series:
+      - series: apid_mail_send_failures_total{job="apid",instance="cp",reason="transient"}
+        values: 0x20 3x20
+      - series: apid_mail_send_failures_total{job="apid",instance="cp",reason="suppressed"}
+        values: 0+1x40
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: FaasMailNotSent
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: FaasMailNotSent
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: apid
+              family: account_flow
+              reason: transient
+            exp_annotations:
+              summary: "The mail provider refused customer mail"
+              description: "3 mails were lost in 15 minutes (transient): the provider refused them or stayed unreachable through every retry, and nothing sends them again. A daily or monthly quota at the provider is the usual cause."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasMailNotSent.md"

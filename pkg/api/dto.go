@@ -3301,6 +3301,13 @@ func (o *CreateDeploymentOverrides) Validate(limits Limits) *Problem {
 		}
 	}
 
+	if p := ValidateArgvNUL("entrypoint", o.Entrypoint); p != nil {
+		return p
+	}
+	if p := ValidateArgvNUL("cmd", o.Cmd); p != nil {
+		return p
+	}
+
 	// env + env_secrets share EnvVarsMax. Compute total first so
 	// the cap error names BOTH surfaces when both contribute.
 	totalEnv := len(o.Env) + len(o.EnvSecrets)
@@ -3319,6 +3326,9 @@ func (o *CreateDeploymentOverrides) Validate(limits Limits) *Problem {
 	for k, v := range o.Env {
 		if p := ValidateEnvKey(k); p != nil {
 			return p
+		}
+		if strings.IndexByte(v, 0) >= 0 {
+			return ErrNULValue("env value")
 		}
 		if limits.EnvValueMaxBytes > 0 && len(v) > limits.EnvValueMaxBytes {
 			return ErrEnvVarValueTooLarge(limits, len(v))

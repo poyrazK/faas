@@ -1476,6 +1476,16 @@ groups:
           summary: "apid dropped security mail because its mail pool was full"
           description: "{{ $value | humanize }} password reset, sign-in link, verification or account notice mails were not sent in 15 minutes: every slot of apid's background mail pool was busy. Customers asked for mail and got none."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSecurityMailDropped.md"
+      - alert: FaasMailNotSent
+        expr: sum by (reason) (increase({__name__=~"(apid|meterd)_mail_send_failures_total",reason=~"transient|permanent"}[15m])) > 0
+        labels:
+          severity: warn
+          component: apid
+          family: account_flow
+        annotations:
+          summary: "The mail provider refused customer mail"
+          description: "{{ $value | humanize }} mails were lost in 15 minutes ({{ $labels.reason }}): the provider refused them or stayed unreachable through every retry, and nothing sends them again. A daily or monthly quota at the provider is the usual cause."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasMailNotSent.md"
 
   # ADR 20261024014500: every reader daemon counts the sealed values it
   # opens. A daemon in an attacker's hands can be made to open secrets in

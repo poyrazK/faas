@@ -150,6 +150,10 @@ func (s *PgStore) BeginConfigChange(ctx context.Context, start ConfigChangeStart
 	if !validConfigChangeStart(start) {
 		return ConfigChangeTicket{}, ErrInvalidArgument
 	}
+	return retryConfigDeadlock(ctx, func() (ConfigChangeTicket, error) { return s.beginConfigChangeOnce(ctx, start) })
+}
+
+func (s *PgStore) beginConfigChangeOnce(ctx context.Context, start ConfigChangeStart) (ConfigChangeTicket, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ConfigChangeTicket{}, err
@@ -221,6 +225,10 @@ func (s *PgStore) FinishConfigChange(ctx context.Context, f ConfigChangeFinish) 
 	if !validConfigChangeFinish(f) {
 		return ConfigRevision{}, ErrInvalidArgument
 	}
+	return retryConfigDeadlock(ctx, func() (ConfigRevision, error) { return s.finishConfigChangeOnce(ctx, f) })
+}
+
+func (s *PgStore) finishConfigChangeOnce(ctx context.Context, f ConfigChangeFinish) (ConfigRevision, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ConfigRevision{}, err

@@ -19,11 +19,8 @@ type capReportTestProvider struct {
 }
 
 func (p *capReportTestProvider) ComputeUnitSecondsSince(_ context.Context, id string, from time.Time) (int64, error) {
-	if p.err != nil {
-		return 0, p.err
-	}
 	p.from[id] = from
-	return p.reported[id], nil
+	return p.reported[id], p.err
 }
 
 // capReportTestStore adds the ledger's coverage to capTestStore's snapshot
@@ -81,6 +78,13 @@ func TestCapEnforcerCountsReportedUse(t *testing.T) {
 		{name: "coverage from last month reads from the month start", created: month.AddDate(0, -2, 0), reported: 600,
 			coverage: []UsageProgress{{DatabaseID: "db-a", CollectedUntil: month.Add(-time.Hour)}, {DatabaseID: "db-other", CollectedUntil: collected}},
 			wantFrom: month, wantQuota: 5*hour - 600},
+		// Prod hunt r196: a database nothing is reported for lifted the limit.
+		{name: "an absent report keeps the collected use", created: month, ledger: 2 * hour, counter: 600, reportErr: ErrUsageNotReported,
+			coverage: []UsageProgress{{DatabaseID: "db-a", CollectedUntil: collected}},
+			wantFrom: collected, wantQuota: 600 + 5*hour - 2*hour},
+		{name: "a partly absent report counts what it has", created: month, ledger: 2 * hour, counter: 600, reported: 1800, reportErr: ErrUsageNotReported,
+			coverage: []UsageProgress{{DatabaseID: "db-a", CollectedUntil: collected}},
+			wantFrom: collected, wantQuota: 600 + 5*hour - 2*hour - 1800},
 		{name: "a failed report changes nothing", created: month, reportErr: ErrUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,7 +123,7 @@ func TestCapEnforcerCountsReportedUse(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = enforcer.Enforce(context.Background())
-			if tc.reportErr != nil {
+			if tc.reportErr != nil && !errors.Is(tc.reportErr, ErrUsageNotReported) {
 				if !errors.Is(err, tc.reportErr) || len(provider.set) != 0 {
 					t.Fatalf("err %v, quotas %v; want the report's error and no write", err, provider.set)
 				}

@@ -629,11 +629,24 @@ func cmdEdgeRulesCreate(args []string) int {
 	PrintOK(osStdout, "Edge rule %s created for app %s (kind=%s, priority=%d).", out.ID, *slug, out.Kind, out.Priority)
 	warnRootOnlyProtectiveRule(*kind, visited["match-path"])
 	warnRedirectLoop(req)
+	warnUnknownRouteTarget(context.Background(), client, *kind, *routeTarget)
 	if singleHostProtectiveRule(*kind, *matchHost) {
 		warnSingleHostProtectiveRule(*kind, *matchHost, *slug, appPlatformHost(context.Background(), client, *slug))
 	}
 	warnClientScopedProtectiveRule(*kind, matchHeaderMap, condition)
 	return 0
+}
+
+// warnUnknownRouteTarget flags a route to an app this login cannot see. The
+// API accepts the rule without saying so, because refusing would reveal which
+// slugs exist, and the gateway then never applies it (prod hunt r207).
+func warnUnknownRouteTarget(ctx context.Context, client *Client, kind, target string) {
+	if kind != "route" || target == "" {
+		return
+	}
+	if _, err := client.GetApp(ctx, target); apiErrorStatus(err) == 404 {
+		PrintWarn(osStderr, "You have no app named %q, so this rule routes nothing until one exists. Check --route-target-slug.", target)
+	}
 }
 
 // warnClientScopedProtectiveRule flags a gate scoped by request headers,

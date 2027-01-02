@@ -36,7 +36,8 @@ func (s *canaryHealthTestStore) LiveDeployments(_ context.Context, _ string) ([]
 }
 
 func (s *canaryHealthTestStore) RequestTelemetryCircuitBreakerSummary(_ context.Context, _, deploymentID string, since, _ time.Time) (int64, int64, float64, int64, float64, int64, int64, error) {
-	if s.since != nil {
+	// The first read is the health window; a later one counts fresh 5xx.
+	if _, read := s.since[deploymentID]; s.since != nil && !read {
 		s.since[deploymentID] = since
 	}
 	if summary, ok := s.summaries[deploymentID]; ok {
