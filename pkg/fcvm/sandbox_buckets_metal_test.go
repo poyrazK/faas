@@ -127,7 +127,7 @@ fd = os.open("/data/dir", os.O_RDONLY)
 print(sorted(os.listdir(fd)) == sorted(os.listdir(fd)) == ["empty", "hello.txt"])`), "True")
 	})
 	t.Run("a listing can be killed", func(t *testing.T) {
-		expect(t, `begun=$(date +%s); timeout -s KILL 2 ls /data/cold; test $(($(date +%s) - begun)) -lt 15 && echo ended`, "ended")
+		expect(t, `begun=$(date +%s); (timeout -s KILL 2 ls /data/cold; true) 2>/dev/null; test $(($(date +%s) - begun)) -lt 15 && echo ended`, "ended")
 	})
 	t.Run("looking at a header", func(t *testing.T) {
 		bucket.Requests()
