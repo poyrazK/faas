@@ -586,8 +586,8 @@ const (
 	CodeImageSecretDetected = "image_secret_detected"
 	// CodeImageAbuseDetected (ADR-368) marks a deploy whose built image
 	// carries abuse tooling matched by a blocking rule: a cryptominer,
-	// mass port scanner or flood tool. The deployment's error detail names
-	// the rules and files.
+	// mass port scanner, flood tool or phishing kit. The deployment's error
+	// detail names the rules and files.
 	CodeImageAbuseDetected = "image_abuse_detected"
 	// CodeInvalidRef is the DEPLOY-PROV-4 / ADR-092 (issue #739)
 	// 400 sentinel for POST /v1/apps/{slug}/deployments/source-ref
@@ -7699,6 +7699,12 @@ func ErrPlanFeatureGated(feature string, p Plan) *Problem {
 		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
 			"Plan doesn't include experiments or product analytics",
 			fmt.Sprintf("the %s plan has no event quota (FlagEventsPerMonth 0), so experiments, analytics event sources, exports and saved insights have nothing to measure; flags and rollouts work on every plan. Upgrade to Hobby or higher.", p)).
+			WithDocs(docsBase + "/flags#limits")
+	}
+	if feature == "advanced_analytics" {
+		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
+			"Plan doesn't include advanced analytics",
+			fmt.Sprintf("the %s plan includes events, funnels, retention and saved insights, but not experiments, cohorts, analytics exports or release reviews. Upgrade to Hobby or higher.", p)).
 			WithDocs(docsBase + "/flags#limits")
 	}
 	if feature == "sync_invoke" {

@@ -1,4 +1,4 @@
--- filename: 20270101114433641_financial_budget_combined_meters_drop_v2.sql
+-- filename: 20270102083304300_financial_budget_combined_meters_drop_v2.sql
 -- migration-compat: expand
 
 -- +goose Up

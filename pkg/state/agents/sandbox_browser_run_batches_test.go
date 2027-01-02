@@ -93,6 +93,17 @@ func TestBrowserRunBatches(t *testing.T) {
 	if err != nil || len(first) != 1 || first[0].State != api.SandboxDesktopRunQueued || first[0].RunID != active[0].ID {
 		t.Fatalf("a started item = %+v, %v", first, err)
 	}
+	// ADR-20261215080439 amendment 12: a succeeded run may have missed its goal.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_desktop_runs SET state = 'succeeded', answer = 'none', finished_at = now(), goal_reached = false,
+		goal_problem = 'out of stock' WHERE id = $1::uuid`, active[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if first, err = s.BrowserRunItems(ctx, id, 0, 1); err != nil || first[0].GoalReached == nil || *first[0].GoalReached || first[0].GoalProblem != "out of stock" {
+		t.Fatalf("an item off its goal = %+v, %v", first, err)
+	}
+	if list, err = s.BrowserRunBatches(ctx, account, agents.RunKindBrowser, id, "", 1); err != nil || list[0].Counts.Succeeded != 1 || list[0].Counts.GoalNotReached != 1 {
+		t.Fatalf("batch with a run off its goal = %+v, %v", list, err)
+	}
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_browser_run_batches SET created_at = now() - interval '31 days'`); err != nil {
 		t.Fatal(err)
 	}

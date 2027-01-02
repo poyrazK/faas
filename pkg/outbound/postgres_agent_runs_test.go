@@ -96,7 +96,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261226074231400_agent_customer_schedules.sql",
 		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026200_agent_mission_teams.sql",
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026100_agent_team_versions.sql", "20261230115026200_agent_mission_teams.sql",
 		// ADR-20261223090000: reading a run looks up its issue.
 		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",

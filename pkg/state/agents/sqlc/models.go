@@ -2495,6 +2495,7 @@ type SandboxConnectorDial struct {
 	SandboxID    pgtype.UUID
 	Service      string
 	ExpiresAt    pgtype.Timestamptz
+	AgentRunID   pgtype.UUID
 }
 
 type SandboxDesktopRun struct {
@@ -2541,6 +2542,8 @@ type SandboxDesktopRun struct {
 	FilesError       pgtype.Text
 	FilesDeletedAt   pgtype.Timestamptz
 	InputFiles       []byte
+	GoalReached      pgtype.Bool
+	GoalProblem      pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {

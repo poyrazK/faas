@@ -1231,7 +1231,7 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, callerProblem)
 		return
 	}
-	sandboxLists := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments}
+	sandboxLists := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments, req.AgentCallerEnvironments}
 	setSandboxEnvironments, sandboxProblem := sandboxLists.normalized(environment.Slug)
 	if sandboxProblem != nil {
 		api.WriteProblem(w, sandboxProblem)

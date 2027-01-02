@@ -19,6 +19,8 @@ import (
 type fakeDesktopRunsAPI struct {
 	opened    []api.SandboxDesktopOneCallRunRequest
 	onSession []api.SandboxDesktopRunRequest
+	// reached is what the model said of the goal; a missed goal has a reason.
+	reached *bool
 }
 
 func (f *fakeDesktopRunsAPI) serve(t *testing.T) {
@@ -37,6 +39,9 @@ func (f *fakeDesktopRunsAPI) serve(t *testing.T) {
 			f.onSession = append(f.onSession, req)
 		case "GET /v1/sandboxes/sbx-1/runs/run-1":
 			run.State, run.Answer, run.Steps = api.SandboxDesktopRunSucceeded, &answer, 3
+			if run.GoalReached = f.reached; f.reached != nil && !*f.reached {
+				run.GoalProblem = "the site asks for a login"
+			}
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 			return
@@ -98,5 +103,42 @@ func TestSandboxDesktopRunOnASession(t *testing.T) {
 	}
 	if len(f.onSession)+len(f.opened) != 1 {
 		t.Errorf("a refused run was sent: %d, %d", len(f.onSession), len(f.opened))
+	}
+}
+
+// adr: 20261215080439 amendment 12 — a run that did not reach its goal prints
+// its answer and exits 1.
+func TestSandboxDesktopRunGoalNotReached(t *testing.T) {
+	yes, no := true, false
+	for name, tc := range map[string]struct {
+		reached *bool
+		code    int
+		more    []string
+	}{
+		"reached":             {&yes, 0, nil},
+		"not said":            {nil, 0, nil},
+		"not reached":         {&no, 1, nil},
+		"reached, as JSON":    {&yes, 0, []string{"--json"}},
+		"not reached as JSON": {&no, 1, []string{"--json"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeDesktopRunsAPI{reached: tc.reached}
+			f.serve(t)
+			stdout, restoreOut := main.CaptureStdout(t)
+			stderr, restoreErr := main.CaptureStderr(t)
+			code := main.Run(append(tc.more, desktopRunArgs()...))
+			restoreErr()
+			restoreOut()
+			if code != tc.code || !strings.Contains(stdout.String(), "42 open leads.") {
+				t.Fatalf("exit %d, want %d: %s", code, tc.code, stdout)
+			}
+			said := strings.Contains(stderr.String(), "The goal was not reached: the site asks for a login")
+			if len(tc.more) > 0 {
+				said = strings.Contains(stdout.String(), "the site asks for a login")
+			}
+			if said != (tc.code == 1) {
+				t.Errorf("says the goal was missed: %t\n%s\n%s", said, stdout, stderr)
+			}
+		})
 	}
 }

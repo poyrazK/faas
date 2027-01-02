@@ -934,3 +934,151 @@ type AgentContextCanary struct {
 	Live            *AgentContextCanaryArm `json:"live,omitempty"`
 	Candidate       *AgentContextCanaryArm `json:"candidate,omitempty"`
 }
+
+// Findings of a usage report's file (amendment 14).
+const (
+	// AgentContextUsageUnused: no run read the file or got it injected.
+	AgentContextUsageUnused = "unused"
+	// AgentContextUsagePin: most runs read the file themselves.
+	AgentContextUsagePin = "pin"
+	// AgentContextUsageLarge: a large file that calls get injected.
+	AgentContextUsageLarge = "large"
+)
+
+// AgentContextUsage answers GET /v1/agent-context-packages/{name}/usage: how
+// the runs of one version used its files.
+type AgentContextUsage struct {
+	Package string    `json:"package"`
+	Version int       `json:"version"`
+	Since   time.Time `json:"since"`
+	Runs    int64     `json:"runs"`
+	// RunsTruncated says that the report reached its run limit: older runs
+	// in the window may be missing.
+	RunsTruncated   bool  `json:"runs_truncated,omitempty"`
+	RunsWithOutcome int64 `json:"runs_with_outcome"`
+	Successes       int64 `json:"successes"`
+	// SuccessRate is 0 to 1, absent without a run that posted an outcome.
+	SuccessRate    *float64                `json:"success_rate,omitempty"`
+	Tokens         int64                   `json:"tokens"`
+	CostMillicents int64                   `json:"cost_millicents"`
+	Files          []AgentContextFileUsage `json:"files"`
+	// Unanswered are the open needs of these runs, most asked first.
+	Unanswered []AgentContextUsageNeed `json:"unanswered"`
+}
+
+// AgentContextFileUsage is one file of a usage report.
+type AgentContextFileUsage struct {
+	Package string `json:"package"`
+	Version int    `json:"version"`
+	Path    string `json:"path"`
+	Tokens  int    `json:"tokens"`
+	Pinned  bool   `json:"pinned"`
+	// Runs is how many runs had the file in their context.
+	Runs          int64 `json:"runs"`
+	RunsInjected  int64 `json:"runs_injected"`
+	CallsInjected int64 `json:"calls_injected"`
+	// TokensSent is Tokens times CallsInjected, cached or not. For a rule that
+	// joined a run, the calls after that count too.
+	TokensSent int64 `json:"tokens_sent"`
+	RunsRead   int64 `json:"runs_read"`
+	// SuccessRateUsed and SuccessRateUnused compare the runs that read the
+	// file or got it injected with the runs that did not. Each is absent
+	// without a run that posted an outcome.
+	SuccessRateUsed   *float64   `json:"success_rate_used,omitempty"`
+	SuccessRateUnused *float64   `json:"success_rate_unused,omitempty"`
+	LastUsedAt        *time.Time `json:"last_used_at,omitempty"`
+	// Finding is unused, pin or large, or empty.
+	Finding string `json:"finding,omitempty"`
+}
+
+// AgentContextUsageNeed is a topic agents asked about and nobody answered.
+type AgentContextUsageNeed struct {
+	Topic string `json:"topic"`
+	Count int64  `json:"count"`
+	Runs  int64  `json:"runs"`
+}
+
+// Suggested fixes (ADR-20261218233807 amendment 15).
+const (
+	// AgentContextSuggestionEstimate marks a dry run's answer: nothing was
+	// started or stored.
+	AgentContextSuggestionEstimate = "estimate"
+	AgentContextSuggestionRunning  = "running"
+	AgentContextSuggestionDone     = "done"
+	AgentContextSuggestionFailed   = "failed"
+)
+
+// AgentContextSuggestionRequest asks a model of one of the account's AI
+// integrations for fixes to a package's live version. DryRun answers with
+// the estimate only.
+type AgentContextSuggestionRequest struct {
+	Integration string `json:"integration"`
+	Model       string `json:"model"`
+	MaxFixes    *int   `json:"max_fixes,omitempty"`
+	// TestCalls is how many captured calls each fix is replayed on; 0
+	// tests none.
+	TestCalls *int `json:"test_calls,omitempty"`
+	DryRun    bool `json:"dry_run,omitempty"`
+}
+
+// Normalized fills omitted settings with their defaults.
+func (r AgentContextSuggestionRequest) Normalized() AgentContextSuggestionRequest {
+	r.MaxFixes = intOrDefault(r.MaxFixes, AgentContextSuggestFixesDefault)
+	r.TestCalls = intOrDefault(r.TestCalls, AgentContextSuggestTestDefault)
+	return r
+}
+
+// Valid checks a normalized request's ranges.
+func (r AgentContextSuggestionRequest) Valid() bool {
+	r = r.Normalized()
+	return r.Integration != "" && strings.TrimSpace(r.Model) != "" && len(r.Model) <= 256 &&
+		*r.MaxFixes >= 1 && *r.MaxFixes <= AgentContextSuggestFixesMax &&
+		*r.TestCalls >= 0 && *r.TestCalls <= AgentContextSuggestTestMax
+}
+
+// AgentContextSuggestion is a request for fixes and what came of it.
+type AgentContextSuggestion struct {
+	ID          string `json:"id,omitempty"`
+	Package     string `json:"package"`
+	BaseVersion int    `json:"base_version"`
+	State       string `json:"state"`
+	Integration string `json:"integration"`
+	Model       string `json:"model"`
+	MaxFixes    int    `json:"max_fixes"`
+	TestCalls   int    `json:"test_calls"`
+	// Failures and Questions are what the model reads: failed runs that say
+	// why, and topics nobody answered.
+	Failures  int                         `json:"failures"`
+	Questions int                         `json:"questions"`
+	Estimate  *AgentContextSuggestionCost `json:"estimate,omitempty"`
+	ErrorCode string                      `json:"error_code,omitempty"`
+	Fixes     []AgentContextSuggestedFix  `json:"fixes,omitempty"`
+	CreatedAt *time.Time                  `json:"created_at,omitempty"`
+	EndedAt   *time.Time                  `json:"ended_at,omitempty"`
+}
+
+// AgentContextSuggestionCost is the most a request should use.
+type AgentContextSuggestionCost struct {
+	// UnexplainedFailures are failed runs without a reason, which the model
+	// cannot use.
+	UnexplainedFailures int64 `json:"unexplained_failures"`
+	ModelCallsMax       int64 `json:"model_calls_max"`
+	InputTokensMax      int64 `json:"input_tokens_max"`
+	OutputTokensMax     int64 `json:"output_tokens_max"`
+	// CostMillicentsMax is absent when the model has no known price.
+	CostMillicentsMax *int64 `json:"cost_millicents_max,omitempty"`
+}
+
+// AgentContextSuggestedFix is one fix: a proposal, what it is based on, and
+// its test on past calls.
+type AgentContextSuggestedFix struct {
+	Reason   string                  `json:"reason,omitempty"`
+	Runs     []string                `json:"runs,omitempty"`
+	Topics   []string                `json:"topics,omitempty"`
+	Proposal AgentContextProposal    `json:"proposal"`
+	Test     *AgentContextEvaluation `json:"test,omitempty"`
+	// TestError says why the fix was not tested.
+	TestError string `json:"test_error,omitempty"`
+	// TestPending is true until the test has ended or was skipped.
+	TestPending bool `json:"test_pending,omitempty"`
+}

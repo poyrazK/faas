@@ -1,4 +1,4 @@
--- filename: 20270101114131952_financial_budget_combined_meters.sql
+-- filename: 20270102083304100_financial_budget_combined_meters.sql
 -- migration-compat: expand
 
 -- +goose Up
@@ -7,8 +7,8 @@ SET LOCAL lock_timeout = '5s';
 -- ADR-20270101150000: budgets may select managed_postgres, models and
 -- provider_models, and the pause_and_ask action. The wider check replaces
 -- financial_budget_policies_spec_v2_check in three steps: added NOT VALID
--- here, validated by 20270101114432500, and the old check dropped by
--- 20270101114433641. apid refuses the meters until combined-budgets is on.
+-- here, validated by 20270102083304200, and the old check dropped by
+-- 20270102083304300. apid refuses the meters until combined-budgets is on.
 DO $combined_meters_replay$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='financial_budget_policies'::regclass AND conname='financial_budget_policies_spec_v3_check') THEN
 ALTER TABLE financial_budget_policies ADD CONSTRAINT financial_budget_policies_spec_v3_check CHECK (

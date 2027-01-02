@@ -45,8 +45,8 @@ func TestOneCallDesktopRunFilesMode(t *testing.T) {
 }
 
 func (f *fixture) runFile(acct state.Account, run, name string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx-1/runs/"+run+"/files/x", nil)
-	r.SetPathValue("id", "sbx-1")
+	r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx-desk/runs/"+run+"/files/x", nil)
+	r.SetPathValue("id", "sbx-desk")
 	r.SetPathValue("run_id", run)
 	r.SetPathValue("name", name)
 	w := httptest.NewRecorder()
@@ -66,13 +66,13 @@ func TestDesktopRunFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	run := agentstore.SandboxDesktopRun{ID: "run-1", SessionID: "sbx-1", AccountID: account, State: api.SandboxDesktopRunSucceeded, FinishedAt: &ended,
+	run := agentstore.SandboxDesktopRun{ID: "run-1", SessionID: "sbx-desk", AccountID: account, State: api.SandboxDesktopRunSucceeded, FinishedAt: &ended,
 		Files: agentstore.SandboxDesktopRunFiles{LeftOut: 2, Kept: []agentstore.SandboxDesktopRunFile{
 			{Name: "q4/leads #1.html", Size: int64(len(page)), SHA256: "sha256:aa", Key: "sandbox-run-files/k1"}}}}
 	store.stored = &run
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx-1/runs/run-1", nil)
-	r.SetPathValue("id", "sbx-1")
+	r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx-desk/runs/run-1", nil)
+	r.SetPathValue("id", "sbx-desk")
 	r.SetPathValue("run_id", "run-1")
 	w := httptest.NewRecorder()
 	f.h.GetRun(w, r, pro())
@@ -81,7 +81,7 @@ func TestDesktopRunFiles(t *testing.T) {
 		view.FilesExpireAt == nil || !view.FilesExpireAt.Equal(ended.AddDate(0, 0, api.SandboxDesktopRunFilesRetentionDays)) {
 		t.Fatalf("the run = %s, %v", w.Body, err)
 	}
-	if got := view.Files[0]; got.Name != "q4/leads #1.html" || got.URL != "/v1/sandboxes/sbx-1/runs/run-1/files/q4/leads%20%231.html" {
+	if got := view.Files[0]; got.Name != "q4/leads #1.html" || got.URL != "/v1/sandboxes/sbx-desk/runs/run-1/files/q4/leads%20%231.html" {
 		t.Errorf("its file = %+v", got)
 	}
 	if strings.Contains(w.Body.String(), "sandbox-run-files") {
@@ -101,7 +101,7 @@ func TestDesktopRunFiles(t *testing.T) {
 	}{
 		"an unknown file":   {f.runFile(pro(), "run-1", "leads.csv"), api.CodeSandboxDesktopRunFileNotFound},
 		"an unknown run":    {f.runFile(pro(), "run-2", "q4/leads #1.html"), api.CodeSandboxDesktopRunNotFound},
-		"another account's": {f.runFile(other, "run-1", "q4/leads #1.html"), api.CodeSandboxDesktopRunNotFound},
+		"another account's": {f.runFile(other, "run-1", "q4/leads #1.html"), api.CodeSandboxNotFound},
 	} {
 		if tc.w.Code != http.StatusNotFound || !strings.Contains(tc.w.Body.String(), `"`+tc.code+`"`) {
 			t.Errorf("%s = %d %s", name, tc.w.Code, tc.w.Body)
