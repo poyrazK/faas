@@ -10159,6 +10159,69 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		Name: "knowledge", DocSlug: "data-api", Short: "Search your documents with citations, by who may read them",
+		Subcommands: []cliSub{
+			{Name: "create", Short: "Write the migration of a knowledge base for a Data API", Positionals: []string{"<api>"}, Notes: []string{"The documents, their readers and the search index live in your own database. The Data API embeds them with its AI integration.", "--setup also creates the Data API on a database you have, after asking. It never creates a database."}, Flags: []cliFlag{
+				{Name: "name", Value: "NAME", Short: "knowledge base name, the prefix of its functions (default knowledge)"},
+				{Name: "embed-with", Value: "MODEL", Short: "embedding model (default text-embedding-3-small)"},
+				{Name: "dimensions", Value: "N", Short: "embedding length, for a model the CLI does not know"},
+				{Name: "language", Value: "CONFIG", Short: "text search configuration (default english)"},
+				{Name: "tenant-claim", Value: "CLAIM", Short: "claim of your users' tokens that names their tenant (default org_id)"},
+				{Name: "migrations", Value: "DIR", Short: "migration directory (default migrations)"},
+				{Name: "print", Short: "print the migration instead of writing it"},
+				{Name: "setup", Short: "create the Data API too when it does not exist"},
+				{Name: "database", Value: "DB", Short: "managed database for --setup"},
+				{Name: "auth", Value: "APP", Short: "Auth app whose tokens the new Data API verifies"},
+				{Name: "issuer", Value: "URL", Short: "HTTPS application JWT issuer, for --setup"},
+				{Name: "jwks-url", Value: "URL", Short: "HTTPS application JWKS URL, for --setup"},
+				{Name: "audience", Value: "AUD", Short: "application JWT audience, for --setup"},
+				{Name: "yes", Short: "do not ask before --setup creates the Data API"},
+			}, Examples: []string{"gregale knowledge create shop-data", "gregale knowledge create shop-data --setup --database shop"}},
+			{Name: "add", Short: "Add Markdown or text files, or replace them", Positionals: []string{"<api>", "<file>..."}, Notes: []string{"Files go to your Data API, never to Gregale. Adding the same ID again for the same customer replaces the document once its new text is indexed. An ID is per customer: a document added for the wrong one stays there until you delete it."}, Flags: []cliFlag{
+				{Name: "tenant", Value: "TENANT", Short: "the customer the documents belong to"},
+				{Name: "shared", Short: "the documents belong to all customers"},
+				{Name: "readers", Value: "READER,...", Short: "everyone, user:SUBJECT, group:NAME, or none"},
+				{Name: "id", Value: "ID", Short: "your ID for the document (default: the file path)"},
+				{Name: "title", Value: "TITLE", Short: "title shown in citations (default: the file name)"},
+				{Name: "url", Value: "URL", Short: "link shown in citations"},
+				{Name: "source-version", Value: "VERSION", Short: "your version of the document, returned in citations"},
+				{Name: "name", Value: "NAME", Short: "knowledge base name (default knowledge)"},
+				{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
+			}, Examples: []string{"gregale knowledge add shop-data docs/refunds.md --tenant acme --readers everyone", "gregale knowledge add shop-data handbook.md --tenant acme --readers group:staff,user:ann"}},
+			{Name: "search", Short: "Search as a customer or one of their users", Positionals: []string{"<api>", "<query>"}, Flags: []cliFlag{
+				{Name: "tenant", Value: "TENANT", Short: "the customer; without it only shared documents are searched"},
+				{Name: "subject", Value: "USER", Short: "a user of the tenant"},
+				{Name: "limit", Value: "N", Short: "passages to return, 1 to 50 (default 8)"},
+				{Name: "name", Value: "NAME", Short: "knowledge base name (default knowledge)"},
+				{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
+			}, Examples: []string{"gregale knowledge search shop-data \"how long do refunds take\" --tenant acme --subject ann"}},
+			{Name: "list", Short: "List documents, their readers and whether they are indexed", Positionals: []string{"<api>"}, Flags: []cliFlag{
+				{Name: "after", Value: "ID", Short: "show documents after this ID"},
+				{Name: "limit", Value: "N", Short: "documents per page, 1 to 200 (default 100)"},
+				{Name: "name", Value: "NAME", Short: "knowledge base name (default knowledge)"},
+				{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
+			}},
+			{Name: "reader", Short: "Choose who may read a document", Subcommands: []cliSub{
+				{Name: "set", Short: "Replace a document's readers; the next search applies it", Positionals: []string{"<api>", "<document-id>", "<readers>"}, Flags: []cliFlag{
+					{Name: "name", Value: "NAME", Short: "knowledge base name (default knowledge)"},
+					{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
+				}, Examples: []string{"gregale knowledge reader set shop-data DOCUMENT_ID group:staff,user:ann", "gregale knowledge reader set shop-data DOCUMENT_ID none"}},
+			}},
+			{Name: "group", Short: "Keep a customer's groups", Subcommands: []cliSub{
+				{Name: "set", Short: "Replace a group's members", Positionals: []string{"<api>", "<group>", "<users>"}, Flags: []cliFlag{
+					{Name: "tenant", Value: "TENANT", Short: "the customer the group belongs to"},
+					{Name: "name", Value: "NAME", Short: "knowledge base name (default knowledge)"},
+					{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
+				}, Examples: []string{"gregale knowledge group set shop-data staff ann,bob --tenant acme"}},
+			}},
+			{Name: "delete", Short: "Delete a document and its passages", Positionals: []string{"<api>", "<document-id>"}, Flags: []cliFlag{
+				{Name: "yes", Short: "do not ask"},
+				{Name: "name", Value: "NAME", Short: "knowledge base name (default knowledge)"},
+				{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
+			}},
+		},
+	},
+	{
 		Name: "data-api", DocSlug: "data-api", Short: "Generate an API from a PostgreSQL schema and export its types",
 		Subcommands: []cliSub{
 			{Name: "integrate", Short: "Add typed Data API access to a TypeScript app", Notes: []string{"Default mode sets up local development and two-user authorization checks. Hosted mode uses a verified connection and a customer-supplied read assertion."}, Flags: []cliFlag{

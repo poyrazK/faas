@@ -4005,6 +4005,20 @@
       ]
     },
     {
+      "id": "knowledge",
+      "name": "Knowledge bases",
+      "category": "data",
+      "description": "Index documents in your own database and search them with citations, by who may read each one.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20270101112429-knowledge-bases",
+      "acceptance_test": "cmd/gregale/commands_knowledge_test.go::TestKnowledgeAddAndSearch",
+      "parent": "data-api",
+      "cli": [
+        "knowledge"
+      ]
+    },
+    {
       "id": "kubernetes-manifests",
       "name": "Kubernetes manifests",
       "category": "delivery",

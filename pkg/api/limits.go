@@ -22523,6 +22523,26 @@ const (
 	DataAPIEmbeddingReportInterval  = time.Minute
 	DataAPIEmbeddingReportHeartbeat = 10 * time.Minute
 
+	// Knowledge bases (ADR-20270101112429). The chunk, reader and member
+	// bounds are written into the customer's migration. A document travels in
+	// one Data API request, so the body bound is the runtime's (1 MiB) with
+	// room for the envelope.
+	KnowledgeChunksMax = 5000
+	// Heading and content, as the model reads them. A token is at least one
+	// byte, so a chunk in any script stays under the 8,191 tokens OpenAI's
+	// embedding models take; one refused chunk would fail its whole batch.
+	KnowledgeChunkMaxBytes      = 8000
+	KnowledgeChunkTargetChars   = 1500
+	KnowledgeHeadingMaxChars    = 500
+	KnowledgeReadersMax         = 200
+	KnowledgeGroupMembersMax    = 10_000
+	KnowledgeDocumentBodyMax    = 1000 << 10
+	KnowledgeSearchMatchesMax   = 50
+	KnowledgeExactSearchChunks  = 5000
+	KnowledgeResponseMaxBytes   = 16 << 20
+	KnowledgeRequestTimeout     = 30 * time.Second
+	KnowledgeDocumentsPageLimit = 200
+
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
 	// DataAPIChangeHooksDrainWait for the backlog. A path cron takes no

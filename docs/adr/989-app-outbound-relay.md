@@ -15,7 +15,7 @@
 
 ## Data path
 
-1. **Guest.** guest-init listens on `127.0.0.1:2774`. For each accepted TCP connection it dials host vsock port 1032 (`VsockOutboundRelayHostPort`) and copies both directions, propagating half-closes. It does not read the bytes. guest-init sets `GREGALE_OUTBOUND_URL` in the app environment after customer values, like `FAAS_WORKLOAD_IDENTITY_ENDPOINT`.
+1. **Guest.** guest-init listens on `127.0.0.1:2774`. For each accepted TCP connection it dials host vsock port 1032 (`VsockOutboundRelayHostPort`) and copies both directions (amendment 2 says how a connection ends). It does not read the bytes. guest-init sets `GREGALE_OUTBOUND_URL` in the app environment after customer values, like `FAAS_WORKLOAD_IDENTITY_ENDPOINT`.
 2. **vmmd.** The per-instance Firecracker Unix listener for port 1032 identifies the instance; nothing on the wire selects it.
    - vmmd mints a workload identity assertion for the instance's app and account with audience `gregale:outbound:relay`.
    - It dials the configured relay target and writes one preamble frame: a 4-byte big-endian length followed by `{"assertion": "..."}`.
@@ -94,3 +94,12 @@ the fleet credential key. A second machine becomes useful with a second
 control-plane node. Until then, a second outboundd process on the control plane
 is the only addition that helps, and only when one process hangs or keeps
 crashing.
+
+## Amendment 2 (2027-01-02): a connection ends when one side is gone
+
+Firecracker's vsock tells the host nothing about a guest's half-close, and the guest did not learn that outboundd had closed. Each connection an app closed therefore kept its host stream for the VM's life, and after 64 of them guest-init closed every new one at once: a run of 8 hours lost all model calls after the 64th. Apps are affected the same way.
+
+- **Guest.** Once the app has finished sending, the connection ends when the host sends no byte for 10 seconds (`outboundRelayClosedGrace`, checked every 10 seconds). guest-init cannot tell an app that closed from one that only half-closed, so the latter still gets an answer that arrives in time. A request whose app is gone is then cancelled at the gateway.
+- **Host.** When outboundd closes, including on its idle timeout, vmmd closes the guest's stream instead of half-closing it. This also frees connections of guests with an older guest-init.
+
+`TestMetalAgentLongRun` makes more calls than the cap, each on its own connection.
