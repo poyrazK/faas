@@ -602,6 +602,7 @@ var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
 var CrashExcerptLines = crashExcerptLines
 var OsStdin = &osStdin
 var OsStdout = &osStdout
+var AgentRunScriptText = agentRunScriptText
 
 // BeginTestDeployCapture starts a test workload's deploy capture and returns
 // its finish function.

@@ -126,6 +126,8 @@ func (s *Store) admissionFanout(ctx context.Context, tx pgx.Tx, a Admission, v V
 		// An offer promises the price and the most of one run
 		// (ADR-20261224162000 §5).
 		return nil, nil
+	case a.Script != "":
+		return nil, nil // its steps are fixed, so every try would be the same
 	case a.ContinueFrom != "":
 		return nil, nil // it goes on from one candidate's files
 	case a.MissionTask != nil:

@@ -17,14 +17,15 @@ import (
 // as the reason it did not succeed: a loop (ADR-20261222121500 amendment 5),
 // or the spend cap or the mission, when it refused the latest call
 // (ADR-20261224190100). A
-// harness reports that only as a failed request, a missing result or a
+// harness or a script reports that only as a failed request, a missing result or a
 // timeout. The state does not change, and neither does an outcome the
 // platform caused.
 func (s *Store) explainGatewayStop(ctx context.Context, tx pgx.Tx, runID string, f *Finish) error {
 	switch {
 	case f.State != StateFailed && f.State != StateTimedOut:
 		return nil
-	case f.OutcomeCode != "" && f.OutcomeCode != api.AgentOutcomeResultSchema && f.OutcomeCode != agentrunproto.FailureInvalidResult:
+	case f.OutcomeCode != "" && f.OutcomeCode != api.AgentOutcomeResultSchema && f.OutcomeCode != api.AgentOutcomeScriptStopped &&
+		f.OutcomeCode != agentrunproto.FailureInvalidResult:
 		return nil
 	}
 	loop, err := s.q.AgentRunLoopStop(ctx, tx, runID)

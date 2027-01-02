@@ -309,6 +309,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 		"20261224201203800_agent_page_sessions.sql", "20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql",
+		// ADR-20270101112736: scripts of an agent.
+		"20270102093047100_agent_scripts.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -391,6 +393,8 @@ type fakeSchedd struct {
 	// result and files, when set, replace those of a run that succeeds.
 	result json.RawMessage
 	files  []agentrunproto.OutputFile
+	// fails, when set, is what a harness prints before it exits with 1.
+	fails string
 }
 
 type fakeStep struct {
@@ -474,6 +478,10 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	}
 	if f.files != nil {
 		result.Files = f.files
+	}
+	if f.fails != "" {
+		_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: &scheddpb.AgentRunOutput{Stream: "stderr", Chunk: []byte(f.fails)}}})
+		result = agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 1}
 	}
 	if run.Command[0] == "partial" {
 		result.Status, result.ExitCode = agentrunproto.StatusTimedOut, 143

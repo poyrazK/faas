@@ -80,6 +80,7 @@ var agentRunOutcomes = map[string]bool{
 	AgentOutcomeMissionClosed:   false,
 	AgentOutcomeResultSchema:    false,
 	AgentOutcomeCheckFailedCode: false,
+	AgentOutcomeScriptStopped:   false, // the seller's script did not finish (ADR-20270101112736)
 }
 
 // AgentRunPlatformFault reports whether Gregale ended a run that did not
@@ -99,7 +100,8 @@ func AgentRunPlatformFault(outcomeCode string, reported bool) bool {
 // agent version, for test cases and rollouts: the harness ended by itself
 // (exited: the run's VM returned a result), and Gregale did not end the run.
 func AgentRunJudgesAgent(outcomeCode string, exited bool) bool {
-	return exited && !AgentRunPlatformFault(outcomeCode, exited)
+	// A stopped script says nothing about the agent, which did not work.
+	return exited && outcomeCode != AgentOutcomeScriptStopped && !AgentRunPlatformFault(outcomeCode, exited)
 }
 
 // AgentRunJudgingOutcomes are the codes AgentRunJudgesAgent accepts of a run
@@ -107,7 +109,7 @@ func AgentRunJudgesAgent(outcomeCode string, exited bool) bool {
 func AgentRunJudgingOutcomes() []string {
 	out := []string{"invalid_result"}
 	for code, platform := range agentRunOutcomes {
-		if !platform {
+		if !platform && code != AgentOutcomeScriptStopped {
 			out = append(out, code)
 		}
 	}

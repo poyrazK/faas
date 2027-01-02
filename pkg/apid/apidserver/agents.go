@@ -316,6 +316,10 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		return s.platformFlagEnabled(platformflags.AgentConversationFiles, acct)
 	}
 	h.ChatAccount = s.agentChatAccount
+	if scripts, ok := h.Store.(agents.ScriptStore); ok {
+		h.Scripts = scripts
+	}
+	h.ScriptsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunScripts, acct) }
 	if scores, ok := h.Store.(agents.ScoreStore); ok {
 		h.Scores = scores
 	}
@@ -571,6 +575,15 @@ func (s *server) agentScoreAccount(ctx context.Context, accountID string) (state
 		return state.Account{}, state.ErrNotFound
 	}
 	return acct, nil
+}
+
+// agentScript serves a script route of the API.
+func (s *server) agentScript(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			h.ScriptRoute(serve, w, r, acct)
+		}
+	}
 }
 
 // agentScore serves a score route of the API.

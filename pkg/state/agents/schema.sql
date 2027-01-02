@@ -3705,6 +3705,24 @@ CREATE TABLE agent_trace_span_contents (
     PRIMARY KEY (account_id, trace_id, span_id),
     FOREIGN KEY (account_id, trace_id, span_id) REFERENCES agent_trace_spans (account_id, trace_id, span_id) ON DELETE CASCADE
 );
+CREATE TABLE agent_scripts (
+ agent_id uuid NOT NULL,
+ name text NOT NULL,
+ account_id uuid NOT NULL,
+ revision integer NOT NULL DEFAULT 1,
+ source text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (agent_id, name)
+);
+CREATE TABLE agent_run_scripts (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ revision integer NOT NULL,
+ source text NOT NULL,
+ stopped_at_step text
+);
 CREATE TABLE secret_groups (
  id uuid NOT NULL,
  account_id uuid NOT NULL,

@@ -2690,6 +2690,16 @@ type AgentRunScoreToken struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+// ADR-20270101112736: the script a run follows in place of its agent's harness, copied at admission.
+type AgentRunScript struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Revision      int32
+	Source        string
+	StoppedAtStep pgtype.Text
+}
+
 type AgentRunTimeline struct {
 	RunID     pgtype.UUID
 	AccountID pgtype.UUID
@@ -2794,6 +2804,17 @@ type AgentScoringDay struct {
 	AccountID       pgtype.UUID
 	Graded          int32
 	SpentMillicents int64
+}
+
+// ADR-20270101112736: Python scripts that repeat an agent's task without its model.
+type AgentScript struct {
+	AgentID   pgtype.UUID
+	Name      string
+	AccountID pgtype.UUID
+	Revision  int32
+	Source    string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type AgentSellerPage struct {

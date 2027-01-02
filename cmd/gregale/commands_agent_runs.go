@@ -142,6 +142,9 @@ func printAgentRun(w io.Writer, run api.AgentRun) {
 	if run.Attempt > 1 {
 		row("Attempt", fmt.Sprint(run.Attempt))
 	}
+	if run.Script != nil {
+		row("Script", agentRunScriptText(run.Script))
+	}
 	if run.ContinuedFrom != "" {
 		row("Continues", run.ContinuedFrom)
 	}

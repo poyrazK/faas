@@ -78,6 +78,8 @@ func cmdAgents(args []string) int {
 		return cmdAgentCapture(args[1:])
 	case "score":
 		return cmdAgentScore(args[1:])
+	case "script":
+		return cmdAgentScript(args[1:])
 	case "trace":
 		return cmdAgentTrace(args[1:])
 	case "telemetry":

@@ -25627,7 +25627,7 @@ start · list · get · compare · choose · trace · approval · approve · den
 
 Start a run of a deployed agent and follow it
 
-`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--retry <WHAT>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
+`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--script <NAME>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--retry <WHAT>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -25635,6 +25635,7 @@ Start a run of a deployed agent and follow it
 | `--input <JSON>` | inputs as a JSON object, or @FILE |  |
 | `--checkout <OWNER/REPO@COMMIT>` | GitHub commit the run works on |  |
 | `--github <OWNER/REPO#NUMBER>` | issue or pull request for github_comment deliveries |  |
+| `--script <NAME>` | follow this script of the agent instead of its model; see gregale agent script |  |
 | `--fanout <N>` | try the task N times and keep the best result; 1 turns off the agent&#39;s own fan-out |  |
 | `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
 | `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |
@@ -27215,6 +27216,60 @@ gregale agent trace settings --record-content on
 ```
 
 Prompts, answers and tool results are dropped on arrival unless --record-content is on. Recorded text is redacted and deleted after 7 days.
+
+### agent script
+
+set · list · get · delete
+
+#### agent script set
+
+Save a script, or replace it
+
+`gregale agent script set --file <FILE> [--json] <agent> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <FILE>` | the Python script | required |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent script set order-report daily --file daily.py
+gregale agent run start order-report --script daily --input '{"order": 12}'
+```
+
+A script is one Python file that imports gregale_run: tool() calls the agent&#39;s tools under its rules, sh() runs a command, ask() makes one model call and finish() writes the result.
+
+The agent needs a preset without an image of its own, and a result_schema. A run keeps the script it started with.
+
+When a step fails, the run fails and names the step.
+
+#### agent script list
+
+List an agent&#39;s scripts
+
+`gregale agent script list [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent script get
+
+Print a script
+
+`gregale agent script get [--json] <agent> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent script delete
+
+Delete a script; runs that started with it go on
+
+`gregale agent script delete <agent> <name>`
 
 ### agent failure
 

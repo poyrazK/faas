@@ -769,6 +769,9 @@ type CreateAgentRunRequest struct {
 	// AIBudgetMillicents caps this run's model spend in place of its
 	// version's cap, for example to continue a run that reached it.
 	AIBudgetMillicents int64 `json:"ai_budget_millicents,omitempty"`
+	// Script names a script of the agent to follow in place of its harness
+	// (ADR-20270101112736). Inputs are what changes from run to run.
+	Script string `json:"script,omitempty"`
 }
 
 // AgentRunWorkspace says whether a finished run can be continued. Status is
@@ -910,6 +913,9 @@ type AgentRun struct {
 	// its usage is its members' and its outputs are the winner's.
 	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
 	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
+	// Script is the script the run follows in place of its agent's harness;
+	// only reading one run sets it.
+	Script *AgentRunScript `json:"script,omitempty"`
 	// InputUntrusted: the run started with text an outsider may have written,
 	// or on a pull request or issue, so it was tainted before its first call;
 	// only reading one run sets it.
