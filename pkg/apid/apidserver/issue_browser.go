@@ -16,6 +16,7 @@ import (
 )
 
 func (s *server) registerIssueBrowserRoutes(mux *http.ServeMux) {
+	s.registerIssueBrowserSourceMapRoutes(mux)
 	mux.HandleFunc("GET /v1/apps/{slug}/issue-browser-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.listIssueBrowserKeys))))
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-browser-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createIssueBrowserKey))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/issue-browser-keys/{key_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeIssueBrowserKey))))
@@ -42,7 +43,7 @@ func (s *server) ingestIssueBrowserEvents(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrCapacity("issues persistence is unavailable"))
 		return
 	}
-	(&issuebrowser.Ingest{Store: store, Deployments: s.store, Limiter: &s.issueBrowserLimit, Log: s.log, Observe: s.observeIssueEvent,
+	(&issuebrowser.Ingest{Store: store, Deployments: s.store, Limiter: &s.issueBrowserLimit, Maps: &s.issueBrowserMaps, Log: s.log, Observe: s.observeIssueEvent,
 		Owner: func(ctx context.Context, app state.App) (state.Account, error) {
 			return state.AppResourceAccount(ctx, s.store, app)
 		},
@@ -139,7 +140,7 @@ func validateIssueBrowserKey(in *api.CreateIssueBrowserKeyRequest) *api.Problem 
 		return api.ErrValidation(fmt.Sprintf("a browser key needs 1 to %d allowed_origins", api.IssueBrowserOriginsMax))
 	}
 	for i, raw := range in.AllowedOrigins {
-		origin, err := normalizeOrigin(raw)
+		origin, err := api.NormalizeWebOrigin(raw)
 		if err != nil {
 			return api.ErrValidation(err.Error())
 		}

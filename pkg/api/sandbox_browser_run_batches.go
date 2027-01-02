@@ -32,6 +32,9 @@ type SandboxBrowserRunBatchCounts struct {
 	Succeeded int `json:"succeeded"`
 	Failed    int `json:"failed"`
 	Cancelled int `json:"cancelled"`
+	// GoalNotReached counts the succeeded runs whose model said that it did
+	// not reach the goal.
+	GoalNotReached int `json:"goal_not_reached,omitempty"`
 }
 
 // Batch states: finished once no run waits or is active.
@@ -62,15 +65,18 @@ const SandboxBrowserRunItemWaiting = "waiting"
 // SandboxBrowserRunBatchItem is one run of a batch, by its place in inputs
 // from 1, with its result.
 type SandboxBrowserRunBatchItem struct {
-	N          int                     `json:"n"`
-	Inputs     json.RawMessage         `json:"inputs"`
-	State      string                  `json:"state"`
-	SandboxID  string                  `json:"sandbox_id,omitempty"`
-	RunID      string                  `json:"run_id,omitempty"`
-	Answer     *string                 `json:"answer,omitempty"`
-	Data       json.RawMessage         `json:"data,omitempty"`
-	Error      *SandboxDesktopRunError `json:"error,omitempty"`
-	FinishedAt *time.Time              `json:"finished_at,omitempty"`
+	N         int             `json:"n"`
+	Inputs    json.RawMessage `json:"inputs"`
+	State     string          `json:"state"`
+	SandboxID string          `json:"sandbox_id,omitempty"`
+	RunID     string          `json:"run_id,omitempty"`
+	Answer    *string         `json:"answer,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
+	// GoalReached and GoalProblem are the run's (SandboxDesktopRun).
+	GoalReached *bool                   `json:"goal_reached,omitempty"`
+	GoalProblem string                  `json:"goal_problem,omitempty"`
+	Error       *SandboxDesktopRunError `json:"error,omitempty"`
+	FinishedAt  *time.Time              `json:"finished_at,omitempty"`
 }
 
 // SandboxBrowserRunBatchList is GET /v1/browser-run-batches, newest first.

@@ -237,6 +237,7 @@ const (
 	CodeSandboxPathExists        = "sandbox_path_exists"
 	CodeSandboxFileConflict      = "sandbox_file_conflict"
 	CodeSandboxOutsideWorkspace  = "sandbox_path_outside_workspace"
+	CodeSandboxPermissionDenied  = "sandbox_permission_denied"
 	CodeSandboxNotADirectory     = "sandbox_not_a_directory"
 	CodeSandboxIsADirectory      = "sandbox_is_a_directory"
 	CodeSandboxDirectoryNotEmpty = "sandbox_directory_not_empty"
@@ -574,6 +575,9 @@ type SandboxImageSource struct {
 	Image        string
 	Pull         string
 	RegistryAuth *ImageRunRegistryAuth
+	// PublicOnly refuses an image the account cached with a registry
+	// credential: an agent named it, and supplies none.
+	PublicOnly bool
 }
 
 // SandboxPresetTemplate is the preset recorded for a session booted from a

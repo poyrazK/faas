@@ -1,4 +1,4 @@
--- filename: 20270101133000000_sandbox_agent_access.sql
+-- filename: 20270102083340100_sandbox_agent_access.sql
 -- migration-compat: expand
 -- ADR-20270101160500: whether the coding agent in a sandbox session is given
 -- a briefing, what the session may do to itself, and whose key allowed it.

@@ -26,6 +26,18 @@ type AgentTeamDefinition struct {
 	Result string `json:"result"`
 	// Triggers start the released team.
 	Triggers []AgentTrigger `json:"triggers,omitempty"`
+	// Deliver is where the result goes when the team finishes.
+	Deliver []AgentTeamDelivery `json:"deliver,omitempty"`
+}
+
+// AgentTeamDelivery is one destination of a team's result. A release stores
+// a bucket by its ID, with the app that owns it.
+type AgentTeamDelivery struct {
+	Type   string `json:"type"`
+	Field  string `json:"field,omitempty"`
+	Bucket string `json:"bucket,omitempty"`
+	App    string `json:"app,omitempty"`
+	Prefix string `json:"prefix,omitempty"`
 }
 
 // AgentTeamMember is a hosted agent of a team. Shared is one the team's own
@@ -104,6 +116,9 @@ type AgentMissionTeam struct {
 	// Commit the team's runs get.
 	Trigger     string                `json:"trigger,omitempty"`
 	PullRequest *AgentTeamPullRequest `json:"pull_request,omitempty"`
+	// Deliveries say what became of each of the team's deliveries once the
+	// mission has finished.
+	Deliveries []AgentRunDelivery `json:"deliveries,omitempty"`
 }
 
 // AgentTeamPullRequest is the pull request a team works on.

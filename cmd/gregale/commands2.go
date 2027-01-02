@@ -334,6 +334,7 @@ func cmdApp(args []string) int {
 	preAuthBurst := fs.Int("pre-auth-burst", 0, "pre-auth burst per source")
 	releasePolicy := fs.String("release-policy", "", "default rollout for production releases: safe|fast|immediate")
 	sandboxCallers := fs.String("sandbox-callers", "", "environments whose deployments accept private calls from sandbox sessions, such as production,staging, or none")
+	agentCallers := fs.String("agent-callers", "", "environments whose deployments accept private calls from hosted agents that name this app, such as production,staging, or none")
 	tenantSandboxCallers := fs.String("tenant-sandbox-callers", "", "environments whose deployments accept private calls from platform tenants' sandbox sessions, or none")
 	sandboxTargets := fs.String("sandbox-targets", "", "environments whose code may connect to sandbox sessions that name the app with --private-caller, or none")
 	releaseProbePaths := fs.String("release-probe-paths", "", "comma-separated GET paths (at most 3) the default rollout probe checks instead of /; empty restores /")
@@ -720,6 +721,7 @@ func cmdApp(args []string) int {
 	}{
 		{"sandbox-callers", *sandboxCallers, "sandbox_caller_environments", &req.SandboxCallerEnvironments},
 		{"tenant-sandbox-callers", *tenantSandboxCallers, "tenant_sandbox_caller_environments", &req.TenantSandboxCallerEnvironments},
+		{"agent-callers", *agentCallers, "agent_caller_environments", &req.AgentCallerEnvironments},
 		{"sandbox-targets", *sandboxTargets, "sandbox_target_environments", &req.SandboxTargetEnvironments},
 	} {
 		if !explicit[list.flag] {
@@ -2273,6 +2275,7 @@ func templateFunctionConfig(name string) (runtime, handler string, ok bool) {
 // we force --runtime / --handler so the runner wires up correctly without
 // the customer having to know those flags.
 func cmdDeployTarball(args []string) int {
+	defer pinActiveProfile()()
 	if len(args) > 0 && args[0] == "check" {
 		return cmdDeployCheck(args[1:])
 	}
@@ -4308,6 +4311,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				resolvedShape = shapeApp
 			}
 		}
+	}
+
+	if !projectRequested && resolvedShape == shapeFunction && sourceDir != "" && developerSync == nil && !isFunctionSetMember(ctx) {
+		warnIgnoredFunctionConfig(osStderr, sourceDir, slug, deployRuntime, deployHandler)
 	}
 
 	// gregale.yaml's worker: section (or lifecycle.execution_mode) decides how

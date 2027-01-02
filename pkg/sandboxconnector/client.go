@@ -68,7 +68,9 @@ func (s Services) names() []string {
 
 // Event is one connection a connector was asked for.
 type Event struct {
-	Service, Address, SandboxID string
+	Service, Address string
+	// SandboxID is the session that asked, or AgentRunID the agent run.
+	SandboxID, AgentRunID string
 	// Err is why the connection was not made. Nil after a connection ended.
 	Err      error
 	Duration time.Duration
@@ -143,7 +145,7 @@ func (c *Runner) serve(ctx context.Context, conn net.Conn) error {
 // serveStream connects one stream to its service. The name must be one of this
 // connector's own list: nothing Gregale sends can name another address.
 func (c *Runner) serveStream(w http.ResponseWriter, r *http.Request) {
-	e := Event{Service: r.Header.Get(serviceHeader), SandboxID: r.Header.Get(sandboxHeader)}
+	e := Event{Service: r.Header.Get(serviceHeader), SandboxID: r.Header.Get(sandboxHeader), AgentRunID: r.Header.Get(agentRunHeader)}
 	started := time.Now()
 	defer func() {
 		if e.Duration = time.Since(started); c.Event != nil {

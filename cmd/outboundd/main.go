@@ -428,6 +428,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// ADR-20261218233807 §8: proposals that ask a model to draft the edit.
 	draftWorker := &outbound.AgentContextDraftWorker{Store: backend, Handler: handler, Log: log}
 	go draftWorker.Run(ctx)
+	// ADR-20261218233807 amendment 15: requests for suggested fixes.
+	suggestWorker := &outbound.AgentContextSuggestWorker{Store: backend, Handler: handler, Log: log}
+	go suggestWorker.Run(ctx)
 	// ADR-20261225190000: AI summaries of a release's commits.
 	summaryWorker := &outbound.ReleaseNoteSummaryWorker{Store: backend, Handler: handler, Log: log}
 	for range api.ReleaseNotesSummaryWorkers {

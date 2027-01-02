@@ -226,8 +226,11 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, p)
 		return
 	}
-	sessionID, runID := r.PathValue("id"), r.PathValue("run_id")
-	run, err := h.waitForRun(r.Context(), store, acct.ID, sessionID, runID, r.URL.Query().Get("state"), wait)
+	sb, ok := h.readableSandbox(w, r, acct, "sandbox.run.session")
+	if !ok {
+		return
+	}
+	run, err := h.waitForRun(r.Context(), store, acct.ID, sb.ID, r.PathValue("run_id"), r.URL.Query().Get("state"), wait)
 	if err != nil {
 		api.WriteProblem(w, h.runProblem(acct, err))
 		return
@@ -301,13 +304,17 @@ func (h *Handler) CancelRun(w http.ResponseWriter, r *http.Request, acct state.A
 	if !ok {
 		return
 	}
-	sessionID, runID := r.PathValue("id"), r.PathValue("run_id")
-	if _, err := store.CancelSandboxDesktopRun(r.Context(), acct.ID, sessionID, runID); err != nil {
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.run.session")
+	if !ok {
+		return
+	}
+	runID := r.PathValue("run_id")
+	if _, err := store.CancelSandboxDesktopRun(r.Context(), acct.ID, sb.ID, runID); err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.run.cancel", err))
 		return
 	}
 	// A run that already ended answers as it is.
-	run, err := store.GetSandboxDesktopRun(r.Context(), acct.ID, sessionID, runID)
+	run, err := store.GetSandboxDesktopRun(r.Context(), acct.ID, sb.ID, runID)
 	if err != nil {
 		api.WriteProblem(w, h.runProblem(acct, err))
 		return
@@ -321,6 +328,7 @@ func RunView(run agentstore.SandboxDesktopRun, steps []agentstore.SandboxDesktop
 	base := "/v1/sandboxes/" + run.SessionID
 	out := api.SandboxDesktopRun{ID: run.ID, SandboxID: run.SessionID, State: run.State, Goal: run.Goal, IntegrationID: run.IntegrationID,
 		Model: run.Model, View: run.View, Confirm: run.Confirm, StartURL: run.StartURL, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
+		GoalReached: run.GoalReached, GoalProblem: run.GoalProblem,
 		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID,
 		Recipe: runRecipeView(run)}
 	runFilesView(&out, run)

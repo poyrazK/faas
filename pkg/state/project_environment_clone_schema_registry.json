@@ -11156,6 +11156,28 @@
     }
   },
   {
+    "table": "issue_browser_source_map_files",
+    "columns": [
+      "app_id",
+      "content",
+      "map_sha256",
+      "size_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "issue_browser_source_maps",
+    "columns": [
+      "app_id",
+      "bundle_sha256",
+      "created_at",
+      "deployment_id",
+      "map_sha256",
+      "path"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "issue_compound_alert_receipts",
     "columns": [
       "app_id",
@@ -21624,6 +21646,7 @@
   {
     "table": "sandbox_connector_dials",
     "columns": [
+      "agent_run_id",
       "connector_id",
       "expires_at",
       "sandbox_id",
@@ -28016,6 +28039,8 @@
       "files_mode",
       "finished_at",
       "goal",
+      "goal_problem",
+      "goal_reached",
       "help_asked_at",
       "help_reason",
       "id",
@@ -28465,11 +28490,16 @@
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
+      "checkout_bytes",
+      "checkout_sha256",
       "checkpoints_stopped",
       "conversation_id",
       "created_at",
       "expires_at",
       "has_session",
+      "image_bytes",
+      "image_key",
+      "image_sha256",
       "reason",
       "run_id",
       "sha256",
@@ -28495,6 +28525,8 @@
     "columns": [
       "account_id",
       "attempt",
+      "checkout_bytes",
+      "checkout_sha256",
       "created_at",
       "expires_at",
       "has_session",
@@ -32111,6 +32143,44 @@
       "run_key",
       "source",
       "turn_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_suggestion_fixes",
+    "columns": [
+      "evaluation_id",
+      "n",
+      "proposal_id",
+      "reason",
+      "run_keys",
+      "suggestion_id",
+      "test_error",
+      "test_state",
+      "topics"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_suggestions",
+    "columns": [
+      "account_id",
+      "base_version",
+      "claimed_until",
+      "created_at",
+      "drafts",
+      "error_code",
+      "evidence",
+      "failures",
+      "finished_at",
+      "fixes_max",
+      "id",
+      "integration_id",
+      "model",
+      "package_id",
+      "questions",
+      "state",
+      "test_samples"
     ],
     "kind": "operational"
   },

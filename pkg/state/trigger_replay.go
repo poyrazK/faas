@@ -20,7 +20,8 @@ func validateExternalTriggerReplay(record sqlc.TriggerRecord) error {
 		return ErrConflict
 	}
 	var metadata map[string]json.RawMessage
-	if json.Unmarshal(record.Metadata, &metadata) == nil && metadata["payload_omitted_bytes"] != nil {
+	if json.Unmarshal(record.Metadata, &metadata) == nil &&
+		(metadata["payload_omitted_bytes"] != nil || metadata["payload_missing"] != nil) {
 		return ErrDeadLetterNotReplayable
 	}
 	return nil

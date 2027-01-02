@@ -54,6 +54,7 @@ const (
 	// session's user cannot make a directory in /run/faas.
 	sandboxBrowserRecordingArea = "/run/faas/browser-recording"
 	sandboxHome                 = "/home/app"
+	sandboxE2BHome              = "/home/user"
 	// sandboxUID is the guest runtime user (spec §4.8), who owns the
 	// workspace and what the files API writes.
 	sandboxUID = 1000

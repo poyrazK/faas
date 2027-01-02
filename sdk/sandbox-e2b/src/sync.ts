@@ -29,6 +29,7 @@ import {
   type StreamOp,
   ABSENT,
   Matcher,
+  WalkMatcher,
   Unreadable,
   applyPull,
   basePath,
@@ -45,10 +46,13 @@ import {
   holdLinks,
   SKIPPED_LINK,
   localMatcher,
+  landed,
+  recordName,
   saveBase,
   scan,
   syncableRemoteEntry,
   validPath,
+  withSending,
   validPolicy,
   version,
   workspaceRel,
@@ -172,6 +176,7 @@ async function readManifest(conn: Connection, ask: { path: string; ignore: strin
   const text = await res.text();
   const entries: Entry[] = [];
   const dirs: Dirs = new Map();
+  const kept = new WalkMatcher(matcher);
   let end: ManifestLine['end'];
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue;
@@ -179,10 +184,10 @@ async function readManifest(conn: Connection, ask: { path: string; ignore: strin
     if (l.end) {
       end = l.end;
     } else if (l.type === 'dir') {
-      if (syncableRemoteDir(l.path, matcher)) dirs.set(l.path, (l.size ?? 0) > 0);
+      if (syncableRemoteDir(l.path, kept)) dirs.set(l.path, (l.size ?? 0) > 0);
     } else {
       const e: Entry = { path: l.path!, type: l.type!, mode: l.mode, size: l.size, hash: l.hash! };
-      if (syncableRemoteEntry(e, matcher)) entries.push(e);
+      if (syncableRemoteEntry(e, kept)) entries.push(e);
     }
   }
   if (!end) throw new Error('the sandbox manifest was cut short; sync again');
@@ -295,11 +300,15 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const allRemote = newIndex(remote.entries);
   const own = await loadBase(stateFile, conn.sandboxId, local, rel);
   const inherited = !own && allRemote.size > 0 ? await inheritBase(conn, stateDir, local, rel, allRemote, remote.dirs, opts.signal) : undefined;
-  const { base: agreed, dirs: agreedDirs, gitHead }: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
+  const record: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
+  const { base: agreed, gitHead } = record;
+  let { sending } = record;
+  const agreedDirs = landed(sending, agreed, record.dirs, allRemote, remote.dirs);
+  const basesFrom = inherited ? recordName(basePath(stateDir, inherited.from, local, rel)) : own?.basesFrom;
   recallExecFrom(allLocal, agreed, allRemote, await keptExec(stateDir, local));
   const tree = treeOf(allLocal, scanned.dirs);
   if (state) Object.assign(state, { tree, matcher });
-  const bases = new Bases(stateFile, inherited && new Bases(basePath(stateDir, inherited.from, local, rel)));
+  const bases = new Bases(stateFile, basesFrom ? new Bases(path.join(stateDir, `${basesFrom}.json`)) : undefined);
   const unreadable = new Unreadable(scanned.skipped);
   const heldFiles = unreadable.hold(agreed, allLocal, allRemote);
   const closed = (only ?? []).find((o) => o.version !== undefined && unreadable.has(o.path));
@@ -365,7 +374,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const savePulled = async (b: Index, l: Index) => {
     if (result.pulled.written + result.pulled.deleted === 0) return;
     const entries = sortedEntries(nextBase({ ...plan, push: [] }, b, l, remoteIdx));
-    await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries, dirs: agreedDirs, git_head: gitHead });
+    await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries, dirs: agreedDirs, git_head: gitHead, sending, bases_from: basesFrom });
   };
 
   if (plan.pull.length > 0 || plan.keepBoth.length > 0) {
@@ -438,6 +447,10 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   for (const d of dirs.pullMake) tree.set(`${d}/`, 'dir');
 
   if (plan.push.length + pushDirs.length > 0) {
+    // Saved before the push, so that one whose answer is lost is known for this sync's own.
+    sending = withSending(sending, plan, pushDirs.map((op) => op.path));
+    const sent = sortedEntries(nextBase({ ...plan, push: [] }, base, localIdx, remoteIdx));
+    await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries: sent, dirs: agreedDirs, git_head: gitHead, sending, bases_from: basesFrom });
     const replaces = (p: string) => remoteIdx.get(p)?.type === 'file';
     const send = async () => {
       const chunks = await pushChunks(conn, rel, local, plan.push, replaces, opts.signal);
@@ -469,7 +482,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   }
   result.applied = true;
   const next = sortedEntries(nextBase(plan, base, localIdx, remoteIdx));
-  await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries: next, dirs: dirs.base, git_head: gitHead });
+  await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries: next, dirs: dirs.base, git_head: gitHead, bases_from: merges ? undefined : basesFrom });
   if (merges) await bases.keep(local, next);
   return result;
 }
