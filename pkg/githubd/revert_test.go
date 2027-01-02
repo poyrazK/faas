@@ -34,6 +34,9 @@ const (
 )
 
 func (f revertRepository) Do(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
 	answer := func(v any) (*http.Response, error) {
 		raw, _ := json.Marshal(v)
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
@@ -145,7 +148,7 @@ func TestBuildRevertRefuses(t *testing.T) {
 // Many files below the limit for one file are refused before they are all in
 // memory.
 func TestBuildRevertStopsAtTheChangeLimit(t *testing.T) {
-	const files = 100
+	const files = 60 // below one page of a commit's files, which the fake does not split
 	repo := revertRepository{parents: []string{revertParent}, before: map[string]string{}, after: map[string]string{}, head: map[string]string{},
 		bytes: api.AgentRepositoryChangesMaxBytes / 4, reads: &atomic.Int64{}}
 	for i := range files {
