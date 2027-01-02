@@ -15,6 +15,18 @@
   when: ansible_facts.services.get('faas-apid.service', {}).get('state', '') == 'running'
   listen: restart faas-apid postgres verifier
 
+# agentd's client leaf seals the secrets of agent runs. The unit may be absent.
+- name: secretd_service — inspect agentd's service state
+  ansible.builtin.service_facts:
+  listen: restart faas-agentd run secrets
+
+- name: secretd_service — restart the running agentd
+  ansible.builtin.systemd_service:
+    name: faas-agentd.service
+    state: restarted
+  when: ansible_facts.services.get('faas-agentd.service', {}).get('state', '') == 'running'
+  listen: restart faas-agentd run secrets
+
 - name: secretd_service — daemon-reload
   ansible.builtin.systemd_service:
     daemon_reload: true

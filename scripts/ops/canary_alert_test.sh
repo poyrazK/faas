@@ -92,6 +92,24 @@ check "links back to the run" '.[0].annotations.run_url == "https://example.test
 check "sets an expiry so a passing run lets it lapse" \
   '(.[0].endsAt | length) > 0 and .[0].endsAt > .[0].startsAt'
 
+check "the runbook is the alert's" '.[0].annotations.runbook_url | endswith("/docs/runbooks/FaasSyntheticCanaryFailed.md")'
+check "no journey label unless given" '.[0].labels | has("journey") | not'
+
+# --- a daily journey warns -------------------------------------------------
+rm -f "$capture"
+ALERTMANAGER_URL="$url" CANARY_ALERTNAME=FaasProductionJourneyFailed CANARY_SEVERITY=warn \
+  CANARY_FAMILY=production_journey CANARY_JOURNEY=hobby-plan-sandbox-sync \
+  bash "$script" "sync failed" "TestSandboxSync/workspace_sync" >/dev/null
+check "a journey warns under its own name" \
+  '.[0].labels == {alertname: "FaasProductionJourneyFailed", severity: "warn", component: "platform", family: "production_journey", journey: "hobby-plan-sandbox-sync"}'
+check "a journey links its own runbook" '.[0].annotations.runbook_url | endswith("/docs/runbooks/FaasProductionJourneyFailed.md")'
+if ALERTMANAGER_URL="$url" CANARY_SEVERITY=loud bash "$script" a b >/dev/null 2>&1; then
+  echo "FAIL: an unknown severity was accepted" >&2
+  fails=$((fails + 1))
+else
+  echo "ok: an unknown severity is refused"
+fi
+
 # --- hostile text must not break the JSON ----------------------------------
 rm -f "$capture"
 ALERTMANAGER_URL="$url" bash "$script" \

@@ -2,6 +2,7 @@
 
 - **Status:** proposed
 - **Date:** 2026-10-17
+- **Amended by ADR-20261226200000** (proposed): Gregale also offers an agent SDK with its own loop; "Gregale builds no agent loop" no longer holds for agents written with it.
 - **Amended by ADR-20261224110000** (proposed), §4 and §5: a lost `running` run that has not acted outside its VM starts again as its next attempt.
 - **Amended by ADR-20261224143815** (proposed), §7: a call too large for the run's spend cap gets a lower output ceiling instead of a refusal.
 - **Amended by ADR-20261027090019** (proposed), §3: a run that names a context gets its repository and dependencies from read-only context drives, not a per-run checkout.
