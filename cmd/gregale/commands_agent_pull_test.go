@@ -116,6 +116,8 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 				{Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "save_issue", Mode: "approve"}}}}},
 			CallerTools: []api.AgentCallerTool{{Name: "find_order", Description: "Finds an order", ReadOnly: true, Trusted: true, Mode: "approve", TimeoutSec: 90,
 				InputSchema: json.RawMessage(`{"type":"object","required":["id"]}`)}},
+			Private: &api.AgentPrivateAccess{Apps: []api.AgentPrivateApp{{App: "orders", Environment: "staging", ReadOnly: true}},
+				Connectors: []api.AgentPrivateConnector{{Connector: "office", Services: []string{"db"}, ReadOnly: true, Trusted: true}}},
 			Rules: []api.AgentToolRule{{Tool: "find_order", Mode: "deny", Reason: "test orders", When: []api.AgentToolCondition{
 				{Argument: "id", Op: "in", Value: json.RawMessage(`["a","b"]`)}}}},
 			Limits: []api.AgentToolLimit{{Tool: "find_order", Calls: 3, Sum: &api.AgentToolSum{Argument: "n", Max: "10.50"}, Over: "approve"}}}
@@ -151,6 +153,10 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 	if rules, limits, err := a.AgentToolRules(); err != nil || len(rules) != 1 || string(rules[0].When[0].Value) != `["a","b"]` || rules[0].Reason != "test orders" ||
 		len(limits) != 1 || limits[0].Calls != 3 || limits[0].Sum.Max != "10.50" || limits[0].Over != "approve" {
 		t.Errorf("tool rules are lost: %+v %+v %v\n%s", rules, limits, err, body)
+	}
+	if p := a.Private.Access(); p == nil || len(p.Apps) != 1 || p.Apps[0] != (api.AgentPrivateApp{App: "orders", Environment: "staging", ReadOnly: true}) ||
+		len(p.Connectors) != 1 || p.Connectors[0].Hosts()[0] != "db.office.connector.internal" || !p.Connectors[0].ReadOnly || !p.Connectors[0].Trusted {
+		t.Errorf("private access is lost: %+v\n%s", p, body)
 	}
 	if tools, err := a.AgentCallerTools(); err != nil || len(tools) != 1 || !tools[0].ReadOnly || !tools[0].Trusted || tools[0].Mode != "approve" ||
 		tools[0].TimeoutSec != 90 || string(tools[0].InputSchema) != `{"required":["id"],"type":"object"}` {

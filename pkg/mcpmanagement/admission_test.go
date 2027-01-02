@@ -83,7 +83,8 @@ func TestAdmissionSharedMethodsSessionsAndCancellation(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = ss.Close() })
-			other, err := mcp.NewClient(&mcp.Implementation{Name: "admission-second-session", Version: "1"}, nil).Connect(h.ctx, ct, nil)
+			other, err := mcp.NewClient(&mcp.Implementation{Name: "admission-second-session", Version: "1"}, nil).Connect(h.ctx, ct,
+				&mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"}) // the last one with ping
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,7 +103,8 @@ func TestAdmissionSharedMethodsSessionsAndCancellation(t *testing.T) {
 			if _, err := other.ListTools(h.ctx, nil); err != nil {
 				t.Fatalf("discovery blocked: %v", err)
 			}
-			if err := other.Ping(h.ctx, nil); err != nil {
+			// The newest protocol has no ping; the SDK refuses it before admission.
+			if err := other.Ping(h.ctx, nil); err != nil && !strings.Contains(err.Error(), "not supported in the new protocol") {
 				t.Fatalf("ping blocked: %v", err)
 			}
 			cancel()

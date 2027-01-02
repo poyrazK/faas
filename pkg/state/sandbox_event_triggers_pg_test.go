@@ -144,6 +144,9 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 		runEnds[id.String()] = end
 		exec(`INSERT INTO pg_temp.sandbox_desktop_runs (id, session_id, account_id, state, goal, steps) VALUES ($1, $2, $3, 'thinking', 'secret goal', 4)`,
 			id, box, acct.ID)
+		if end == "succeeded" { // ADR-20261215080439 amendment 12
+			exec(`UPDATE pg_temp.sandbox_desktop_runs SET goal_reached = false, goal_problem = 'secret reason' WHERE id = $1`, id)
+		}
 		setState("sandbox_desktop_runs", id, end)
 	}
 
@@ -201,6 +204,9 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 			delete(runEnds, id) // Each run publishes once.
 			if code, has := data["error_code"]; has != (end == "failed") || (has && code != "sandbox_desktop_run_step_limit") {
 				t.Fatalf("run event error code: %s", work.Payload)
+			}
+			if reached, has := data["goal_reached"]; has != (end == "succeeded") || has && reached != false {
+				t.Fatalf("run event goal: %s", work.Payload)
 			}
 		case api.SandboxEventEnded:
 			if data["state"] != "expired" || data["outcome_code"] != "ttl_elapsed" {

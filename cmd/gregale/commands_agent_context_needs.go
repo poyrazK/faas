@@ -19,7 +19,7 @@ const (
 	agentContextNeedsUsage     = "usage: gregale agent context needs <list|answer|dismiss> [args]"
 	agentContextAnswerUsage    = "usage: gregale agent context needs respond <topic> --context NAME --path PATH (--answer TEXT | --answer-file FILE)"
 	agentContextProposeUsage   = "usage: gregale agent package proposals create <name> (--correction TEXT | --correction-file FILE) [--run KEY] [--path PATH] [--draft-with INTEGRATION_ID --model MODEL [--no-wait]]"
-	agentContextProposalsUsage = "usage: gregale agent package proposals <list|show|promote|discard|submit> <name> [<id>]"
+	agentContextProposalsUsage = "usage: gregale agent package proposals <list|show|promote|discard|redraft|submit> <name> [<id>]"
 )
 
 func cmdAgentContextNeeds(args []string) int {
@@ -279,6 +279,8 @@ func cmdAgentContextProposals(args []string) int {
 		p, err = client.PromoteAgentContextProposal(ctx, rest[0], rest[1])
 	case "discard":
 		p, err = client.DiscardAgentContextProposal(ctx, rest[0], rest[1])
+	case "redraft":
+		p, err = client.RedraftAgentContextProposal(ctx, rest[0], rest[1])
 	case "open-pr":
 		if p, err = client.OpenAgentContextProposalPullRequest(ctx, rest[0], rest[1]); err != nil {
 			return printErr("Could not open the pull request", err)

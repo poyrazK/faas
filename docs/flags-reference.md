@@ -42,6 +42,8 @@ Flag commands run in a linked checkout take the project from it; elsewhere add
 | `gregale insight request list --flag KEY` | Requests, server errors and p95 latency per value of a flag |
 | `gregale insight cohort list` / `get` / `create` / `delete` / `refresh` | Manage cohorts that flag rules can target |
 | `gregale insight saved list` / `get` / `create` / `run` / `delete` | Manage saved insights, their digests and alerts |
+| `gregale insight setup` | Set up visitor analytics on a website and print the page script |
+| `gregale insight suggest` | Suggest a first funnel and retention report from your events |
 | `gregale insight key list` / `create` / `delete` | Manage ingest keys |
 | `gregale insight setting get` / `set` | Turn automatic request events on or off |
 | `gregale insight export` | Download raw events as NDJSON |
@@ -294,6 +296,7 @@ with the read or deploy-write scopes and the account's MFA policy.
 | `GET`, `POST /cohorts`; `GET`, `PATCH`, `DELETE /cohorts/{key}`; `POST /cohorts/{key}/refresh` | Cohorts (`PATCH` sets `events`) |
 | `GET`, `POST /insights/saved`; `GET`, `PUT`, `DELETE /insights/saved/{key}`; `GET /insights/saved/{key}/run` | Saved insights (`?format=csv` exports) |
 | `GET`, `POST /insights/keys`; `DELETE /insights/keys/{id}` | Ingest keys |
+| `POST /insights/event-names` | Register event names and property keys before their first event |
 | `GET`, `PATCH /insights/settings` | Automatic request events |
 | `GET /insights/export` | Raw events (`from`, `until`, `event`, `cursor`; next page in `X-Gregale-Next-Cursor`) |
 | `GET`, `POST /insights/export/destinations`; `DELETE /insights/export/destinations/{name}` | Export destinations |
@@ -334,6 +337,8 @@ See [MCP](mcp.md#change-feature-flags) for their arguments and approvals.
 | `analytics_cohort_limit` | 409 | The environment has the most cohorts |
 | `saved_insight_limit` | 409 | The environment has the most saved insights |
 | `analytics_ingest_key_limit` | 409 | The environment has the most active ingest keys |
+| `analytics_event_name_limit` | 409 | Registering the names would pass 100 event names |
+| `analytics_property_key_limit` | 409 | Registering the keys would pass 50 property keys |
 | `analytics_export_destination_limit` | 409 | The environment has the most destinations |
 | `analytics_range_archived` | 422 | A query other than a daily event series reaches past 90 days |
 | `analytics_archive_unavailable` | 503 | Archived days could not be read |

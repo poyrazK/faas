@@ -4075,6 +4075,20 @@ Show a project and its workloads
 
 `gregale project get <slug>`
 
+### project create
+
+Create an empty project without deploying
+
+`gregale project create <slug>`
+
+Examples:
+
+```sh
+gregale project create my-site
+```
+
+A first deploy creates its project too; create one ahead of it to count a website&#39;s visitors or to set the project up first.
+
 ### project update
 
 Update repository or production branch
@@ -5417,7 +5431,7 @@ Show an app&#39;s settings and status
 
 Change an app&#39;s settings
 
-`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--tenant-sandbox-callers <ENV,ENV|none>] [--sandbox-targets <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
+`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--agent-callers <ENV,ENV|none>] [--tenant-sandbox-callers <ENV,ENV|none>] [--sandbox-targets <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5477,6 +5491,7 @@ Change an app&#39;s settings
 | `--pre-auth-burst <N>` | pre-auth burst per source |  |
 | `--release-policy <safe|fast|immediate>` | default rollout for production releases | one of `safe` · `fast` · `immediate` |
 | `--sandbox-callers <ENV,ENV|none>` | environments whose deployments accept private calls from sandbox sessions, or none |  |
+| `--agent-callers <ENV,ENV|none>` | environments whose deployments accept private calls from hosted agents that name the app, or none |  |
 | `--tenant-sandbox-callers <ENV,ENV|none>` | environments whose deployments accept private calls from platform tenants&#39; sandbox sessions, or none |  |
 | `--sandbox-targets <ENV,ENV|none>` | environments whose code may connect to sandbox sessions that name the app with --private-caller, or none |  |
 | `--release-probe-paths <PATH,PATH>` | GET paths (at most 3) the default rollout probe checks instead of /; empty restores / |  |
@@ -22026,6 +22041,52 @@ Delete an export destination; nothing more is sent to it
 |---|---|---|
 | `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
 | `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight setup
+
+Set up visitor analytics on a website and print the page snippet
+
+`gregale insight setup [--project <slug>] [--env <slug>] --origin <ORIGIN>... [--event <NAME>]... [--property <KEY>]... [--key-name <NAME>] [--wait <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug, created when it does not exist (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--origin <ORIGIN>` | page origin such as https://shop.example (repeatable, 1 to 10) | required |
+| `--event <NAME>` | another event name your pages will send (repeatable) |  |
+| `--property <KEY>` | another property key your events will carry (repeatable) |  |
+| `--key-name <NAME>` | name of the browser key (default website) |  |
+| `--wait <DURATION>` | wait this long for the first event (default 10m in a terminal, else 0) |  |
+
+Examples:
+
+```sh
+gregale insight setup --project my-site --origin https://shop.example
+gregale insight setup --project my-site --origin https://shop.example --event signup --property plan
+```
+
+Creates the project when it does not exist, registers page_viewed and your event names, creates a browser key and prints a script for your pages. In a terminal it then waits for the first event. Running it again changes nothing that is already set up.
+
+### insight suggest
+
+Suggest a first funnel and retention report from your events
+
+`gregale insight suggest [--project <slug>] [--env <slug>] [--save]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--save` | save both as starter-funnel and starter-retention |  |
+
+Examples:
+
+```sh
+gregale insight suggest --project my-site
+gregale insight suggest --project my-site --save
+```
+
+Reads the events of the last 7 days and orders the funnel from the most to the least common one. Request events are left out.
 
 ### insight cohorts
 

@@ -135,6 +135,37 @@ func TestPrepareCapabilityEnv(t *testing.T) {
 	}
 }
 
+// adr: 20261230130000 §2 — the VM resolves the names of the version's private
+// access and a preset's model is told of them; a platform tenant's run has none.
+func TestPreparePrivateAccess(t *testing.T) {
+	codex, _ := agentpresets.Lookup("codex")
+	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: "go",
+		Harness: agentstore.Harness{Preset: "codex", Run: codex.Run}, CapabilityPolicy: &api.AgentCapabilityPolicy{Private: &api.AgentPrivateAccess{
+			Apps:       []api.AgentPrivateApp{{App: "orders", ReadOnly: true}, {App: "billing", Environment: "staging"}},
+			Connectors: []api.AgentPrivateConnector{{Connector: "office", Services: []string{"db"}, Trusted: true}}}}}
+	want := []string{"orders.internal", "billing.staging.internal", "db.office.connector.internal"}
+	_, req, err := prepare(claim)
+	if err != nil || !slices.Equal(req.PrivateHosts, want) {
+		t.Fatalf("hosts %v, %v", req.PrivateHosts, err)
+	}
+	prompt := req.Command[len(req.Command)-1]
+	for _, line := range []string{"http://orders.internal (read-only)", "http://billing.staging.internal\n", "db.office.connector.internal, over TCP"} {
+		if !strings.Contains(prompt, line) {
+			t.Errorf("the prompt does not say %q: %s", line, prompt)
+		}
+	}
+	for name, change := range map[string]func(*agentstore.Claim){
+		"a tenant's run": func(c *agentstore.Claim) { c.TenantID = "tenant-1" },
+		"no policy":      func(c *agentstore.Claim) { c.CapabilityPolicy = nil },
+	} {
+		c := claim
+		change(&c)
+		if _, req, err := prepare(c); err != nil || len(req.PrivateHosts) != 0 || strings.Contains(req.Command[len(req.Command)-1], ".internal") {
+			t.Errorf("%s: hosts %v, %v", name, req.PrivateHosts, err)
+		}
+	}
+}
+
 func TestAIBudget(t *testing.T) {
 	for _, tc := range []struct {
 		plan   string
@@ -264,6 +295,30 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 	}
 	if !slices.Equal(preset.Run, []string{"codex", "exec", "--skip-git-repo-check", "-s", "workspace-write", "{prompt}"}) {
 		t.Errorf("the preset's command was modified: %q", preset.Run)
+	}
+}
+
+// adr: 20261223080000 amendment 1 — only after a run that did not succeed, and
+// never for a conversation's turn, whose workspace holds every turn's files.
+func TestPrepareReturnsKeptOutputs(t *testing.T) {
+	prompt := "go on"
+	for name, tc := range map[string]struct {
+		unsuccessful bool
+		conversation string
+		want         string
+	}{
+		"after a success":     {false, "", ""},
+		"after a failure":     {true, "", "1"},
+		"a conversation turn": {true, "conv", ""},
+	} {
+		_, req, err := prepare(agentstore.Claim{RunID: "run-2", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Prompt: &prompt, ConversationID: tc.conversation,
+			Harness: agentstore.Harness{Preset: "claude-code"}, Continue: &agentstore.Continuation{FromRunID: "run-1", FromUnsuccessful: tc.unsuccessful}})
+		if err != nil || req.Env[agentrunproto.ReturnKeptOutputsEnv] != tc.want {
+			t.Errorf("%s: %q, %v; want %q", name, req.Env[agentrunproto.ReturnKeptOutputsEnv], err, tc.want)
+		}
+		if told := strings.Contains(strings.Join(req.Command, " "), agentharness.KeptOutputsNote); told != (tc.want == "1") {
+			t.Errorf("%s: the agent is told of the files it returns: %v", name, told)
+		}
 	}
 }
 

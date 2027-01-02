@@ -28,6 +28,13 @@ func AgentDeliveryNeedsGitHubTarget(t string) bool {
 	return t == AgentDeliveryGitHubComment || t == AgentDeliveryGitHubReview || t == AgentDeliveryGitHubCheck
 }
 
+// AgentDeliveryNeedsPullRequest reports whether a team can make a delivery of
+// type t only for the pull request that started it. That pull request is also
+// what gives its runs a checkout to change.
+func AgentDeliveryNeedsPullRequest(t string) bool {
+	return AgentDeliveryNeedsGitHubTarget(t) || t == AgentDeliveryGitHubPullRequest
+}
+
 // AgentDeliveryFieldFor is the result.json field a delivery carries when its
 // version names none; "" for a bucket, which has no field.
 func AgentDeliveryFieldFor(t string) string {

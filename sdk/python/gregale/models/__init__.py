@@ -926,6 +926,7 @@ from .create_project_environment_branch_request_private_networks import (
     CreateProjectEnvironmentBranchRequestPrivateNetworks,
 )
 from .create_project_environment_request import CreateProjectEnvironmentRequest
+from .create_project_request import CreateProjectRequest
 from .create_queue_binding_canary_request import CreateQueueBindingCanaryRequest
 from .create_queue_binding_request import CreateQueueBindingRequest
 from .create_queue_binding_request_mode import CreateQueueBindingRequestMode
@@ -2149,6 +2150,7 @@ from .insight_event_account import InsightEventAccount
 from .insight_event_accounts_page import InsightEventAccountsPage
 from .insight_event_accounts_request import InsightEventAccountsRequest
 from .insight_event_accounts_request_where import InsightEventAccountsRequestWhere
+from .insight_event_names_registered import InsightEventNamesRegistered
 from .insight_event_path_account import InsightEventPathAccount
 from .insight_event_path_accounts_page import InsightEventPathAccountsPage
 from .insight_event_path_accounts_request import InsightEventPathAccountsRequest
@@ -3604,6 +3606,8 @@ from .outbound_ai_trace_call import OutboundAITraceCall
 from .outbound_ai_trace_call_outcome import OutboundAITraceCallOutcome
 from .outbound_ai_trace_list import OutboundAITraceList
 from .outbound_ai_trace_response import OutboundAITraceResponse
+from .outbound_ai_usage_estimate import OutboundAIUsageEstimate
+from .outbound_ai_usage_estimate_reason import OutboundAIUsageEstimateReason
 from .outbound_ai_usage_item import OutboundAIUsageItem
 from .outbound_ai_usage_response import OutboundAIUsageResponse
 from .outbound_ai_user_usage_export_row import OutboundAIUserUsageExportRow
@@ -4371,6 +4375,7 @@ from .recover_rollout_request_action import RecoverRolloutRequestAction
 from .recovery_codes_response import RecoveryCodesResponse
 from .register_event_schema_request import RegisterEventSchemaRequest
 from .register_event_schema_response import RegisterEventSchemaResponse
+from .register_insight_event_names_request import RegisterInsightEventNamesRequest
 from .regression_impact_response import RegressionImpactResponse
 from .regression_impact_route import RegressionImpactRoute
 from .regression_impact_route_method import RegressionImpactRouteMethod
@@ -6705,6 +6710,7 @@ __all__ = (
     "CreateProjectEnvironmentBranchRequestEgress",
     "CreateProjectEnvironmentBranchRequestPrivateNetworks",
     "CreateProjectEnvironmentRequest",
+    "CreateProjectRequest",
     "CreateQueueBindingCanaryRequest",
     "CreateQueueBindingRequest",
     "CreateQueueBindingRequestMode",
@@ -7893,6 +7899,7 @@ __all__ = (
     "InsightEventAccountsPage",
     "InsightEventAccountsRequest",
     "InsightEventAccountsRequestWhere",
+    "InsightEventNamesRegistered",
     "InsightEventPathAccount",
     "InsightEventPathAccountsPage",
     "InsightEventPathAccountsRequest",
@@ -9208,6 +9215,8 @@ __all__ = (
     "OutboundAITraceCallOutcome",
     "OutboundAITraceList",
     "OutboundAITraceResponse",
+    "OutboundAIUsageEstimate",
+    "OutboundAIUsageEstimateReason",
     "OutboundAIUsageItem",
     "OutboundAIUsageResponse",
     "OutboundAIUserUsageExportRow",
@@ -9925,6 +9934,7 @@ __all__ = (
     "RecoveryCodesResponse",
     "RegisterEventSchemaRequest",
     "RegisterEventSchemaResponse",
+    "RegisterInsightEventNamesRequest",
     "RegressionImpactResponse",
     "RegressionImpactRoute",
     "RegressionImpactRouteMethod",

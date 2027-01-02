@@ -208,6 +208,63 @@ A tool that is not `read_only` can act, so it waits for your approval after the 
 read outside content. Its results count as outside content unless you set `trusted`.
 Set `mode` to `approve` to approve every call. A run has at most 16 calls waiting.
 
+## Call your internal apps
+
+A run can call your internal apps and services of your own network. Any code in the run
+can do it: a script, an SDK, or `curl`. Nothing needs a public URL or a token.
+
+1. Let agents call the app. Use `none` to stop:
+
+   ```sh
+   gregale app orders --agent-callers production
+   ```
+
+2. Name the app in the agent's version:
+
+   ```json
+   "capability_policy": {
+     "private": {
+       "apps": [{"app": "orders", "trusted": true},
+                {"app": "reviews", "environment": "staging", "read_only": true}],
+       "connectors": [{"connector": "office", "services": ["orders-db"], "read_only": true}]
+     }
+   }
+   ```
+
+3. Call it from the run: `http://orders.internal`, `http://reviews.staging.internal`, or
+   `orders-db.office.connector.internal` on any TCP port. An agent preset's model is told
+   these names.
+
+A parked app wakes for the call. The app sees the run's ID in `X-Faas-Caller-Agent-Run`
+and the agent's name in `X-Faas-Caller-Agent`. Gregale removes these headers from
+everybody else, so the app can trust them. A connector is the one that
+[sandboxes use](sandbox-private-calls.md#reach-your-own-network).
+
+These calls never wait for your approval. Gregale makes them or refuses them:
+
+- **`read_only`** allows only `GET`, `HEAD` and `OPTIONS`.
+- **After outside content, a run only reads.** Once it has read
+  [something an outsider may have written](#after-a-run-reads-outside-content), a `POST` to
+  any app is refused. An open connection that could change something is closed within
+  5 seconds.
+- **`trusted`** says that no outsider writes what the app returns. Without it, the app's
+  answers are outside content: the run can read the app and then change nothing. Set it
+  for an app the agent reads first and changes later. Leave it out for customer messages,
+  reviews and tickets.
+- **A connector** needs `read_only`, `trusted` or both, because Gregale cannot see what a
+  database connection does. Say `read_only` only if the service itself refuses changes,
+  such as a database user that can only read.
+
+A refused call gets `403 agent_private_denied`, and `detail` says why. A run that has made a
+call that could change something is not started again when its machine is lost.
+
+Test cases and replays only read: every app is `read_only`, and connectors that are not
+are closed. Runs for your platform's customers have no private access. An organization's
+shared apps cannot be named.
+
+Gregale does not stop a leak. A run that can open web pages can put an internal answer
+into an address. An app that changes something on `GET` is not protected.
+
 ## Approve a call
 
 While a call in `approve` mode waits, the run's microVM is paused and the
@@ -600,10 +657,16 @@ The same happens with a preset when the earlier run ended before it called a mod
   than once, and each new run works on its own copy.
 - If the earlier run had read untrusted content, the new one starts tainted.
 - The new run returns and delivers only the files in `output/` that it writes or changes. The
-  others are on its disk, but count as the earlier run's. If that run did not succeed, its
-  files were never delivered: ask for the ones you need to be written again.
+  others are on its disk, but count as the earlier run's.
+- If the earlier run did not succeed, its files were never delivered. The new run then also
+  returns those it leaves as they were, after its own and as far as they fit its output
+  limits; its log names the rest. A preset's agent is told to finish or delete what is
+  incomplete. A turn of a conversation does not return them.
 - Anything outside those directories is lost: installed system packages,
   running processes and caches. So are files whose names are not valid UTF-8.
+- When the run started from a commit, only what it changed counts toward the size
+  limit, not the repository. The commit itself, compressed, and the changes together can
+  be at most 256 MiB.
 - Removing the GitHub App afterwards does not delete kept files, and the run can
   still be continued until they expire.
 
@@ -808,6 +871,8 @@ includes what the agent did with commands inside its own machine.
 - Each model call waits while its changes are copied, usually about a tenth of a
   second.
 - The turns of a [conversation](agent-conversations.md) take none.
+- When the run started from a commit, its checkpoints hold only what changed since. A
+  large repository does not use up your plan's size.
 - A run stops taking checkpoints when they reach your plan's size, after 500
   steps, or when a copy takes longer than 2 seconds. The run goes on, the earlier
   steps stay usable, and `checkpoints.stopped` says why.

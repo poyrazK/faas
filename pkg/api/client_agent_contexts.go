@@ -383,3 +383,41 @@ func (c *Client) GetAgentContextSemanticSearch(ctx context.Context, name string)
 func (c *Client) DeleteAgentContextSemanticSearch(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, agentContextPath(name, "semantic-search"), nil, nil)
 }
+
+// GetAgentContextUsage reports how the runs of a package version used its
+// files. Version 0 is the live one; days 0 is as long as runs are kept.
+func (c *Client) GetAgentContextUsage(ctx context.Context, name string, version, days int) (AgentContextUsage, error) {
+	q := url.Values{}
+	if version > 0 {
+		q.Set("version", strconv.Itoa(version))
+	}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	path := agentContextPath(name, "usage")
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out AgentContextUsage
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// SuggestAgentContextFixes asks a model for fixes to a package's live
+// version, or with DryRun only for what that would cost.
+func (c *Client) SuggestAgentContextFixes(ctx context.Context, name string, req AgentContextSuggestionRequest) (AgentContextSuggestion, error) {
+	var out AgentContextSuggestion
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "suggestions"), req, &out)
+}
+
+// GetAgentContextSuggestion returns a request for fixes and its proposals.
+func (c *Client) GetAgentContextSuggestion(ctx context.Context, name, id string) (AgentContextSuggestion, error) {
+	var out AgentContextSuggestion
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "suggestions", url.PathEscape(id)), nil, &out)
+}
+
+// RedraftAgentContextProposal drafts a proposal's correction again on the
+// version that is live now. The answer is a new proposal.
+func (c *Client) RedraftAgentContextProposal(ctx context.Context, name, id string) (AgentContextProposal, error) {
+	var out AgentContextProposal
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "redraft"), nil, &out)
+}

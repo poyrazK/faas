@@ -321,6 +321,8 @@ type server struct {
 	flagsWorkloadVerifier *workloadidentity.Verifier
 	// issueBrowserLimit rate-limits POST /v1/issue-events/browser per key.
 	issueBrowserLimit issuebrowser.Limiter
+	// issueBrowserMaps caches the maps that name a browser error's source.
+	issueBrowserMaps issuebrowser.Maps
 
 	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
 	analyticsIngestLimit analyticsIngestLimiter
@@ -3060,6 +3062,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention/snapshot", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseRecoveryRetentionSnapshot))))
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.scheduleReleaseRecoveryRetention))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/accounts/cohort", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createReleaseRecoveryValidationCohort))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/event-names", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.registerInsightEventNames))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsIngestKeys)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsIngestKey))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeAnalyticsIngestKey))))
@@ -4749,6 +4752,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/versions/{version}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Version)))))
 	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/live", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).SetLive)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Rollback)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Usage)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/diff", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Diff)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/versions/{version}/resolve", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Resolve)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/versions/{version}/index", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Index)))))
@@ -4779,6 +4783,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/proposals/{id}/promote", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PromoteProposal)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/proposals/{id}/discard", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).DiscardProposal)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).OpenProposalPullRequest)))))
+	mux.HandleFunc("POST /v1/agent-context-packages/{name}/proposals/{id}/redraft", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).RedraftProposal)))))
+	mux.HandleFunc("POST /v1/agent-context-packages/{name}/suggestions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Suggest)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/suggestions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Suggestion)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CreateEvaluation)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).ListEvaluations)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/evaluations/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Evaluation)))))
@@ -5407,6 +5414,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/project-migrations/{migration}/resume", s.authLimited(s.requireMFA(s.requireVerifiedEmail(s.requireScope(api.ScopesDeployWriteSurface...)(s.resumeProjectMigration)))))
 	mux.HandleFunc("POST /v1/projects/apply-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.applyCachedProjectPlan))))))
 	mux.HandleFunc("POST /v1/projects", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.projectApplySubmission)))))
+	mux.HandleFunc("POST /v1/projects/create", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.createProject))))))
 	s.registerOrganizationProjectRoutes(mux)
 	s.registerSecretGroupRoutes(mux)
 	s.registerSecretSyncRoutes(mux)

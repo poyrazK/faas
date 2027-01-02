@@ -298,7 +298,7 @@ policy keep it until it expires (up to a year after their last visit).
 
 ## Web application firewall
 
-A `kind=waf` edge rule (Pro and above) checks matched requests against the
+A `kind=waf` edge rule checks matched requests against the
 OWASP Core Rule Set for SQL injection, cross-site scripting, path traversal,
 remote file inclusion, command injection, PHP, Node.js and Java injection
 (Log4Shell, Spring4Shell), prototype pollution, SSRF, session fixation,
@@ -311,7 +311,8 @@ than GET, HEAD, POST, OPTIONS, PUT, PATCH and DELETE (WebDAV's `PROPFIND`,
 `PURGE`, `QUERY`) score as rule 911100, which `block` refuses: exclude 911100
 on rules for apps that use them. It works the same on
 `*.gregale.app` and on your custom domains. `observe`, `warn` and `block` at
-paranoia level 1 are generally available; paranoia level 2 is in preview and
+paranoia level 1 are generally available on every plan; paranoia level 2 is in
+preview on Pro and above and
 runs in `observe` only. Warn and block reach accounts one by one as they
 launch: until they reach yours, creating a rule in either mode, or switching
 one to it, returns `422` with code `edge_feature_unavailable`, and existing
@@ -401,7 +402,8 @@ not also sampled. Checks on headers and the URL take about 1 ms of CPU
 per matched request, and can add several milliseconds when the node is busy.
 A node runs several checks at once, one per processor but one, and a check
 that finds them all busy waits up to 1 ms for a free one. When your app's
-check budget (roughly 500 requests per second) runs out, or no check frees
+check budget (roughly 25 requests per second on Free, 50 on Hobby and 500 on
+Pro and Scale) runs out, or no check frees
 within that wait, the rest pass unchecked and are counted as
 `inline_skipped`; the WAF never slows your app down to keep up.
 
@@ -822,10 +824,10 @@ Lookups of known abuse infrastructure, such as mining pools, return NXDOMAIN.
 ## Abuse tooling
 
 Every image build is scanned for abuse tooling before it runs. Images that
-carry a cryptocurrency miner, a mass port scanner or a flood tool fail to deploy
-with `image_abuse_detected`, and the error names the rule and file. Mining pool
-addresses and proxy or tunnel servers are recorded for review but do not block
-the deploy.
+carry a cryptocurrency miner, a mass port scanner, a flood tool or a phishing kit
+fail to deploy with `image_abuse_detected`, and the error names the rule and
+file. Mining pool addresses and proxy or tunnel servers are recorded for review
+but do not block the deploy.
 
 ## Quarantine recovery
 

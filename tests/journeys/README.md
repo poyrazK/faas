@@ -40,8 +40,9 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   The Hobby fixture is complimentary (spend cap $0), so it is never billed
   and stops at Hobby's included amounts. The `free-plan-journeys` workflow does this daily for
   `TestJSFrameworkSourceDeploys` and also requires
-  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs`, where the
-  fixture needs the `agents` capability (`docs/runbooks/SandboxBeta.md`).
+  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs` and
+  `TestSandboxTools`, where the fixture needs the `agents` and `sandbox_tools`
+  capabilities (`docs/runbooks/SandboxBeta.md`).
 - **Session** (optional): steps only a person may take, such as approving an
   agent's request, need a signed-in dashboard session. Set
   `GREGALE_E2E_SESSION` to the value of the browser's `__Host-faas_sid`
@@ -65,6 +66,11 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   grants that account a tool priced at $0.01 and calls it once: the charge
   stays on the first account's open sandbox tool statement for the month and
   is never invoiced. Both accounts need the `sandbox-tools` capability.
+- **Outreach draft** (optional): `TestCustomerOutreach/approved_draft_is_sent`
+  approves the draft named in `GREGALE_E2E_OUTREACH_MESSAGE` (from
+  `gregale api tenant outreach list --status draft`) and waits until it is
+  sent. **This mails the customer's owners and admins**, so name a draft for
+  a customer of your own. Without it the step skips and no email is sent.
 - **Blocked name** (optional): `TestAppNameBlocked` needs
   `GREGALE_E2E_BLOCKED_NAME`, an exact entry of the target's
   `app_name_blocklist` that no other entry's `*` pattern extends (so

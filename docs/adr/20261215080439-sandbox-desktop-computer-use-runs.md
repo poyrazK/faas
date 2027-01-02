@@ -688,3 +688,33 @@ through each wait: of 207 waits, 169 changed nothing on the screen, and 154
    waits the whole time, so there is no order to keep.
    `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS` on agentd is off by default
    until the same tasks have been run with it.
+
+## Amendment 12 (2027-01-01): a run says whether it reached its goal
+
+A run is `succeeded` when the model ends it with an answer, also when the
+answer is "I could not sign in". A caller had to read the text to notice.
+
+1. **Who says it.** The model does, in the first line of its final answer:
+   `GOAL: reached`, or `GOAL: not reached - ` with the reason. outboundd takes
+   the line out and stores `goal_reached` and `goal_problem` (at most
+   `SandboxDesktopRunGoalProblemMaxChars`). It is the model's own judgement,
+   not a check. A tool for it would cost a model call per run, and a field in
+   the answer would change the customer's schema.
+2. **The state stays.** `succeeded` still means the run ended with an answer,
+   so a caller that reads the state sees no change. An answer without the line
+   is kept as it is, and `goal_reached` is absent. So is it for a recipe
+   repeated with `skip_answer`, which has no model call, and for a run that
+   ended without an answer.
+3. **With a schema** the line comes before the JSON. When the model answers
+   again because the JSON did not match, a second answer without the line keeps
+   what the first one said. A run that then fails with
+   `sandbox_desktop_run_invalid_output` has it too.
+4. **Where it shows.** On the run, on each item of a batch, as the batch's count
+   `goal_not_reached` (those runs also count as succeeded) and in
+   `sandbox.run.finished` (ADR-20261210083328 amendment 3). A run with
+   `goal_reached` false does not save as a recipe.
+5. **The CLI exits 1** for such a run, after printing its answer, because a
+   script reads the exit code. This changes what `run` and `runs get` return
+   today. Reading a batch still exits 0.
+6. **Rollout.** No switch. The columns come first. An outboundd or agentd from
+   before the amendment leaves them empty.

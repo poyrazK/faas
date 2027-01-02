@@ -62,6 +62,10 @@ With no `functions:` key in `gregale.yaml`, or no `gregale.yaml` at all, every
 declares a config deploys as function `<name>`. Directories without a config
 are left alone.
 
+A function deployed on its own with `gregale deploy --function` does not use
+the config in its handler file. The deploy warns and lists the settings it
+left out.
+
 ## When gregale.yaml also sets a value
 
 For a function listed in `functions:`, each field the entry sets is kept and

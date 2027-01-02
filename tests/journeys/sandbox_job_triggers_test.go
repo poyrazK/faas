@@ -14,8 +14,8 @@ import (
 
 // TestSandboxJobTriggers runs saved sandbox jobs from every GitHub event but a
 // plain pull request, which TestSandboxJobPullRequests covers: a push to a
-// branch, a matrix, a schedule, and a pipeline on a pull request
-// (ADR-20261223224611 amendments 2 to 5). It reads the GitHub Checks they
+// branch, a matrix, a schedule, a pipeline on a pull request, and secrets on a
+// push (ADR-20261223224611 amendments 2 to 5 and 12). It reads the GitHub Checks they
 // leave. It works on branches of its own in the fixture repository and skips
 // where the feature is switched off.
 func TestSandboxJobTriggers(t *testing.T) {
@@ -42,6 +42,7 @@ func TestSandboxJobTriggers(t *testing.T) {
 	s.check("matrix", j.matrix)
 	s.check("schedule", j.schedule)
 	s.check("pipeline_on_pull_request", j.pullRequestPipeline)
+	s.check("secrets", j.secrets)
 }
 
 type sandboxJobTriggersJourney struct {
@@ -115,6 +116,46 @@ func (j *sandboxJobTriggersJourney) pullRequestPipeline(t *testing.T) {
 		"--title", "e2e journeys sandbox pipeline "+j.tg.runID, "--body", "Opened and closed by the Gregale journey suite."))
 	t.Cleanup(func() { ghQuiet("pr", "close", url) })
 	expectSandboxCheck(t, j.repo, sha, build+" (pipeline "+workflow+")", "success")
+}
+
+// secrets gives a stored secret to a job, and to the last stage of a pipeline,
+// that a push to a named branch starts (amendment 12).
+func (j *sandboxJobTriggersJourney) secrets(t *testing.T) {
+	ref, value := j.secretEnvironment(t)+"/TOKEN", j.key+"-value"
+	res := j.tg.execStdin(t, value+"\n", time.Minute, "sandbox", "job", "secret", "set", ref, "--from-stdin", "--json")
+	j.skipUnoffered(t, res)
+	if res.exit != 0 {
+		t.Fatalf("store the secret: %s", res.problem())
+	}
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "sandbox", "job", "secret", "revoke", ref, "--json") })
+	slug, _ := j.tg.sharedProbe(t)
+	source := map[string]any{"app_id": str(object(t, j.tg.ok(t, time.Minute, "app", "get", slug, "--json").stdout), "id"),
+		"repository": j.repo, "ref": "main", "installation_id": j.installationID}
+	deploy := func() map[string]any {
+		return map[string]any{"command": []string{"sh", "-c", `test "$TOKEN" = "$1"`, "deploy", value},
+			"secrets": []map[string]string{{"env": "TOKEN", "reference": ref}}}
+	}
+	single, build, last, workflow := j.key+"-secret", j.key+"-sbuild", j.key+"-sdeploy", j.key+"-swf"
+	j.setDefinitionFile(t, single, deploy())
+	j.setDefinitionFile(t, build, map[string]any{"workflow": source, "command": []string{"sh", "-c", `test -z "$TOKEN"`}})
+	stage := deploy()
+	stage["workflow"] = source
+	j.setDefinitionFile(t, last, stage)
+	j.applyWorkflow(t, slug, workflow, []map[string]any{
+		{"name": "build", "sandbox": map[string]any{"definition": build}},
+		{"name": "deploy", "depends_on": []string{"build"}, "sandbox": map[string]any{"definition": last}},
+	})
+
+	branch := j.branch + "-secrets"
+	j.createBranch(t, branch)
+	saved := j.setTrigger(t, single, "--no-pull-requests", "--push", branch, "--allow-secrets")
+	if !strings.Contains(compact(saved["unprotected_branches"]), branch) {
+		t.Errorf("no warning about the unprotected branch: %s", compact(saved))
+	}
+	j.setTrigger(t, build, "--no-pull-requests", "--push", branch, "--allow-secrets", "--workflow", workflow)
+	sha := ghPutFile(t, j.repo, branch, "version.txt", "secrets\n", "e2e journeys sandbox secrets "+j.tg.runID)
+	expectSandboxCheck(t, j.repo, sha, single+" (push)", "success")
+	expectSandboxCheck(t, j.repo, sha, build+" (push, pipeline "+workflow+")", "success")
 }
 
 func (j *sandboxJobTriggersJourney) createBranch(t *testing.T, name string) {

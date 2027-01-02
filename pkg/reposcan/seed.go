@@ -139,6 +139,7 @@ type workloadSeed struct {
 	imageSet            bool // explicit image strategy, including a Compose source build
 	command             []string
 	commandShell        bool
+	commandInferred     bool // guessed from the framework, not declared
 	dependsOn           []string
 	dependsOnConditions map[string]string
 

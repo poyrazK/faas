@@ -57,6 +57,11 @@ export function toSandboxError(err: unknown, what: string): unknown {
   return out;
 }
 
+/** The API's stable code for a refusal; empty for any other error. */
+export function problemCode(err: unknown): string {
+  return err instanceof SandboxError && err.cause instanceof ApiError ? err.cause.code : '';
+}
+
 function refusal(err: ApiError, what: string): SandboxError {
   const detail = `${what}: ${err.message}${err.code ? ` (${err.code})` : ''}`;
   switch (true) {
