@@ -333,7 +333,9 @@ var (
 // end of stream on as a half-close, then closes guest. ctx's cancellation
 // (a drain past its grace), a quiet spell past limits.IdleTimeout and a
 // direction past limits.MaxBytes close both. A guest port nothing listens
-// on is sandboxstream.ErrPortClosed.
+// on is sandboxstream.ErrPortClosed, a session whose VM is not on the node
+// sandboxstream.ErrNoSession, and a guest that failed before its first byte
+// ErrGuestUnreached.
 func Splice(ctx context.Context, client, guest net.Conn, limits Limits) error {
 	idle, maxBytes := limits.IdleTimeout, limits.MaxBytes
 	if idle <= 0 {
@@ -356,35 +358,74 @@ func Splice(ctx context.Context, client, guest net.Conn, limits Limits) error {
 	})
 	defer timer.Stop()
 	touch := func() { timer.Reset(idle) }
-	errs := make(chan error, 2)
+	ends := make(chan spliceEnd, 2)
 	pipe := func(dst, src net.Conn) {
-		err := copyLimited(dst, src, maxBytes, touch)
+		n, err := copyLimited(dst, src, maxBytes, touch)
+		end := spliceEnd{fromGuest: src == guest, bytes: n, err: err}
 		if cw, ok := dst.(closeWriter); ok && err == nil {
 			_ = cw.CloseWrite()
-		} else {
-			// A broken side, or one past its limits, ends the
-			// connection both ways.
-			closeBoth()
+			ends <- end
+			return
 		}
-		errs <- err
+		// A broken side, or one past its limits, ends the connection both
+		// ways. It is told first, so that the other's end comes second.
+		ends <- end
+		closeBoth()
 	}
 	go pipe(guest, client)
 	go pipe(client, guest)
-	first, second := <-errs, <-errs
+	first, second := <-ends, <-ends
 	switch {
-	case errors.Is(first, sandboxstream.ErrPortClosed) || errors.Is(second, sandboxstream.ErrPortClosed):
+	case errors.Is(first.err, sandboxstream.ErrPortClosed) || errors.Is(second.err, sandboxstream.ErrPortClosed):
 		return sandboxstream.ErrPortClosed
-	case errors.Is(first, ErrTooManyBytes) || errors.Is(second, ErrTooManyBytes):
+	case errors.Is(first.err, sandboxstream.ErrNoSession) || errors.Is(second.err, sandboxstream.ErrNoSession):
+		return sandboxstream.ErrNoSession
+	case errors.Is(first.err, ErrTooManyBytes) || errors.Is(second.err, ErrTooManyBytes):
 		return ErrTooManyBytes
 	case idled.Load():
 		return ErrIdle
+	case ctx.Err() == nil && guestUnreached(first, second):
+		return ErrGuestUnreached
 	}
 	return nil
 }
 
+// ErrGuestUnreached ends a connection that the guest's side broke before it
+// sent a byte.
+var ErrGuestUnreached = errors.New("sandboxtcp: the guest was not reached")
+
+// spliceEnd is how one direction of a connection ended.
+type spliceEnd struct {
+	fromGuest bool
+	bytes     int64
+	err       error
+}
+
+// guestUnreached reports whether the guest's side broke first, before its
+// first byte. The side that breaks closes both, so the other's error after it
+// says nothing.
+func guestUnreached(first, second spliceEnd) bool {
+	fromGuest := first
+	if !first.fromGuest {
+		fromGuest = second
+	}
+	if fromGuest.bytes > 0 || fromGuest.err == nil {
+		return false
+	}
+	var write *writeError
+	return first.fromGuest || first.err == nil || errors.As(first.err, &write)
+}
+
+// writeError is a failed write, as opposed to a failed read.
+type writeError struct{ err error }
+
+func (e *writeError) Error() string { return e.err.Error() }
+func (e *writeError) Unwrap() error { return e.err }
+
 // copyLimited copies src to dst until src ends, touching on each read and
-// failing past max bytes. src's end of stream is a nil error.
-func copyLimited(dst, src net.Conn, max int64, touch func()) error {
+// failing past max bytes. It returns the bytes it read. src's end of stream is
+// a nil error.
+func copyLimited(dst, src net.Conn, max int64, touch func()) (int64, error) {
 	buf := make([]byte, 32<<10)
 	var total int64
 	for {
@@ -393,17 +434,17 @@ func copyLimited(dst, src net.Conn, max int64, touch func()) error {
 			touch()
 			total += int64(n)
 			if total > max {
-				return ErrTooManyBytes
+				return total, ErrTooManyBytes
 			}
 			if _, werr := dst.Write(buf[:n]); werr != nil {
-				return werr
+				return total, &writeError{err: werr}
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return nil
+			return total, nil
 		}
 		if err != nil {
-			return err
+			return total, err
 		}
 	}
 }

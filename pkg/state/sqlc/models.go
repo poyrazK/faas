@@ -487,6 +487,23 @@ type AgentCard struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+// ADR-20261226200000 §3: versions of agents written in code, whose settings come from their build.
+type AgentCodeVersion struct {
+	AgentID      pgtype.UUID
+	Version      int32
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	Scope        string
+	File         string
+	State        string
+	Error        pgtype.Text
+	PendingSince pgtype.Timestamptz
+	BundleDigest pgtype.Text
+	SameAs       pgtype.Int4
+	Preview      bool
+	Description  string
+}
+
 // ADR-20261213183141 §5: caps a person set for one agent connection; apid is the only writer.
 type AgentConnectionLimit struct {
 	KeyID           pgtype.UUID
@@ -1382,6 +1399,9 @@ type AgentImage struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	LastUsedAt   pgtype.Timestamptz
+	Definition   pgtype.Text
+	BundleDigest pgtype.Text
+	DefinedAt    pgtype.Timestamptz
 }
 
 type AgentInboxCall struct {
@@ -2970,6 +2990,7 @@ type AgentVersion struct {
 	OutcomeChecks []byte
 	// ADR-20261222121500 amendment 8: the model, criteria, sample and monthly budget that grade the version's runs; null grades none.
 	Scoring []byte
+	Egress  []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -24078,6 +24099,28 @@ type SandboxPrivateApp struct {
 	IssuedByAccountSession bool
 }
 
+// Sandbox sessions' private calls by minute, peer and port, from the session's side, written by gatewayd-internal. peer_id is an app's or a session's id. A refused row counts refusals past the kept ones.
+type SandboxPrivateCall struct {
+	ID           int64
+	SandboxID    pgtype.UUID
+	Minute       pgtype.Timestamptz
+	Direction    string
+	Kind         string
+	PeerID       string
+	Peer         string
+	Environment  string
+	Port         int32
+	Result       string
+	Calls        int64
+	Responses2xx int64
+	Responses3xx int64
+	Responses4xx int64
+	Responses5xx int64
+	BytesUp      int64
+	BytesDown    int64
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type SandboxPrivateCaller struct {
 	SandboxID              pgtype.UUID
 	AppID                  pgtype.UUID
@@ -24097,6 +24140,22 @@ type SandboxPrivateMember struct {
 	AccountID pgtype.UUID
 	GroupName string
 	Name      string
+}
+
+// Private calls of sandbox sessions that were refused, equal ones within a report together, written by gatewayd-internal.
+type SandboxPrivateRefusal struct {
+	ID          int64
+	SandboxID   pgtype.UUID
+	RefusedAt   pgtype.Timestamptz
+	Direction   string
+	Kind        string
+	PeerID      string
+	Peer        string
+	Environment string
+	Port        int32
+	Reason      string
+	Attempts    int64
+	ExpiresAt   pgtype.Timestamptz
 }
 
 type SandboxPrivateService struct {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,9 +20,12 @@ const (
 	// outboundRelayMaxConns matches vmmd's per-instance guest stream cap, so
 	// guest-init sheds load before the host listener has to.
 	outboundRelayMaxConns = 64
+	// outboundRelayClosedGrace is how long a connection the app stopped
+	// sending on stays open without a byte from the host (ADR-989 am. 2).
+	outboundRelayClosedGrace = 10 * time.Second
 )
 
-// relayHostConn is one host stream. CloseWrite forwards a half-close.
+// relayHostConn is one host stream.
 type relayHostConn interface {
 	io.ReadWriteCloser
 	CloseWrite() error
@@ -55,7 +59,7 @@ func serveOutboundRelay(ln net.Listener, dial func() (relayHostConn, error), log
 					m.serve(conn)
 					return
 				}
-				relayOutboundConn(conn, dial)
+				relayOutboundConn(conn, dial, outboundRelayClosedGrace)
 			}()
 		default:
 			_ = conn.Close()
@@ -63,28 +67,23 @@ func serveOutboundRelay(ln net.Listener, dial func() (relayHostConn, error), log
 	}
 }
 
-// relayOutboundConn copies both directions and forwards half-closes. A
-// failed direction closes both ends so the other copy cannot block forever.
-func relayOutboundConn(app net.Conn, dial func() (relayHostConn, error)) {
+// relayOutboundConn copies both directions. A failed direction closes both
+// ends so the other copy cannot block forever. Firecracker tells the host
+// nothing about a half-close, and an app that closed looks the same here as
+// one that only finished sending: the latter still gets its answer, and
+// after closedGrace without a byte from the host the connection ends.
+func relayOutboundConn(app net.Conn, dial func() (relayHostConn, error), closedGrace time.Duration) {
 	defer func() { _ = app.Close() }()
 	host, err := dial()
 	if err != nil {
 		return
 	}
 	defer func() { _ = host.Close() }()
-	done := make(chan struct{}, 2)
+	answer := &countingReader{src: host}
+	answered := make(chan struct{})
 	go func() {
-		defer func() { done <- struct{}{} }()
-		if _, err := io.Copy(host, app); err != nil {
-			_ = app.Close()
-			_ = host.Close()
-			return
-		}
-		_ = host.CloseWrite()
-	}()
-	go func() {
-		defer func() { done <- struct{}{} }()
-		if _, err := io.Copy(app, host); err != nil {
+		defer close(answered)
+		if _, err := io.Copy(app, answer); err != nil {
 			_ = app.Close()
 			_ = host.Close()
 			return
@@ -93,6 +92,42 @@ func relayOutboundConn(app net.Conn, dial func() (relayHostConn, error)) {
 			_ = half.CloseWrite()
 		}
 	}()
-	<-done
-	<-done
+	if _, err := io.Copy(host, app); err == nil {
+		_ = host.CloseWrite()
+		waitWhileAnswering(answered, answer, closedGrace)
+	}
+	_ = app.Close()
+	_ = host.Close()
+	<-answered
+}
+
+// waitWhileAnswering returns once answered is closed or answer yields no
+// byte for quiet.
+func waitWhileAnswering(answered <-chan struct{}, answer *countingReader, quiet time.Duration) {
+	tick := time.NewTicker(quiet)
+	defer tick.Stop()
+	for seen := answer.n.Load(); ; {
+		select {
+		case <-answered:
+			return
+		case <-tick.C:
+			now := answer.n.Load()
+			if now == seen {
+				return
+			}
+			seen = now
+		}
+	}
+}
+
+// countingReader counts the bytes read from src.
+type countingReader struct {
+	src io.Reader
+	n   atomic.Int64
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	n, err := r.src.Read(p)
+	r.n.Add(int64(n))
+	return n, err
 }

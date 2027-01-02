@@ -21710,11 +21710,53 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_private_calls",
+    "columns": [
+      "bytes_down",
+      "bytes_up",
+      "calls",
+      "direction",
+      "environment",
+      "expires_at",
+      "id",
+      "kind",
+      "minute",
+      "peer",
+      "peer_id",
+      "port",
+      "responses_2xx",
+      "responses_3xx",
+      "responses_4xx",
+      "responses_5xx",
+      "result",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_members",
     "columns": [
       "account_id",
       "group_name",
       "name",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_refusals",
+    "columns": [
+      "attempts",
+      "direction",
+      "environment",
+      "expires_at",
+      "id",
+      "kind",
+      "peer",
+      "peer_id",
+      "port",
+      "reason",
+      "refused_at",
       "sandbox_id"
     ],
     "kind": "operational"
@@ -26801,6 +26843,7 @@
       "checkpoints",
       "created_at",
       "deliveries",
+      "egress",
       "fanout",
       "harness_image",
       "harness_models",
@@ -27862,10 +27905,32 @@
     "columns": [
       "account_id",
       "app_id",
+      "bundle_digest",
       "created_at",
+      "defined_at",
+      "definition",
       "deployment_id",
       "digest",
       "last_used_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_code_versions",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "app_id",
+      "bundle_digest",
+      "description",
+      "error",
+      "file",
+      "pending_since",
+      "preview",
+      "same_as",
+      "scope",
+      "state",
+      "version"
     ],
     "kind": "operational"
   },

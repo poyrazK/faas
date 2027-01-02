@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1434,7 +1435,11 @@ func resolveDeployShape(srcDir string, explicitFunction, explicitApp, jsonOutput
 	case shapeApp:
 		if m, ok, err := gregalemanifest.Load(srcDir); err == nil && ok && m.AgentsOnly {
 			if !jsonOutput {
-				PrintOK(osStdout, "Detected: %d agent(s) and no app; nothing to build", len(m.Agents))
+				build := "nothing to build"
+				if slices.ContainsFunc(m.Agents, func(a gregalemanifest.AgentConfig) bool { return a.Code != "" }) {
+					build = "building the agents in code"
+				}
+				PrintOK(osStdout, "Detected: %d agent(s) and no app; %s", len(m.Agents), build)
 			}
 			return shapeApp, "", "", nil
 		}

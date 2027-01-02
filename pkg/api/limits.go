@@ -13764,6 +13764,18 @@ var (
 	AgentRolloutBatch          = 50
 	AgentRolloutNoticeAttempts = 5
 
+	// An agent written in code (ADR-20261226200000): how long its file may
+	// take to be imported for its settings, how large those may be, and how
+	// many tools of its own it may have. AgentToolAdmitTimeoutSec bounds
+	// what the gateway does to admit one call, besides a person's wait (§5).
+	AgentDefinitionReadSec  = 10
+	AgentDefinitionMaxBytes = 256 << 10
+	AgentCodeToolsMax       = 64
+	// AgentNetworkAllowMax bounds the names an agent's network.allow lists
+	// (§6). Its secrets use the sandbox credentials' limits.
+	AgentNetworkAllowMax     = 20
+	AgentToolAdmitTimeoutSec = 5
+
 	// AgentImagesPerAccount caps the images Gregale keeps for an account's
 	// agents that are built from their repositories (ADR-20261223120000 §6).
 	// Each is a platform-managed app, counted here instead of in DeployedApps.
@@ -22506,6 +22518,26 @@ const (
 	DataAPIEmbeddingReportInterval  = time.Minute
 	DataAPIEmbeddingReportHeartbeat = 10 * time.Minute
 
+	// Knowledge bases (ADR-20270101112429). The chunk, reader and member
+	// bounds are written into the customer's migration. A document travels in
+	// one Data API request, so the body bound is the runtime's (1 MiB) with
+	// room for the envelope.
+	KnowledgeChunksMax = 5000
+	// Heading and content, as the model reads them. A token is at least one
+	// byte, so a chunk in any script stays under the 8,191 tokens OpenAI's
+	// embedding models take; one refused chunk would fail its whole batch.
+	KnowledgeChunkMaxBytes      = 8000
+	KnowledgeChunkTargetChars   = 1500
+	KnowledgeHeadingMaxChars    = 500
+	KnowledgeReadersMax         = 200
+	KnowledgeGroupMembersMax    = 10_000
+	KnowledgeDocumentBodyMax    = 1000 << 10
+	KnowledgeSearchMatchesMax   = 50
+	KnowledgeExactSearchChunks  = 5000
+	KnowledgeResponseMaxBytes   = 16 << 20
+	KnowledgeRequestTimeout     = 30 * time.Second
+	KnowledgeDocumentsPageLimit = 200
+
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
 	// DataAPIChangeHooksDrainWait for the backlog. A path cron takes no
@@ -26195,6 +26227,17 @@ const (
 	SandboxPrivateRequestBurst      = 200
 	SandboxPrivateLookupsPerNode    = 3
 	SandboxPrivateConnectTimeoutSec = 10
+)
+
+// The history of private calls (ADR-20270101075000): a gateway reports what
+// it carried every SandboxPrivateCallsReportSec, with at most
+// SandboxPrivateRefusalsPerReport different refusals of a session, and counts
+// a session's calls past SandboxPrivateCallGroupsPerReport groups without
+// their port. It is kept as the traffic log is.
+const (
+	SandboxPrivateCallsReportSec      = 15
+	SandboxPrivateCallGroupsPerReport = 50
+	SandboxPrivateRefusalsPerReport   = 50
 )
 
 // AgentPrivateRecheckSec is how often a gateway checks again that a hosted

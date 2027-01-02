@@ -131,6 +131,16 @@ type AgentRunAdmission struct {
 	// is where the last one was lost (ADR-20261224110000); empty: none.
 	Attempt     int
 	AvoidNodeID string
+	// Egress gives the run a network; nil: none.
+	Egress *AgentRunEgress
+}
+
+// AgentRunEgress is what a run may reach (ADR-20261226200000 §6). The sealed
+// credentials open only in vmmd.
+type AgentRunEgress struct {
+	Allow             []string
+	CredentialsSealed []byte
+	CredentialSet     string
 }
 
 // AgentRunRelay is the placement data vmmd mints a run's relay assertion
@@ -275,11 +285,12 @@ func (r *AgentRunner) Run(ctx context.Context, a AgentRunAdmission, run agentrun
 	spec := AgentRunSpec{Instance: placement.Instance, AccountID: a.AccountID, Plan: a.Plan, BaseKey: r.cfg.BaseKey,
 		LayerKey: r.cfg.LayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB, CPUMillicores: a.CPUMillicores, Relay: a.Relay,
 		InputKey: a.InputKey, ContextSrcKey: a.ContextSrcKey, ContextDepsKey: a.ContextDepsKey, ContextPkgKey: a.ContextPkgKey,
-		ImageKey: a.ImageKey,
+		ImageKey: a.ImageKey, Egress: a.Egress,
 		Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a), DeadlineSec: a.DeadlineSec}
-	if spec.ContextSrcKey != "" || spec.ImageKey != "" {
-		// Preset snapshots carry no context drives yet and hold the preset's
-		// layer, so a run with a context or an image of its own cold boots (ADR-20261027090019 §3). Sending the snapshot
+	if spec.ContextSrcKey != "" || spec.ImageKey != "" || spec.Egress != nil {
+		// Preset snapshots carry no context drives and no network device, and
+		// hold the preset's layer, so a run with a context, a network or an
+		// image of its own cold boots (ADR-20261027090019 §3). Sending the snapshot
 		// would also drop it below as if it had failed.
 		spec.Snapshot = nil
 	}
@@ -309,11 +320,11 @@ func (r *AgentRunner) Run(ctx context.Context, a AgentRunAdmission, run agentrun
 
 // modelWaitPauseAfter is the run's model-wait pause delay (ADR-20261027090012
 // §1): the quiet pause delay when this schedd's switch is on and the run's
-// version has not opted out. An agent run has no private-network attachment
-// and no attach or exec session, the ADR's other conditions; vmmd also pauses
-// only a networkless run VM.
+// version has not opted out. A run with a network keeps running: a paused VM
+// would drop its connections. An agent run has no private-network attachment
+// and no attach or exec session, the ADR's other conditions.
 func (r *AgentRunner) modelWaitPauseAfter(a AgentRunAdmission) time.Duration {
-	if !r.cfg.WaitPause || !a.PauseDuringModelCalls {
+	if !r.cfg.WaitPause || !a.PauseDuringModelCalls || a.Egress != nil {
 		return 0
 	}
 	return api.QuietPauseAfterMillis * time.Millisecond

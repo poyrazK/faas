@@ -26,6 +26,9 @@ type agentDevRunner struct {
 	// content and sha256 and size the archive itself.
 	archive, digest, sha256 string
 	size                    int64
+	// codeFile is the file of an agent in code in its package's folder, which
+	// is then the build folder (ADR-20261226200000 §3).
+	codeFile string
 }
 
 func newAgentDevRunner(client *Client, dir, agent string) (*agentDevRunner, error) {
@@ -35,6 +38,9 @@ func newAgentDevRunner(client *Client, dir, agent string) (*agentDevRunner, erro
 		return nil, errors.Join(errors.New("read the manifest"), err)
 	}
 	i := slices.IndexFunc(m.Agents, func(a gregalemanifest.AgentConfig) bool { return a.Name == agent })
+	if i >= 0 && m.Agents[i].Code != "" {
+		return r, r.packCode(dir, m.Agents[i].Code)
+	}
 	if i < 0 || m.Agents[i].BuildDir() == "" {
 		return r, nil
 	}
@@ -52,8 +58,37 @@ func newAgentDevRunner(client *Client, dir, agent string) (*agentDevRunner, erro
 	return r, nil
 }
 
+// packCode packs the folder of the agent's package.json.
+func (r *agentDevRunner) packCode(dir, file string) error {
+	folder, rest, err := agentCodePackage(dir, file)
+	if err != nil {
+		return err
+	}
+	if r.archive, _, err = packAgentDevSource(filepath.Join(dir, filepath.FromSlash(folder)), ""); err != nil {
+		return fmt.Errorf("pack %s: %w", folder, err)
+	}
+	if r.digest, err = agentCodeDigest(r.archive, rest); err == nil {
+		r.codeFile = rest
+		r.sha256, r.size, err = archiveDigest(r.archive)
+	}
+	if err != nil {
+		r.close()
+	}
+	return err
+}
+
+func agentCodeDigest(archive, file string) (string, error) {
+	f, err := openCustomerFile(archive)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	codes, err := agentimage.Codes(f, ".", []string{file})
+	return codes[file].Digest, err
+}
+
 func agentBuildDigest(archive string) (string, error) {
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return "", err
 	}
@@ -71,7 +106,7 @@ func (r *agentDevRunner) close() {
 // start creates a dev run, first building the agent's image if Gregale has
 // none of this content. A build that failed before is tried once more.
 func (r *agentDevRunner) start(ctx context.Context, req api.CreateAgentDevRunRequest) (api.AgentRun, error) {
-	req.BuildDigest = r.digest
+	req.BuildDigest, req.CodeFile = r.digest, r.codeFile
 	uploaded := false
 	for {
 		run, err := r.client.CreateAgentDevRun(ctx, r.agent, req)
@@ -103,7 +138,7 @@ func (r *agentDevRunner) start(ctx context.Context, req api.CreateAgentDevRunReq
 }
 
 func (r *agentDevRunner) upload(ctx context.Context) error {
-	f, err := os.Open(r.archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(r.archive)
 	if err != nil {
 		return err
 	}

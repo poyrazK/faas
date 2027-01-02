@@ -118,5 +118,10 @@ func (p *AgentCapabilityPolicy) ListedTools() []string {
 			out = append(out, t.Name)
 		}
 	}
+	for _, t := range p.CodeTools {
+		if p.Lists(t.Name) {
+			out = append(out, t.Name)
+		}
+	}
 	return out
 }

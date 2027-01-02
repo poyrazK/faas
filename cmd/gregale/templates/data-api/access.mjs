@@ -47,7 +47,7 @@ export function matchServerKey(slots, token) {
 // OpenAPI catalog; the fingerprint-only serving contract stays readable.
 export function serverKeyAllows(req, permissions, config, rpc) {
   if (!permissions) return true
-  if (req.headers['x-gregale-subject'] !== undefined && !permissions.subjects) return false
+  if ((req.headers['x-gregale-subject'] !== undefined || req.headers['x-gregale-tenant'] !== undefined) && !permissions.subjects) return false
   let url
   try { url = new URL(req.url, 'http://127.0.0.1') } catch { return false }
   if (url.pathname === '/__gregale/schema') return true
@@ -75,6 +75,23 @@ export function serverSubject(value) {
   if (value === undefined) return { subject: null }
   if (typeof value !== 'string' || !value || Buffer.byteLength(value) > limits.serverKeySubjectMaxBytes || /[\u0000-\u001f\u007f]/.test(value)) return { invalid: true }
   return { subject: value }
+}
+
+// The customer a trusted backend acts for, which becomes the gregale_server_tenant
+// claim (ADR-20270101112429). Only a server key may name one. Node reads header
+// bytes as Latin-1; the name is UTF-8, as documents store it.
+export function serverTenant(value) {
+  const named = serverSubject(utf8Header(value))
+  return named.invalid ? named : { tenant: named.subject }
+}
+
+// utf8Header reads a header's bytes as UTF-8; an empty string, which no name
+// may be, stands for bytes that are not. A subject is read this way only
+// beside a tenant: alone it keeps the claim value deployed applications store.
+export function utf8Header(value) {
+  if (typeof value !== 'string') return value
+  const bytes = Buffer.from(value, 'latin1'), text = bytes.toString('utf8')
+  return Buffer.from(text).equals(bytes) ? text : ''
 }
 
 // A listed MCP agent's name (ADR-20261205134954), which becomes the
@@ -231,10 +248,21 @@ export function unsafePublicRelations(rows) {
   return rows.filter(row => !rowSecured(row)).map(row => `${row.schema}.${row.relation}`)
 }
 
+// Knowledge base tables answer 404 for every caller: their rows name other
+// readers, and their functions return what a caller should see.
+export const isKnowledgeTable = name => name.startsWith('gregale_kb_')
+
+// A server key's embedded selects are not checked against a list, so a select
+// that names a knowledge base table anywhere is refused.
+export function namesKnowledgeTable(url) {
+  const at = url.indexOf('?')
+  return at >= 0 && new URLSearchParams(url.slice(at)).getAll('select').some(select => select.includes('gregale_kb_'))
+}
+
 const servingRelationsQuery = `SELECT n.nspname AS schema, c.relname AS relation, c.relkind AS kind, c.relrowsecurity AS rls,
  COALESCE((SELECT lower(o.option_value) FROM pg_options_to_table(c.reloptions) o WHERE o.option_name='security_invoker'),'') AS invoker
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m','f')
+ WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m','f') AND c.relname !~ '^gregale_kb_'
  ORDER BY 1,2 LIMIT ${limits.relations + 1}`
 
 // The exposed relations and whether each is row-secured, read at boot with the
