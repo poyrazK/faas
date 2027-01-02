@@ -359,6 +359,9 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/deployments/dev-source":                                                                                               authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/deployments/source-ref":                                                                                               authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/deployments/source-tarball":                                                                                           authz.OrgActionDeployApp,
+	"DELETE /v1/apps/{slug}/deployments/{deployment_id}/issue-browser-source-maps":                                                              authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/deployments/{deployment_id}/issue-browser-source-maps":                                                                 authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/deployments/{deployment_id}/issue-browser-source-maps":                                                                 authz.OrgActionDeployApp,
 	"DELETE /v1/apps/{slug}/deployments/{deployment_id}/issue-source-maps":                                                                      authz.OrgActionDeployApp,
 	"GET /v1/apps/{slug}/deployments/{deployment_id}/issue-source-maps":                                                                         authz.OrgActionReadApp,
 	"PUT /v1/apps/{slug}/deployments/{deployment_id}/issue-source-maps":                                                                         authz.OrgActionDeployApp,
@@ -1087,6 +1090,9 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/source-review": authz.OrgActionConfigureApp,
 	// egress-blocked
 	"GET /v1/apps/{slug}/egress/blocked": authz.OrgActionReadApp,
+	// ADR-20270101075000: private calls between the app and sandboxes.
+	"GET /v1/apps/{slug}/sandbox-calls":          authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/sandbox-calls/refusals": authz.OrgActionReadApp,
 	// static-egress-ip
 	"DELETE /v1/apps/{slug}/static-egress-ip": authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/static-egress-ip":    authz.OrgActionReadApp,

@@ -559,6 +559,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress/suggestion":                            true,
 	"GET /v1/sandboxes/{id}/traffic":                                      true,
 	"GET /v1/sandboxes/{id}/traffic/refusals":                             true,
+	"GET /v1/sandboxes/{id}/private-calls":                                true,
+	"GET /v1/sandboxes/{id}/private-calls/refusals":                       true,
+	"GET /v1/apps/{slug}/sandbox-calls":                                   true,
+	"GET /v1/apps/{slug}/sandbox-calls/refusals":                          true,
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
 	"GET /v1/sandbox-network-policies":                                    true,
@@ -4381,6 +4385,11 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts":          "GetManagedPostgresRecoveryAlerts",
 	"PUT /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts":          "SetManagedPostgresRecoveryAlerts",
 	"DELETE /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts":       "DisableManagedPostgresRecoveryAlerts",
+
+	// ADR-20261230093736: source maps of the scripts a deployment serves.
+	"PUT /v1/apps/{slug}/deployments/{deployment_id}/issue-browser-source-maps":    "PublishIssueBrowserSourceMaps",
+	"GET /v1/apps/{slug}/deployments/{deployment_id}/issue-browser-source-maps":    "ListIssueBrowserSourceMaps",
+	"DELETE /v1/apps/{slug}/deployments/{deployment_id}/issue-browser-source-maps": "DeleteIssueBrowserSourceMaps",
 }
 
 func main() {

@@ -614,14 +614,15 @@ func (s *realtimeSession) settle(ctx context.Context, response *realtimeResponse
 		customer: s.customer,
 		traceID:  s.traceID, leaseID: response.leaseID, reserve: response.reserve, billable: true, media: media, instanceID: s.instanceID}
 	cost := aiCallExactCost(s.integration, usage)
+	estimate := ""
 	if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
-		usage, cost = estimated, aiExactCost{Millicents: estimatedCost}
+		usage, cost, estimate = estimated, aiExactCost{Millicents: estimatedCost}, api.OutboundAIEstimateReservedMaximum
 	}
 	var timeToFirstByte time.Duration
 	if !response.firstByte.IsZero() {
 		timeToFirstByte = response.firstByte.Sub(response.started)
 	}
-	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, timeToFirstByte: timeToFirstByte}
+	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, estimate: estimate, timeToFirstByte: timeToFirstByte}
 	s.settles.Add(1)
 	go func() {
 		defer s.settles.Done()
