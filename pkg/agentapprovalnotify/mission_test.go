@@ -136,7 +136,7 @@ func TestMissionTeamNotices(t *testing.T) {
 	notice := agentstore.MissionTeamNotice{MissionID: "m1", AccountID: "acct", OrgID: "org", Title: "Release 2", Team: "notes", TaskTitle: "agent text",
 		ReviewURL: "https://x/?agent_mission=m1", Task: 3, Waiting: true}
 	teams := &fakeTeams{finished: map[string]string{}}
-	for i, reason := range []string{agentstore.TeamNoticeQuestion, agentstore.TeamNoticeStopped, agentstore.TeamNoticeStuck} {
+	for i, reason := range []string{agentstore.TeamNoticeQuestion, agentstore.TeamNoticeStopped, agentstore.TeamNoticeStuck, agentstore.TeamNoticeWaiting} {
 		n := notice
 		n.Reason, n.Seq = reason, int64(i)
 		teams.due = append(teams.due, n)
@@ -150,10 +150,10 @@ func TestMissionTeamNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := mail.take()
-	if len(sent) != 3 || len(channels.msgs) != 3 || teams.marked != 3 || teams.finished["gone"] != agentstore.MissionNoticeSkipped || teams.finished[agentstore.TeamNoticeStuck] != agentstore.MissionNoticeSent {
+	if len(sent) != 4 || len(channels.msgs) != 4 || teams.marked != 4 || teams.finished["gone"] != agentstore.MissionNoticeSkipped || teams.finished[agentstore.TeamNoticeStuck] != agentstore.MissionNoticeSent {
 		t.Fatalf("sent %d, channels %d, finished %v", len(sent), len(channels.msgs), teams.finished)
 	}
-	for i, want := range []string{"asked a question", "cannot start", "failed or was cancelled"} {
+	for i, want := range []string{"asked a question", "cannot start", "failed or was cancelled", "has not taken it"} {
 		if b := sent[i].body; !strings.Contains(b, want) || !strings.Contains(b, `Task #3 of the mission "Release 2"`) || !strings.Contains(b, notice.ReviewURL) || strings.Contains(b, "agent text") {
 			t.Fatalf("message %d: %s", i, b)
 		}

@@ -294,6 +294,35 @@ gregale agent team run release-notes --app docs --input '{"tag":"v2"}'
   gregale agent mission task accept <mission-id> <check>                   # take the work as it is
   ```
 
+- **Outside agents:** a member can be a role for an agent that runs elsewhere,
+  such as Claude Code on a laptop. Name the role in the file and use it in tasks
+  like any other member:
+
+  ```yaml
+      members:
+        - { outside: tester }
+  ```
+
+  After the deployment, a person fills the role. It then counts for every later
+  mission, and the team doesn't start while a role is open:
+
+  ```sh
+  gregale agent team invite release-notes --app docs --role tester --key KEY-ID   # an agent with an API key
+  gregale agent team join release-notes --app docs --role tester                  # an agent with your own login
+  gregale agent team roles release-notes --app docs
+  gregale agent team revoke release-notes --app docs --role tester
+  ```
+
+  Where the agent runs, `work` waits for its tasks in all the team's missions.
+  The command gets each task on stdin, as with `task run`:
+
+  ```sh
+  gregale agent team work release-notes --app docs --as tester -- claude -p   # leave out --as with an API key
+  ```
+
+  If nobody takes a task for an hour, a person is told. An outside agent's work
+  can't be the result that `deliver` sends.
+
 - **Triggers:** `triggers` on the team starts it from a schedule, a pull
   request or a webhook of the app. They have the fields of an agent's triggers:
 

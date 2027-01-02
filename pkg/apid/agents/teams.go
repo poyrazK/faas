@@ -30,6 +30,10 @@ type teamStore interface {
 	StartTeam(ctx context.Context, in agentstore.TeamStart, now time.Time) (agentstore.MissionView, *api.AgentMissionTeam, bool, error)
 	MissionTeam(ctx context.Context, id string) (*api.AgentMissionTeam, error)
 	QueueMissionTeamNotices(ctx context.Context, pageBase string, now time.Time) error
+	MissionTeams(ctx context.Context, missions []string) (map[string]*api.AgentMissionTeam, error)
+	TeamRoles(ctx context.Context, in agentstore.TeamRole, now time.Time) ([]api.AgentTeamRole, error)
+	FillTeamRole(ctx context.Context, in agentstore.TeamRole, now time.Time) (api.AgentTeamRole, error)
+	OpenTeamRole(ctx context.Context, in agentstore.TeamRole) error
 }
 
 var _ teamStore = (*agentstore.Store)(nil)
@@ -100,11 +104,16 @@ func teamDeliveries(declared []api.AgentTeamDelivery) ([]api.AgentTeamDelivery, 
 
 func (h *Handler) teamProblem(acct state.Account, operation string, err error) *api.Problem {
 	var member *agentstore.TeamMemberError
+	var role *agentstore.TeamRoleError
 	switch {
 	case errors.As(err, &member) && member.Missing:
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Agent not found", member.Error())
 	case errors.As(err, &member):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTeamNotReleased, "Team cannot start", member.Error())
+	case errors.As(err, &role):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentTeamRoleOpen, "Team cannot start", role.Error())
+	case errors.Is(err, agentstore.ErrTeamRoleOpen):
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Invitation not found", err.Error())
 	case errors.Is(err, agentstore.ErrTeamKeyReused):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Idempotency key reused", err.Error())
 	case errors.As(err, new(*agentstore.ReferenceError)), errors.As(err, new(*agentstore.EndpointBoundError)):

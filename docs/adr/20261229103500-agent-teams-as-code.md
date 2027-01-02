@@ -1,6 +1,6 @@
 # ADR-20261229103500 · Agent teams in gregale.yaml
 
-- **Status:** accepted; slices 1 to 3 and team `deliver` built, off behind `agent_teams` (owner decisions D1–D4 below, 2026-12-29)
+- **Status:** accepted; slices 1 to 4 built, off behind `agent_teams` (owner decisions D1–D4 below, 2026-12-29)
 - **Related:** [ADR-20261225073835](20261225073835-mission-tasks-for-any-agent.md)
   (mission tasks), [ADR-20261223120000](20261223120000-agents-as-code.md)
   (agents as code), [ADR-20261224190100](20261224190100-agent-run-results.md)
@@ -306,6 +306,33 @@ it admits agent runs today. New tables are left out of environment clones.
   workspace.
 - agentd and apid must be released together. An older agentd doesn't keep the
   repository changes, so the pull request fails with `changes_unavailable`.
+
+### As built: outside roles
+
+- **Who fills a role:** an API key (`gregale agent team invite`) or a person's
+  own login (`gregale agent team join`), which acts under the role's name as a
+  profile. Only a person can change it. Inviting again replaces the earlier
+  one. Open missions keep who they started with; `gregale agent mission revoke`
+  takes an agent out of one.
+- One key has one role of a team, because a mission knows a key once. When that
+  key also starts the team, it takes part only under its role.
+- **Checked at every start:** the key must be live, and belong to the app's
+  account, its organization, or a member who may work there. Otherwise the
+  start is refused (`agent_team_role_open`), by hand or by a trigger.
+- A role can only be filled once a release has it. A preview is an app of its
+  own, so its roles are filled apart: a pull request can't send briefs to the
+  agents of production.
+- An outside agent can do any task, also plan or check. What it writes is
+  untrusted, so hosted runs that read it start tainted.
+- `deliver` is refused at validation when an outside role does the result task,
+  because deliveries read a hosted run's files.
+- `gregale agent team work <team> -- <command>` runs a command for each task,
+  in every open mission of the team, until it is stopped. Listed missions now
+  name their team, which is how it finds them.
+- The notice after an hour is sent once per time a task becomes ready.
+- schedd starts triggered teams, and meterd words the notice, so both are
+  released with apid. An older schedd refuses to start a team with an outside
+  role.
 
 ## Consequences
 

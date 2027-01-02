@@ -43,6 +43,8 @@ func teamMessage(item agentstore.MissionTeamNotice) (subject, body string) {
 		body = task + " asked a question, and the work that needs it waits for the answer."
 	case agentstore.TeamNoticeStopped:
 		body = task + " is ready, but its agent cannot start. Fix the agent, then add it to the mission again."
+	case agentstore.TeamNoticeWaiting:
+		body = task + " has been ready for over an hour, but the agent outside Gregale that it is for has not taken it. Check that this agent is running."
 	default:
 		body = task + " failed or was cancelled, and nothing else can go on. Reopen the task, or cancel the mission."
 	}

@@ -237,6 +237,9 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions": authz.OrgActionDeployApp,
 	// A team runs the app's agents, as a deploy may.
 	"GET /v1/apps/{slug}/agent-teams":                                        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/agent-teams/{name}/roles":                           authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/agent-teams/{name}/roles/{role}":                    authz.OrgActionDeployApp,
+	"DELETE /v1/apps/{slug}/agent-teams/{name}/roles/{role}":                 authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/agent-teams/{name}/missions":                       authz.OrgActionDeployApp,
 	"GET /v1/apps/{slug}/session-agents":                                     authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/workflows/run-starts/{name}":                        authz.OrgActionReadApp,

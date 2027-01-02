@@ -81,6 +81,10 @@ func (h *Handler) ListMissions(w http.ResponseWriter, r *http.Request, acct stat
 		}
 		out.Items = append(out.Items, missionAPI(v))
 	}
+	if err := h.nameTeams(r.Context(), out.Items); err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_mission.list", err))
+		return
+	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 

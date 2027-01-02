@@ -342,6 +342,11 @@ func (t *missionTx) teamFor(ctx context.Context, out *MissionTaskRun) (err error
 	}
 	out.Members = make(map[string]string, len(out.Task.Plan.Agents))
 	for _, name := range out.Task.Plan.Agents {
+		// An agent of this account may have the name of an outside role.
+		if p := t.acc.find(func(p sqlc.AgentMissionParticipant) bool { return p.Name == name }); p != nil && p.Kind != ParticipantAgent {
+			out.Members[name] = "an agent that runs elsewhere"
+			continue
+		}
 		agent, err := t.s.activeAgent(ctx, t.tx, t.m.AccountID.String(), name)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err

@@ -4813,6 +4813,47 @@ func (q *Queries) AgentMissionTeamStartedAfter(ctx context.Context, db DBTX, arg
 	return column_1, err
 }
 
+const agentMissionTeamsOf = `-- name: AgentMissionTeamsOf :many
+SELECT mission_id, app, name, version, result_task, trigger FROM agent_mission_teams WHERE mission_id = ANY($1::uuid[])
+`
+
+type AgentMissionTeamsOfRow struct {
+	MissionID  pgtype.UUID
+	App        string
+	Name       string
+	Version    int32
+	ResultTask int32
+	Trigger    pgtype.Text
+}
+
+// The teams that started some missions, for a list of them.
+func (q *Queries) AgentMissionTeamsOf(ctx context.Context, db DBTX, missions []pgtype.UUID) ([]AgentMissionTeamsOfRow, error) {
+	rows, err := db.Query(ctx, agentMissionTeamsOf, missions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMissionTeamsOfRow{}
+	for rows.Next() {
+		var i AgentMissionTeamsOfRow
+		if err := rows.Scan(
+			&i.MissionID,
+			&i.App,
+			&i.Name,
+			&i.Version,
+			&i.ResultTask,
+			&i.Trigger,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentMissionThread = `-- name: AgentMissionThread :one
 SELECT endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, work_id, joined_at, outside, member_ref FROM agent_mission_threads WHERE endpoint_id = $1 AND thread_id = $2
 `
@@ -6166,6 +6207,72 @@ func (q *Queries) AgentStatsTools(ctx context.Context, db DBTX, arg AgentStatsTo
 			&i.Harness,
 			&i.Calls,
 			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentTeamInvites = `-- name: AgentTeamInvites :many
+SELECT i.role, i.account_id, i.key_principal, i.created_at, a.email, coalesce(k.label, '')::text AS key_label,
+ ((i.key_principal IS NULL OR k.id IS NOT NULL) AND (i.account_id = $1::uuid OR k.org_id = $2::uuid
+   OR EXISTS (SELECT 1 FROM org_memberships om JOIN orgs o ON o.id = om.org_id AND NOT o.personal_org AND NOT o.deleted_pending
+     WHERE om.org_id = $2 AND om.account_id = i.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer'))))::boolean AS usable
+ FROM agent_team_invites i JOIN accounts a ON a.id = i.account_id
+ LEFT JOIN LATERAL (SELECT l.id, l.label, l.org_id FROM api_keys l WHERE l.runs_principal_id = i.key_principal AND l.status IN ('active', 'grace')
+   AND (l.expires_at IS NULL OR l.expires_at > $3::timestamptz) ORDER BY l.id LIMIT 1) k ON true
+ WHERE i.app_id = $4 AND i.team = $5 ORDER BY i.role
+`
+
+type AgentTeamInvitesParams struct {
+	OwnerID pgtype.UUID
+	OrgID   pgtype.UUID
+	AsOf    pgtype.Timestamptz
+	AppID   pgtype.UUID
+	Team    string
+}
+
+type AgentTeamInvitesRow struct {
+	Role         string
+	AccountID    pgtype.UUID
+	KeyPrincipal pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+	Email        string
+	KeyLabel     string
+	Usable       bool
+}
+
+// Who fills a team's outside roles, and whether each may still take part: a
+// live key of the app's account, its organization or a member who may work
+// there, or the login of such a person.
+func (q *Queries) AgentTeamInvites(ctx context.Context, db DBTX, arg AgentTeamInvitesParams) ([]AgentTeamInvitesRow, error) {
+	rows, err := db.Query(ctx, agentTeamInvites,
+		arg.OwnerID,
+		arg.OrgID,
+		arg.AsOf,
+		arg.AppID,
+		arg.Team,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTeamInvitesRow{}
+	for rows.Next() {
+		var i AgentTeamInvitesRow
+		if err := rows.Scan(
+			&i.Role,
+			&i.AccountID,
+			&i.KeyPrincipal,
+			&i.CreatedAt,
+			&i.Email,
+			&i.KeyLabel,
+			&i.Usable,
 		); err != nil {
 			return nil, err
 		}
@@ -8849,7 +8956,7 @@ UPDATE agent_mission_team_notices n SET lease_until = $1::timestamptz
  AND t.mission_id = n.mission_id AND t.number = n.number
 RETURNING n.mission_id, n.seq, n.reason, n.number, n.review_url, n.attempts, (n.channels_notified_at IS NOT NULL)::boolean AS channels_notified,
  m.account_id, m.org_id, m.title, g.name AS team, t.title AS task_title,
- (m.state = 'open' AND m.deadline_at > $2 AND CASE n.reason WHEN 'question' THEN t.state = 'blocked' WHEN 'stopped' THEN t.state = 'ready'
+ (m.state = 'open' AND m.deadline_at > $2 AND CASE n.reason WHEN 'question' THEN t.state = 'blocked' WHEN 'stopped' THEN t.state = 'ready' WHEN 'waiting' THEN t.state = 'ready'
    ELSE t.state IN ('failed', 'cancelled') END)::boolean AS waiting
 `
 
@@ -13806,6 +13913,24 @@ DELETE FROM agent_run_workspaces WHERE run_id=$1::text::uuid
 func (q *Queries) DeleteAgentRunWorkspace(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, deleteAgentRunWorkspace, runID)
 	return err
+}
+
+const deleteAgentTeamInvite = `-- name: DeleteAgentTeamInvite :execrows
+DELETE FROM agent_team_invites WHERE app_id = $1 AND team = $2 AND role = $3
+`
+
+type DeleteAgentTeamInviteParams struct {
+	AppID pgtype.UUID
+	Team  string
+	Role  string
+}
+
+func (q *Queries) DeleteAgentTeamInvite(ctx context.Context, db DBTX, arg DeleteAgentTeamInviteParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAgentTeamInvite, arg.AppID, arg.Team, arg.Role)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteAgentTrace = `-- name: DeleteAgentTrace :execrows
@@ -39707,6 +39832,36 @@ func (q *Queries) PutAgentRunScore(ctx context.Context, db DBTX, arg PutAgentRun
 	return i, err
 }
 
+const putAgentTeamInvite = `-- name: PutAgentTeamInvite :exec
+INSERT INTO agent_team_invites (app_id, team, role, account_id, key_principal, invited_by, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (app_id, team, role) DO UPDATE SET account_id = EXCLUDED.account_id, key_principal = EXCLUDED.key_principal,
+ invited_by = EXCLUDED.invited_by, created_at = EXCLUDED.created_at
+`
+
+type PutAgentTeamInviteParams struct {
+	AppID        pgtype.UUID
+	Team         string
+	Role         string
+	AccountID    pgtype.UUID
+	KeyPrincipal pgtype.UUID
+	InvitedBy    pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) PutAgentTeamInvite(ctx context.Context, db DBTX, arg PutAgentTeamInviteParams) error {
+	_, err := db.Exec(ctx, putAgentTeamInvite,
+		arg.AppID,
+		arg.Team,
+		arg.Role,
+		arg.AccountID,
+		arg.KeyPrincipal,
+		arg.InvitedBy,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const putAgentWidget = `-- name: PutAgentWidget :exec
 INSERT INTO agent_widgets (account_id,widget_key,sites,visitor_messages,visitor_messages_per_day,visitor_tenant_id)
  VALUES ($1::text::uuid,$2::text,$3::text[],$4::integer,
@@ -40170,6 +40325,12 @@ SELECT DISTINCT ON (w.mission_id, w.seq) w.mission_id, w.seq, w.reason, w.number
      JOIN agent_mission_participants p ON p.id = w.participant_id AND p.removed_at IS NULL
      WHERE w.mission_id = t.mission_id AND NOT w.assigned_only AND w.stopped_reason = '' AND t.labels @> w.labels)
   UNION ALL
+  SELECT t.mission_id, x.seq, 'waiting', t.number FROM agent_mission_tasks t
+   JOIN agent_mission_participants p ON p.id = t.assignee_id AND p.kind IN ('key', 'profile')
+   JOIN LATERAL (SELECT q.seq, q.created_at FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.state = 'ready'
+     ORDER BY q.seq DESC LIMIT 1) x ON x.created_at <= $3::timestamptz
+   WHERE t.state = 'ready'
+  UNION ALL
   SELECT t.mission_id, x.seq, 'stuck', t.number FROM agent_mission_tasks t
    JOIN LATERAL (SELECT q.seq, q.number FROM agent_mission_task_messages q
      JOIN agent_mission_tasks f ON f.mission_id = q.mission_id AND f.number = q.number AND f.state IN ('failed', 'cancelled')
@@ -40184,15 +40345,17 @@ ON CONFLICT (mission_id, seq) DO NOTHING
 `
 
 type QueueAgentMissionTeamNoticesParams struct {
-	PageBase string
-	AsOf     pgtype.Timestamptz
+	PageBase     string
+	AsOf         pgtype.Timestamptz
+	WaitingSince pgtype.Timestamptz
 }
 
 // Open missions of a team that wait for a person, once per cause: a question,
-// a ready task whose agent cannot start or was removed, or a failed or cancelled task that
-// leaves nothing that can go on.
+// a ready task whose agent cannot start or was removed, a ready task an agent that runs
+// elsewhere has not taken for a while, or a failed or cancelled task that leaves nothing
+// that can go on.
 func (q *Queries) QueueAgentMissionTeamNotices(ctx context.Context, db DBTX, arg QueueAgentMissionTeamNoticesParams) error {
-	_, err := db.Exec(ctx, queueAgentMissionTeamNotices, arg.PageBase, arg.AsOf)
+	_, err := db.Exec(ctx, queueAgentMissionTeamNotices, arg.PageBase, arg.AsOf, arg.WaitingSince)
 	return err
 }
 

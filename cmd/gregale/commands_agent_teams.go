@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -15,10 +16,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentTeamUsage = "usage: gregale agent team list --app SLUG | run <team> --app SLUG [--input JSON|@FILE] [--title TEXT] [--budget USD] [--json]"
+const agentTeamUsage = "usage: gregale agent team list --app SLUG | run <team> --app SLUG [--input JSON|@FILE] [--title TEXT] [--budget USD] [--json] | roles <team> --app SLUG | invite <team> --app SLUG --role ROLE --key KEY-ID | join <team> --app SLUG --role ROLE | revoke <team> --app SLUG --role ROLE | work <team> --app SLUG [--as ROLE] -- <command>"
 
 // cmdAgentTeam lists and starts the teams an app has released.
 func cmdAgentTeam(args []string) int {
+	if len(args) > 0 && slices.Contains(agentTeamRoleVerbs, args[0]) {
+		return cmdAgentTeamRoles(args[0], args[1:])
+	}
+	if len(args) > 0 && args[0] == "work" {
+		return cmdAgentTeamWork(args[1:])
+	}
 	if len(args) == 0 || args[0] != subList && args[0] != "run" {
 		PrintUsage(os.Stderr, agentTeamUsage, "agents")
 		return 1
@@ -87,7 +94,11 @@ func agentTeamList(app string) int {
 	for _, t := range out.Items {
 		names := make([]string, 0, len(t.Definition.Members))
 		for _, m := range t.Definition.Members {
-			names = append(names, m.Agent)
+			name := m.Agent
+			if m.Outside {
+				name += " (outside)"
+			}
+			names = append(names, name)
 		}
 		_, _ = fmt.Fprintf(tw, "%s\tv%d\t%s\t%d\t%s\t%s\t%s\n", t.Name, t.Version, strings.Join(names, ", "), len(t.Definition.Tasks),
 			listOrNone(teamTriggerKinds(t.Definition)), listOrNone(teamDeliveryTypes(t.Definition)), centsUSD(t.Definition.BudgetCents))

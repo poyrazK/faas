@@ -238,14 +238,27 @@ func (s *Store) startTeam(ctx context.Context, tx pgx.Tx, in TeamStart, now time
 	if in.BudgetCents < 0 || in.BudgetCents > def.BudgetCents {
 		return nil, fmt.Errorf("%w: budget_cents can only lower the team's own budget of %d", ErrMissionInput, def.BudgetCents)
 	}
+	invited, err := s.teamInvites(ctx, tx, in, def, now)
+	if err != nil {
+		return nil, err
+	}
+	actor := in.Actor
 	versions, reserved := map[string]int{}, make([]string, 0, len(def.Members))
 	for _, m := range def.Members {
+		if m.Outside {
+			if k := invited[m.Agent].KeyPrincipal; k.Valid && !actor.Person && k == eventID(actor.KeyPrincipal) {
+				actor.KeyName = m.Agent // the key that starts the team has this role
+			} else {
+				reserved = append(reserved, m.Agent)
+			}
+			continue
+		}
 		if versions[m.Agent], err = s.memberVersion(ctx, tx, in.AccountID, team, m); err != nil {
 			return nil, err
 		}
 		reserved = append(reserved, m.Agent)
 	}
-	start := RootlessMissionStart{Actor: in.Actor, AccountID: in.AccountID, OrgID: in.OrgID, Title: in.Title, Limits: in.Limits, BudgetCents: in.BudgetCents,
+	start := RootlessMissionStart{Actor: actor, AccountID: in.AccountID, OrgID: in.OrgID, Title: in.Title, Limits: in.Limits, BudgetCents: in.BudgetCents,
 		Lifetime: time.Duration(def.DeadlineSeconds) * time.Second}
 	if start.Title == "" {
 		start.Title = in.Name
@@ -261,7 +274,12 @@ func (s *Store) startTeam(ctx context.Context, tx pgx.Tx, in TeamStart, now time
 		return nil, err
 	}
 	for _, m := range def.Members {
-		if err := t.addTeamWorker(ctx, m, versions[m.Agent]); err != nil {
+		if m.Outside {
+			err = t.addInvited(ctx, invited[m.Agent])
+		} else {
+			err = t.addTeamWorker(ctx, m, versions[m.Agent])
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -373,6 +391,8 @@ const (
 	TeamNoticeQuestion = "question"
 	TeamNoticeStopped  = "stopped"
 	TeamNoticeStuck    = "stuck"
+	// TeamNoticeWaiting is a task for an agent that runs elsewhere.
+	TeamNoticeWaiting = "waiting"
 )
 
 // MissionTeamNotice is a team's mission that can't go on without a person.
@@ -386,7 +406,8 @@ type MissionTeamNotice struct {
 // QueueMissionTeamNotices adds a notice for each new cause a team waits for.
 // pageBase is the mission page URL that the mission ID completes.
 func (s *Store) QueueMissionTeamNotices(ctx context.Context, pageBase string, now time.Time) error {
-	return s.q.QueueAgentMissionTeamNotices(ctx, s.pool, sqlc.QueueAgentMissionTeamNoticesParams{PageBase: pageBase, AsOf: eventTime(now)})
+	return s.q.QueueAgentMissionTeamNotices(ctx, s.pool, sqlc.QueueAgentMissionTeamNoticesParams{PageBase: pageBase, AsOf: eventTime(now),
+		WaitingSince: eventTime(now.Add(-api.AgentTeamOutsideWaitSeconds * time.Second))})
 }
 
 // ClaimMissionTeamNotices leases up to limit due notices.

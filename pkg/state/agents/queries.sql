@@ -11705,6 +11705,32 @@ SELECT v.name, v.version, v.definition, coalesce(d.agents, '{}'::jsonb)::jsonb A
  WHERE d.id = app_released_deployment(sqlc.arg(app_id)::uuid, 'default') AND (sqlc.arg(name)::text = '' OR v.name = sqlc.arg(name))
  ORDER BY v.name;
 
+-- name: AgentTeamInvites :many
+-- Who fills a team's outside roles, and whether each may still take part: a
+-- live key of the app's account, its organization or a member who may work
+-- there, or the login of such a person.
+SELECT i.role, i.account_id, i.key_principal, i.created_at, a.email, coalesce(k.label, '')::text AS key_label,
+ ((i.key_principal IS NULL OR k.id IS NOT NULL) AND (i.account_id = sqlc.arg(owner_id)::uuid OR k.org_id = sqlc.narg(org_id)::uuid
+   OR EXISTS (SELECT 1 FROM org_memberships om JOIN orgs o ON o.id = om.org_id AND NOT o.personal_org AND NOT o.deleted_pending
+     WHERE om.org_id = sqlc.narg(org_id) AND om.account_id = i.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer'))))::boolean AS usable
+ FROM agent_team_invites i JOIN accounts a ON a.id = i.account_id
+ LEFT JOIN LATERAL (SELECT l.id, l.label, l.org_id FROM api_keys l WHERE l.runs_principal_id = i.key_principal AND l.status IN ('active', 'grace')
+   AND (l.expires_at IS NULL OR l.expires_at > sqlc.arg(as_of)::timestamptz) ORDER BY l.id LIMIT 1) k ON true
+ WHERE i.app_id = sqlc.arg(app_id) AND i.team = sqlc.arg(team) ORDER BY i.role;
+
+-- name: PutAgentTeamInvite :exec
+INSERT INTO agent_team_invites (app_id, team, role, account_id, key_principal, invited_by, created_at)
+VALUES (sqlc.arg(app_id), sqlc.arg(team), sqlc.arg(role), sqlc.arg(account_id), sqlc.narg(key_principal), sqlc.arg(invited_by), sqlc.arg(created_at))
+ON CONFLICT (app_id, team, role) DO UPDATE SET account_id = EXCLUDED.account_id, key_principal = EXCLUDED.key_principal,
+ invited_by = EXCLUDED.invited_by, created_at = EXCLUDED.created_at;
+
+-- name: DeleteAgentTeamInvite :execrows
+DELETE FROM agent_team_invites WHERE app_id = sqlc.arg(app_id) AND team = sqlc.arg(team) AND role = sqlc.arg(role);
+
+-- name: AgentMissionTeamsOf :many
+-- The teams that started some missions, for a list of them.
+SELECT mission_id, app, name, version, result_task, trigger FROM agent_mission_teams WHERE mission_id = ANY(sqlc.arg(missions)::uuid[]);
+
 -- name: InsertAgentMissionTeam :exec
 INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at,
  trigger, workflow_run_id, triggered_at, untrusted, github_repository, github_number, checkout_commit)
@@ -11788,8 +11814,9 @@ SELECT count(*)::integer FROM agent_mission_tasks WHERE mission_id = $1 AND adde
 
 -- name: QueueAgentMissionTeamNotices :exec
 -- Open missions of a team that wait for a person, once per cause: a question,
--- a ready task whose agent cannot start or was removed, or a failed or cancelled task that
--- leaves nothing that can go on.
+-- a ready task whose agent cannot start or was removed, a ready task an agent that runs
+-- elsewhere has not taken for a while, or a failed or cancelled task that leaves nothing
+-- that can go on.
 INSERT INTO agent_mission_team_notices (mission_id, seq, reason, number, review_url, available_at, created_at)
 SELECT DISTINCT ON (w.mission_id, w.seq) w.mission_id, w.seq, w.reason, w.number, sqlc.arg(page_base)::text || w.mission_id::text,
   sqlc.arg(as_of)::timestamptz, sqlc.arg(as_of)
@@ -11810,6 +11837,12 @@ SELECT DISTINCT ON (w.mission_id, w.seq) w.mission_id, w.seq, w.reason, w.number
    WHERE t.state = 'ready' AND t.assignee_id IS NULL AND NOT EXISTS (SELECT 1 FROM agent_mission_workers w
      JOIN agent_mission_participants p ON p.id = w.participant_id AND p.removed_at IS NULL
      WHERE w.mission_id = t.mission_id AND NOT w.assigned_only AND w.stopped_reason = '' AND t.labels @> w.labels)
+  UNION ALL
+  SELECT t.mission_id, x.seq, 'waiting', t.number FROM agent_mission_tasks t
+   JOIN agent_mission_participants p ON p.id = t.assignee_id AND p.kind IN ('key', 'profile')
+   JOIN LATERAL (SELECT q.seq, q.created_at FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.state = 'ready'
+     ORDER BY q.seq DESC LIMIT 1) x ON x.created_at <= sqlc.arg(waiting_since)::timestamptz
+   WHERE t.state = 'ready'
   UNION ALL
   SELECT t.mission_id, x.seq, 'stuck', t.number FROM agent_mission_tasks t
    JOIN LATERAL (SELECT q.seq, q.number FROM agent_mission_task_messages q
@@ -11835,7 +11868,7 @@ UPDATE agent_mission_team_notices n SET lease_until = sqlc.arg(lease_until)::tim
  AND t.mission_id = n.mission_id AND t.number = n.number
 RETURNING n.mission_id, n.seq, n.reason, n.number, n.review_url, n.attempts, (n.channels_notified_at IS NOT NULL)::boolean AS channels_notified,
  m.account_id, m.org_id, m.title, g.name AS team, t.title AS task_title,
- (m.state = 'open' AND m.deadline_at > sqlc.arg(as_of) AND CASE n.reason WHEN 'question' THEN t.state = 'blocked' WHEN 'stopped' THEN t.state = 'ready'
+ (m.state = 'open' AND m.deadline_at > sqlc.arg(as_of) AND CASE n.reason WHEN 'question' THEN t.state = 'blocked' WHEN 'stopped' THEN t.state = 'ready' WHEN 'waiting' THEN t.state = 'ready'
    ELSE t.state IN ('failed', 'cancelled') END)::boolean AS waiting;
 
 -- name: MarkAgentMissionTeamNoticeChannels :exec

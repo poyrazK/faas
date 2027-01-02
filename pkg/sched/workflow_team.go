@@ -103,9 +103,12 @@ func pullRequestEventTime(run *state.WorkflowRun) time.Time {
 func teamStartFailure(err error) string {
 	var limit *agentstore.LimitError
 	var member *agentstore.TeamMemberError
+	var role *agentstore.TeamRoleError
 	switch {
 	case errors.As(err, &member):
 		return member.Error()
+	case errors.As(err, &role):
+		return role.Error()
 	case errors.Is(err, agentstore.ErrMissionInput):
 		return err.Error()
 	case errors.As(err, &limit):

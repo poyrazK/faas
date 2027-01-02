@@ -33064,6 +33064,19 @@
     "kind": "operational"
   },
   {
+    "table": "agent_team_invites",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "invited_by",
+      "key_principal",
+      "role",
+      "team"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_mission_team_notices",
     "columns": [
       "attempts",

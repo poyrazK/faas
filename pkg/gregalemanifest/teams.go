@@ -33,11 +33,21 @@ type TeamConfig struct {
 }
 
 // TeamMemberConfig is a hosted agent of the team. Shared is one this file
-// doesn't declare: another app, or the API, releases it.
+// doesn't declare: another app, or the API, releases it. Outside is a role
+// instead of an agent: a person invites an agent that runs elsewhere for it.
 type TeamMemberConfig struct {
-	Agent  string `yaml:"agent"`
-	Shared bool   `yaml:"shared,omitempty"`
-	Max    int    `yaml:"max,omitempty"`
+	Agent   string `yaml:"agent,omitempty"`
+	Shared  bool   `yaml:"shared,omitempty"`
+	Max     int    `yaml:"max,omitempty"`
+	Outside string `yaml:"outside,omitempty"`
+}
+
+// name is what the team's tasks call the member.
+func (m TeamMemberConfig) name() string {
+	if m.Outside != "" {
+		return m.Outside
+	}
+	return m.Agent
 }
 
 // TeamTaskConfig is one task the team starts with.
@@ -69,6 +79,9 @@ type TeamPlanConfig struct {
 }
 
 const plannedTasksSuffix = ".tasks"
+
+// teamRole is always a valid name of a mission's participant.
+var teamRole = regexp.MustCompile(fmt.Sprintf(`^[a-z]([a-z0-9-]{0,%d}[a-z0-9])?$`, api.AgentTeamRoleMaxLen-2))
 
 var teamName = regexp.MustCompile(fmt.Sprintf(`^[a-z][a-z0-9-]{0,%d}$`, api.AgentTeamNameMaxLen-1))
 
@@ -208,8 +221,8 @@ func (t *TeamConfig) Definition(agents []AgentConfig) (api.AgentTeamDefinition, 
 		}
 	}
 	for _, m := range t.Members {
-		if !used[m.Agent] {
-			return out, fmt.Errorf("members: no task is for %q", m.Agent)
+		if !used[m.name()] {
+			return out, fmt.Errorf("members: no task is for %q", m.name())
 		}
 	}
 	if err := g.acyclic(); err != nil {
@@ -221,8 +234,13 @@ func (t *TeamConfig) Definition(agents []AgentConfig) (api.AgentTeamDefinition, 
 	if out.Triggers, err = t.triggers(); err != nil {
 		return out, err
 	}
-	out.Deliver, err = t.deliver()
-	return out, err
+	if out.Deliver, err = t.deliver(); err != nil {
+		return out, err
+	}
+	if by := t.Tasks[g.index[out.Result]].Agent; len(out.Deliver) > 0 && t.isOutside(by) {
+		return out, fmt.Errorf("deliver: %s does the task %q, whose result would be sent; only a hosted agent's result can be", by, out.Result)
+	}
+	return out, nil
 }
 
 func (t *TeamConfig) deliver() ([]api.AgentTeamDelivery, error) {
@@ -270,7 +288,11 @@ func (t *TeamConfig) deadlineSeconds() (int, error) {
 }
 
 func (t *TeamConfig) isMember(agent string) bool {
-	return slices.ContainsFunc(t.Members, func(m TeamMemberConfig) bool { return m.Agent == agent })
+	return slices.ContainsFunc(t.Members, func(m TeamMemberConfig) bool { return m.name() == agent })
+}
+
+func (t *TeamConfig) isOutside(role string) bool {
+	return slices.ContainsFunc(t.Members, func(m TeamMemberConfig) bool { return m.Outside == role })
 }
 
 func (t *TeamConfig) members(agents []AgentConfig) ([]api.AgentTeamMember, error) {
@@ -279,11 +301,21 @@ func (t *TeamConfig) members(agents []AgentConfig) ([]api.AgentTeamMember, error
 	}
 	out := make([]api.AgentTeamMember, 0, len(t.Members))
 	for i, m := range t.Members {
-		if !manifestAgentName.MatchString(m.Agent) {
-			return nil, fmt.Errorf("members[%d].agent must name an agent", i)
+		if m.Outside == "" && !manifestAgentName.MatchString(m.Agent) {
+			return nil, fmt.Errorf("members[%d].agent must name an agent; for one that runs elsewhere, name a role with outside", i)
 		}
-		if slices.ContainsFunc(out, func(o api.AgentTeamMember) bool { return o.Agent == m.Agent }) {
-			return nil, fmt.Errorf("members: %q is listed twice", m.Agent)
+		if slices.ContainsFunc(out, func(o api.AgentTeamMember) bool { return o.Agent == m.name() }) {
+			return nil, fmt.Errorf("members: %q is listed twice", m.name())
+		}
+		if m.Outside != "" {
+			if !teamRole.MatchString(m.Outside) {
+				return nil, fmt.Errorf("members[%d].outside must be 1-%d characters of a-z, 0-9 and '-', starting with a letter and not ending with '-'", i, api.AgentTeamRoleMaxLen)
+			}
+			if m.Agent != "" || m.Shared || m.Max != 0 {
+				return nil, fmt.Errorf("members.%s: outside stands alone; agent, shared and max are for hosted agents", m.Outside)
+			}
+			out = append(out, api.AgentTeamMember{Agent: m.Outside, Outside: true})
+			continue
 		}
 		declared := slices.ContainsFunc(agents, func(a AgentConfig) bool { return a.Name == m.Agent })
 		switch {

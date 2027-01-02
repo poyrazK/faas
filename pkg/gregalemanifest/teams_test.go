@@ -38,6 +38,44 @@ func parseTeams(t *testing.T, yaml string, plan api.Plan) (*Manifest, error) {
 	return m, m.ValidateForPlan(plan)
 }
 
+const outsideTeamYAML = teamAgentsYAML + `
+teams:
+  - name: try
+    budget_usd: 5
+    members: [{agent: lead}, {agent: writer}, {outside: tester}]
+    tasks:
+      - {key: plan, agent: lead, brief: teams/plan.md, plan: {agents: [writer, tester], max_tasks: 5}}
+      - {key: fix, agent: writer, brief: teams/fix.md, needs: [plan.tasks]}
+      - {key: test, agent: tester, brief: teams/test.md, reviews: fix, approve: {pointer: /ok, equals: true}}
+`
+
+func TestTeamOutsideRoles(t *testing.T) {
+	m, err := parseTeams(t, outsideTeamYAML+"    deliver: [{type: email}]\n", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := m.Teams[0].Definition(m.Agents)
+	if err != nil || len(def.Members) != 3 || def.Members[2] != (api.AgentTeamMember{Agent: "tester", Outside: true}) || def.Members[0].Outside || def.Tasks[2].Agent != "tester" {
+		t.Fatalf("%+v, %v", def, err)
+	}
+	for _, tc := range []struct{ old, with, want string }{
+		{"{outside: tester}", "{outside: Tester}", "outside must be"},
+		{"{outside: tester}", "{outside: tester-}", "outside must be"},
+		{"{outside: tester}", "{outside: " + strings.Repeat("a", api.AgentTeamRoleMaxLen+1) + "}", "outside must be"},
+		{"{outside: tester}", "{outside: tester, max: 2}", "stands alone"},
+		{"{outside: tester}", "{outside: tester, agent: lead}", "stands alone"},
+		{"{outside: tester}", "{outside: tester, shared: true}", "stands alone"},
+		{"{outside: tester}", "{outside: writer}", `"writer" is listed twice`},
+		{"{outside: tester}", "{outside: tester}, {outside: spare}", `no task is for "spare"`},
+		{"{outside: tester}", "{max: 1}", "name a role with outside"},
+		{"  - name: try\n", "  - name: try\n    result: test\n    deliver: [{type: email}]\n", "only a hosted agent's result"},
+	} {
+		if _, err := parseTeams(t, strings.Replace(outsideTeamYAML, tc.old, tc.with, 1), api.PlanPro); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.with, err, tc.want)
+		}
+	}
+}
+
 func TestTeamDefinition(t *testing.T) {
 	m, err := parseTeams(t, teamYAML, api.PlanPro)
 	if err != nil {

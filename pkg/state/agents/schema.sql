@@ -2436,6 +2436,17 @@ CREATE TABLE agent_team_versions (
     UNIQUE (app_id, name, digest)
 );
 
+CREATE TABLE agent_team_invites (
+    app_id uuid NOT NULL,
+    team text NOT NULL,
+    role text NOT NULL,
+    account_id uuid NOT NULL,
+    key_principal uuid,
+    invited_by uuid NOT NULL,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (app_id, team, role)
+);
+
 CREATE TABLE agent_mission_teams (
     mission_id uuid PRIMARY KEY,
     account_id uuid NOT NULL,

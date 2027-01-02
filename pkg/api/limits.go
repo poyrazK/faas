@@ -15951,6 +15951,11 @@ const (
 	AgentTeamDefaultRounds  = 3
 	AgentTeamInputsMaxBytes = 16 << 10
 	AgentTeamKeyMaxLen      = 255 // an Idempotency-Key
+	// AgentTeamRoleMaxLen is short enough to always be a participant's name.
+	// A person is told when a task for an outside role has been ready for
+	// AgentTeamOutsideWaitSeconds.
+	AgentTeamRoleMaxLen         = 60
+	AgentTeamOutsideWaitSeconds = 3600
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act

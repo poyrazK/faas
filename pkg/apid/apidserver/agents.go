@@ -434,6 +434,15 @@ func startAgentTeam(h *agents.Handler, w http.ResponseWriter, r *http.Request, a
 	h.StartTeam(w, r, acct, actorAccount(r, acct), app)
 }
 
+// fillAgentTeamRole invites for a role as the signed-in person.
+func fillAgentTeamRole(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) {
+	h.FillTeamRole(w, r, acct, actorAccount(r, acct), app)
+}
+
+func openAgentTeamRole(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) {
+	h.OpenTeamRole(w, r, acct, actorAccount(r, acct), app)
+}
+
 // agentDirectoryRoute serves an owner directory route once the
 // agent_directory flag is on for the account (ADR-20261218143724 §2).
 func (s *server) agentDirectoryRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {

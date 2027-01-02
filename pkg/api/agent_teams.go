@@ -9,11 +9,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // CodeAgentTeamNotReleased is a start of a team whose release has no version
 // of one of its agents to run.
 const CodeAgentTeamNotReleased = "agent_team_not_released"
+
+// CodeAgentTeamRoleOpen is a start of a team with an outside role nobody can
+// take its tasks for.
+const CodeAgentTeamRoleOpen = "agent_team_role_open"
 
 // AgentTeamDefinition is a team as a release stores it. Money and durations
 // are already whole units, and briefs hold the files' text.
@@ -42,9 +47,11 @@ type AgentTeamDelivery struct {
 
 // AgentTeamMember is a hosted agent of a team. Shared is one the team's own
 // gregale.yaml doesn't declare; its version is chosen when the team starts.
+// Outside is a role of an agent that runs elsewhere, which Agent then names.
 type AgentTeamMember struct {
 	Agent   string `json:"agent"`
 	Shared  bool   `json:"shared,omitempty"`
+	Outside bool   `json:"outside,omitempty"`
 	MaxRuns int    `json:"max_runs"`
 }
 
@@ -92,6 +99,32 @@ type AgentTeam struct {
 
 type AgentTeamList struct {
 	Items []AgentTeam `json:"items"`
+}
+
+// AgentTeamRole is an outside role of a team and who a person invited for it.
+type AgentTeamRole struct {
+	Role string `json:"role"`
+	// Kind is key or profile; it and the other fields are empty while the
+	// role is open. Name is the key's label, or the person whose login it is.
+	Kind      string     `json:"kind,omitempty"`
+	Name      string     `json:"name,omitempty"`
+	InvitedAt *time.Time `json:"invited_at,omitempty"`
+	// Usable is false when the key was revoked or its account lost access.
+	Usable bool `json:"usable"`
+	// Undeclared marks an invitation for a role the released team no longer
+	// has.
+	Undeclared bool `json:"undeclared,omitempty"`
+}
+
+type AgentTeamRoleList struct {
+	Items []AgentTeamRole `json:"items"`
+}
+
+// FillAgentTeamRoleRequest names exactly one: an API key, or the caller's own
+// login.
+type FillAgentTeamRoleRequest struct {
+	KeyID string `json:"key_id,omitempty"`
+	Self  bool   `json:"self,omitempty"`
 }
 
 // StartAgentTeamRequest starts a team. BudgetCents can only lower the
@@ -143,4 +176,25 @@ func (c *Client) ListAgentTeams(ctx context.Context, app string) (AgentTeamList,
 func (c *Client) StartAgentTeam(ctx context.Context, app, name, idempotencyKey string, req StartAgentTeamRequest) (AgentMission, error) {
 	var out AgentMission
 	return out, c.doWithClientAndHeadersAndIdempotencyKey(ctx, c.http, http.MethodPost, agentTeamsPath(app)+"/"+url.PathEscape(name)+"/missions", req, &out, idempotencyKey, nil)
+}
+
+func agentTeamRolesPath(app, team string) string {
+	return agentTeamsPath(app) + "/" + url.PathEscape(team) + "/roles"
+}
+
+// ListAgentTeamRoles calls GET /v1/apps/{slug}/agent-teams/{name}/roles.
+func (c *Client) ListAgentTeamRoles(ctx context.Context, app, team string) (AgentTeamRoleList, error) {
+	var out AgentTeamRoleList
+	return out, c.do(ctx, http.MethodGet, agentTeamRolesPath(app, team), nil, &out)
+}
+
+// FillAgentTeamRole calls PUT /v1/apps/{slug}/agent-teams/{name}/roles/{role}.
+func (c *Client) FillAgentTeamRole(ctx context.Context, app, team, role string, req FillAgentTeamRoleRequest) (AgentTeamRole, error) {
+	var out AgentTeamRole
+	return out, c.do(ctx, http.MethodPut, agentTeamRolesPath(app, team)+"/"+url.PathEscape(role), req, &out)
+}
+
+// OpenAgentTeamRole calls DELETE /v1/apps/{slug}/agent-teams/{name}/roles/{role}.
+func (c *Client) OpenAgentTeamRole(ctx context.Context, app, team, role string) error {
+	return c.do(ctx, http.MethodDelete, agentTeamRolesPath(app, team)+"/"+url.PathEscape(role), nil, nil)
 }
