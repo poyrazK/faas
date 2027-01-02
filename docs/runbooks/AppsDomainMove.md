@@ -18,6 +18,11 @@ app, under the same edge rules, until you switch it to redirect.
    Browsers pick it up only in later releases, weeks to months out, so do
    this first. It makes each app its own site: one tenant can no longer set
    cookies another tenant's app receives.
+   The list's guidelines require more than two years left on the domain's
+   registration when the request is opened, and more than one year kept after
+   that. The `_psl` record holds the pull request's URL, so add it once the
+   pull request exists, and never remove it. Projects without thousands of
+   users are likely to be declined.
 
 ## 1. Cloudflare and the control plane (no traffic yet)
 

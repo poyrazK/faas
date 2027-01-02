@@ -32,6 +32,7 @@ start without an alert, or span many alerts, start here:
 | Control-plane host lost | [ControlPlaneFailover.md](ControlPlaneFailover.md), then [ControlPlaneStateBackup.md](ControlPlaneStateBackup.md) |
 | Data changed or deleted by our own command, script or migration | [operator-error-recovery.md](operator-error-recovery.md), [migration-rollback.md](migration-rollback.md) |
 | Abusive tenant | [tenant-abuse.md](tenant-abuse.md) |
+| Browsers warn that our domain or customer apps are dangerous | [SafeBrowsingFlag.md](SafeBrowsingFlag.md) |
 | Need to stop deploys | [DeployFreeze.md](DeployFreeze.md) |
 | Status page itself is down or stale | [StatusPageDegraded.md](StatusPageDegraded.md) |
 

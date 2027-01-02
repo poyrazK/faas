@@ -1,0 +1,64 @@
+name: safe-browsing
+
+# One phishing app gets all of gregale.app flagged by Google Safe Browsing, and
+# browsers then show a full-page warning on every customer app. Nothing on the
+# platform sees that, so ask Google once a day.
+# Runbook: docs/runbooks/SafeBrowsingFlag.md.
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Ask Safe Browsing about our domains
+        id: check
+        run: |
+          set -o pipefail
+          code=0
+          make --no-print-directory safe-browsing-check | tee "$RUNNER_TEMP/safe-browsing.txt" || code=$?
+          if grep -q FLAGGED "$RUNNER_TEMP/safe-browsing.txt"; then
+            echo "flagged=true" >>"$GITHUB_OUTPUT"
+          fi
+          exit "$code"
+
+      - name: Open an issue
+        if: failure() && steps.check.outputs.flagged == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="Safe Browsing flags a Gregale domain"
+          existing=$(gh issue list --state open --label security --search "${title} in:title" \
+            --json number --jq '.[0].number // empty')
+          if [ -n "${existing}" ]; then
+            echo "already tracked in issue ${existing}"
+            exit 0
+          fi
+          {
+            echo '```'
+            grep FLAGGED "$RUNNER_TEMP/safe-browsing.txt"
+            echo '```'
+            echo
+            echo "Browsers warn visitors away from every app on a flagged domain. Follow \`docs/runbooks/SafeBrowsingFlag.md\`."
+            echo
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } >"$RUNNER_TEMP/safe-browsing-issue.md"
+          gh issue create --title "${title}" --label security \
+            --assignee "${GITHUB_REPOSITORY_OWNER}" --body-file "$RUNNER_TEMP/safe-browsing-issue.md"
