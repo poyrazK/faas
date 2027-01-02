@@ -226,7 +226,7 @@ func run(args []string) (status int) {
 	// reference renders, so it names the same verbs at every depth.
 	if words, ok := treeHelpWords(typed); ok {
 		if cliTreeTopicHidden(cliTreeTopic{Path: leadingTreeWords(words)}) {
-			return unknownCommand(strings.Join(leadingTreeWords(words), " "))
+			return unavailableHelp(strings.Join(leadingTreeWords(words), " "), args)
 		}
 		if printTreeManifestHelp(osStdout, words) {
 			return 0
@@ -236,7 +236,7 @@ func run(args []string) (status int) {
 	// --help`, whose topic is another page.
 	if topic, ok := cliTreeHelpTopic(args); ok && slices.Equal(typed, args) {
 		if cliTreeTopicHidden(topic) {
-			return unknownCommand(strings.Join(leadingTreeWords(typed), " "))
+			return unavailableHelp(strings.Join(leadingTreeWords(typed), " "), args)
 		}
 		printCliTreeHelp(osStdout, topic)
 		return 0
@@ -291,9 +291,9 @@ func run(args []string) (status int) {
 		}
 	}
 	// ADR-20261023115741: a command whose capability is off for the account
-	// answers like an unknown one.
+	// does not run; unavailableCommand says so.
 	if args[0] != "help" {
-		if path, hidden := hiddenCommand(args, hasHelpFlag(args[1:])); hidden {
+		if path, capability, hidden := hiddenCommandCapability(args, hasHelpFlag(args[1:])); hidden {
 			if !slices.Equal(typed, args) {
 				path = strings.Join(leadingTreeWords(typed), " ") // the name the user typed
 			}
@@ -304,7 +304,7 @@ func run(args []string) (status int) {
 					return 1
 				}
 			}
-			return unknownCommand(path)
+			return unavailableCommand(path, capability)
 		}
 	}
 	// Help is always local and comes from the same manifest as completion and
@@ -1026,6 +1026,38 @@ func run(args []string) (status int) {
 	default:
 		return unknownCommand(args[0])
 	}
+}
+
+// unavailableCommand answers a command whose capability the account lacks.
+// name is what the user typed. A generally
+// available or beta capability is in the public docs, so "unknown command"
+// only sent a new user looking for a typo; it is named instead. Preview and
+// internal capabilities stay unknown commands.
+func unavailableCommand(name, capabilityID string) int {
+	capability, ok := publicCapability(capabilityID)
+	if !ok {
+		return unknownCommand(name)
+	}
+	message := fmt.Sprintf("gregale %s is part of %s, which is not available on this account", name, capability.Name)
+	if len(capability.Plans) > 0 {
+		message += fmt.Sprintf(" (%s; plans: %s)", capability.Maturity, strings.Join(capability.Plans, ", "))
+	}
+	message += ". See what your account has: gregale feature list"
+	return printErr("Command not available", commandDiagnosticError(message, cliUnknownCommand, strings.Fields(name)))
+}
+
+// unavailableHelp answers a help request for a hidden tree topic, as running
+// args would be answered.
+func unavailableHelp(name string, args []string) int {
+	if old, ok := cliTreeOldPath(name); ok { // `gregale help` leaves the typed path as it is
+		args = strings.Fields(old)
+	} else if args[0] == "help" {
+		args = args[1:]
+	}
+	if _, capability, hidden := hiddenCommandCapability(args, true); hidden {
+		return unavailableCommand(name, capability)
+	}
+	return unknownCommand(name)
 }
 
 func unknownCommand(name string) int {

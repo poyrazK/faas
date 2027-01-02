@@ -23,9 +23,11 @@ func (r *startRunner) projectWalkthrough() int {
 		if choice == 0 {
 			return 0
 		}
-		path := r.suggestedRequestPath()
+		var path string
 		if r.lastRequest != nil {
 			path = r.lastRequest.path
+		} else {
+			path = r.firstRequestPath()
 		}
 		code, submitted := r.reviewAndDeploy()
 		if code != 0 {

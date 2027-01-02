@@ -1376,7 +1376,14 @@ Create a new account
 | Flag | Meaning | |
 |---|---|---|
 | `--email-only <EMAIL>` | send a one-time signup link to this email (no password prompt) |  |
-| `--password-stdin` | read password from stdin (CI; mutually exclusive with --email-only) |  |
+| `--password-stdin` | read the email from the first line of stdin and the password from the second (CI; mutually exclusive with --email-only) |  |
+
+Examples:
+
+```sh
+gregale signup
+printf '%s\n%s' "$EMAIL" "$PASSWORD" | gregale signup --password-stdin
+```
 
 
 ## whoami

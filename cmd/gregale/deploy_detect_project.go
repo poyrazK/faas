@@ -104,7 +104,10 @@ func nestedServiceCount(root string) int {
 	return n
 }
 
-var errStaticOnlySource = errors.New("this folder holds only static files (index.html), and an app needs a server; add a Dockerfile, for example `FROM nginx:alpine` with `COPY . /usr/share/nginx/html`, or a package.json whose start script serves the folder, then deploy again")
+// The plain nginx image crashes here: it writes /var/cache/nginx, and an image
+// without a USER runs as uid 1000. The unprivileged image listens on 8080, the
+// port a Dockerfile app gets by default.
+var errStaticOnlySource = errors.New("this folder holds only static files (index.html), and an app needs a server; add a Dockerfile, for example `FROM nginxinc/nginx-unprivileged:alpine` with `COPY . /usr/share/nginx/html`, or a package.json whose start script serves the folder, then deploy again")
 
 // staticOnlySource reports a folder with an index.html and nothing that names
 // how to run it (prod hunt r177).

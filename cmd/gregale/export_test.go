@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -2946,6 +2947,15 @@ var SourceUploadLimitError = sourceUploadLimitError
 func ResolveSourceUploadCapForTest(ctx context.Context, c *Client) (mb int, verified bool, warning string, explain func(error) error) {
 	got := resolveSourceUploadCap(ctx, c)
 	return got.mb, got.verified, got.warning(), got.explain
+}
+
+// Fresh-onboarding seams (2027-01-01).
+var EmailUnverified = emailUnverified
+var AcceptSourceDirArgument = acceptSourceDirArgument
+
+// NodeToolchainWarning is the preflight's answer for a plan's app filesystem.
+func NodeToolchainWarning(source fs.FS, plan string, layerMB int) string {
+	return sourceUploadCap{plan: plan, layerMB: layerMB, verified: true}.nodeToolchainWarning(source)
 }
 
 // ForwardAppTaskSession is the shared port-forward / postgres connect relay.

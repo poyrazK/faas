@@ -462,7 +462,7 @@ See [Billing](billing.md#billing-email).
 
 ### `billing_past_due`
 
-HTTP 402 Payment Required · Account suspended; Plan allowance used up; Deploys blocked
+HTTP 402 Payment Required · Account suspended; Plan allowance used up; Account scheduled for deletion
 
 See [Billing](billing.md).
 
@@ -3589,6 +3589,8 @@ See [Manage apps](apps.md#task-history).
 ### `plan_limit_apps`
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
+
+An app counts from its first deploy, even one that failed. List yours with `gregale app list` and free a slot with `gregale app delete <slug>`.
 
 See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md), [Environment branches](environment-branches.md).
 

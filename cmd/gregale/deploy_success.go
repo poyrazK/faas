@@ -217,6 +217,9 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 		} else {
 			PrintOK(osStdout, "Candidate serving %d%% of traffic. %s", final.TrafficPercent, appURL)
 		}
+		if final.TrafficPercent < 50 {
+			PrintProgress(osStdout, "Most requests still get the previous release until the rollout finishes, usually within a few minutes.")
+		}
 		PrintProgress(osStdout, "Rollout: %s · step %d/%d · in progress", rolloutPosition(final), step, final.CanaryTotalSteps)
 		PrintProgress(osStdout, "follow: gregale release wait %s --rollout", final.ID)
 		// ADR-1446: a production release rolls out behind the health-gated

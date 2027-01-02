@@ -9277,8 +9277,9 @@ var cliCommands = []cliCommand{
 		Short:   "Create a new account",
 		Flags: []cliFlag{
 			{Name: "email-only", Short: "send a one-time signup link to this email (no password prompt)", Value: "EMAIL"},
-			{Name: "password-stdin", Short: "read password from stdin (CI; mutually exclusive with --email-only)"},
+			{Name: "password-stdin", Short: "read the email from the first line of stdin and the password from the second (CI; mutually exclusive with --email-only)"},
 		},
+		Examples: []string{"gregale signup", "printf '%s\\n%s' \"$EMAIL\" \"$PASSWORD\" | gregale signup --password-stdin"},
 	},
 	{
 		Name:        "logs",

@@ -5409,7 +5409,15 @@ func (s *PgStore) ListAppDeletionArtifacts(ctx context.Context, appID string) ([
 // covered by an ON DELETE CASCADE. It deliberately rechecks the deadline in
 // the final DELETE so a concurrent restore cannot be lost.
 func (s *PgStore) DeleteAppPermanently(ctx context.Context, id string) error {
-	return retryTrafficAnalysisTimeout(ctx, func() error { return s.deleteAppPermanentlyOnce(ctx, id) })
+	return retryAppDeletion(ctx, func() error { return s.deleteAppPermanentlyOnce(ctx, id) })
+}
+
+// retryAppDeletion reruns op, a complete app deletion, after an analysis that
+// ran out of time or a serialization failure. Deleting an app just after its
+// rollout finished answered "Briefly at capacity" for the latter (prod
+// 2027-01-01). Both retries are bounded.
+func retryAppDeletion(ctx context.Context, op func() error) error {
+	return retryTrafficAnalysisTimeout(ctx, func() error { return retryDeploymentSerialization(ctx, op) })
 }
 
 func (s *PgStore) deleteAppPermanentlyOnce(ctx context.Context, id string) error {

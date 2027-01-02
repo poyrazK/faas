@@ -140,7 +140,7 @@ func healthDefault(_ Input, ws []api.PlanWorkload) *api.FeatureHint {
 		ID:        IDHealthDefault,
 		Workloads: names(hit),
 		Applied: fmt.Sprintf("%s: no healthcheck is declared. On paid plans Gregale probes GET %s on the service's port while it "+
-			"serves, unless the built image declares HEALTHCHECK; an app without that route is restarted and parked as liveness_exhausted.",
+			"serves, unless the built image declares HEALTHCHECK. Any answer below 500 counts as alive, a 404 included; an app that stops answering is restarted.",
 			list(names(hit)), defaultHealthzPath),
 		Change: "Declare the real check in the Compose file, for example healthcheck: test: [\"CMD-SHELL\", \"curl -fs http://localhost:8080/health\"].",
 	}

@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -231,6 +232,7 @@ func Analyze(fsys fs.FS) (Profile, error) {
 			profile.StartCommand, profile.StartPinned, profile.GoBuiltStart = start, false, false
 		}
 	}
+	startOverridden := procfileWebCommand(fsys) != "" || railpackConfigStartCommand(fsys) != ""
 	// An unknown tree may be a home directory, not a project: do not scan it.
 	healthInferred := false
 	if framework != markers.FrameworkDocker && framework != markers.FrameworkUnknown {
@@ -250,6 +252,10 @@ func Analyze(fsys fs.FS) (Profile, error) {
 		if profile.HealthFromConfig && profile.HealthPath == "/" {
 			profile.Warnings = append(profile.Warnings, rootHealthPathWarning(profile.ConfigFile))
 		}
+	}
+	if startOverridden || profile.StartFromConfig {
+		// The warning is about the start command Gregale would have picked.
+		profile.Warnings = slices.DeleteFunc(profile.Warnings, func(w Warning) bool { return w.Code == "python_server_missing" })
 	}
 	profile.Warnings = append(profile.Warnings, loopbackWarnings(fsys)...)
 	profile.Inferred = profile.StartCommand != "" && profile.Framework != string(markers.FrameworkUnknown)
@@ -910,6 +916,18 @@ func pythonStartPinned(fsys fs.FS, manifests, server string) bool {
 	return !strings.Contains(body, "__main__") && !strings.Contains(body, ".run(")
 }
 
+// pythonFileServes reports a main file that may start a server itself: under a
+// __main__ guard, with app.run(...), waitress' serve(...) or a socket server's
+// serve_forever().
+func pythonFileServes(body string) bool {
+	for _, mark := range []string{"__main__", ".run(", "serve(", "serve_forever("} {
+		if strings.Contains(body, mark) {
+			return true
+		}
+	}
+	return false
+}
+
 // warnPythonServerMissing makes the plan say what the image will do when the
 // inferred server is not a dependency: Railpack runs the main file, which only
 // defines the application and exits, and the deploy failed without naming the
@@ -923,7 +941,7 @@ func warnPythonServerMissing(fsys fs.FS, profile *Profile, manifests, framework,
 			continue
 		}
 		profile.StartCommand = "python " + name
-		if body := readFile(fsys, name); strings.Contains(body, "__main__") || strings.Contains(body, ".run(") {
+		if pythonFileServes(readFile(fsys, name)) {
 			return
 		}
 		break

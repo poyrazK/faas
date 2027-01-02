@@ -271,10 +271,33 @@ func finalizeLogin(ctx context.Context, c *Client, plaintext, managedKeyID strin
 	// issues.
 	if apps, err := NewClient(c.BaseURL(), plaintext).ListApps(ctx); err == nil && len(apps) == 0 {
 		_, _ = fmt.Fprintln(osStdout, "")
-		_, _ = fmt.Fprintln(osStdout, "You're in. Next step — deploy your first app:")
+		// Deploys need a verified address. A fresh signup was told only to
+		// deploy, and learned of the email from the refusal (fresh
+		// onboarding test 2027-01-01).
+		if current, err := NewClient(c.BaseURL(), plaintext).Whoami(ctx); err == nil && emailUnverified(current) {
+			_, _ = fmt.Fprintln(osStdout, "You're in. Verify your email first; deploys need a verified address:")
+			printVerifyEmailSteps(osStdout, current.Email)
+			_, _ = fmt.Fprintln(osStdout, "Then deploy your first app:")
+		} else {
+			_, _ = fmt.Fprintln(osStdout, "You're in. Next step — deploy your first app:")
+		}
 		_, _ = fmt.Fprintf(osStdout, "  %s start\n", recoveryCLI())
 	}
 	return 0
+}
+
+// emailUnverified reports an account whose deploys are refused until its
+// address is verified. The deadline is set only for those accounts, so a
+// server that does not send email_verified is not read as "unverified".
+func emailUnverified(account api.AccountResponse) bool {
+	return !account.EmailVerified && account.EmailVerificationGraceEndsAt != nil
+}
+
+// printVerifyEmailSteps says how to verify an address, with or without the
+// browser the account is signed in to.
+func printVerifyEmailSteps(w io.Writer, email string) {
+	_, _ = fmt.Fprintf(w, "  Open the link we sent to %s, or pass it to %s account email verify 'LINK'\n", email, recoveryCLI())
+	_, _ = fmt.Fprintf(w, "  No email? Send a new one: %s account email verify\n", recoveryCLI())
 }
 
 func cmdLogout() int {
@@ -714,13 +737,17 @@ func transportProblem(err error) api.Problem {
 			}
 		}
 	}
-	return api.Problem{
+	problem := api.Problem{
 		Status: http.StatusServiceUnavailable,
 		Code:   transportErrorCode,
 		Title:  "Could not reach Gregale",
 		Detail: detail,
 		Hint:   hint,
 	}
+	if errors.Is(err, context.Canceled) {
+		problem.Title = "Canceled" // Ctrl-C is not an outage
+	}
+	return problem
 }
 
 // isTransportError distinguishes an SDK/network failure from a local

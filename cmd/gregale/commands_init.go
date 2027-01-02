@@ -525,7 +525,7 @@ func docsURLForTemplate(name string) string {
 	case "data-api", "data-api-starter", "data-api-teams", "data-api-support-console":
 		return "https://gregale.dev/docs/data-api"
 	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks":
-		return "https://gregale.dev/docs/mcp"
+		return "https://gregale.dev/docs/mcp-hosting"
 	case "customer-operation-export", "customer-operation-job-export", "customer-operation-workflow-export":
 		return "https://gregale.dev/docs/operations"
 	default:

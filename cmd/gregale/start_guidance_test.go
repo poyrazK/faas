@@ -509,3 +509,32 @@ func (r *startManualEditInput) Read(p []byte) (int, error) {
 	}
 	return copy(p, "1\n"), nil
 }
+
+// The edge answers /healthz on a public URL, so start's first request never
+// reached the app (fresh onboarding test 2027-01-01). A check through the
+// account does reach it, and / may not exist there.
+func TestStartFirstRequestPathFollowsWhoAnswers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		app    api.AppResponse
+		health string
+		want   string
+	}{
+		"public":               {api.AppResponse{}, "/healthz", "/"},
+		"public, own path":     {api.AppResponse{}, "/ready", "/ready"},
+		"internal":             {api.AppResponse{Visibility: string(api.AppVisibilityInternal)}, "/healthz", "/healthz"},
+		"needs authentication": {api.AppResponse{RequireAuthn: true}, "/healthz", "/healthz"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			startTestEnvironment(t)
+			startTestAPI(t, func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(tc.app) })
+			runner := startTestRunner(t, startTestSource(t), "")
+			runner.session.HealthPath = tc.health
+			if got := runner.firstRequestPath(); got != tc.want {
+				t.Fatalf("first request = %q, want %q", got, tc.want)
+			}
+			if got := runner.suggestedRequestPath(); got != tc.health {
+				t.Fatalf("account check = %q, want %q", got, tc.health)
+			}
+		})
+	}
+}

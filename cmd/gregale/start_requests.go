@@ -74,6 +74,30 @@ func (r *startRunner) suggestedRequestPath() string {
 	return "/"
 }
 
+// platformHealthPath is the health path an app gets when it declares none.
+const platformHealthPath = "/healthz"
+
+// firstRequestPath is the path of the launch's own first check. The edge
+// answers the platform health path on a public URL, so a check there never
+// reaches the app. A check through the account does reach it.
+func (r *startRunner) firstRequestPath() string {
+	path := r.suggestedRequestPath()
+	if path != platformHealthPath {
+		return path
+	}
+	if app, err := r.getLaunchApp(r.ctx, r.client, r.session.AppSlug); err == nil && openToPublicRequests(app) {
+		return "/"
+	}
+	return path
+}
+
+// openToPublicRequests reports an app whose public URL answers without
+// credentials.
+func openToPublicRequests(app api.AppResponse) bool {
+	internal := api.NormalizeAppVisibility(api.AppVisibility(app.Visibility)) == api.AppVisibilityInternal
+	return !internal && !app.RequireAuthn && (app.PublicAuth.Mode == "" || app.PublicAuth.Mode == api.AppPublicAuthModeOpen)
+}
+
 func (r *startRunner) sendTestRequest(path, expectedGreeting string) int {
 	r.lastRequest, r.requestFailure = nil, &startRequestFailure{}
 	if r.ctx.Err() != nil {
@@ -95,10 +119,10 @@ func (r *startRunner) sendTestRequest(path, expectedGreeting string) int {
 	if r.session.Template == templates.PrivateNode && (!internal || app.ProjectID != r.session.ProjectID) {
 		return printErr("Private app access changed", errors.New("restore the original internal project app before checking its response"))
 	}
-	if !internal && !app.RequireAuthn && (app.PublicAuth.Mode == "" || app.PublicAuth.Mode == api.AppPublicAuthModeOpen) {
+	if openToPublicRequests(app) {
 		result, err = r.requestPublic(app, path)
 		if err == nil && !result.edgeHealth && result.httpStatus >= 200 && result.httpStatus < 300 && result.servedDeployment == "" {
-			PrintProgress(osStdout, "The public response did not identify its deployment. Checking the selected deployment through your account...")
+			PrintProgress(osStdout, "The public URL answered. Confirming through your account which deployment is serving...")
 			result, err = r.requestPrivate(app, path)
 			result.publicDeploymentCheck = true
 		}
@@ -258,7 +282,11 @@ func (r *startRunner) renderRequestDetails(result startRequestResult, verified b
 			label = "App"
 		}
 		_, _ = fmt.Fprintf(osStdout, "  %-13s %s\n  Deployment    %s\n  Request       GET %s · HTTP %d · %s · owner-authorized check\n", label, startResponseText(target), result.servedDeployment, result.path, result.httpStatus, result.elapsed.Round(time.Millisecond))
-		PrintProgress(osStdout, "Public access has not been verified. Account credentials were not forwarded to the app.")
+		if result.publicDeploymentCheck {
+			PrintProgress(osStdout, "The public URL answered without credentials, but did not name its deployment; this check through your account did.")
+		} else {
+			PrintProgress(osStdout, "Public access has not been verified. Account credentials were not forwarded to the app.")
+		}
 		if result.internal {
 			PrintProgress(osStdout, "Internal apps have no public endpoint. This check uses your Gregale account.")
 		} else if !result.publicDeploymentCheck {

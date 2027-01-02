@@ -134,9 +134,71 @@ func sourceDirPositional(fs *flag.FlagSet) (string, bool) {
 	if fs.NArg() != 1 {
 		return "", false
 	}
-	info, err := os.Stat(fs.Arg(0))
-	return fs.Arg(0), err == nil && info.IsDir()
+	return fs.Arg(0), isDirectory(fs.Arg(0))
 }
+
+// explicitBoolFlag reports whether one of the named boolean flags was passed.
+func explicitBoolFlag(fs *flag.FlagSet, names ...string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		b, ok := f.Value.(interface{ IsBoolFlag() bool })
+		set = set || ok && b.IsBoolFlag() && slices.Contains(names, f.Name)
+	})
+	return set
+}
+
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// acceptSourceDirArgument takes the source directory of a command with --path
+// as its first argument too, like `start ./my-app`, and parses the flags after
+// it. It leaves fs alone when the argument is not a directory or a flag already
+// names the source, so the caller's refusal still answers those.
+func acceptSourceDirArgument(fs *flag.FlagSet) error {
+	if fs.NArg() == 0 {
+		return nil
+	}
+	sourceNamed := false
+	fs.Visit(func(f *flag.Flag) {
+		sourceNamed = sourceNamed || sourceFlags[f.Name]
+	})
+	dir, rest := fs.Arg(0), fs.Args()[1:]
+	// `deploy --app my-app` means the app, as on other commands; the caller
+	// says so. Only a path (`./my-app`) is a source there.
+	if afterShape := explicitBoolFlag(fs, "app", "function", "project"); afterShape && !strings.ContainsAny(dir, `/\.`) {
+		return nil
+	}
+	if sourceNamed || !isDirectory(dir) {
+		return nil
+	}
+	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		return nil
+	}
+	if err := fs.Set("path", dir); err != nil {
+		return err
+	}
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+	// A source named after the directory would silently replace it.
+	named := ""
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "path" && f.Value.String() != dir || f.Name != "path" && sourceFlags[f.Name] {
+			named = f.Name
+		}
+	})
+	if named != "" {
+		err := fmt.Errorf("the source is named twice: %s and --%s; keep one", dir, named)
+		_ = printErr("Invalid arguments", err)
+		return err
+	}
+	return nil
+}
+
+// sourceFlags name what a deploy ships.
+var sourceFlags = map[string]bool{"path": true, "image": true, "tarball": true, "template": true, "repo": true}
 
 // flagSetCommandName turns a hyphenated flag-set name such as
 // "workflows-list" into the command a customer types ("workflows list").

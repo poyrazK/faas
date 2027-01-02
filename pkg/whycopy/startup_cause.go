@@ -184,7 +184,7 @@ func StartupCrashCause(c StartupCrash) (why, fix string) {
 	}
 	if strings.Contains(c.Output, api.StartupCleanExitMarker) {
 		return "your start command finished with exit status 0 instead of staying up to serve requests; nothing crashed, it ran to completion",
-			"• make the start command run your server in the foreground, listening on $PORT; a script that only defines or builds the app, or starts it in the background, ends at once\n• a bot or queue consumer that serves no HTTP is a worker: set `execution_mode: worker` in gregale.yaml (Hobby plan and up)\n• read what it printed: `gregale logs <slug> --since 30m`"
+			"• make the start command run your server in the foreground, listening on $PORT; a script that only defines or builds the app, or starts it in the background, ends at once\n• a Flask or FastAPI app needs a server package: add gunicorn (Flask) or uvicorn (FastAPI) to requirements.txt\n• a bot or queue consumer that serves no HTTP is a worker: set `execution_mode: worker` in gregale.yaml (Hobby plan and up)\n• read what it printed: `gregale logs <slug> --since 30m`"
 	}
 	return "", ""
 }

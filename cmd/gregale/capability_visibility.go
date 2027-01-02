@@ -84,6 +84,27 @@ func cliPathCapability(path string) string {
 	return ""
 }
 
+// publicCapability returns a released catalog capability: generally available
+// or beta, with its ancestors. Previews and internal capabilities are not
+// announced to an account that lacks them.
+func publicCapability(id string) (productcap.Capability, bool) {
+	catalog, err := productcap.Load()
+	if err != nil || id == "" {
+		return productcap.Capability{}, false
+	}
+	byID := make(map[string]productcap.Capability, len(catalog.Capabilities))
+	for _, capability := range catalog.Capabilities {
+		byID[capability.ID] = capability
+	}
+	for at, depth := id, 0; at != "" && depth < 8; at, depth = byID[at].Parent, depth+1 {
+		if m := byID[at].Maturity; m != productcap.MaturityGA && m != productcap.MaturityBeta {
+			return productcap.Capability{}, false
+		}
+	}
+	capability, ok := byID[id]
+	return capability, ok
+}
+
 // capabilityView decides which capabilities are hidden. A view with all set
 // hides nothing; otherwise hidden decides, falling back to tier defaults
 // when tier is set.
@@ -269,15 +290,21 @@ var localCommands = map[string]bool{
 // refused only when the cached account view hides it and a fresh read
 // agrees, so a capability released a minute ago runs at once.
 func hiddenCommand(args []string, helpRequest bool) (string, bool) {
-	path := commandCapabilityPath(args)
+	path, _, hidden := hiddenCommandCapability(args, helpRequest)
+	return path, hidden
+}
+
+// hiddenCommandCapability is hiddenCommand with the capability that decided.
+func hiddenCommandCapability(args []string, helpRequest bool) (path, capability string, hidden bool) {
+	path = commandCapabilityPath(args)
 	if !helpRequest && localCommands[path] {
-		return path, false
+		return path, "", false
 	}
 	if !helpRequest && path == "debug investigate" {
 		// The selected lead determines which capability, if any, is needed.
-		return path, false
+		return path, "", false
 	}
-	capability := cliPathCapability(path)
+	capability = cliPathCapability(path)
 	if path == "debug bundle" && !helpRequest && len(args) >= 2 {
 		// Exact request export retains its debugger gate. Scoped capture and
 		// the shared help entry use app health.
@@ -286,7 +313,7 @@ func hiddenCommand(args []string, helpRequest bool) (string, bool) {
 			capability = "production-debugger"
 		}
 	}
-	return path, capabilityHiddenForRun(capability, helpRequest)
+	return path, capability, capabilityHiddenForRun(capability, helpRequest)
 }
 
 // capabilityHiddenForRun reports whether capability is hidden for the

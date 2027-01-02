@@ -1,5 +1,8 @@
 # `gregale dev`
 
+`gregale dev` is in preview and not open to every account. Without it the CLI
+answers "unknown command"; use `gregale deploy` instead.
+
 `gregale dev` is a remote development loop backed by the same build,
 deployment, routing, and Firecracker infrastructure as production and pull
 request previews. It does not require Firecracker or KVM on the developer's
